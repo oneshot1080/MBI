@@ -1,0 +1,634 @@
+{
+  "malware": {
+    "Cobalt Strike": [
+      "Beacon",
+      "CS Beacon",
+      "CobaltStrike"
+    ],
+    "PlugX": [
+      "Sogou",
+      "Destroyer",
+      "Kaba",
+      "Korplug"
+    ],
+    "Remcos RAT": [
+      "Remcos",
+      "Remote Control and Surveillance",
+      "RemcosRAT"
+    ],
+    "Lumma Stealer": [
+      "LummaC2",
+      "Lumma",
+      "Lumina"
+    ],
+    "RedLine Stealer": [
+      "RedLine",
+      "RL Stealer"
+    ],
+    "Agent Tesla": [
+      "AgentTesla",
+      "Tesla Stealer"
+    ],
+    "LockBit": [
+      "LockBit 3.0",
+      "LockBit 2.0",
+      "LockBit Black",
+      "LockBit Green",
+      "LockBit Ransomware",
+      "LockBit5"
+    ],
+    "BlackCat": [
+      "ALPHV",
+      "Noberus",
+      "AlphaV"
+    ],
+    "Emotet": [
+      "Geodo",
+      "Heodo"
+    ],
+    "Qakbot": [
+      "Qbot",
+      "QuakBot",
+      "Pinkslipbot"
+    ],
+    "IcedID": [
+      "BokBot"
+    ],
+    "SocGholish": [
+      "FakeUpdates"
+    ],
+    "Formbook": [
+      "XLoader",
+      "Formgrabber"
+    ],
+    "DarkGate": [
+      "Mehmet",
+      "RastaFarari"
+    ],
+    "Brata": [
+      "Brazilian RAT Android"
+    ],
+    "SharkBot": [
+      "Shark"
+    ],
+    "TeaBot": [
+      "Anatsa"
+    ],
+    "GoldPickaxe": [
+      "GoldDigger",
+      "GoldDiggerPlus"
+    ],
+    "GuLoader": [
+      "CloudEyE",
+      "Abracadabra"
+    ],
+    "AsyncRAT": [
+      "Async"
+    ],
+    "NjRAT": [
+      "Bladabindi",
+      "Njw0rm"
+    ],
+    "Warzone RAT": [
+      "AveMaria",
+      "Ave Maria"
+    ],
+    "Amadey": [
+      "Amadey Bot"
+    ],
+    "Vidar": [
+      "Vidar Stealer"
+    ],
+    "Stealc": [
+      "Stealc Stealer"
+    ],
+    "Meduza Stealer": [
+      "Meduza"
+    ],
+    "Raccoon Stealer": [
+      "Raccoon",
+      "Racecar"
+    ],
+    "PikaBot": [
+      "Pika"
+    ],
+    "Bumblebee": [
+      "Bumblebee Loader"
+    ],
+    "GootLoader": [
+      "Gootkit",
+      "Gootkit Loader"
+    ],
+    "TrickBot": [
+      "Trickster",
+      "TheTrick"
+    ],
+    "WannaCry": [
+      "WanaCrypt0r",
+      "WCry"
+    ],
+    "Qilin": [
+      "Qilin Ransomware"
+    ],
+    "PureRAT": [
+      "Pure RAT"
+    ],
+    "GoGra": [
+      "GoGra backdoor"
+    ],
+    "BPFDoor": [
+      "BPF Door"
+    ],
+    "BeaverTail": [
+      "Beaver Tail"
+    ],
+    "InvisibleFerret": [
+      "Invisible Ferret"
+    ],
+    "OtterCookie": [
+      "Otter Cookie"
+    ],
+    "Adaptix C2": [
+      "Adaptix"
+    ],
+    "TeamPCP": [],
+    "Bitwarden CLI": [],
+    "js-logger-pack": [],
+    "AdaptixC2 Beacon": [],
+    "Tropic Trooper": [],
+    "SnowBelt": [],
+    "SnowGlaze": [],
+    "SnowBasin": [],
+    "INC Ransomware": [],
+    "RansomHub": [],
+    "BianLian": [],
+    "Go-based C2": [],
+    "OAuth Device Code Flow": [],
+    "RDP": [],
+    "SSRF": [],
+    "AI/LLM": [],
+    "thegentlemen": [],
+    "Infostealer": [],
+    "ransomware.live": [],
+    "tridentlocker": [],
+    "Snow": [],
+    "GlassWorm": [],
+    "AutoHotkey scripts": [],
+    "Portable Python environment": [],
+    "Silk Typhoon": [],
+    "fast16": [],
+    "BlackFile (Cordial Spider)": [],
+    "elementary-data": [],
+    "UNC6692": [],
+    "FIRESTARTER": [],
+    "Lotus Wiper": [],
+    "LAPSUS$": [],
+    "Silk Typhoon (Hafnium)": [],
+    "ransomhouse": [],
+    "HyperBro": [],
+    "China Chopper": [],
+    "KV-Botnet": [],
+    "Raptor Train": [],
+    "Volt Typhoon": [],
+    "UNC3886": [],
+    "APT41": [],
+    "Storm-2603": [],
+    "Moonbounce (UEFI)": [],
+    "VIRTUALPITA / VIRTUALPIE (ESXi)": [],
+    "MEDUSA rootkit": [],
+    "Warlock ransomware": [],
+    "ShinyHunters": [],
+    "Vibing.exe": [],
+    "Vibing Installer.exe": [],
+    "VibeVoice": [],
+    "everest": [],
+    "LINA_CS": [],
+    "LINE_VIPER": [],
+    "VECT ransomware (v2.0)": [
+      "VECT 2.0"
+    ],
+    "VECT ransomware (wiper)": [],
+    "CHM trojan": [],
+    "Telegram RAT": [],
+    "C++ decryptor": [],
+    "Python runtime": [],
+    "msbuild.exe": [],
+    "hh.exe": [],
+    "Winlogon Shell": [],
+    "Scheduled Task 'Doubt'": [],
+    "krybit": [],
+    "PromptMink": [],
+    "SilentRansom": [],
+    "LofyStealer (GrabBot)": [],
+    "ZenoX": [],
+    "Insomnia": [],
+    "M3RX": [],
+    "incransom": [],
+    "0APT": [],
+    "Malwarebytes": [],
+    "Custom Malware": [],
+    "LockBit 5": [],
+    "LofyStealer": [],
+    "Slinky": [],
+    "SAP CAP Exploit": [],
+    "npm Package Tampering": [],
+    "@validate-sdk/v2": [],
+    "mini Shai-Hulud": [],
+    "Bluekit": [],
+    "Phần mềm đánh cắp thông tin": [],
+    "game-enhancer": [],
+    "FakeTanStack": [],
+    "Quick Page/Post Redirect": [],
+    "Bun": [],
+    "postinstall.js": [],
+    "ValleyRAT (Winos 4.0)": [],
+    "ABCDoor (Python backdoor, Cython-built)": [],
+    "RustSL loader (tùy biến Silver Fox RustSL)": [],
+    "DEEP": [],
+    "lightning": [],
+    "script preinstall": [],
+    "đánh cắp thông tin": [],
+    "rò rỉ token": [],
+    "nova": [],
+    "intercom-client": [],
+    "worldleaks": [],
+    "MITM": [],
+    "Intercom PHP package": [],
+    "ALPHV/BlackCat Ransomware": [],
+    "AMOS Stealer": [],
+    "Cryptominer": [],
+    "Anubis": [],
+    "Blacknevas": [],
+    "sleeper": [],
+    "Supersonic AI": [],
+    "Reverse Recruiting": [],
+    "Chat AI for Chrome": [],
+    "Huiyi translation extension": [],
+    "PyTorch Lightning": [],
+    "TeamPCP / Mini Shai-Hulud": [],
+    "WormGPT": [],
+    "FraudGPT": [],
+    "HexStrike AI": [],
+    "APEX AI": [],
+    "BruteForceAI": [],
+    "BlackCat (ALPHV)": [],
+    "nightspire": [],
+    "cmdorganization": [],
+    "CastleLoader": [],
+    "CastleStealer": [],
+    "NetSupport RAT": [],
+    "ConsentFix v3": [],
+    "ConsentFix": [],
+    "pear": [],
+    "stormous": [],
+    "UNC5537": [],
+    "Storm-1516": [],
+    "NoName057(16)": [],
+    "FEMITBOT": [],
+    "Trojan:Win32/Cerdigent.A!dha": [],
+    "GoldenEyeDog": []
+  },
+  "threat_actor": {
+    "Lazarus Group": [
+      "Hidden Cobra",
+      "APT38",
+      "Zinc",
+      "Labyrinth Chollima",
+      "Appleworm",
+      "Diamond Sleet"
+    ],
+    "APT28": [
+      "Fancy Bear",
+      "Pawn Storm",
+      "Strontium",
+      "Sofacy",
+      "Sednit",
+      "Tsar Team",
+      "Iron Twilight"
+    ],
+    "APT29": [
+      "Cozy Bear",
+      "The Dukes",
+      "Nobelium",
+      "Midnight Blizzard",
+      "Dark Halo",
+      "CozyDuke"
+    ],
+    "Mustang Panda": [
+      "Bronze President",
+      "TA416",
+      "Earth Preta",
+      "RedDelta"
+    ],
+    "Sandworm": [
+      "TeleBots",
+      "Voodoo Bear",
+      "Iron Viking",
+      "Iridium"
+    ],
+    "APT41": [
+      "Double Dragon",
+      "BARIUM",
+      "Winnti",
+      "Wicked Panda",
+      "Brass Typhoon"
+    ],
+    "Kimsuky": [
+      "Thallium",
+      "Black Banshee",
+      "Velvet Chollima",
+      "Emerald Sleet"
+    ],
+    "FIN7": [
+      "Carbanak",
+      "Carbon Spider",
+      "Sangria Tempest"
+    ],
+    "DragonForce": [
+      "DragonForce Malaysia"
+    ],
+    "LockBit Gang": [
+      "LockBit Supp",
+      "Bitwise Spider"
+    ],
+    "OceanLotus": [
+      "APT32",
+      "SeaLotus",
+      "Tin Woodman"
+    ],
+    "Kyber Group": [
+      "Kyber",
+      "Nhóm Kyber",
+      "Group Kyber"
+    ],
+    "Tropic Trooper": [
+      "Earth Centaur"
+    ],
+    "FamousChollima": [
+      "Famous Chollima"
+    ],
+    "Red Menshen": [
+      "RedMenshen"
+    ],
+    "Harvester APT": [
+      "Harvester"
+    ],
+    "TeamPCP": [],
+    "Dark web forum sellers": [],
+    "Unknown": [],
+    "Attacker": [],
+    "HexDex": [],
+    "UNC6692": [],
+    "LockBit5": [
+      "LockBit",
+      "LockBit 5"
+    ],
+    "UTA0178 (Chinese group)": [],
+    "North Korean threat actors": [],
+    "NordVPN": [],
+    "LOTUSLITE": [],
+    "SNOWBELT": [],
+    "SNOWGLAZE": [],
+    "SNOWBASIN": [],
+    "Operation TrustTrap": [],
+    "Jasper Sleet": [],
+    "Trigona": [],
+    "Rhantus": [],
+    "BQTLock": [],
+    "BPFDoor": [],
+    "Allwinner": [],
+    "Eken cameras": [],
+    "Bissa Scanner": [],
+    "Claude": [],
+    "Anthropic Mythos": [],
+    "OpenClaw": [],
+    "LMDeploy": [],
+    "AirSnitch": [],
+    "ClickFix": [],
+    "BlueHammer": [],
+    "RedSun": [],
+    "UnDefend": [],
+    "FortiGate": [],
+    "Cisco Firepower": [],
+    "Acronis Backup": [],
+    "thegentlemen": [],
+    "lxrdk1773n": [],
+    "Mr.spongebob": [],
+    "tridentlocker": [],
+    "Vidar": [],
+    "Kẻ tấn công tuyên bố": [],
+    "GlassWorm": [],
+    "qilin": [],
+    "Evan Tangeman": [],
+    "ShinyHunters": [],
+    "At-Bay": [],
+    "BlackSexFinder": [],
+    "APT group": [],
+    "HAFNIUM (Silk Typhoon)": [],
+    "Xu Zewei": [],
+    "Zhang Yu": [],
+    "Spamouflage network": [],
+    "fast16": [],
+    "BlackFile (Cordial Spider)": [],
+    "APT73": [],
+    "Spirigatito": [],
+    "FIRESTARTER": [],
+    "Snow": [],
+    "Lotus Wiper": [],
+    "LAPSUS$": [],
+    "Malone Lam": [],
+    "Hacktivism": [],
+    "SMS blaster botnet operators": [],
+    "worldleaks": [],
+    "Silk Typhoon (Hafnium)": [],
+    "China Ministry of State Security (MSS)": [],
+    "SMS blaster operators": [],
+    "Silk Typhoon": [],
+    "incransom": [
+      "Inc Ransom"
+    ],
+    "ransomhouse": [],
+    "China Chopper": [],
+    "UNC3886": [],
+    "everest": [],
+    "Yaoyao Chang": [],
+    "GenAI lab (Microsoft Beijing)": [],
+    "Song Wu": [],
+    "Scattered Spider": [],
+    "Bouquet": [],
+    "US FCEB agency": [],
+    "BreachForums": [],
+    "Vietnamese APT": [],
+    "krybit": [],
+    "Xu Zewei (China)": [],
+    "Scattered Spider (0ktapus/Scatter Swine/Octo Tempest/Starfraud/UNC3944/Muddled Libra)": [],
+    "Bouquet (alias)": [],
+    "Tyler Robert Buchanan": [],
+    "SilentRansomGroup": [],
+    "you": [],
+    "mr.anderson": [],
+    "Brazil cybercrime group": [],
+    "Insomnia": [],
+    "Coinbase Cartel": [],
+    "BlackCat": [],
+    "chaos": [],
+    "M3RX": [],
+    "RaaS": [],
+    "LofyGang": [],
+    "RaaS affiliates": [],
+    "0APT": [],
+    "BlueNoroff": [],
+    "China": [],
+    "Russia": [],
+    "Malwarebytes Threat Intelligence team": [],
+    "Handala": [],
+    "Shanghai Powerock Network": [],
+    "Shanghai State Security Bureau": [],
+    "Ministry of State Security (China)": [],
+    "AI-based Cyber Threat Actor": [],
+    "APT Group X": [],
+    "Cybercrime Syndicate": [],
+    "Affected: kẻ gian trong đường dây lừa đảo tiền mã hóa": [],
+    "Threat Actor Group": [],
+    "Bluekit": [],
+    "0056113": [],
+    "Nghi phạm Ukraine": [],
+    "mini Shai-Hulud": [],
+    "Picus Security": [],
+    "Russian cybercriminals": [],
+    "underground operators": [],
+    "MaliciousScriptAuthors": [],
+    "anadnet": [],
+    "sh20raj": [],
+    "Thet Min Nyi": [],
+    "Wiliang Awang": [],
+    "Andreas Chandra": [],
+    "Lisa Mariam": [],
+    "Sanduo Group": [],
+    "payoutsking": [],
+    "Silver Fox": [],
+    "Rhysida": [],
+    "Tycoon2FA": [],
+    "Cybercrime团伙": [],
+    "vect": [],
+    "FMCSA": [],
+    "Diesel Vortex": [],
+    "Have I Been Squatted": [],
+    "nova": [],
+    "APT group targeting tech companies": [],
+    "Cordial Spider": [],
+    "Snarky Spider": [],
+    "Thomasz Szabo": [],
+    "15-year-old hacker": [],
+    "young hackers": [],
+    "DPRK (North Korea)": [],
+    "Tech support scammers (call-back operators)": [],
+    "ALPHV": [],
+    "German national": [],
+    "Iran-linked cyber actors": [],
+    "Phishing operators": [],
+    "ATHR": [],
+    "Hugging Face": [],
+    "ClawHub / OpenClaw": [],
+    "OpenClaw skills": [],
+    "Anubis": [],
+    "blacknevas": [],
+    "APT group targeting financial and tech infrastructure": [],
+    "Chat AI for Chrome": [],
+    "PyTorch Lightning": [],
+    "Access brokers and underground markets": [],
+    "Enterprises and cloud services": [],
+    "Identity providers and accounts": [],
+    "Microsoft": [],
+    "BlackCat (ALPHV)": [],
+    "BufferZoneCorp": [],
+    "nightspire": [],
+    "APT group targeting healthcare": [],
+    "cmdorganization": [],
+    "blackwater": [],
+    "Digit": [],
+    "Sector16": [],
+    "Matthew Bathula": [],
+    "ALPHV (BlackCat)": [],
+    "BackgroundFix": [],
+    "ConsentFix": [],
+    "pear": [],
+    "mnt6": [],
+    "ransomware.live": [],
+    "Stormous": [],
+    "UNC5537": [],
+    "Storm-1516": [],
+    "NoName057(16)": [],
+    "FEMITBOT": [],
+    "Zhong Stealer (malware/RAT)": [],
+    "APT-Q-27": []
+  },
+  "vendor": {
+    "Microsoft": [
+      "MSFT",
+      "Windows",
+      "Azure",
+      "Office 365",
+      "Exchange",
+      "SharePoint",
+      "Active Directory"
+    ],
+    "Oracle": [
+      "Oracle Corporation",
+      "WebLogic",
+      "Java",
+      "Solaris",
+      "MySQL"
+    ],
+    "VMware": [
+      "Broadcom",
+      "ESXi",
+      "vCenter",
+      "Horizon",
+      "Workstation"
+    ],
+    "Cisco": [
+      "Cisco Systems",
+      "IOS XE",
+      "AnyConnect",
+      "Webex"
+    ],
+    "Fortinet": [
+      "FortiGate",
+      "FortiOS",
+      "FortiClient",
+      "FortiAnalyzer"
+    ],
+    "Apple": [
+      "macOS",
+      "iOS",
+      "iPadOS",
+      "Safari"
+    ],
+    "Google": [
+      "GCP",
+      "Android",
+      "Chrome",
+      "Workspace",
+      "Kubernetes"
+    ]
+  },
+  "leaked_org": {
+    "MB Bank": [
+      "MBBank",
+      "Ngân hàng Quân đội"
+    ],
+    "VNPT": [
+      "Tập đoàn Bưu chính Viễn thông"
+    ],
+    "MoMo": [
+      "Ví MoMo"
+    ],
+    "Viettel": [
+      "Tập đoàn Viettel"
+    ],
+    "Ministry of Education (Vietnam)": [
+      "Bộ Giáo dục"
+    ]
+  }
+}

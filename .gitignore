@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+
+# Project Specific
+models/
+logs/*.jsonl
+*.session
+*.session-journal
+data/audit_labels.csv
+
+# Ollama & LLM
+Modelfile
+
+# IDE
+.vscode/
+.claude/
+.pytest_cache/
+.python-version
+*.jsonl
+*.md
+tests/
+
+
+pyproject.toml
+*.lock

@@ -1,0 +1,157 @@
+import aiohttp
+import json
+import re
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+def _validate_result(result: dict, expected_schema: dict) -> bool:
+    """Kiểm tra schema đơn giản sau khi parse."""
+    if not expected_schema:
+        return True
+    
+    # Kiểm tra severity_score nếu có
+    if "severity_score" in result:
+        try:
+            val = result["severity_score"]
+            if isinstance(val, str):
+                if val.lower() in ('n/a', 'none', 'null', ''):
+                    result["severity_score"] = 0
+                else:
+                    # Tìm số đầu tiên trong chuỗi (ví dụ: "7/10" -> 7)
+                    num_match = re.search(r"\d+(\.\d+)?", val)
+                    result["severity_score"] = float(num_match.group()) if num_match else 0
+            
+            score = float(result["severity_score"])
+            # Tự sửa về khoảng chuẩn 0-10
+            result["severity_score"] = max(0, min(10, score))
+        except (ValueError, TypeError, AttributeError):
+            logger.warning(f"[Validate] Không thể chuyển đổi severity_score: {result.get('severity_score')}")
+            result["severity_score"] = 0
+
+    return True
+
+
+def _clean_and_extract_json(content: str) -> str | None:
+    # Xóa markdown và rác
+    content = re.sub(r"```(?:json)?", "", content)
+    content = re.sub(r"```", "", content)
+    content = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", "", content)
+    # Xóa thẻ thinking của DeepSeek/LLaMA 3
+    content = re.sub(r"(?i)<thinking>[\s\S]*?</thinking>", "", content)
+    # Tìm JSON block
+    match = re.search(r"\{[\s\S]*\}", content)
+    if match:
+        return match.group(0).strip()
+    return None
+
+
+async def analyze_message(text, llm_config, monitored_topics=None, system_prompt=None, schema_desc=None, expected_schema=None):
+    if not system_prompt:
+        raise ValueError("system_prompt must be provided")
+
+    logger.info(f"Phân tích tin nhắn: {text[:50]}...")
+    
+    formatted_system_prompt = system_prompt
+    if "{SCHEMA_DESC}" in system_prompt and schema_desc:
+        formatted_system_prompt = system_prompt.replace("{SCHEMA_DESC}", schema_desc)
+    elif "{JSON_SCHEMA}" in system_prompt and schema_desc:
+        formatted_system_prompt = system_prompt.replace("{JSON_SCHEMA}", schema_desc)
+
+    payload = {
+        "model": llm_config.get("model", "arcee-vylinh"),
+        "messages": [
+            {"role": "system", "content": formatted_system_prompt},
+            {"role": "user", "content": text},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 1024,
+        "response_format": {"type": "json_object"},
+    }
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(llm_config["url"], json=payload) as resp:
+                if resp.status != 200:
+                    logger.error(f"LLM API Error: Status {resp.status}")
+                    return None
+
+                data = await resp.json()
+                raw_content = data["choices"][0]["message"]["content"]
+                logger.info(f"Kết quả phân tích (raw): {raw_content}")
+
+                cleaned = _clean_and_extract_json(raw_content)
+                if not cleaned: return None
+
+                try:
+                    result = json.loads(cleaned)
+                    
+                    # ÉP KIỂU DỮ LIỆU CƠ BẢN
+                    def force_bool(val):
+                        if isinstance(val, bool): return val
+                        if isinstance(val, (int, float)): return bool(val)
+                        if isinstance(val, str):
+                            v = val.lower().strip()
+                            if v in ('true', 'y', 'yes', '1'): return True
+                            if v in ('false', 'n', 'no', '0', 'none', 'null', 'n/a'): return False
+                        return None # Trả về None để xử lý sau
+
+                    # Duyệt qua các trường để ép kiểu dựa trên expected_schema
+                    if expected_schema:
+                        for field, expected_type in expected_schema.items():
+                            if field in result:
+                                val = result[field]
+                                try:
+                                    if expected_type == bool:
+                                        result[field] = force_bool(val)
+                                    elif expected_type in (int, float, (int, float)):
+                                        if isinstance(val, str):
+                                            num_match = re.search(r"[-+]?\d+(\.\d+)?", val)
+                                            result[field] = float(num_match.group()) if num_match else 0
+                                        elif isinstance(val, list):
+                                            result[field] = float(val[0])
+                                        else:
+                                            result[field] = float(val) if val is not None else 0
+                                    elif expected_type == list and not isinstance(val, list):
+                                        result[field] = [str(val)] if val else []
+                                except: pass
+                            else:
+                                # Nếu thiếu trường trong kết quả LLM
+                                if expected_type == bool: result[field] = None
+                                elif expected_type in (int, float, (int, float)): result[field] = 0
+                                elif expected_type == list: result[field] = []
+                                else: result[field] = ""
+
+                    # LOGIC PHỤC HỒI THÔNG MINH (Heuristic Recovery)
+                    score = result.get("severity_score", 0)
+                    relevant = result.get("relevant")
+
+                    # Nếu model quên đánh relevant nhưng chấm điểm cao -> Coi là TRUE
+                    if relevant is None and score >= 6:
+                        result["relevant"] = True
+                        logger.info(f"[Recovery] Tự động gán relevant=True do score={score}")
+                    elif relevant is None:
+                        result["relevant"] = False
+
+                    # Đảm bảo reason_skipped không bị null nếu Relevant là False
+                    if result["relevant"] is False and not result.get("reason_skipped"):
+                        result["reason_skipped"] = "Model không cung cấp lý do bỏ qua."
+                    
+                    # Xóa rác nếu Relevant là True
+                    if result["relevant"] is True:
+                        result["reason_skipped"] = ""
+
+                except json.JSONDecodeError:
+                    return None
+
+                if result.get("relevant") is False:
+                    return result
+
+                if not _validate_result(result, expected_schema):
+                    return None
+
+                return result
+
+    except Exception as e:
+        logger.error(f"Lỗi LLM Engine: {e}")
+        return None
