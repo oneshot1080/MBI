@@ -20,10 +20,5 @@ Modelfile
 .pytest_cache/
 .python-version
 *.jsonl
-*.md
-tests/
 
-
-pyproject.toml
-*.lock
 worktrees/
