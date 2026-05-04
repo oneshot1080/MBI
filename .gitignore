@@ -19,11 +19,9 @@ Modelfile
 .claude/
 .pytest_cache/
 .python-version
+
+# Logs/Data
 *.jsonl
-*.md
-tests/
 
-
-pyproject.toml
-*.lock
+# Worktrees
 worktrees/

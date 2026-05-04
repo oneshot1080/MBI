@@ -1,7 +1,17 @@
 import hashlib
 import json
 import time
+import re
 from datetime import datetime
+
+def normalize_string(s):
+    """Chuẩn hóa chuỗi: xóa rác, lowercase, trim."""
+    if not s:
+        return "unknown"
+    # Xóa ký tự đặc biệt, chỉ giữ chữ và số
+    s = re.sub(r'[^a-zA-Z0-9\s]', '', str(s))
+    # Lowercase và trim khoảng trắng thừa
+    return " ".join(s.lower().split())
 
 def generate_case_id(main_topic, sub_topic, entities):
     """
@@ -20,10 +30,21 @@ def generate_robust_case_id(analysis, module_type):
     main = str(analysis.get('main_topic', 'na')).lower().strip()
     sub = str(analysis.get('sub_topic', 'na')).lower().strip()
     
+    # Thêm thực thể để phân biệt các tin cùng topic
+    entities = []
+    for key in ['malware_names', 'affected_products', 'affected_entities', 'leaked_org', 'cve_id']:
+        val = analysis.get(key)
+        if isinstance(val, list):
+            entities.extend([str(i).lower().strip() for i in val])
+        elif val:
+            entities.append(str(val).lower().strip())
+    
+    ent_str = "|".join(sorted(list(set(entities)))) if entities else "na"
+    
     # Lấy tuần hiện tại
     week_str = datetime.now().strftime("%Y_W%V")
     
-    raw_str = f"{module_type}|{main}|{sub}|{week_str}"
+    raw_str = f"{module_type}|{main}|{sub}|{ent_str}|{week_str}"
     return hashlib.md5(raw_str.encode()).hexdigest()
 
 def format_simple_alert(analysis):
