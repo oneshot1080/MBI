@@ -54,12 +54,10 @@ class BaseProcessor:
             self.logger.error(f"Lỗi khi nạp processed_uids: {e}")
 
     def _should_skip_by_content(self, text):
-        """Kiểm tra xem nội dung bài viết có thuộc diện cần bỏ qua ngay lập tức không."""
-        if not text:
-            return False
-        if "https://www.hendryadrian.com/cybersecurity-news-daily-recap-" in text:
-            self.logger.info("Phát hiện link recap tổng hợp. Đánh dấu bỏ qua.")
-            return True
+        """
+        Kiểm tra xem nội dung bài viết có thuộc diện cần bỏ qua ngay lập tức không.
+        Đã đơn giản hóa: Luôn trả về False để tin tưởng vào khả năng hiểu của LLM.
+        """
         return False
 
     def _is_hard_filtered(self, text):
@@ -136,35 +134,30 @@ class BaseProcessor:
             return result
 
     async def _prepare_text(self, message_data):
-        """Lấy văn bản đầu vào và dọn dẹp triệt để bằng Regex trước khi gửi LLM."""
+        """
+        Chuẩn bị văn bản cho LLM:
+        - Trích xuất URL đầu tiên làm source_url.
+        - Loại bỏ hashtags để giảm nhiễu.
+        - Giữ nguyên các phần nội dung khác (URLs, Key points, v.v.) để LLM tự hiểu.
+        - Dọn dẹp khoảng trắng dư thừa.
+        """
         original_text = message_data.get('text', '')
         if not original_text:
             return None, None
 
-        self.logger.info(f"Đang chuẩn bị văn bản cho module {self.module_name}...")
+        self.logger.info(f"Đang chuẩn bị văn bản (đơn giản hóa) cho module {self.module_name}...")
         
         # 0. Trích xuất link đầu tiên tìm thấy để gửi notification sau này
         urls = re.findall(r'https?://\S+', original_text)
         first_url = urls[0] if urls else ""
 
-        # 1. Làm sạch Regex
+        # 1. Làm sạch văn bản
         cleaned_text = original_text
         
         # - Xóa Hashtags
         cleaned_text = re.sub(r'#\S+', '', cleaned_text)
         
-        # - Xóa đoạn nằm giữa "Key points" và "Affected" (Xóa ruột, giữ đầu cuối)
-        cleaned_text = re.sub(r'(?i)Key points:.*?(?=Affected:)', '\n', cleaned_text, flags=re.DOTALL)
-        
-        # - Nếu không có chữ Affected mà có Key points thì xóa từ Key points đến hết
-        if "Affected:" not in cleaned_text.upper():
-             cleaned_text = re.split(r'(?i)Key points:|⭐️', cleaned_text)[0]
-
-        # - Xóa URLs (Xóa sạch link để chỉ còn lại domain/text sạch)
-        cleaned_text = re.sub(r'https?://\S+', '', cleaned_text)
-        
-        # - Dọn dẹp ngôi sao và khoảng trắng
-        cleaned_text = cleaned_text.replace('⭐️', '')
+        # - Dọn dẹp khoảng trắng
         cleaned_text = re.sub(r'\s{2,}', ' ', cleaned_text).strip()
 
         # Cập nhật metadata
