@@ -1,6 +1,5 @@
 import asyncio
 import listenner
-import orchestration
 import worker
 import notification
 from utils.logger import get_logger
@@ -11,7 +10,6 @@ async def main():
     logger.info("Khởi động hệ thống MB-SOC (Lõi Async)...")
     
     # Khởi tạo các hàng đợi chia sẻ
-    raw_queue = asyncio.Queue()
     work_queue = asyncio.Queue()
     alert_queue = asyncio.Queue()
     audit_queue = asyncio.Queue() # Hàng đợi cho Audit Bot
@@ -19,8 +17,7 @@ async def main():
     # Chạy tất cả các thành phần đồng thời
     try:
         await asyncio.gather(
-            listenner.start(raw_queue),
-            orchestration.start(raw_queue, work_queue),
+            listenner.start(work_queue),
             worker.start(work_queue, alert_queue, audit_queue),
             notification.start(alert_queue, audit_queue)
         )
