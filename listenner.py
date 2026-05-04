@@ -1,14 +1,16 @@
 import asyncio
 import json
 from telethon import TelegramClient, events
-from core.config_loader import load_config, save_config
+from core.config_loader import load_config
+from core.state_manager import StateManager
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 # Global state
-_raw_queue = None
+_work_queue = None
 _client = None
+_state_manager = StateManager("state.json")
 
 def get_monitored_chat_ids():
     """Lấy danh sách channel IDs từ config mới nhất"""
@@ -22,11 +24,15 @@ def get_monitored_chat_ids():
             pass
     return ids
 
-async def sync_unread_messages(client, raw_queue):
+async def sync_unread_messages(client, work_queue):
     """Đồng bộ tin nhắn chưa đọc từ các kênh đã cấu hình"""
     logger.info("Bắt đầu đồng bộ tin nhắn chưa đọc...")
     config = load_config()
     channels = config.get('channels', {})
+    
+    # Lấy state hiện tại
+    state = await _state_manager.get_all()
+    channel_states = state.get('channels', {})
     updated = False
 
     # Lấy danh sách hội thoại để biết unread_count
@@ -36,7 +42,8 @@ async def sync_unread_messages(client, raw_queue):
     for channel_id_str, info in channels.items():
         try:
             channel_id = int(channel_id_str)
-            last_id = info.get('last_id', 0)
+            # Lấy last_id từ state_manager thay vì config
+            last_id = channel_states.get(channel_id_str, {}).get('last_id', 0)
             unread_count = unread_map.get(channel_id, 0)
             
             logger.info(f"Kiểm tra kênh {info.get('name')} ({channel_id}): last_id={last_id}, unread_count={unread_count}")
@@ -60,14 +67,16 @@ async def sync_unread_messages(client, raw_queue):
                             "text": msg.raw_text,
                             "source": str(channel_id)
                         }
-                        await raw_queue.put(message_data)
-                        info['last_id'] = msg.id
+                        await work_queue.put(message_data)
+                        
+                        # Cập nhật state qua manager
+                        await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
                         updated = True
                     logger.info(f"Đã hoàn thành sync {len(messages)} tin chưa đọc cho kênh {channel_id}")
                 else:
                     # Nếu không có tin chưa đọc, chỉ lấy 1 tin cuối để đặt mốc ID
                     async for msg in client.iter_messages(channel_id, limit=1):
-                        info['last_id'] = msg.id
+                        await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
                         updated = True
                         logger.info(f"Kênh {channel_id} không có tin chưa đọc. Đã đặt mốc last_id = {msg.id}")
             else:
@@ -80,8 +89,8 @@ async def sync_unread_messages(client, raw_queue):
                         "text": msg.raw_text,
                         "source": str(channel_id)
                     }
-                    await raw_queue.put(message_data)
-                    info['last_id'] = msg.id
+                    await work_queue.put(message_data)
+                    await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
                     updated = True
                     logger.info(f"Đã sync tin nhắn {msg.id} từ kênh {channel_id} (min_id logic)")
         
@@ -89,12 +98,11 @@ async def sync_unread_messages(client, raw_queue):
             logger.error(f"Lỗi khi sync kênh {channel_id_str}: {e}")
 
     if updated:
-        save_config(config)
-        logger.info("Đã cập nhật mốc last_id vào config.")
+        logger.info("Đã cập nhật mốc last_id vào state manager.")
 
-async def start(raw_queue):
-    global _raw_queue, _client
-    _raw_queue = raw_queue
+async def start(work_queue):
+    global _work_queue, _client
+    _work_queue = work_queue
     
     config = load_config()
     api_id = config['telegram']['api_id']
@@ -109,7 +117,6 @@ async def start(raw_queue):
     @_client.on(events.NewMessage)
     async def global_handler(event):
         # Luôn lấy danh sách mới nhất để không bỏ lỡ kênh mới thêm
-        current_config = load_config()
         current_monitored = get_monitored_chat_ids()
         
         if event.chat_id in current_monitored:
@@ -123,15 +130,12 @@ async def start(raw_queue):
                 "source": str(event.chat_id)
             }
             
-            if _raw_queue:
-                await _raw_queue.put(message_data)
-                logger.info(f"Đã đưa tin nhắn {event.id} vào raw_queue")
+            if _work_queue:
+                await _work_queue.put(message_data)
+                logger.info(f"Đã đưa tin nhắn {event.id} vào work_queue")
             
-            # Cập nhật last_id trong config
-            chat_id_str = str(event.chat_id)
-            if chat_id_str in current_config['channels']:
-                current_config['channels'][chat_id_str]['last_id'] = event.id
-                save_config(current_config)
+            # Cập nhật last_id trong state qua manager
+            await _state_manager.update_channel_state(str(event.chat_id), {"last_id": event.id})
         else:
             # Log mức debug để kiểm tra
             logger.debug(f"Bỏ qua tin nhắn từ chat_id: {event.chat_id}")
@@ -142,7 +146,7 @@ async def start(raw_queue):
         await _client.get_dialogs()
         
         # Thực hiện sync tin nhắn cũ trước khi bắt đầu listen real-time
-        await sync_unread_messages(_client, _raw_queue)
+        await sync_unread_messages(_client, _work_queue)
         
         logger.info("Đồng bộ hoàn tất. Listener đã sẵn sàng.")
         await _client.run_until_disconnected()

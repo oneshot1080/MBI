@@ -19,6 +19,9 @@ Modelfile
 .claude/
 .pytest_cache/
 .python-version
+
+# Logs/Data
 *.jsonl
 
+# Worktrees
 worktrees/

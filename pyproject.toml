@@ -10,3 +10,9 @@ dependencies = [
     "python-dotenv",
     "aiofiles",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+    "pytest-asyncio>=1.3.0",
+]
