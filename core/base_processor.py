@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import aiofiles
+import collections
 from core.config_loader import load_config, save_config
 from core.llm_engine import analyze_message
 from utils.helpers import generate_case_id
@@ -14,7 +15,8 @@ class BaseProcessor:
         self.module_name = module_name.lower()
         self.logger = get_logger(f"modules.{self.module_name}")
         self.config = load_config()
-        self.processed_uids = set()  # Bộ nhớ đệm UID trong RAM
+        self.max_cache_size = 10000
+        self.processed_uids = collections.OrderedDict()  # LRU Cache UID trong RAM
         if not os.path.exists("logs"):
             os.makedirs("logs")
         self._load_processed_uids()
@@ -26,17 +28,28 @@ class BaseProcessor:
             return
             
         try:
-            count = 0
+            # Đọc ngược hoặc đọc xuôi nhưng giới hạn số lượng? 
+            # Đọc xuôi từ file log, các bản tin cũ ở trên, mới ở dưới.
+            # Ta muốn giữ tối đa max_cache_size bản tin mới nhất.
+            # Cách đơn giản: Đọc hết rồi lấy N cái cuối, hoặc dùng deque.
+            # Tuy nhiên file log có thể lớn.
+            
+            uids = []
             with open(filepath, "r", encoding='utf-8') as f:
                 for line in f:
                     try:
                         entry = json.loads(line)
                         cid = entry.get('case_id')
                         if cid:
-                            self.processed_uids.add(cid)
-                            count += 1
+                            uids.append(cid)
                     except: continue
-            self.logger.info(f"Đã nạp {len(self.processed_uids)} UID từ lịch sử logs (Tổng dòng: {count}).")
+            
+            # Lấy N bản tin cuối cùng (mới nhất)
+            latest_uids = uids[-self.max_cache_size:]
+            for cid in latest_uids:
+                self.processed_uids[cid] = True
+                
+            self.logger.info(f"Đã nạp {len(self.processed_uids)} UID từ lịch sử logs (Tổng dòng: {len(uids)}).")
         except Exception as e:
             self.logger.error(f"Lỗi khi nạp processed_uids: {e}")
 
@@ -245,11 +258,20 @@ class BaseProcessor:
 
     def is_duplicate(self, case_id):
         # Kiểm tra trực tiếp trong RAM (O(1))
-        return case_id in self.processed_uids
+        if case_id in self.processed_uids:
+            # Move to end (most recent)
+            self.processed_uids.move_to_end(case_id)
+            return True
+        return False
 
     def update_cache(self, case_id, text):
         # Lưu vào RAM (Persistence đã được xử lý bởi file log notified_log.jsonl)
-        self.processed_uids.add(case_id)
+        if case_id in self.processed_uids:
+            self.processed_uids.move_to_end(case_id)
+        else:
+            self.processed_uids[case_id] = True # value can be anything
+            if len(self.processed_uids) > self.max_cache_size:
+                self.processed_uids.popitem(last=False) # pop oldest
 
 
     def _update_dynamic_topics(self, main_topic, sub_topic):
