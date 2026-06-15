@@ -18,7 +18,7 @@ Hệ thống được thiết kế theo mô hình **Producer-Consumer** sử d�
 
 - **Python 3.12+** & **Asyncio**: Quản lý hàng đợi và tác vụ đồng thời cực nhanh.
 - **Telethon**: Giao tiếp với Telegram API (User & Bot sessions).
-- **LLM Engine**: Sử dụng `llama.cpp` server với model **Arcee-VyLinh** (tối ưu tiếng Việt).
+- **LLM Engine**: Tối ưu hóa việc gọi API qua **Groq** (hỗ trợ xoay vòng API Key và Rate Limit).
 - **uv**: Công cụ quản lý phụ thuộc và môi trường ảo (Virtualenv).
 
 ## 📖 Tài liệu hướng dẫn
@@ -28,16 +28,20 @@ Vui lòng tham khảo các file tài liệu chi tiết trong thư mục `docs/`:
 - [**Contributing Guide**](docs/CONTRIBUTING.md): Hướng dẫn thiết lập môi trường phát triển, cài đặt và quy ước mã nguồn.
 - [**Operations Runbook**](docs/RUNBOOK.md): Hướng dẫn vận hành, giám sát, xử lý sự cố và quy trình rollback.
 
-## ⚙️ Hướng dẫn vận hành nhanh
+## ⚙️ Hướng dẫn vận hành nhanh (postmarketOS + systemd)
 
-1. **Cài đặt**: Chạy file `./install.sh` (Hỗ trợ tốt nhất trên Ubuntu/WSL).
-2. **Cấu hình**: Copy `.env.example` thành `.env` và điền các API Token.
-3. **Chạy hệ thống**:
+1. **Cài đặt**: Hệ thống yêu cầu `uv` và `systemd`.
+2. **Cấu hình**: Copy `.env.example` thành `.env` và điền Groq API Key (hỗ trợ nhiều key cách nhau bằng dấu phẩy).
+3. **Triển khai**:
    ```bash
-   sudo systemctl start llama_server
-   sudo systemctl start simple_osint
+   chmod +x deploy.sh
+   ./deploy.sh init
    ```
-4. **Kiểm tra**: Chạy `./health_check.sh` để xem trạng thái hệ thống.
+4. **Cập nhật & Bảo trì**:
+   - Cập nhật code & dependencies: `./deploy.sh sync`
+   - Kiểm tra trạng thái: `./deploy.sh check`
+   - Khởi động lại: `./deploy.sh restart`
+   - Quản lý service: `sudo systemctl status sni`
 
 ## 📜 Quy ước Phát triển
 
