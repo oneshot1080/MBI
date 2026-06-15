@@ -3,11 +3,12 @@ import time
 import asyncio
 import os
 import re
+import hashlib
 import aiofiles
 import collections
 from core.config_loader import load_config, save_config
 from core.llm_engine import analyze_message
-from utils.helpers import generate_case_id
+from utils.helpers import generate_case_id, normalize_text_for_hashing
 from utils.logger import get_logger
 
 class BaseProcessor:
@@ -16,7 +17,8 @@ class BaseProcessor:
         self.logger = get_logger(f"modules.{self.module_name}")
         self.config = load_config()
         self.max_cache_size = 10000
-        self.processed_uids = collections.OrderedDict()  # LRU Cache UID trong RAM
+        self.processed_uids = collections.OrderedDict()  # Context Hash Cache
+        self.content_hashes = collections.OrderedDict() # Structural Hash Cache (RAM only)
         if not os.path.exists("logs"):
             os.makedirs("logs")
         self._load_processed_uids()
@@ -28,69 +30,72 @@ class BaseProcessor:
             return
             
         try:
-            # Đọc ngược hoặc đọc xuôi nhưng giới hạn số lượng? 
-            # Đọc xuôi từ file log, các bản tin cũ ở trên, mới ở dưới.
-            # Ta muốn giữ tối đa max_cache_size bản tin mới nhất.
-            # Cách đơn giản: Đọc hết rồi lấy N cái cuối, hoặc dùng deque.
-            # Tuy nhiên file log có thể lớn.
-            
             uids = []
-            with open(filepath, "r", encoding='utf-8') as f:
-                for line in f:
-                    try:
-                        entry = json.loads(line)
-                        cid = entry.get('case_id')
-                        if cid:
-                            uids.append(cid)
-                    except: continue
+            if os.path.exists(filepath):
+                with open(filepath, "r", encoding='utf-8') as f:
+                    for line in f:
+                        try:
+                            entry = json.loads(line)
+                            cid = entry.get('case_id')
+                            if cid:
+                                uids.append(cid)
+                        except: continue
             
-            # Lấy N bản tin cuối cùng (mới nhất)
             latest_uids = uids[-self.max_cache_size:]
             for cid in latest_uids:
                 self.processed_uids[cid] = True
                 
-            self.logger.info(f"Đã nạp {len(self.processed_uids)} UID từ lịch sử logs (Tổng dòng: {len(uids)}).")
+            self.logger.info(f"Đã nạp {len(self.processed_uids)} UID từ lịch sử logs.")
         except Exception as e:
             self.logger.error(f"Lỗi khi nạp processed_uids: {e}")
 
-    def _should_skip_by_content(self, text):
-        """
-        Kiểm tra xem nội dung bài viết có thuộc diện cần bỏ qua ngay lập tức không.
-        Đã đơn giản hóa: Luôn trả về False để tin tưởng vào khả năng hiểu của LLM.
-        """
-        return False
-
-    def _is_hard_filtered(self, text):
-        """Hàm này đã bị loại bỏ để chuyển quyền quyết định cho LLM."""
-        return False, ""
+    def _get_content_hash(self, text):
+        """Tạo hash từ nội dung văn bản đã chuẩn hóa."""
+        normalized = normalize_text_for_hashing(text)
+        if not normalized:
+            return None
+        return hashlib.md5(normalized.encode()).hexdigest()
 
     async def process(self, message_data):
         """
-        Workflow chuẩn: nhận message -> chuẩn bị văn bản -> analyze -> check cache -> log -> return result.
+        Workflow chuẩn: 
+        1. Check Structural Duplicate (Pre-LLM)
+        2. LLM Analysis
+        3. Check Contextual Duplicate (Post-LLM)
+        4. Alerting & Logging
         """
         original_text = message_data.get('text', '')
         if not original_text:
             return None
 
-        # 0. Lọc tin tổng hợp (Chỉ Hard skip link recap rõ ràng)
-        if self._should_skip_by_content(original_text):
-            self._log_skipped("skipped_log.jsonl", "General News Recap / Filtered Content", message_data)
+        # --- STAGE 1: Structural Deduplication (Pre-LLM) ---
+        content_hash = self._get_content_hash(original_text)
+        if content_hash and content_hash in self.content_hashes:
+            self.logger.info("Bỏ qua tin nhắn trùng lặp cấu trúc (Pre-LLM)")
+            self._log_skipped("skipped_log.jsonl", "Duplicate Content Hash", message_data)
             return None
+        
+        # Thêm vào cache RAM tạm thời (sliding window)
+        if content_hash:
+            self.content_hashes[content_hash] = True
+            if len(self.content_hashes) > 1000:
+                self.content_hashes.popitem(last=False)
 
-        # 1. Chuẩn bị văn bản (Lọc Regex và dọn dẹp nội dung)
+        # 1. Chuẩn bị văn bản
         orig, trans = await self._prepare_text(message_data)
         if not orig:
             return None
 
-        # 2. Thực hiện phân tích LLM (Mọi tin nhắn đều được chuyển qua đây để đánh giá ngữ cảnh)
+        # 2. Thực hiện phân tích LLM
         analysis = await self.run(trans)
         
-        # 3. Xử lý lỗi phân tích hoặc tin nhắn không liên quan
+        # 3. Xử lý lỗi phân tích
         if not analysis:
             return self._log_skipped("skipped_log.jsonl", "LLM Analysis Failed", message_data)
 
-        # 4. Tạo kết quả cơ sở
+        # --- STAGE 2: Contextual Deduplication (Post-LLM) ---
         case_id = analysis.get('_case_id') or self._get_case_id(analysis)
+        
         result = {
             "analysis": analysis, 
             "original_text": original_text, 
@@ -103,20 +108,19 @@ class BaseProcessor:
 
         if analysis.get("relevant") is False:
             reason = analysis.get("reason_skipped", "Không liên quan")
-            result["skip_reason"] = f"Irrelevant: {reason}"
             self._log_skipped("skipped_log.jsonl", f"Irrelevant: {reason}", message_data, analysis)
-            return result # Vẫn trả về để Audit Bot nhận
+            return result
 
-        # 5. Kiểm tra trùng lặp
         if self.is_duplicate(case_id):
-            result["skip_reason"] = "Duplicate"
-            self._log_skipped("skipped_log.jsonl", "Duplicate", message_data, case_id=case_id)
-            return result # Vẫn trả về để Audit Bot nhận
+            self.logger.info(f"Bỏ qua tin nhắn trùng lặp ngữ cảnh (Post-LLM): {case_id}")
+            result["skip_reason"] = "Duplicate Context"
+            self._log_skipped("skipped_log.jsonl", "Duplicate Context Hash", message_data, case_id=case_id)
+            return result
 
-        # 6. Cập nhật dữ liệu thông minh (Topics & Malware)
+        # 4. Cập nhật dữ liệu tri thức
         self._track_intelligence_data(analysis, case_id)
 
-        # 7. Kiểm tra ngưỡng điểm
+        # 5. Kiểm tra ngưỡng điểm và phát cảnh báo
         threshold = self.config.get('modules', {}).get(self.module_name, {}).get('severity_threshold', 6)
         score = analysis.get('severity_score', 0)
         
@@ -129,7 +133,6 @@ class BaseProcessor:
         else:
             reason = f"Score below threshold ({score} < {threshold})"
             result["skip_reason"] = reason
-            self.logger.info(f"Bỏ qua cảnh báo do điểm thấp ({score} < {threshold})")
             self._log_skipped("skipped_log.jsonl", reason, message_data, analysis)
             return result
 
@@ -244,7 +247,18 @@ class BaseProcessor:
             self.logger.error(f"Lỗi khi ghi log vào {filepath}: {e}")
 
     async def run_analysis(self, text, system_prompt=None, schema_desc=None, expected_schema=None):
-        llm_config = self.config.get("llama_server")
+        llm_config = self.config.get("groq_server")
+        
+        # Validation: Ensure Groq is configured and not using placeholder
+        if not llm_config:
+            self.logger.error("Groq configuration is missing. Analysis stopped.")
+            return None
+            
+        api_key = llm_config.get("api_key")
+        if not api_key or api_key == "${GROQ_API_KEY}":
+            self.logger.error("Groq API Key is not configured. Analysis stopped.")
+            return None
+            
         all_topics = self.config.get("monitored_topics", {})
         module_topics = all_topics.get(self.module_name, {})
         return await analyze_message(text, llm_config, module_topics, system_prompt, schema_desc, expected_schema)
