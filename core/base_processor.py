@@ -254,9 +254,9 @@ class BaseProcessor:
             self.logger.error("Groq configuration is missing. Analysis stopped.")
             return None
             
-        api_key = llm_config.get("api_key")
+        api_key = llm_config.get("api_key", "")
         if not api_key or api_key == "${GROQ_API_KEY}":
-            self.logger.error("Groq API Key is not configured. Analysis stopped.")
+            self.logger.error("Chưa cấu hình GROQ_API_KEY trong file .env. Phân tích bị dừng.")
             return None
             
         all_topics = self.config.get("monitored_topics", {})

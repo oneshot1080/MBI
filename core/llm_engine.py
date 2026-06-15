@@ -25,6 +25,53 @@ class RateLimiter:
 # Global instance
 rate_limiter = RateLimiter(50)
 
+class KeyManager:
+    def __init__(self):
+        self.keys = []
+        self.current_index = 0
+        self.cooldowns = {} # key -> reset_time
+        self.invalid_keys = set()
+
+    def set_keys(self, keys_str: str):
+        if not keys_str:
+            self.keys = []
+            return
+        # Hỗ trợ cả danh sách ngăn cách bởi dấu phẩy và key đơn lẻ
+        new_keys = [k.strip() for k in keys_str.split(",") if k.strip() and not k.startswith("${")]
+        if new_keys != self.keys:
+            self.keys = new_keys
+            self.current_index = 0
+            logger.info(f"KeyManager: Đã nạp {len(self.keys)} Groq API keys.")
+
+    def get_current_key(self):
+        if not self.keys:
+            return None
+        
+        now = asyncio.get_event_loop().time()
+        # Duyệt tìm key không bị cooldown và không bị invalid
+        for _ in range(len(self.keys)):
+            key = self.keys[self.current_index]
+            if key not in self.invalid_keys and (key not in self.cooldowns or now > self.cooldowns[key]):
+                return key
+            self.current_index = (self.current_index + 1) % len(self.keys)
+        
+        # Nếu tất cả đều cooldown/invalid, lấy key tiếp theo và hy vọng nó đã reset (hoặc log lỗi)
+        return self.keys[self.current_index]
+
+    def mark_cooldown(self, key, seconds=60):
+        self.cooldowns[key] = asyncio.get_event_loop().time() + seconds
+        # Chuyển ngay sang key tiếp theo
+        self.current_index = (self.current_index + 1) % len(self.keys)
+        logger.warning(f"KeyManager: Key {key[:10]}... bị tạm khóa trong {seconds}s. Đã chuyển sang key tiếp theo.")
+
+    def mark_invalid(self, key):
+        self.invalid_keys.add(key)
+        self.current_index = (self.current_index + 1) % len(self.keys)
+        logger.error(f"KeyManager: Key {key[:10]}... KHÔNG HỢP LỆ (401). Đã loại bỏ key này khỏi danh sách xoay vòng.")
+
+# Global instance
+key_manager = KeyManager()
+
 def _validate_result(result: dict, expected_schema: dict) -> bool:
     """Kiểm tra schema đơn giản sau khi parse."""
     if not expected_schema:
@@ -70,6 +117,9 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
     if not system_prompt:
         raise ValueError("system_prompt must be provided")
 
+    # Cập nhật danh sách key từ config mới nhất
+    key_manager.set_keys(llm_config.get("api_key", ""))
+
     logger.info(f"Phân tích tin nhắn: {text[:50]}...")
     
     formatted_system_prompt = system_prompt
@@ -107,12 +157,14 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
         "response_format": {"type": "json_object"},
     }
 
-    headers = {}
-    if llm_config.get("api_key"):
-        headers["Authorization"] = f"Bearer {llm_config['api_key']}"
-    
     max_retries = 3
     for attempt in range(max_retries + 1):
+        # Lấy key hiện tại từ manager (hỗ trợ rotation)
+        current_key = key_manager.get_current_key()
+        headers = {}
+        if current_key:
+            headers["Authorization"] = f"Bearer {current_key}"
+        
         # Strictly enforce rate limit for each attempt
         await rate_limiter.wait()
 
@@ -196,7 +248,21 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
 
                         return result
                     
-                    elif resp.status in (429, 502, 503, 504) and attempt < max_retries:
+                    elif resp.status == 401:
+                        # Key không hợp lệ -> Loại bỏ và xoay vòng ngay
+                        key_manager.mark_invalid(current_key)
+                        if attempt < max_retries:
+                            continue
+                        return None
+
+                    elif resp.status == 429:
+                        # Hết hạn mức -> Cooldown và xoay vòng
+                        key_manager.mark_cooldown(current_key, seconds=300)
+                        if attempt < max_retries:
+                            continue
+                        return None
+
+                    elif resp.status in (502, 503, 504) and attempt < max_retries:
                         backoff = 2 ** attempt
                         logger.warning(f"LLM API transient error {resp.status}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
                         await asyncio.sleep(backoff)
