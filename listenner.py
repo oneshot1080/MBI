@@ -42,12 +42,20 @@ async def sync_unread_messages(client, work_queue):
     for channel_id_str, info in channels.items():
         try:
             channel_id = int(channel_id_str)
-            # Lấy last_id từ state_manager thay vì config
-            last_id = channel_states.get(channel_id_str, {}).get('last_id', 0)
+            # Lấy last_id từ state_manager, nếu không có lấy từ config
+            last_id = channel_states.get(channel_id_str, {}).get('last_id', info.get('last_id', 0))
             unread_count = unread_map.get(channel_id, 0)
             
             logger.info(f"Kiểm tra kênh {info.get('name')} ({channel_id}): last_id={last_id}, unread_count={unread_count}")
             
+            if last_id == -1:
+                # Cơ chế tự động nhảy tới tin mới nhất để tránh bùng nổ request
+                async for msg in client.iter_messages(channel_id, limit=1):
+                    await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
+                    updated = True
+                    logger.info(f"Kênh {channel_id} có last_id = -1. Đã tự động nhảy tới tin mới nhất: {msg.id}")
+                continue
+
             if last_id == 0:
                 if unread_count > 0:
                     # Nếu có tin chưa đọc, lấy tối đa 100 tin gần nhất
