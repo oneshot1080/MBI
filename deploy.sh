@@ -3,7 +3,7 @@
 # OMNI-TRACE OSINT SYSTEM (MB-SOC) - Deployment Script
 # Optimized for postmarketOS (Alpine-based) + systemd + uv
 # =================================================================
-# add oneline
+# add second line
 set -e
 
 # Configuration
