@@ -13,6 +13,24 @@ def normalize_string(s):
     # Lowercase và trim khoảng trắng thừa
     return " ".join(s.lower().split())
 
+def normalize_text_for_hashing(text):
+    """
+    Chuẩn hóa văn bản để tạo hash nội dung (structural deduplication).
+    Loại bỏ link, emoji, hashtag, và khoảng trắng thừa.
+    """
+    if not text:
+        return ""
+    # Lowercase
+    text = text.lower()
+    # Loại bỏ URLs
+    text = re.sub(r'https?://\S+', '', text)
+    # Loại bỏ Hashtags
+    text = re.sub(r'#\S+', '', text)
+    # Loại bỏ Emojis và ký tự đặc biệt (chỉ giữ chữ và số)
+    text = re.sub(r'[^\w\s]', '', text)
+    # Loại bỏ khoảng trắng thừa
+    return "".join(text.split())
+
 def generate_case_id(main_topic, sub_topic, entities):
     """
     Tạo một UID duy nhất dựa trên nội dung bản tin.
@@ -26,23 +44,32 @@ def generate_case_id(main_topic, sub_topic, entities):
 def generate_robust_case_id(analysis, module_type):
     """
     Tạo Case ID bền bỉ, chống trùng lặp theo tuần.
+    Dựa trên các thực thể quan trọng nhất đã được trích xuất.
     """
     main = str(analysis.get('main_topic', 'na')).lower().strip()
     sub = str(analysis.get('sub_topic', 'na')).lower().strip()
     
-    # Thêm thực thể để phân biệt các tin cùng topic
+    # Tập hợp các thực thể định danh (Contextual Entities)
     entities = []
-    for key in ['malware_names', 'affected_products', 'affected_entities', 'leaked_org', 'cve_id']:
+    # Các key quan trọng có tính định danh cao
+    id_keys = [
+        'malware_names', 'affected_products', 'affected_entities', 
+        'leaked_org', 'cve_id', 'involved_banks', 'fraud_type'
+    ]
+    
+    for key in id_keys:
         val = analysis.get(key)
         if isinstance(val, list):
             entities.extend([str(i).lower().strip() for i in val])
         elif val:
             entities.append(str(val).lower().strip())
     
-    ent_str = "|".join(sorted(list(set(entities)))) if entities else "na"
+    # Lấy các thực thể duy nhất và sắp xếp để hash ổn định
+    ent_str = "|".join(sorted(list(set(filter(None, entities))))) if entities else "na"
     
-    # Lấy tuần hiện tại
-    week_str = datetime.now().strftime("%Y_W%V")
+    # Lấy tuần hiện tại (Windowing) để cho phép tin tức quay lại sau 1 tuần
+    from utils.resolver import get_temporal_window
+    week_str = get_temporal_window(time.time(), 'week')
     
     raw_str = f"{module_type}|{main}|{sub}|{ent_str}|{week_str}"
     return hashlib.md5(raw_str.encode()).hexdigest()

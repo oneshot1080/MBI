@@ -57,14 +57,8 @@ class MTIProcessor(BaseProcessor):
             analysis['malware_names'] = normalize_entities(analysis.get('malware_names', []), 'malware')
             analysis['threat_actors'] = normalize_entities(analysis.get('threat_actors', []), 'threat_actor')
             
-            # temporal & case_id
-            window = get_temporal_window(time.time(), 'week')
-            
-            # Cải thiện fingerprint bằng cách thêm thực thể để tránh trùng lặp sai (như case Zealot vs Firefox)
-            entities = sorted(analysis.get('affected_products', [])) + sorted(analysis.get('malware_names', []))
-            entity_str = ",".join(entities) if entities else "na"
-            
-            fingerprint = f"{topic}|{analysis.get('cve_id', 'na')}|{entity_str}|{window}"
-            analysis['_case_id'] = hashlib.md5(fingerprint.encode()).hexdigest()
+            # Generate Robust Case ID for deduplication
+            from utils.helpers import generate_robust_case_id
+            analysis['_case_id'] = generate_robust_case_id(analysis, 'mti')
             
         return analysis

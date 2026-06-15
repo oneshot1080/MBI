@@ -18,7 +18,9 @@ class RateLimiter:
             elapsed = now - self.last_call
             if elapsed < self.delay:
                 await asyncio.sleep(self.delay - elapsed)
-            self.last_call = asyncio.get_event_loop().time()
+                self.last_call = asyncio.get_event_loop().time()
+            else:
+                self.last_call = now
 
 # Global instance
 rate_limiter = RateLimiter(50)
@@ -109,93 +111,112 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
     if llm_config.get("api_key"):
         headers["Authorization"] = f"Bearer {llm_config['api_key']}"
     
-    # Strictly enforce rate limit
-    await rate_limiter.wait()
+    max_retries = 3
+    for attempt in range(max_retries + 1):
+        # Strictly enforce rate limit for each attempt
+        await rate_limiter.wait()
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(llm_config["url"], json=payload, headers=headers) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    logger.error(f"LLM API Error: Status {resp.status}, Body: {error_text}")
-                    return None
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(llm_config["url"], json=payload, headers=headers, timeout=30) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        raw_content = data["choices"][0]["message"]["content"]
+                        logger.info(f"Kết quả phân tích (raw): {raw_content}")
 
-                data = await resp.json()
-                raw_content = data["choices"][0]["message"]["content"]
-                logger.info(f"Kết quả phân tích (raw): {raw_content}")
+                        cleaned = _clean_and_extract_json(raw_content)
+                        if not cleaned: return None
 
-                cleaned = _clean_and_extract_json(raw_content)
-                if not cleaned: return None
+                        try:
+                            result = json.loads(cleaned)
+                            
+                            # ÉP KIỂU DỮ LIỆU CƠ BẢN
+                            def force_bool(val):
+                                if isinstance(val, bool): return val
+                                if isinstance(val, (int, float)): return bool(val)
+                                if isinstance(val, str):
+                                    v = val.lower().strip()
+                                    if v in ('true', 'y', 'yes', '1'): return True
+                                    if v in ('false', 'n', 'no', '0', 'none', 'null', 'n/a'): return False
+                                return None # Trả về None để xử lý sau
 
-                try:
-                    result = json.loads(cleaned)
+                            # Duyệt qua các trường để ép kiểu dựa trên expected_schema
+                            if expected_schema:
+                                for field, expected_type in expected_schema.items():
+                                    if field in result:
+                                        val = result[field]
+                                        try:
+                                            if expected_type == bool:
+                                                result[field] = force_bool(val)
+                                            elif expected_type in (int, float, (int, float)):
+                                                if isinstance(val, str):
+                                                    num_match = re.search(r"[-+]?\d+(\.\d+)?", val)
+                                                    result[field] = float(num_match.group()) if num_match else 0
+                                                elif isinstance(val, list):
+                                                    result[field] = float(val[0])
+                                                else:
+                                                    result[field] = float(val) if val is not None else 0
+                                            elif expected_type == list and not isinstance(val, list):
+                                                result[field] = [str(val)] if val else []
+                                        except: pass
+                                    else:
+                                        # Nếu thiếu trường trong kết quả LLM
+                                        if expected_type == bool: result[field] = None
+                                        elif expected_type in (int, float, (int, float)): result[field] = 0
+                                        elif expected_type == list: result[field] = []
+                                        else: result[field] = ""
+
+                            # LOGIC PHỤC HỒI THÔNG MINH (Heuristic Recovery)
+                            score = result.get("severity_score", 0)
+                            relevant = result.get("relevant")
+
+                            # Nếu model quên đánh relevant nhưng chấm điểm cao -> Coi là TRUE
+                            if relevant is None and score >= 6:
+                                result["relevant"] = True
+                                logger.info(f"[Recovery] Tự động gán relevant=True do score={score}")
+                            elif relevant is None:
+                                result["relevant"] = False
+
+                            # Đảm bảo reason_skipped không bị null nếu Relevant là False
+                            if result["relevant"] is False and not result.get("reason_skipped"):
+                                result["reason_skipped"] = "Model không cung cấp lý do bỏ qua."
+                            
+                            # Xóa rác nếu Relevant là True
+                            if result["relevant"] is True:
+                                result["reason_skipped"] = ""
+
+                        except json.JSONDecodeError:
+                            return None
+
+                        if result.get("relevant") is False:
+                            return result
+
+                        if not _validate_result(result, expected_schema):
+                            return None
+
+                        return result
                     
-                    # ÉP KIỂU DỮ LIỆU CƠ BẢN
-                    def force_bool(val):
-                        if isinstance(val, bool): return val
-                        if isinstance(val, (int, float)): return bool(val)
-                        if isinstance(val, str):
-                            v = val.lower().strip()
-                            if v in ('true', 'y', 'yes', '1'): return True
-                            if v in ('false', 'n', 'no', '0', 'none', 'null', 'n/a'): return False
-                        return None # Trả về None để xử lý sau
+                    elif resp.status in (429, 502, 503, 504) and attempt < max_retries:
+                        backoff = 2 ** attempt
+                        logger.warning(f"LLM API transient error {resp.status}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
+                        await asyncio.sleep(backoff)
+                        continue
+                    else:
+                        error_text = await resp.text()
+                        logger.error(f"LLM API Error: Status {resp.status}, Body: {error_text}")
+                        return None
 
-                    # Duyệt qua các trường để ép kiểu dựa trên expected_schema
-                    if expected_schema:
-                        for field, expected_type in expected_schema.items():
-                            if field in result:
-                                val = result[field]
-                                try:
-                                    if expected_type == bool:
-                                        result[field] = force_bool(val)
-                                    elif expected_type in (int, float, (int, float)):
-                                        if isinstance(val, str):
-                                            num_match = re.search(r"[-+]?\d+(\.\d+)?", val)
-                                            result[field] = float(num_match.group()) if num_match else 0
-                                        elif isinstance(val, list):
-                                            result[field] = float(val[0])
-                                        else:
-                                            result[field] = float(val) if val is not None else 0
-                                    elif expected_type == list and not isinstance(val, list):
-                                        result[field] = [str(val)] if val else []
-                                except: pass
-                            else:
-                                # Nếu thiếu trường trong kết quả LLM
-                                if expected_type == bool: result[field] = None
-                                elif expected_type in (int, float, (int, float)): result[field] = 0
-                                elif expected_type == list: result[field] = []
-                                else: result[field] = ""
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            if attempt < max_retries:
+                backoff = 2 ** attempt
+                logger.warning(f"LLM Connection error: {e}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
+                await asyncio.sleep(backoff)
+                continue
+            else:
+                logger.error(f"LLM Connection failed after {max_retries} retries: {e}")
+                return None
+        except Exception as e:
+            logger.error(f"Lỗi LLM Engine (Nghiêm trọng): {e}")
+            return None
 
-                    # LOGIC PHỤC HỒI THÔNG MINH (Heuristic Recovery)
-                    score = result.get("severity_score", 0)
-                    relevant = result.get("relevant")
-
-                    # Nếu model quên đánh relevant nhưng chấm điểm cao -> Coi là TRUE
-                    if relevant is None and score >= 6:
-                        result["relevant"] = True
-                        logger.info(f"[Recovery] Tự động gán relevant=True do score={score}")
-                    elif relevant is None:
-                        result["relevant"] = False
-
-                    # Đảm bảo reason_skipped không bị null nếu Relevant là False
-                    if result["relevant"] is False and not result.get("reason_skipped"):
-                        result["reason_skipped"] = "Model không cung cấp lý do bỏ qua."
-                    
-                    # Xóa rác nếu Relevant là True
-                    if result["relevant"] is True:
-                        result["reason_skipped"] = ""
-
-                except json.JSONDecodeError:
-                    return None
-
-                if result.get("relevant") is False:
-                    return result
-
-                if not _validate_result(result, expected_schema):
-                    return None
-
-                return result
-
-    except Exception as e:
-        logger.error(f"Lỗi LLM Engine: {e}")
-        return None
+    return None

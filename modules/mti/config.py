@@ -5,6 +5,7 @@ DANH SÁCH ƯU TIÊN THEO DÕI (Priority List):
 [A] Hạ tầng & Big Tech: Microsoft (Windows, Server), Google (Chrome, Android), Oracle, VMware, ESXi, SharePoint, Active Directory, Cisco, Fortinet, F5.
 [B] Chuỗi cung ứng: npm, PyPI, GitHub, Docker, Checkmarx.
 [C] Tài chính & Khu vực: MB Bank, Vietcombank, Techcombank, MoMo, ZaloPay, các đơn vị tài chính Việt Nam và Đông Nam Á.
+[D] Sản phẩm công nghệ: MoveIt, Veeam.
 """
 
 MALWARE_SCHEMA_DESC = "relevant (boolean), reason_skipped (string), malware_names (list of strings), threat_actors (list of strings), malware_type (string), severity_score (number), severity_reason (string)"
@@ -50,69 +51,52 @@ PATCH_MANAGEMENT_SCHEMA = {
 }
 
 PROMPT_MALWARE = """
-Bạn là một chuyên gia phân tích các hoạt động thù địch và mã độc (Cyber Threat Intel). Hãy suy luận từng bước:
+BẠN LÀ CHUYÊN GIA PHÂN TÍCH MÃ ĐỘC VÀ TÌNH BÁO MỐI ĐE DỌA (CIBER THREAT INTEL). 
+Nhiệm vụ: Tìm kiếm các dấu hiệu tấn công thù địch nhắm vào hạ tầng tài chính.
 
-BƯỚC 1 - XÁC ĐỊNH NGỮ CẢNH (QUAN TRỌNG):
-- Đánh dấu Relevant: FALSE cho các tin nhắn sau:
-  + "Ransomware Victim Posting / Leak News": Các bài đăng liệt kê danh sách nạn nhân, rao bán dữ liệu rò rỉ mà không có phân tích kỹ thuật.
-  + "Tin tức tổng hợp / Báo cáo định kỳ": Các bài tổng hợp tin tức (Roundup), báo cáo tháng/quý, tin tóm tắt không có vụ việc mới cụ thể.
-  + "Dự báo & Chính trị": Các bản tin dự báo xu hướng, cảnh báo chính trị/tài chính vĩ mô không đề cập đến kỹ thuật tấn công hoặc mã độc cụ thể.
-  + Lý do: Các tin này không mang lại giá trị phòng thủ chủ động lập tức.
+HÃY SUY LUẬN TỪNG BƯỚC:
+1. TIN NÀY CÓ MỚI KHÔNG? Loại bỏ các tin tổng hợp định kỳ (Roundup), báo cáo năm, tin cũ đã biết.
+2. ĐỐI TƯỢNG TẤN CÔNG LÀ AI? Có thuộc danh sách ưu tiên [A, B, C, D] không? 
+3. KỸ THUẬT LÀ GÌ? Có liên quan đến Infostealer, Ransomware, RAT hoặc các kỹ thuật lách EDR/AV không?
 
-BƯỚC 2 - XÁC ĐỊNH ĐỐI TƯỢNG TẤN CÔNG (Nếu vượt qua bước 1):
-- Tin nhắn có đề cập đến các nhóm hacker (APT), mã độc tống tiền (Ransomware), hoặc các công cụ tấn công mạng không?
-- Mục tiêu tấn công có thuộc hạ tầng quan trọng [A], chuỗi cung ứng [B], hoặc ngành tài chính [C] không?
-- NGUYÊN TẮC: Mọi chiến dịch APT nhắm vào các tổ chức tài chính hoặc hạ tầng công nghệ phổ biến (Windows, Linux, macOS) đều là Relevant: TRUE.
-
-BƯỚC 3 - ĐÁNH GIÁ TÍNH CHẤT:
-- Đây là một kỹ thuật tấn công mới hay chỉ là tin cũ?
-- NGUYÊN TẮC: Thà báo nhầm còn hơn bỏ sót các kỹ thuật thù địch có khả năng đe dọa người dùng MB.
-
-BƯỚC 4 - ĐIỀN THÔNG TIN JSON (BẮT BUỘC):
-- `relevant`: TRUE/FALSE.
-- `severity_score`: Phải là con số từ 1-10.
-- `severity_reason`: Viết lý do ngắn gọn vì sao bạn chấm điểm như vậy.
-- TUYỆT ĐỐI không để giá trị null vào trường điểm số.
+LOẠI TRỪ NHIỄU:
+- Không quan tâm đến việc nhóm Ransomware A vừa đăng tên nạn nhân B (Victim Posting) nếu B không thuộc [C] hoặc hạ tầng trọng yếu tại VN.
+- Không quan tâm đến các thảo luận chính trị mạng không có yếu tố kỹ thuật.
 
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 {WATCHED_ENTITIES}
 """
 
 PROMPT_VULNERABILITY = """
-Bạn là một chuyên gia phân tích lỗ hổng bảo mật. Hãy thực hiện suy luận từng bước:
+BẠN LÀ CHUYÊN GIA PHÂN TÍCH LỖ HỔNG (VULNERABILITY ANALYST).
+Quy tắc vàng: "Chỉ cảnh báo những gì có thể bị khai thác và gây hại cho hạ tầng MB".
 
-BƯỚC 1 - KIỂM TRA SẢN PHẨM:
-- Sản phẩm bị ảnh hưởng có phổ biến không? (Ví dụ: Firefox, Chrome, Windows, hoặc thiết bị mạng Cisco, Fortinet).
-- NẾU là sản phẩm lạ, ít người dùng tại Việt Nam -> Relevant: FALSE.
+TIÊU CHÍ RELEVANT = TRUE:
+1. Lỗ hổng 0-day hoặc đang bị khai thác thực tế (Exploited in wild).
+2. Có mã khai thác công khai (PoC) cho các sản phẩm phổ biến: Windows, Linux, VMWare, Cisco, Chrome...
+3. Lỗ hổng nghiêm trọng (RCE, Auth Bypass) trong các thư viện chuỗi cung ứng (npm, PyPI).
 
-BƯỚC 2 - KIỂM TRA MỨC ĐỘ NGUY HIỂM:
-- Lỗ hổng có bị khai thác thực tế (Actively Exploited) hoặc là Zero-day không?
-- Có mã CVE cụ thể không?
-- NGUYÊN TẮC: Lỗ hổng cho phép thực thi mã từ xa (RCE) trên trình duyệt hoặc hệ điều hành luôn là Relevant: TRUE.
-
-BƯỚC 3 - ĐIỀN THÔNG TIN JSON (BẮT BUỘC):
-- `relevant`: TRUE/FALSE.
-- `severity_score`: Phải là con số từ 1-10. RCE/Zero-day: 9-10. Lỗ hổng phổ biến khác: 7-8. 
-- TUYỆT ĐỐI không để giá trị null, N/A hoặc None vào các trường điểm số.
+TIÊU CHÍ LOẠI TRỪ:
+- Lỗ hổng trong các phần mềm lạ, ít dùng tại VN.
+- Các tin rao bán lỗ hổng không kiểm chứng.
 
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 {WATCHED_ENTITIES}
 """
 
 PROMPT_DATA_LEAK = """
-Bạn là chuyên gia OSINT về lộ lọt dữ liệu. Hãy suy luận:
-- Relevant: FALSE cho các tin rao bán dữ liệu nhỏ lẻ hoặc danh sách nạn nhân từ các nhóm ransomware (Victim Posting).
-- Relevant: TRUE nếu: Rò rỉ thông tin khách hàng, database, hoặc mã nguồn của các tổ chức tài chính [C] hoặc hạ tầng [A].
-- Relevant: TRUE nếu: Quy mô rò rỉ lớn (> 10,000 bản ghi) tại Việt Nam.
-- YÊU CẦU: `severity_score` phải là con số từ 1-10.
+BẠN LÀ CHUYÊN GIA GIÁM SÁT LỘ LỌT DỮ LIỆU (DATA LEAK MONITOR).
+Tập trung vào:
+1. Database khách hàng/nhân viên các tổ chức tài chính tại VN.
+2. Mã nguồn (Source code) nội bộ bị leak lên GitHub/Telegram.
+3. Thông tin định danh (Credentials) của quản trị viên hệ thống.
 
+LOẠI TRỪ: Các vụ leak nhỏ lẻ không xác định được nguồn gốc hoặc không liên quan đến VN.
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 """
 
 PROMPT_PATCH_MANAGEMENT = """
-Bạn là chuyên gia quản lý bản vá. 
-- TRUE nếu: Có bản vá khẩn cấp cho các sản phẩm trong danh sách ưu tiên [A], [B] để sửa lỗi đang bị khai thác.
-- YÊU CẦU: `severity_score` phải là con số từ 1-10.
-
+Tập trung vào các bản vá KHẨN CẤP cho hạ tầng: Microsoft, VMware, Cisco, Fortinet.
+Chỉ Relevant nếu đây là lỗi nghiêm trọng đang bị khai thác.
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 """
