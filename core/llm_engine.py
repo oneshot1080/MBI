@@ -1,9 +1,27 @@
 import aiohttp
+import asyncio
 import json
 import re
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+class RateLimiter:
+    def __init__(self, requests_per_second: int):
+        self.delay = 1.0 / requests_per_second
+        self.lock = asyncio.Lock()
+        self.last_call = 0.0
+
+    async def wait(self):
+        async with self.lock:
+            now = asyncio.get_event_loop().time()
+            elapsed = now - self.last_call
+            if elapsed < self.delay:
+                await asyncio.sleep(self.delay - elapsed)
+            self.last_call = asyncio.get_event_loop().time()
+
+# Global instance
+rate_limiter = RateLimiter(50)
 
 def _validate_result(result: dict, expected_schema: dict) -> bool:
     """Kiểm tra schema đơn giản sau khi parse."""
@@ -58,6 +76,24 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
     elif "{JSON_SCHEMA}" in system_prompt and schema_desc:
         formatted_system_prompt = system_prompt.replace("{JSON_SCHEMA}", schema_desc)
 
+    # Tích hợp Few-shot Examples nếu có
+    try:
+        from core import few_shot_examples
+        examples_text = "\n\nDƯỚI ĐÂY LÀ CÁC VÍ DỤ MẪU (FEW-SHOT):\n"
+        
+        # Quyết định chọn ví dụ dựa trên model hoặc schema (heuristic)
+        if "main_topic" in str(expected_schema) and "is_attack_on_mb" in str(expected_schema):
+            # SNI Brand Impact
+            examples_text += f"VÍ DỤ 1 (Nhiễu - RELEVANT: FALSE):\nInput: {few_shot_examples.EXAMPLE_SNI_NEGATIVE_1['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_SNI_NEGATIVE_1['analysis'], ensure_ascii=False)}\n\n"
+            examples_text += f"VÍ DỤ 2 (Quan trọng - RELEVANT: TRUE):\nInput: {few_shot_examples.EXAMPLE_SNI_POSITIVE_1['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_SNI_POSITIVE_1['analysis'], ensure_ascii=False)}"
+        elif "cve_id" in str(expected_schema):
+            # MTI Vulnerability
+            examples_text += f"VÍ DỤ 1 (Quan trọng - RELEVANT: TRUE):\nInput: {few_shot_examples.EXAMPLE_MTI_POSITIVE_CVE['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_MTI_POSITIVE_CVE['analysis'], ensure_ascii=False)}"
+        
+        formatted_system_prompt += examples_text
+    except Exception as e:
+        logger.debug(f"Không thể tải few-shot examples: {e}")
+
     payload = {
         "model": llm_config.get("model", "arcee-vylinh"),
         "messages": [
@@ -69,11 +105,19 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
         "response_format": {"type": "json_object"},
     }
 
+    headers = {}
+    if llm_config.get("api_key"):
+        headers["Authorization"] = f"Bearer {llm_config['api_key']}"
+    
+    # Strictly enforce rate limit
+    await rate_limiter.wait()
+
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(llm_config["url"], json=payload) as resp:
+            async with session.post(llm_config["url"], json=payload, headers=headers) as resp:
                 if resp.status != 200:
-                    logger.error(f"LLM API Error: Status {resp.status}")
+                    error_text = await resp.text()
+                    logger.error(f"LLM API Error: Status {resp.status}, Body: {error_text}")
                     return None
 
                 data = await resp.json()
