@@ -1,7 +1,7 @@
 import asyncio
 import json
 from telethon import TelegramClient, events
-from core.config_loader import load_config
+from core.config_loader import load_config, save_config
 from core.state_manager import StateManager
 from utils.logger import get_logger
 
@@ -52,6 +52,8 @@ async def sync_unread_messages(client, work_queue):
                 # Cơ chế tự động nhảy tới tin mới nhất để tránh bùng nổ request
                 async for msg in client.iter_messages(channel_id, limit=1):
                     await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
+                    # Đồng bộ ngược lại config.json
+                    config['channels'][channel_id_str]['last_id'] = msg.id
                     updated = True
                     logger.info(f"Kênh {channel_id} có last_id = -1. Đã tự động nhảy tới tin mới nhất: {msg.id}")
                 continue
@@ -79,12 +81,14 @@ async def sync_unread_messages(client, work_queue):
                         
                         # Cập nhật state qua manager
                         await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
+                        config['channels'][channel_id_str]['last_id'] = msg.id
                         updated = True
                     logger.info(f"Đã hoàn thành sync {len(messages)} tin chưa đọc cho kênh {channel_id}")
                 else:
                     # Nếu không có tin chưa đọc, chỉ lấy 1 tin cuối để đặt mốc ID
                     async for msg in client.iter_messages(channel_id, limit=1):
                         await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
+                        config['channels'][channel_id_str]['last_id'] = msg.id
                         updated = True
                         logger.info(f"Kênh {channel_id} không có tin chưa đọc. Đã đặt mốc last_id = {msg.id}")
             else:
@@ -99,6 +103,7 @@ async def sync_unread_messages(client, work_queue):
                     }
                     await work_queue.put(message_data)
                     await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
+                    config['channels'][channel_id_str]['last_id'] = msg.id
                     updated = True
                     logger.info(f"Đã sync tin nhắn {msg.id} từ kênh {channel_id} (min_id logic)")
         
@@ -106,7 +111,8 @@ async def sync_unread_messages(client, work_queue):
             logger.error(f"Lỗi khi sync kênh {channel_id_str}: {e}")
 
     if updated:
-        logger.info("Đã cập nhật mốc last_id vào state manager.")
+        save_config(config)
+        logger.info("Đã cập nhật mốc last_id vào state manager và config.json.")
 
 async def start(work_queue):
     global _work_queue, _client
