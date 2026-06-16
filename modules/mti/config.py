@@ -3,9 +3,10 @@
 WATCHED_ENTITIES = """
 DANH SÁCH ƯU TIÊN THEO DÕI (Priority List):
 [A] Hạ tầng & Big Tech: Microsoft (Windows, Server), Google (Chrome, Android), Oracle, VMware, ESXi, SharePoint, Active Directory, Cisco, Fortinet, F5.
-[B] Chuỗi cung ứng: npm, PyPI, GitHub, Docker, Checkmarx.
-[C] Tài chính & Khu vực: MB Bank, Vietcombank, Techcombank, MoMo, ZaloPay, các đơn vị tài chính Việt Nam và Đông Nam Á.
-[D] Sản phẩm công nghệ: MoveIt, Veeam.
+[B] Hạ tầng Doanh nghiệp (Enterprise): Jenkins, Atlassian (Jira, Confluence), GitLab, GitLab CI, GitHub Enterprise, Citrix, Ivanti, Palo Alto Networks, Check Point.
+[C] Chuỗi cung ứng: npm, PyPI, GitHub, Docker, Checkmarx.
+[D] Tài chính & Khu vực: MB Bank, Vietcombank, Techcombank, MoMo, ZaloPay, các đơn vị tài chính Việt Nam và Đông Nam Á.
+[E] Sản phẩm công nghệ: MoveIt, Veeam.
 """
 
 MALWARE_SCHEMA_DESC = "relevant (boolean), reason_skipped (string), malware_names (list of strings), threat_actors (list of strings), malware_type (string), severity_score (number), severity_reason (string)"
@@ -71,13 +72,14 @@ PROMPT_VULNERABILITY = """
 BẠN LÀ CHUYÊN GIA PHÂN TÍCH LỖ HỔNG (VULNERABILITY ANALYST).
 Quy tắc vàng: "Chỉ cảnh báo những gì có thể bị khai thác và gây hại cho hạ tầng MB".
 
-TIÊU CHÍ RELEVANT = TRUE:
-1. Lỗ hổng 0-day hoặc đang bị khai thác thực tế (Exploited in wild).
-2. Có mã khai thác công khai (PoC) cho các sản phẩm phổ biến: Windows, Linux, VMWare, Cisco, Chrome...
-3. Lỗ hổng nghiêm trọng (RCE, Auth Bypass) trong các thư viện chuỗi cung ứng (npm, PyPI).
+TIÊU CHÍ RELEVANT = TRUE (ƯU TIÊN CAO):
+1. Lỗ hổng THỰC THI MÃ TỪ XA (RCE) hoặc BYPASS XÁC THỰC (Auth Bypass).
+2. Lỗ hổng đang bị KHAI THÁC THỰC TẾ (Exploited in the wild).
+3. Có mã khai thác công khai (PoC) cho các sản phẩm: Windows, Linux, VMWare, Cisco, Jenkins, Atlassian (Jira/Confluence), Citrix, Palo Alto.
+4. Lỗ hổng nghiêm trọng trong các thư viện chuỗi cung ứng (npm, PyPI).
 
 TIÊU CHÍ LOẠI TRỪ:
-- Lỗ hổng trong các phần mềm lạ, ít dùng tại VN.
+- Lỗ hổng trong các phần mềm lạ, ít dùng tại VN hoặc hạ tầng doanh nghiệp.
 - Các tin rao bán lỗ hổng không kiểm chứng.
 
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
@@ -96,7 +98,7 @@ Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 """
 
 PROMPT_PATCH_MANAGEMENT = """
-Tập trung vào các bản vá KHẨN CẤP cho hạ tầng: Microsoft, VMware, Cisco, Fortinet.
-Chỉ Relevant nếu đây là lỗi nghiêm trọng đang bị khai thác.
+Tập trung vào các bản vá KHẨN CẤP (Out-of-band) cho hạ tầng: Microsoft, VMware, Cisco, Fortinet, Jenkins, Atlassian.
+Chỉ Relevant nếu đây là lỗi nghiêm trọng đang bị khai thác hoặc có nguy cơ RCE cao.
 Cấu trúc JSON yêu cầu: {SCHEMA_DESC}
 """

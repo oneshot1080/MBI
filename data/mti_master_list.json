@@ -1456,6 +1456,47 @@
       "Chrome",
       "Workspace",
       "Kubernetes"
+    ],
+    "Jenkins": [
+      "Jenkins CI",
+      "Jerkins",
+      "CloudBees"
+    ],
+    "Atlassian": [
+      "Jira",
+      "Confluence",
+      "Bitbucket",
+      "Trello"
+    ],
+    "GitLab": [
+      "GitLab CI"
+    ],
+    "Palo Alto Networks": [
+      "PAN-OS",
+      "GlobalProtect",
+      "Prisma Access",
+      "PaloAlto"
+    ],
+    "F5": [
+      "BIG-IP",
+      "BIG-IQ",
+      "NGINX"
+    ],
+    "Citrix": [
+      "NetScaler",
+      "Gateway",
+      "XenApp",
+      "XenDesktop"
+    ],
+    "Ivanti": [
+      "Pulse Secure",
+      "Connect Secure",
+      "EPMM"
+    ],
+    "Check Point": [
+      "CheckPoint",
+      "Gaia",
+      "Harmony"
     ]
   },
   "leaked_org": {
