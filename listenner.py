@@ -154,18 +154,36 @@ async def start(work_queue):
             # Log mức debug để kiểm tra
             logger.debug(f"Bỏ qua tin nhắn từ chat_id: {event.chat_id}")
 
-    try:
-        await _client.start()
-        logger.info("Đã kết nối Telegram. Đang đồng bộ danh sách hội thoại...")
-        await _client.get_dialogs()
-        
-        # Thực hiện sync tin nhắn cũ trước khi bắt đầu listen real-time
-        await sync_unread_messages(_client, _work_queue)
-        
-        logger.info("Đồng bộ hoàn tất. Listener đã sẵn sàng.")
-        await _client.run_until_disconnected()
-    except Exception as e:
-        logger.critical(f"Lỗi nghiêm trọng trong Listener: {e}", exc_info=True)
+    retry_delay = 1
+    max_delay = 60
+
+    while True:
+        try:
+            logger.info(f"Đang kết nối Telegram (Retry delay: {retry_delay}s)...")
+            await _client.start()
+            logger.info("Đã kết nối Telegram. Đang đồng bộ danh sách hội thoại...")
+            await _client.get_dialogs()
+            
+            # Thực hiện sync tin nhắn cũ trước khi bắt đầu listen real-time
+            await sync_unread_messages(_client, _work_queue)
+            
+            logger.info("Đồng bộ hoàn tất. Listener đã sẵn sàng.")
+            
+            # Reset delay sau khi kết nối thành công
+            retry_delay = 1
+            
+            await _client.run_until_disconnected()
+        except asyncio.CancelledError:
+            logger.info("Listener đã bị hủy.")
+            break
+        except Exception as e:
+            logger.error(f"Lỗi trong Listener: {e}. Đang thử lại sau {retry_delay}s...")
+            await asyncio.sleep(retry_delay)
+            # Exponential backoff
+            retry_delay = min(retry_delay * 2, max_delay)
+        finally:
+            if _client and _client.is_connected():
+                await _client.disconnect()
 
 if __name__ == '__main__':
     # Hỗ trợ chạy độc lập nếu cần (nhưng nên chạy qua main.py)

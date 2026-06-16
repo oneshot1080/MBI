@@ -66,28 +66,49 @@ async def bot_worker(queue, token, session_name, is_audit=False):
         logger.warning(f"Bỏ qua khởi động {session_name} do chưa có Token.")
         return
 
-    client = TelegramClient(session_name, config['telegram']['api_id'], config['telegram']['api_hash'])
-    try:
-        await client.start(bot_token=token)
-        logger.info(f"Bot {session_name} đã kết nối.")
-        
-        target_user_id = int(config['telegram']['my_user_id'])
-        
-        # Đảm bảo bot biết thực thể người dùng trước khi gửi
-        try:
-            await client.get_entity(target_user_id)
-            logger.info(f"Đã xác thực thực thể người dùng cho {session_name}")
-        except Exception as e:
-            logger.warning(f"Không thể lấy thực thể người dùng cho {session_name} ngay lập tức: {e}")
+    retry_delay = 1
+    max_delay = 60
 
-        while True:
-            alert_data = await queue.get()
-            await send_to_telegram(client, target_user_id, alert_data, is_audit=is_audit)
-            queue.task_done()
-    except Exception as e:
-        logger.error(f"Lỗi trong {session_name} worker: {e}", exc_info=True)
-    finally:
-        await client.disconnect()
+    while True:
+        client = TelegramClient(session_name, config['telegram']['api_id'], config['telegram']['api_hash'])
+        try:
+            logger.info(f"Đang kết nối Bot {session_name} (Retry delay: {retry_delay}s)...")
+            await client.start(bot_token=token)
+            logger.info(f"Bot {session_name} đã kết nối.")
+            
+            target_user_id = int(config['telegram']['my_user_id'])
+            
+            # Đảm bảo bot biết thực thể người dùng trước khi gửi
+            try:
+                await client.get_entity(target_user_id)
+                logger.info(f"Đã xác thực thực thể người dùng cho {session_name}")
+            except Exception as e:
+                logger.warning(f"Không thể lấy thực thể người dùng cho {session_name} ngay lập tức: {e}")
+
+            # Reset delay sau khi kết nối thành công
+            retry_delay = 1
+
+            while True:
+                alert_data = await queue.get()
+                try:
+                    await send_to_telegram(client, target_user_id, alert_data, is_audit=is_audit)
+                except Exception as e:
+                    logger.error(f"Lỗi khi gửi tin nhắn trong {session_name}: {e}")
+                    # Trả lại tin nhắn vào queue nếu cần retry gửi? 
+                    # Tạm thời log lỗi và tiếp tục để tránh kẹt hàng đợi
+                    pass
+                finally:
+                    queue.task_done()
+        except asyncio.CancelledError:
+            logger.info(f"Bot worker {session_name} đã bị hủy.")
+            break
+        except Exception as e:
+            logger.error(f"Lỗi trong {session_name} worker: {e}. Đang thử lại sau {retry_delay}s...")
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, max_delay)
+        finally:
+            if client and client.is_connected():
+                await client.disconnect()
 
 async def start(alert_queue, audit_queue=None):
     """Khởi chạy hệ thống thông báo đa bot"""

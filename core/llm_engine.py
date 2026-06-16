@@ -157,19 +157,19 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
         "response_format": {"type": "json_object"},
     }
 
-    max_retries = 3
-    for attempt in range(max_retries + 1):
-        # Lấy key hiện tại từ manager (hỗ trợ rotation)
-        current_key = key_manager.get_current_key()
-        headers = {}
-        if current_key:
-            headers["Authorization"] = f"Bearer {current_key}"
-        
-        # Strictly enforce rate limit for each attempt
-        await rate_limiter.wait()
+    max_retries = 5
+    async with aiohttp.ClientSession() as session:
+        for attempt in range(max_retries + 1):
+            # Lấy key hiện tại từ manager (hỗ trợ rotation)
+            current_key = key_manager.get_current_key()
+            headers = {}
+            if current_key:
+                headers["Authorization"] = f"Bearer {current_key}"
+            
+            # Strictly enforce rate limit for each attempt
+            await rate_limiter.wait()
 
-        try:
-            async with aiohttp.ClientSession() as session:
+            try:
                 async with session.post(llm_config["url"], json=payload, headers=headers, timeout=30) as resp:
                     if resp.status == 200:
                         data = await resp.json()
@@ -263,7 +263,7 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
                         return None
 
                     elif resp.status in (502, 503, 504) and attempt < max_retries:
-                        backoff = 2 ** attempt
+                        backoff = min(2 ** attempt, 30)
                         logger.warning(f"LLM API transient error {resp.status}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
                         await asyncio.sleep(backoff)
                         continue
@@ -272,17 +272,17 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
                         logger.error(f"LLM API Error: Status {resp.status}, Body: {error_text}")
                         return None
 
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            if attempt < max_retries:
-                backoff = 2 ** attempt
-                logger.warning(f"LLM Connection error: {e}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
-                await asyncio.sleep(backoff)
-                continue
-            else:
-                logger.error(f"LLM Connection failed after {max_retries} retries: {e}")
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                if attempt < max_retries:
+                    backoff = min(2 ** attempt, 30)
+                    logger.warning(f"LLM Connection error: {e}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
+                    await asyncio.sleep(backoff)
+                    continue
+                else:
+                    logger.error(f"LLM Connection failed after {max_retries} retries: {e}")
+                    return None
+            except Exception as e:
+                logger.error(f"Lỗi LLM Engine (Nghiêm trọng): {e}")
                 return None
-        except Exception as e:
-            logger.error(f"Lỗi LLM Engine (Nghiêm trọng): {e}")
-            return None
 
     return None
