@@ -8,6 +8,7 @@ import aiofiles
 import collections
 from core.config_loader import load_config, save_config
 from core.llm_engine import analyze_message
+from core import retry_manager
 from utils.helpers import generate_case_id, normalize_text_for_hashing
 from utils.logger import get_logger
 
@@ -69,14 +70,16 @@ class BaseProcessor:
             return None
 
         # --- STAGE 1: Structural Deduplication (Pre-LLM) ---
+        is_retry = message_data.get('is_retry', False)
         content_hash = self._get_content_hash(original_text)
-        if content_hash and content_hash in self.content_hashes:
+        
+        if not is_retry and content_hash and content_hash in self.content_hashes:
             self.logger.info("Bỏ qua tin nhắn trùng lặp cấu trúc (Pre-LLM)")
             self._log_skipped("skipped_log.jsonl", "Duplicate Content Hash", message_data)
             return None
         
         # Thêm vào cache RAM tạm thời (sliding window)
-        if content_hash:
+        if not is_retry and content_hash:
             self.content_hashes[content_hash] = True
             if len(self.content_hashes) > 1000:
                 self.content_hashes.popitem(last=False)
@@ -91,7 +94,9 @@ class BaseProcessor:
         
         # 3. Xử lý lỗi phân tích
         if not analysis:
-            return self._log_skipped("skipped_log.jsonl", "LLM Analysis Failed", message_data)
+            # Cache lại để thử lại sau
+            await retry_manager.save_failed_message(message_data, self.module_name)
+            return self._log_skipped("skipped_log.jsonl", "LLM Analysis Failed (Cached for retry)", message_data)
 
         # --- STAGE 2: Contextual Deduplication (Post-LLM) ---
         case_id = analysis.get('_case_id') or self._get_case_id(analysis)
@@ -247,21 +252,9 @@ class BaseProcessor:
             self.logger.error(f"Lỗi khi ghi log vào {filepath}: {e}")
 
     async def run_analysis(self, text, system_prompt=None, schema_desc=None, expected_schema=None):
-        llm_config = self.config.get("groq_server")
-        
-        # Validation: Ensure Groq is configured and not using placeholder
-        if not llm_config:
-            self.logger.error("Groq configuration is missing. Analysis stopped.")
-            return None
-            
-        api_key = llm_config.get("api_key", "")
-        if not api_key or api_key == "${GROQ_API_KEY}":
-            self.logger.error("Chưa cấu hình GROQ_API_KEY trong file .env. Phân tích bị dừng.")
-            return None
-            
         all_topics = self.config.get("monitored_topics", {})
         module_topics = all_topics.get(self.module_name, {})
-        return await analyze_message(text, llm_config, module_topics, system_prompt, schema_desc, expected_schema)
+        return await analyze_message(text, self.config, module_topics, system_prompt, schema_desc, expected_schema)
 
     def is_duplicate(self, case_id):
         # Kiểm tra trực tiếp trong RAM (O(1))

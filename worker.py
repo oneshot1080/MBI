@@ -86,7 +86,7 @@ async def start(work_queue, alert_queue, audit_queue=None):
     
     while True:
         try:
-            message_data = await work_queue.get()
+            priority, ts, message_data = await work_queue.get()
             await process_task(message_data, alert_queue, audit_queue)
             work_queue.task_done()
         except Exception as e:

@@ -22,11 +22,14 @@ class RateLimiter:
             else:
                 self.last_call = now
 
-# Global instance
-rate_limiter = RateLimiter(50)
+# Global rate limiters for different providers
+cerebras_limiter = RateLimiter(30)
+groq_limiter = RateLimiter(50)
+default_limiter = RateLimiter(10)
 
 class KeyManager:
-    def __init__(self):
+    def __init__(self, name):
+        self.name = name
         self.keys = []
         self.current_index = 0
         self.cooldowns = {} # key -> reset_time
@@ -41,7 +44,7 @@ class KeyManager:
         if new_keys != self.keys:
             self.keys = new_keys
             self.current_index = 0
-            logger.info(f"KeyManager: Đã nạp {len(self.keys)} Groq API keys.")
+            logger.info(f"KeyManager ({self.name}): Đã nạp {len(self.keys)} API keys.")
 
     def get_current_key(self):
         if not self.keys:
@@ -55,22 +58,25 @@ class KeyManager:
                 return key
             self.current_index = (self.current_index + 1) % len(self.keys)
         
-        # Nếu tất cả đều cooldown/invalid, lấy key tiếp theo và hy vọng nó đã reset (hoặc log lỗi)
-        return self.keys[self.current_index]
+        # Nếu tất cả đều cooldown/invalid, trả về None để chuyển provider hoặc log lỗi
+        return None
 
     def mark_cooldown(self, key, seconds=60):
+        if not key: return
         self.cooldowns[key] = asyncio.get_event_loop().time() + seconds
         # Chuyển ngay sang key tiếp theo
         self.current_index = (self.current_index + 1) % len(self.keys)
-        logger.warning(f"KeyManager: Key {key[:10]}... bị tạm khóa trong {seconds}s. Đã chuyển sang key tiếp theo.")
+        logger.warning(f"KeyManager ({self.name}): Key {key[:10]}... bị tạm khóa trong {seconds}s. Đã chuyển sang key tiếp theo.")
 
     def mark_invalid(self, key):
+        if not key: return
         self.invalid_keys.add(key)
         self.current_index = (self.current_index + 1) % len(self.keys)
-        logger.error(f"KeyManager: Key {key[:10]}... KHÔNG HỢP LỆ (401). Đã loại bỏ key này khỏi danh sách xoay vòng.")
+        logger.error(f"KeyManager ({self.name}): Key {key[:10]}... KHÔNG HỢP LỆ (401). Đã loại bỏ key này khỏi danh sách xoay vòng.")
 
-# Global instance
-key_manager = KeyManager()
+# Global instances
+cerebras_key_manager = KeyManager("Cerebras")
+groq_key_manager = KeyManager("Groq")
 
 def _validate_result(result: dict, expected_schema: dict) -> bool:
     """Kiểm tra schema đơn giản sau khi parse."""
@@ -113,12 +119,16 @@ def _clean_and_extract_json(content: str) -> str | None:
     return None
 
 
-async def analyze_message(text, llm_config, monitored_topics=None, system_prompt=None, schema_desc=None, expected_schema=None):
+async def analyze_message(text, config, monitored_topics=None, system_prompt=None, schema_desc=None, expected_schema=None):
     if not system_prompt:
         raise ValueError("system_prompt must be provided")
 
-    # Cập nhật danh sách key từ config mới nhất
-    key_manager.set_keys(llm_config.get("api_key", ""))
+    # Define provider priority
+    providers = [
+        ("cerebras_server", cerebras_key_manager, cerebras_limiter),
+        ("groq_server", groq_key_manager, groq_limiter),
+        ("llama_server", None, default_limiter)
+    ]
 
     logger.info(f"Phân tích tin nhắn: {text[:50]}...")
     
@@ -134,11 +144,11 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
         examples_text = "\n\nDƯỚI ĐÂY LÀ CÁC VÍ DỤ MẪU (FEW-SHOT):\n"
         
         # Quyết định chọn ví dụ dựa trên model hoặc schema (heuristic)
-        if "main_topic" in str(expected_schema) and "is_attack_on_mb" in str(expected_schema):
+        if expected_schema and "main_topic" in str(expected_schema) and "is_attack_on_mb" in str(expected_schema):
             # SNI Brand Impact
             examples_text += f"VÍ DỤ 1 (Nhiễu - RELEVANT: FALSE):\nInput: {few_shot_examples.EXAMPLE_SNI_NEGATIVE_1['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_SNI_NEGATIVE_1['analysis'], ensure_ascii=False)}\n\n"
             examples_text += f"VÍ DỤ 2 (Quan trọng - RELEVANT: TRUE):\nInput: {few_shot_examples.EXAMPLE_SNI_POSITIVE_1['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_SNI_POSITIVE_1['analysis'], ensure_ascii=False)}"
-        elif "cve_id" in str(expected_schema):
+        elif expected_schema and "cve_id" in str(expected_schema):
             # MTI Vulnerability
             examples_text += f"VÍ DỤ 1 (Quan trọng - RELEVANT: TRUE):\nInput: {few_shot_examples.EXAMPLE_MTI_POSITIVE_CVE['text']}\nOutput: {json.dumps(few_shot_examples.EXAMPLE_MTI_POSITIVE_CVE['analysis'], ensure_ascii=False)}"
         
@@ -146,143 +156,146 @@ async def analyze_message(text, llm_config, monitored_topics=None, system_prompt
     except Exception as e:
         logger.debug(f"Không thể tải few-shot examples: {e}")
 
-    payload = {
-        "model": llm_config.get("model", "arcee-vylinh"),
-        "messages": [
-            {"role": "system", "content": formatted_system_prompt},
-            {"role": "user", "content": text},
-        ],
-        "temperature": 0.1,
-        "max_tokens": 1024,
-        "response_format": {"type": "json_object"},
-    }
-
-    max_retries = 5
     async with aiohttp.ClientSession() as session:
-        for attempt in range(max_retries + 1):
-            # Lấy key hiện tại từ manager (hỗ trợ rotation)
-            current_key = key_manager.get_current_key()
-            headers = {}
-            if current_key:
-                headers["Authorization"] = f"Bearer {current_key}"
+        for p_key, p_manager, p_limiter in providers:
+            p_config = config.get(p_key)
+            if not p_config:
+                continue
             
-            # Strictly enforce rate limit for each attempt
-            await rate_limiter.wait()
+            # Cập nhật keys nếu là provider có API key
+            if p_manager:
+                p_manager.set_keys(p_config.get("api_key", ""))
+                if not p_manager.keys:
+                    logger.debug(f"Bỏ qua {p_key}: Không tìm thấy API key.")
+                    continue
 
-            try:
-                async with session.post(llm_config["url"], json=payload, headers=headers, timeout=30) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        raw_content = data["choices"][0]["message"]["content"]
-                        logger.info(f"Kết quả phân tích (raw): {raw_content}")
+            logger.info(f"Thử nghiệm với provider: {p_key}")
+            
+            payload = {
+                "model": p_config.get("model", "arcee-vylinh"),
+                "messages": [
+                    {"role": "system", "content": formatted_system_prompt},
+                    {"role": "user", "content": text},
+                ],
+                "temperature": 0.1,
+                "max_tokens": 1024,
+                "response_format": {"type": "json_object"},
+            }
 
-                        cleaned = _clean_and_extract_json(raw_content)
-                        if not cleaned: return None
+            max_retries = 3 if p_key != "llama_server" else 1
+            for attempt in range(max_retries + 1):
+                current_key = p_manager.get_current_key() if p_manager else None
+                headers = {}
+                if current_key:
+                    headers["Authorization"] = f"Bearer {current_key}"
+                
+                await p_limiter.wait()
 
-                        try:
-                            result = json.loads(cleaned)
+                try:
+                    async with session.post(p_config["url"], json=payload, headers=headers, timeout=30) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            raw_content = data["choices"][0]["message"]["content"]
+                            logger.info(f"[{p_key}] Kết quả phân tích (raw): {raw_content}")
+
+                            cleaned = _clean_and_extract_json(raw_content)
+                            if not cleaned: 
+                                logger.warning(f"[{p_key}] Không thể trích xuất JSON. Thử lại...")
+                                continue
+
+                            try:
+                                result = json.loads(cleaned)
+                                
+                                # ÉP KIỂU DỮ LIỆU CƠ BẢN
+                                def force_bool(val):
+                                    if isinstance(val, bool): return val
+                                    if isinstance(val, (int, float)): return bool(val)
+                                    if isinstance(val, str):
+                                        v = val.lower().strip()
+                                        if v in ('true', 'y', 'yes', '1'): return True
+                                        if v in ('false', 'n', 'no', '0', 'none', 'null', 'n/a'): return False
+                                    return None
+
+                                if expected_schema:
+                                    for field, expected_type in expected_schema.items():
+                                        if field in result:
+                                            val = result[field]
+                                            try:
+                                                if expected_type == bool:
+                                                    result[field] = force_bool(val)
+                                                elif expected_type in (int, float, (int, float)):
+                                                    if isinstance(val, str):
+                                                        num_match = re.search(r"[-+]?\d+(\.\d+)?", val)
+                                                        result[field] = float(num_match.group()) if num_match else 0
+                                                    elif isinstance(val, list):
+                                                        result[field] = float(val[0])
+                                                    else:
+                                                        result[field] = float(val) if val is not None else 0
+                                                elif expected_type == list and not isinstance(val, list):
+                                                    result[field] = [str(val)] if val else []
+                                            except: pass
+                                        else:
+                                            if expected_type == bool: result[field] = None
+                                            elif expected_type in (int, float, (int, float)): result[field] = 0
+                                            elif expected_type == list: result[field] = []
+                                            else: result[field] = ""
+
+                                score = result.get("severity_score", 0)
+                                relevant = result.get("relevant")
+
+                                if relevant is None and score >= 6:
+                                    result["relevant"] = True
+                                elif relevant is None:
+                                    result["relevant"] = False
+
+                                if result["relevant"] is False and not result.get("reason_skipped"):
+                                    result["reason_skipped"] = "Model không cung cấp lý do bỏ qua."
+                                
+                                if result["relevant"] is True:
+                                    result["reason_skipped"] = ""
+
+                            except json.JSONDecodeError:
+                                logger.warning(f"[{p_key}] JSONDecodeError. Thử lại...")
+                                continue
+
+                            if result.get("relevant") is False or _validate_result(result, expected_schema):
+                                return result
                             
-                            # ÉP KIỂU DỮ LIỆU CƠ BẢN
-                            def force_bool(val):
-                                if isinstance(val, bool): return val
-                                if isinstance(val, (int, float)): return bool(val)
-                                if isinstance(val, str):
-                                    v = val.lower().strip()
-                                    if v in ('true', 'y', 'yes', '1'): return True
-                                    if v in ('false', 'n', 'no', '0', 'none', 'null', 'n/a'): return False
-                                return None # Trả về None để xử lý sau
-
-                            # Duyệt qua các trường để ép kiểu dựa trên expected_schema
-                            if expected_schema:
-                                for field, expected_type in expected_schema.items():
-                                    if field in result:
-                                        val = result[field]
-                                        try:
-                                            if expected_type == bool:
-                                                result[field] = force_bool(val)
-                                            elif expected_type in (int, float, (int, float)):
-                                                if isinstance(val, str):
-                                                    num_match = re.search(r"[-+]?\d+(\.\d+)?", val)
-                                                    result[field] = float(num_match.group()) if num_match else 0
-                                                elif isinstance(val, list):
-                                                    result[field] = float(val[0])
-                                                else:
-                                                    result[field] = float(val) if val is not None else 0
-                                            elif expected_type == list and not isinstance(val, list):
-                                                result[field] = [str(val)] if val else []
-                                        except: pass
-                                    else:
-                                        # Nếu thiếu trường trong kết quả LLM
-                                        if expected_type == bool: result[field] = None
-                                        elif expected_type in (int, float, (int, float)): result[field] = 0
-                                        elif expected_type == list: result[field] = []
-                                        else: result[field] = ""
-
-                            # LOGIC PHỤC HỒI THÔNG MINH (Heuristic Recovery)
-                            score = result.get("severity_score", 0)
-                            relevant = result.get("relevant")
-
-                            # Nếu model quên đánh relevant nhưng chấm điểm cao -> Coi là TRUE
-                            if relevant is None and score >= 6:
-                                result["relevant"] = True
-                                logger.info(f"[Recovery] Tự động gán relevant=True do score={score}")
-                            elif relevant is None:
-                                result["relevant"] = False
-
-                            # Đảm bảo reason_skipped không bị null nếu Relevant là False
-                            if result["relevant"] is False and not result.get("reason_skipped"):
-                                result["reason_skipped"] = "Model không cung cấp lý do bỏ qua."
-                            
-                            # Xóa rác nếu Relevant là True
-                            if result["relevant"] is True:
-                                result["reason_skipped"] = ""
-
-                        except json.JSONDecodeError:
-                            return None
-
-                        if result.get("relevant") is False:
-                            return result
-
-                        if not _validate_result(result, expected_schema):
-                            return None
-
-                        return result
-                    
-                    elif resp.status == 401:
-                        # Key không hợp lệ -> Loại bỏ và xoay vòng ngay
-                        key_manager.mark_invalid(current_key)
-                        if attempt < max_retries:
+                            logger.warning(f"[{p_key}] Kết quả không hợp lệ schema. Thử lại...")
                             continue
-                        return None
+                        
+                        elif resp.status == 401 and p_manager:
+                            p_manager.mark_invalid(current_key)
+                            if attempt < max_retries: continue
+                            break # Fallback to next provider
 
-                    elif resp.status == 429:
-                        # Hết hạn mức -> Cooldown và xoay vòng
-                        key_manager.mark_cooldown(current_key, seconds=300)
-                        if attempt < max_retries:
+                        elif resp.status == 429 and p_manager:
+                            p_manager.mark_cooldown(current_key, seconds=300)
+                            if attempt < max_retries: continue
+                            break # Fallback to next provider
+
+                        elif resp.status in (502, 503, 504) and attempt < max_retries:
+                            backoff = min(2 ** attempt, 10)
+                            logger.warning(f"[{p_key}] Transient error {resp.status}. Retry in {backoff}s")
+                            await asyncio.sleep(backoff)
                             continue
-                        return None
+                        else:
+                            error_text = await resp.text()
+                            logger.error(f"[{p_key}] Error: Status {resp.status}, Body: {error_text}")
+                            break # Fallback to next provider
 
-                    elif resp.status in (502, 503, 504) and attempt < max_retries:
-                        backoff = min(2 ** attempt, 30)
-                        logger.warning(f"LLM API transient error {resp.status}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    if attempt < max_retries:
+                        backoff = min(2 ** attempt, 10)
+                        logger.warning(f"[{p_key}] Connection error: {e}. Retry in {backoff}s")
                         await asyncio.sleep(backoff)
                         continue
                     else:
-                        error_text = await resp.text()
-                        logger.error(f"LLM API Error: Status {resp.status}, Body: {error_text}")
-                        return None
+                        logger.error(f"[{p_key}] Connection failed after {max_retries} retries: {e}")
+                        break # Fallback to next provider
+                except Exception as e:
+                    logger.error(f"[{p_key}] Lỗi không xác định: {e}")
+                    break # Fallback to next provider
 
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                if attempt < max_retries:
-                    backoff = min(2 ** attempt, 30)
-                    logger.warning(f"LLM Connection error: {e}. Retrying in {backoff}s (Attempt {attempt+1}/{max_retries})")
-                    await asyncio.sleep(backoff)
-                    continue
-                else:
-                    logger.error(f"LLM Connection failed after {max_retries} retries: {e}")
-                    return None
-            except Exception as e:
-                logger.error(f"Lỗi LLM Engine (Nghiêm trọng): {e}")
-                return None
-
+    logger.error("Tất cả các providers đều thất bại.")
     return None
