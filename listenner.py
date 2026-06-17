@@ -79,7 +79,8 @@ async def sync_unread_messages(client, work_queue):
                             "text": msg.raw_text,
                             "source": str(channel_id)
                         }
-                        await work_queue.put((10, message_data))
+                        # LUÔN SỬ DỤNG 3-TUPLE CHO PRIORITY QUEUE
+                        await work_queue.put((10, next(_queue_counter), message_data))
                         
                         # Cập nhật state qua manager
                         await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
@@ -103,7 +104,8 @@ async def sync_unread_messages(client, work_queue):
                         "text": msg.raw_text,
                         "source": str(channel_id)
                     }
-                    await work_queue.put((10, message_data))
+                    # LUÔN SỬ DỤNG 3-TUPLE CHO PRIORITY QUEUE
+                    await work_queue.put((10, next(_queue_counter), message_data))
                     await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
                     config['channels'][channel_id_str]['last_id'] = msg.id
                     updated = True
@@ -147,8 +149,8 @@ async def start(work_queue):
             }
             
             if _work_queue:
-                await work_queue.put((10, next(_queue_counter), message_data))
-
+                # LUÔN SỬ DỤNG 3-TUPLE CHO PRIORITY QUEUE
+                await _work_queue.put((10, next(_queue_counter), message_data))
                 logger.info(f"Đã đưa tin nhắn {event.id} vào work_queue (Priority: 10)")
             
             # Cập nhật last_id trong state qua manager
