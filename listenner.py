@@ -1,5 +1,6 @@
 import asyncio
 import json
+import itertools
 from telethon import TelegramClient, events
 from core.config_loader import load_config, save_config
 from core.state_manager import StateManager
@@ -11,6 +12,7 @@ logger = get_logger(__name__)
 _work_queue = None
 _client = None
 _state_manager = StateManager("state.json")
+_queue_counter = itertools.count()
 
 def get_monitored_chat_ids():
     """Lấy danh sách channel IDs từ config mới nhất"""
@@ -188,6 +190,5 @@ async def start(work_queue):
 
 if __name__ == '__main__':
     # Hỗ trợ chạy độc lập nếu cần (nhưng nên chạy qua main.py)
-    q = asyncio.Queue()
+    q = asyncio.PriorityQueue()
     asyncio.run(start(q))
-run(start(q))
