@@ -10,7 +10,7 @@ logs/*.jsonl
 *.session
 *.session-journal
 data/audit_labels.csv
-
+.env
 # Ollama & LLM
 Modelfile
 

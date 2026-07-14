@@ -123,3 +123,29 @@ async def start(alert_queue, audit_queue=None):
         tasks.append(bot_worker(audit_queue, audit_token, 'audit_bot_session', is_audit=True))
     
     await asyncio.gather(*tasks)
+
+async def send_critical_alert(message: str):
+    """Gửi thông báo khẩn cấp (crash/lỗi hệ thống) về Telegram sử dụng StringSession để tránh tranh chấp file session"""
+    from telethon.sessions import StringSession
+    logger.critical(f"Đang gửi thông báo khẩn cấp lên Telegram: {message}")
+    client = None
+    try:
+        cfg = load_config()
+        token = cfg['telegram']['bot_token']
+        api_id = cfg['telegram']['api_id']
+        api_hash = cfg['telegram']['api_hash']
+        target_user_id = int(cfg['telegram']['my_user_id'])
+        
+        client = TelegramClient(StringSession(), api_id, api_hash)
+        await client.start(bot_token=token)
+        await client.send_message(
+            target_user_id,
+            f"🚨 <b>[CRITICAL ALERT] System Crashed/Error!</b>\n\n💬 <b>Chi tiết:</b> {message}",
+            parse_mode='html'
+        )
+        logger.info("Đã gửi thành công thông báo khẩn cấp.")
+    except Exception as e:
+        logger.error(f"Thất bại khi gửi thông báo khẩn cấp: {e}")
+    finally:
+        if client and client.is_connected():
+            await client.disconnect()

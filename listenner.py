@@ -62,8 +62,8 @@ async def sync_unread_messages(client, work_queue):
 
             if last_id == 0:
                 if unread_count > 0:
-                    # Nếu có tin chưa đọc, lấy tối đa 100 tin gần nhất
-                    limit = min(unread_count, 100)
+                    # Nếu có tin chưa đọc, lấy tối đa 50 tin gần nhất
+                    limit = min(unread_count, 50)
                     logger.info(f"Phát hiện {unread_count} tin chưa đọc. Đang lấy {limit} tin để phân tích...")
                     
                     messages = []
@@ -95,8 +95,12 @@ async def sync_unread_messages(client, work_queue):
                         updated = True
                         logger.info(f"Kênh {channel_id} không có tin chưa đọc. Đã đặt mốc last_id = {msg.id}")
             else:
-                # Nếu đã có last_id (những lần chạy sau), lấy tin mới hơn ID đó
-                async for msg in client.iter_messages(channel_id, min_id=last_id, reverse=True):
+                # Nếu đã có last_id (những lần chạy sau), lấy tối đa 50 tin mới nhất lớn hơn ID đó
+                messages = []
+                async for msg in client.iter_messages(channel_id, min_id=last_id, limit=50):
+                    messages.append(msg)
+                
+                for msg in reversed(messages):
                     message_data = {
                         "id": msg.id,
                         "chat_id": channel_id,
@@ -109,7 +113,7 @@ async def sync_unread_messages(client, work_queue):
                     await _state_manager.update_channel_state(channel_id_str, {"last_id": msg.id})
                     config['channels'][channel_id_str]['last_id'] = msg.id
                     updated = True
-                    logger.info(f"Đã sync tin nhắn {msg.id} từ kênh {channel_id} (min_id logic)")
+                    logger.info(f"Đã sync tin nhắn {msg.id} từ kênh {channel_id} (min_id logic giới hạn 50 tin)")
         
         except Exception as e:
             logger.error(f"Lỗi khi sync kênh {channel_id_str}: {e}")

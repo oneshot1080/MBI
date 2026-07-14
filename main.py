@@ -44,7 +44,9 @@ async def main():
             retry_loop(work_queue)
         )
     except Exception as e:
-        logger.critical(f"Hệ thống gặp lỗi nghiêm trọng: {e}", exc_info=True)
+        err_msg = f"Hệ thống gặp lỗi nghiêm trọng: {e}"
+        logger.critical(err_msg, exc_info=True)
+        await notification.send_critical_alert(err_msg)
     except KeyboardInterrupt:
         logger.info("Hệ thống đang dừng theo yêu cầu người dùng...")
 
@@ -53,3 +55,10 @@ if __name__ == '__main__':
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
+    except Exception as e:
+        err_msg = f"Hệ thống crash ở tầng chạy chính: {e}"
+        logger.critical(err_msg, exc_info=True)
+        try:
+            asyncio.run(notification.send_critical_alert(err_msg))
+        except Exception as alert_err:
+            logger.error(f"Không thể gửi thông báo lỗi crash chính: {alert_err}")

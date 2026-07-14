@@ -23,8 +23,9 @@ class RateLimiter:
                 self.last_call = now
 
 # Global rate limiters for different providers
+openrouter_limiter = RateLimiter(30)
 cerebras_limiter = RateLimiter(30)
-groq_limiter = RateLimiter(50)
+groq_limiter = RateLimiter(30)
 default_limiter = RateLimiter(10)
 
 class KeyManager:
@@ -75,6 +76,7 @@ class KeyManager:
         logger.error(f"KeyManager ({self.name}): Key {key[:10]}... KHÔNG HỢP LỆ (401). Đã loại bỏ key này khỏi danh sách xoay vòng.")
 
 # Global instances
+openrouter_key_manager = KeyManager("OpenRouter")
 cerebras_key_manager = KeyManager("Cerebras")
 groq_key_manager = KeyManager("Groq")
 
@@ -125,8 +127,9 @@ async def analyze_message(text, config, monitored_topics=None, system_prompt=Non
 
     # Define provider priority
     providers = [
-        ("cerebras_server", cerebras_key_manager, cerebras_limiter),
+        ("openrouter_server", openrouter_key_manager, openrouter_limiter),
         ("groq_server", groq_key_manager, groq_limiter),
+        ("cerebras_server", cerebras_key_manager, cerebras_limiter),
         ("llama_server", None, default_limiter)
     ]
 
@@ -264,7 +267,7 @@ async def analyze_message(text, config, monitored_topics=None, system_prompt=Non
                             logger.warning(f"[{p_key}] Kết quả không hợp lệ schema. Thử lại...")
                             continue
                         
-                        elif resp.status == 401 and p_manager:
+                        elif resp.status in (401, 403) and p_manager:
                             p_manager.mark_invalid(current_key)
                             if attempt < max_retries: continue
                             break # Fallback to next provider
