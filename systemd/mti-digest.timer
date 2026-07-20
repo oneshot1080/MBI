@@ -1,0 +1,12 @@
+[Unit]
+Description=Run MTI digest every weekday hour from 07:00 through 18:00
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh
+Persistent=false
+AccuracySec=1s
+RandomizedDelaySec=0
+Unit=mti-digest.service
+
+[Install]
+WantedBy=timers.target

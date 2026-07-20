@@ -1,0 +1,77 @@
+"""Static contracts for the production deployment surface.
+
+These tests intentionally inspect the shipped operation files.  They do not
+attempt to contact Telegram or a systemd host.
+"""
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _text(relative_path: str) -> str:
+    return (ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def test_timer_has_the_exact_weekday_hourly_schedule() -> None:
+    text = _text("systemd/mti-digest.timer")
+    assert "OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh" in text
+    assert "Persistent=false" in text
+    assert "AccuracySec=1s" in text
+    assert "RandomizedDelaySec=0" in text
+    assert "Unit=mti-digest.service" in text
+
+
+def test_service_is_oneshot_hardened_and_uses_service_owned_state() -> None:
+    text = _text("systemd/mti-digest.service")
+    required = (
+        "Type=oneshot",
+        "User=mti-digest",
+        "Group=mti-digest",
+        "EnvironmentFile=/etc/mti-digest/mti-digest.env",
+        "Environment=HOME=/var/lib/mti-digest",
+        "Environment=CODEX_HOME=/var/lib/mti-digest/codex",
+        "StateDirectory=mti-digest",
+        "UMask=0077",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "ProtectHome=read-only",
+        "TimeoutStartSec=55min",
+    )
+    for line in required:
+        assert line in text
+    assert "Restart=always" not in text
+    assert "ExecStart=/home/user/SNI/.venv/bin/python -m mti_digest run --config /home/user/SNI/config/mti_digest_rules.toml" in text
+
+
+def test_deploy_disables_legacy_only_after_preflight_then_enables_timer() -> None:
+    text = _text("deploy.sh")
+    legacy_stop = "systemctl disable --now sni.service"
+    timer_enable = "systemctl enable --now mti-digest.timer"
+    assert legacy_stop in text
+    assert timer_enable in text
+    assert "validate_application" in text
+    assert text.index("validate_application") < text.index(legacy_stop) < text.index(timer_enable)
+    assert "systemctl start mti-digest.service" not in text
+
+
+def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
+    text = _text("deploy.sh")
+    assert "    init) init ;;" in text
+    assert "    sync) sync ;;" in text
+    assert "    check) check ;;" in text
+    assert "uv sync --frozen" in text
+    assert "systemctl restart mti-digest.timer" in text
+    assert "systemctl reload-or-restart sni.service" not in text
+
+
+def test_session_setup_uses_configured_non_secret_environment_and_source_channel() -> None:
+    text = _text("scripts/setup_telegram_session.py")
+    assert '_required_environment("MTI_API_ID")' in text
+    assert '_required_environment("MTI_API_HASH")' in text
+    assert '_required_environment("MTI_SOURCE_SESSION")' in text
+    assert "client.start()" in text
+    assert "get_entity(config.telegram.source_channel)" in text
+    assert "/var/lib/mti-digest" in text
+    assert "api_hash" not in text.split("print(", 1)[-1]

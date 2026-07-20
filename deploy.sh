@@ -1,131 +1,133 @@
 #!/bin/sh
-# =================================================================
-# OMNI-TRACE OSINT SYSTEM (MB-SOC) - Deployment Script
-# Optimized for postmarketOS (Alpine-based) + systemd + uv
-# =================================================================
-# add second line
-set -e
+# Install and operate the MTI scheduled digest.  This script must be run from
+# the production checkout as root; it deliberately never fetches code itself.
+set -eu
 
-# Configuration
-PROJECT_NAME="simple_osint"
-SERVICE_NAME="sni"
-WORKING_DIR=$(pwd)
-USER_NAME=$(whoami)
+CHECKOUT_DIR=/home/user/SNI
+SERVICE_USER=mti-digest
+STATE_DIR=/var/lib/mti-digest
+ENV_DIR=/etc/mti-digest
+ENV_FILE=$ENV_DIR/mti-digest.env
+CODEX_HOME=$STATE_DIR/codex
+PYTHON=$CHECKOUT_DIR/.venv/bin/python
 
-# Colors
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-RED='\033[0;31m'
-NC='\033[0m'
-
-log() { printf "${BLUE}>>> %s${NC}\n" "$1"; }
-success() { printf "${GREEN}✔ %s${NC}\n" "$1"; }
-error() { printf "${RED}✘ %s${NC}\n" "$1"; }
-
-# 1. Dependency Management with uv
-deploy_app() {
-    log "Pulling latest changes from git..."
-    if [ -d ".git" ]; then
-        git pull
-        success "Code updated."
-    else
-        log "Not a git repository, skipping git pull."
-    fi
-
-    log "Updating dependencies with uv..."
-    if ! command -v uv > /dev/null 2>&1; then
-        error "uv is not installed. Please install it first: curl -LsSf https://astral.sh/uv/install.sh | sh"
-        exit 1
-    fi
-    uv sync
-    success "Dependencies synced."
-
-    log "Ensuring data and log directories exist..."
-    mkdir -p logs data
-    touch logs/system.log logs/system.err.log
-    success "Directories prepared."
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
 }
 
-# 2. Systemd Service Setup
-setup_services() {
-    log "Configuring systemd service..."
-    
-    log "Creating $SERVICE_NAME.service..."
-    sudo sh -c "cat <<EOF > /etc/systemd/system/$SERVICE_NAME.service
-[Unit]
-Description=OMNI-TRACE OSINT Monitor Service
-After=network.target
-
-[Service]
-Type=simple
-User=$USER_NAME
-WorkingDirectory=$WORKING_DIR
-ExecStart=$WORKING_DIR/.venv/bin/python main.py
-Restart=always
-RestartSec=5
-StandardOutput=append:$WORKING_DIR/logs/system.log
-StandardError=append:$WORKING_DIR/logs/system.err.log
-
-[Install]
-WantedBy=multi-user.target
-EOF"
-
-    sudo systemctl daemon-reload
-    sudo systemctl enable $SERVICE_NAME
-    success "Service configured and enabled."
+require_root_and_checkout() {
+    [ "$(id -u)" -eq 0 ] || die "Run this command with sudo."
+    [ "$(pwd -P)" = "$CHECKOUT_DIR" ] || die "Run from $CHECKOUT_DIR."
+    [ -f "$CHECKOUT_DIR/pyproject.toml" ] || die "The MTI checkout is incomplete."
 }
 
-# 3. Restart and Check
-restart_all() {
-    log "Restarting service..."
-    sudo systemctl restart $SERVICE_NAME
-    success "Service restarted."
+require_command() {
+    command -v "$1" >/dev/null 2>&1 || die "Required command is unavailable: $1"
 }
 
-health_check() {
-    log "Checking system health..."
-    
-    if systemctl is-active --quiet $SERVICE_NAME; then
-        success "Main Service is ACTIVE"
-    else
-        error "Main Service is INACTIVE"
-    fi
+run_as_service_user() {
+    runuser -u "$SERVICE_USER" -- env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$@"
+}
 
-    log "Checking Groq API connectivity..."
-    if curl -s -I https://api.groq.com/openai/v1/models > /dev/null 2>&1; then
-        success "Groq API is reachable."
-    else
-        error "Groq API is unreachable."
+load_environment() {
+    [ -f "$ENV_FILE" ] || die "Missing $ENV_FILE. Create it with mode 0640 before deployment."
+    set -a
+    # The file is root-managed, contains simple KEY=VALUE entries, and is not printed.
+    . "$ENV_FILE"
+    set +a
+}
+
+ensure_layout() {
+    if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+        useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    
-    printf "--- Last 5 lines of logs ---\n"
-    if [ -f "logs/system.log" ]; then
-        tail -n 5 logs/system.log
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME"
+    install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mti-digest
+}
+
+verify_credentials() {
+    load_environment
+    : "${MTI_SOURCE_SESSION:?MTI_SOURCE_SESSION is required}"
+    [ -r "$MTI_SOURCE_SESSION" ] || die "Telegram session file is missing or unreadable by root."
+    run_as_service_user test -r "$MTI_SOURCE_SESSION" || die "Telegram session is not readable by $SERVICE_USER."
+    [ -d "$CODEX_HOME" ] || die "Codex home directory is missing."
+    run_as_service_user test -r "$CODEX_HOME/auth.json" || die "Codex login is missing for $SERVICE_USER."
+}
+
+sync_dependencies() {
+    require_command uv
+    (cd "$CHECKOUT_DIR" && uv sync --frozen)
+}
+
+validate_application() {
+    verify_credentials
+    require_command codex
+    run_as_service_user "$PYTHON" -m mti_digest validate --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
+}
+
+install_units() {
+    install -m 0644 "$CHECKOUT_DIR/systemd/mti-digest.service" /etc/systemd/system/mti-digest.service
+    install -m 0644 "$CHECKOUT_DIR/systemd/mti-digest.timer" /etc/systemd/system/mti-digest.timer
+}
+
+remove_legacy_service() {
+    # A missing legacy unit is harmless; any other failure must stop deployment.
+    systemctl disable --now sni.service || [ "$?" -eq 1 ]
+    rm -f /etc/systemd/system/sni.service
+}
+
+bootstrap_if_needed() {
+    if [ ! -e "$STATE_DIR/state.json" ]; then
+        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
     fi
 }
 
-case "$1" in
-    "init")
-        deploy_app
-        setup_services
-        restart_all
-        health_check
-        ;;
-    "sync")
-        deploy_app
-        restart_all
-        ;;
-    "restart")
-        restart_all
-        health_check
-        ;;
-    "check")
-        health_check
-        ;;
-    "service")
-        setup_services
-        ;;
+init() {
+    require_root_and_checkout
+    require_command systemctl
+    require_command runuser
+    ensure_layout
+    sync_dependencies
+    validate_application
+    install_units
+    remove_legacy_service
+    systemctl daemon-reload
+    bootstrap_if_needed
+    systemctl enable --now mti-digest.timer
+}
+
+sync() {
+    require_root_and_checkout
+    require_command systemctl
+    require_command runuser
+    sync_dependencies
+    validate_application
+    install_units
+    systemctl daemon-reload
+    systemctl restart mti-digest.timer
+}
+
+check() {
+    require_root_and_checkout
+    require_command systemctl
+    require_command systemd-analyze
+    require_command runuser
+    load_environment
+    run_as_service_user "$PYTHON" -m mti_digest status --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
+    systemctl status mti-digest.timer --no-pager || true
+    systemctl status mti-digest.service --no-pager || true
+    systemctl list-timers mti-digest.timer --all --no-pager
+    systemd-analyze calendar 'Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh'
+}
+
+case "${1:-}" in
+    init) init ;;
+    sync) sync ;;
+    check) check ;;
     *)
-        printf "Usage: %s {init|sync|restart|check|service}\n" "$0"
+        printf 'Usage: %s {init|sync|check}\n' "$0" >&2
+        exit 2
         ;;
 esac

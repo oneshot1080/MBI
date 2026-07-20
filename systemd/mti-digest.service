@@ -1,0 +1,29 @@
+[Unit]
+Description=MTI scheduled Codex digest
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mti-digest
+Group=mti-digest
+WorkingDirectory=/home/user/SNI
+EnvironmentFile=/etc/mti-digest/mti-digest.env
+Environment=HOME=/var/lib/mti-digest
+Environment=CODEX_HOME=/var/lib/mti-digest/codex
+ExecStart=/home/user/SNI/.venv/bin/python -m mti_digest run --config /home/user/SNI/config/mti_digest_rules.toml
+RuntimeDirectory=mti-digest
+StateDirectory=mti-digest
+LogsDirectory=mti-digest
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/mti-digest /var/log/mti-digest
+TimeoutStartSec=55min
