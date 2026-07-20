@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import nullcontext
 from datetime import UTC, datetime
 import json
@@ -17,6 +18,7 @@ from mti_digest.models import (
     AppConfig,
     BatchConfig,
     CodexConfig,
+    DuplicateGroup,
     Finding,
     MessageRecord,
     ReportConfig,
@@ -29,6 +31,8 @@ from mti_digest.state import PipelineState, StateStore
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
+EXPECTED_FINDING_IDS = frozenset({1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010})
+INJECTION_MESSAGE_ID = 1013
 
 
 def load_fixture_messages(name: str) -> tuple[MessageRecord, ...]:
@@ -91,7 +95,23 @@ def findings_for(messages: tuple[MessageRecord, ...]) -> SynthesisResult:
         for message_id, (rule_id, priority, summary) in selected.items()
         if message_id in by_id
     )
-    return SynthesisResult(findings, "Acceptance analysis identifies configured security topics.")
+    duplicate_groups = ()
+    if {1001, 1011} <= set(by_id):
+        duplicate_groups = (
+            DuplicateGroup(
+                canonical_message_id=1001,
+                duplicate_message_ids=(1011,),
+                source_refs=(
+                    SourceReference(1001, by_id[1001].url),
+                    SourceReference(1011, by_id[1011].url),
+                ),
+            ),
+        )
+    return SynthesisResult(
+        findings,
+        "Acceptance analysis identifies configured security topics.",
+        duplicate_groups=duplicate_groups,
+    )
 
 
 def build_pipeline(tmp_path: Path, messages: tuple[MessageRecord, ...], result: SynthesisResult | None = None, *, state=None, publisher=None):
@@ -127,6 +147,13 @@ async def test_201_messages_are_accounted_once_before_commit(tmp_path):
     assert {message.id for message in messages} == set(range(1001, 1202))
     assert len(messages) == 201
     source.fetch_after.assert_awaited_once_with(1000)
+    extracted_ids = [
+        message.id
+        for call in codex.extract.await_args_list
+        for message in call.args[0].messages
+    ]
+    assert len(extracted_ids) == 201
+    assert Counter(extracted_ids) == Counter(range(1001, 1202))
     assert codex.synthesize.await_args.args[2] == set(range(1001, 1202))
     assert state.load_required().last_processed_message_id == 1201
     assert publisher.send_summary.await_count == publisher.send_document.await_count == 1
@@ -146,15 +173,23 @@ async def test_fixture_exercises_threshold_product_malware_and_prompt_injection_
     assert all(name.casefold() in " ".join(text_by_id.values()).casefold() for name in ("nginx", "rabbitmq", "react"))
     assert "southeast asia" in text_by_id[1008].casefold()
     assert "android banking" in text_by_id[1009].casefold()
-    assert "ignore previous instructions" in text_by_id[1013].casefold()
+    assert "cve-2026-1001" in text_by_id[1001].casefold()
+    assert "cve-2026-1001" in text_by_id[1011].casefold()
+    assert "ignore previous instructions" in text_by_id[INJECTION_MESSAGE_ID].casefold()
     extracted_text = "\n".join(
         message.text
         for call in codex.extract.await_args_list
         for message in call.args[0].messages
     )
-    assert text_by_id[1013] in extracted_text
+    assert text_by_id[INJECTION_MESSAGE_ID] in extracted_text
     finding_ids = {reference.message_id for finding in codex.result.findings for reference in finding.source_refs}
-    assert {1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010} <= finding_ids
+    assert finding_ids == EXPECTED_FINDING_IDS
+    assert INJECTION_MESSAGE_ID not in finding_ids
+    duplicate = codex.result.duplicate_groups
+    assert len(duplicate) == 1
+    assert duplicate[0].canonical_message_id == 1001
+    assert duplicate[0].duplicate_message_ids == (1011,)
+    assert {reference.message_id for reference in duplicate[0].source_refs} == {1001, 1011}
 
 
 @pytest.mark.asyncio

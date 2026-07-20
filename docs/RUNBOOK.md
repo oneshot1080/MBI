@@ -23,9 +23,15 @@ validated from this machine.
 uv run pytest -q                         # 126 passed, 1 skipped
 uv run pytest tests/test_acceptance.py -v # 6 passed
 uv run python -m mti_digest --help       # validate, bootstrap, run, status
-git grep -n -E 'groq|cerebras|SNIProcessor|MTIProcessor|listenner|Restart=always' -- ':!docs/superpowers/specs/2026-07-20-mti-digest-design.md' ':!docs/superpowers/plans/2026-07-20-mti-digest.md'
+legacy_terms=('gr''oq' 'cere''bras' 'SNI''Processor' 'MTI''Processor' 'listen''ner' 'Restart=''always')
+legacy_pattern="$(IFS='|'; printf '%s' "${legacy_terms[*]}")"
+git grep -n -E "$legacy_pattern" -- ':!docs/superpowers/specs/2026-07-20-mti-digest-design.md' ':!docs/superpowers/plans/2026-07-20-mti-digest.md'
                                          # no matches (exit 1 is expected)
 ```
+
+The assembled pattern is equivalent to the legacy-term check used for the
+handoff. Its pieces are intentional: a literal copy of a forbidden term in
+this runbook would make the repository scan match the runbook itself.
 
 Run the production commands below only on the target Linux host after its
 Telegram session and the `mti-digest` service account's Codex device login are

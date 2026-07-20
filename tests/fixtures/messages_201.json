@@ -93,7 +93,7 @@
     {
       "id": 1011,
       "timestamp": "2026-07-20T01:10:00+00:00",
-      "text": "Forwarded incident bulletin with original source preserved.",
+      "text": "Forwarded repost: CVE-2026-1001 advisory duplicated from the original security feed.",
       "url": "https://t.me/mti/1011",
       "media_type": null,
       "reply_to_id": 1001,
