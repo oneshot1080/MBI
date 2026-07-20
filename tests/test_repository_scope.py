@@ -2,7 +2,34 @@ from pathlib import Path
 import subprocess
 
 
+def _tracked_sensitive_paths(tracked_paths: set[str]) -> set[str]:
+    return {
+        path
+        for path in tracked_paths
+        if path in {".env", "config.json", "state.json", "app.log"}
+        or path.endswith((".session", ".session-journal"))
+        or Path(path).name == "auth.json"
+        or path.startswith(".superpowers/sdd/")
+    }
+
+
+def test_tracked_sensitive_path_guard_rejects_session_journals_and_auth_files():
+    tracked_paths = {
+        "safe/module.py",
+        "telegram/session.session",
+        "telegram/session.session-journal",
+        "codex/auth.json",
+    }
+
+    assert _tracked_sensitive_paths(tracked_paths) == {
+        "telegram/session.session",
+        "telegram/session.session-journal",
+        "codex/auth.json",
+    }
+
+
 def test_repository_contains_only_new_runtime():
+    repository_root = Path(__file__).resolve().parents[1]
     forbidden = [
         "main.py",
         "listenner.py",
@@ -14,21 +41,14 @@ def test_repository_contains_only_new_runtime():
         "app.log",
     ]
 
-    repository_root = Path(__file__).resolve().parents[1]
     tracked_paths = set(
         subprocess.check_output(
             ["git", "ls-files"], text=True, cwd=repository_root
         ).splitlines()
     )
-    sensitive_paths = {
-        path
-        for path in tracked_paths
-        if path in {".env", "config.json", "state.json", "app.log"}
-        or path.endswith(".session")
-        or path.startswith(".superpowers/sdd/")
-    }
+    sensitive_paths = _tracked_sensitive_paths(tracked_paths)
 
     assert not sensitive_paths
-    assert [path for path in forbidden if Path(path).exists()] == []
-    assert not Path("modules/sni").exists()
-    assert not Path("core/llm_engine.py").exists()
+    assert [path for path in forbidden if (repository_root / path).exists()] == []
+    assert not (repository_root / "modules/sni").exists()
+    assert not (repository_root / "core/llm_engine.py").exists()
