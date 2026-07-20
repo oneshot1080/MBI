@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from html import escape
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -52,7 +51,7 @@ class TelegramPublisher:
             "sendMessage",
             {
                 "chat_id": self._config.destination_chat,
-                "text": escape(summary),
+                "text": summary,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
             },
@@ -74,12 +73,15 @@ class TelegramPublisher:
         payload: Mapping[str, object] | Callable[[], dict[str, object]],
     ) -> int:
         for attempt in range(_MAX_ATTEMPTS):
-            data = payload() if callable(payload) else payload
+            try:
+                data = payload() if callable(payload) else payload
+            except OSError:
+                raise DeliveryError(f"{method} failed: unable to open attachment") from None
             try:
                 async with self._http.post(self._url(method), data=data) as response:
                     body = await self._json(response)
                     message_id = _message_id(body)
-                    if response.status < 400 and message_id is not None:
+                    if response.status < 400 and body.get("ok") is True and message_id is not None:
                         return message_id
                     retry_after = _retry_after(body)
                     if self._retryable(response.status) and attempt + 1 < _MAX_ATTEMPTS:

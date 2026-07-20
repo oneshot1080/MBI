@@ -67,7 +67,7 @@ def config():
 
 def report():
     return RenderedReport(
-        summary="Summary <untrusted>",
+        summary="Summary &lt;untrusted&gt;",
         markdown="# MTI Digest\n",
         filename="mti-digest.md",
         run_id="run-001",
@@ -81,7 +81,7 @@ def report_path(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_publish_sends_escaped_summary_then_document(tmp_path):
+async def test_publish_preserves_html_safe_summary_then_sends_document(tmp_path):
     from mti_digest.publisher import TelegramPublisher
 
     http = FakeBotApi([ok_message(101), ok_message(102)])
@@ -108,6 +108,28 @@ async def test_document_failure_raises_delivery_error_after_summary(tmp_path):
         await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
 
     assert [call.method for call in http.calls] == ["sendMessage", "sendDocument"]
+
+
+@pytest.mark.asyncio
+async def test_http_200_with_ok_false_is_not_success(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([FakeResponse(200, {"ok": False, "description": "rejected", "result": {"message_id": 101}})])
+    with pytest.raises(DeliveryError, match="sendMessage failed"):
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert [call.method for call in http.calls] == ["sendMessage"]
+
+
+@pytest.mark.asyncio
+async def test_attachment_open_error_is_delivery_error_after_summary(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([ok_message(101)])
+    with pytest.raises(DeliveryError, match="sendDocument failed: unable to open attachment"):
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), tmp_path / "missing.md")
+
+    assert [call.method for call in http.calls] == ["sendMessage"]
 
 
 @pytest.mark.asyncio
