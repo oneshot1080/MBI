@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape as html_escape
+import json
 from typing import Mapping
 from unicodedata import normalize
 from zoneinfo import ZoneInfo
@@ -69,11 +70,27 @@ def _counts(result: SynthesisResult, context: ReportContext) -> dict[str, int]:
     }
 
 
-def _finding_key(finding: Finding, ranks: Mapping[str, int]) -> tuple[int, float, str, str]:
+def _finding_key(finding: Finding, ranks: Mapping[str, int]) -> tuple[int, float, str, str, str]:
     rank = ranks.get(finding.priority.casefold(), max(ranks.values(), default=0) + 1)
     confidence = float(getattr(finding, "confidence", 0.0))
     title = normalize("NFKD", finding.summary).casefold()
-    return (rank, -confidence, title, finding.rule_id.casefold())
+    return (rank, -confidence, title, finding.rule_id.casefold(), _finding_fingerprint(finding))
+
+
+def _finding_fingerprint(finding: Finding) -> str:
+    """Produce a complete stable tie-breaker from message-derived finding data."""
+    payload = {
+        "evidence": sorted(finding.evidence),
+        "source_refs": [
+            {"link": reference.link, "message_id": reference.message_id}
+            for reference in sorted(finding.source_refs, key=_source_key)
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _source_key(reference: SourceReference) -> tuple[int, str]:
+    return (reference.message_id, reference.link or "")
 
 
 def _render_summary(result: SynthesisResult, local_time: datetime, counts: Mapping[str, int], maximum: int) -> str:
@@ -137,7 +154,7 @@ def _render_finding(index: int, finding: Finding) -> list[str]:
     ]
     lines.extend(f"  - {_markdown_escape(evidence)}" for evidence in finding.evidence)
     lines.append("- Nguồn:")
-    lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(finding.source_refs, key=lambda item: item.message_id))
+    lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(finding.source_refs, key=_source_key))
     return lines
 
 
@@ -153,7 +170,7 @@ def _render_duplicates(groups: tuple[DuplicateGroup, ...]) -> list[str]:
     for group in sorted(groups, key=lambda item: item.canonical_message_id):
         duplicate_ids = ", ".join(str(item) for item in sorted(group.duplicate_message_ids))
         lines.append(f"- Canonical {group.canonical_message_id}; trùng: {duplicate_ids}")
-        lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(group.source_refs, key=lambda item: item.message_id))
+        lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(group.source_refs, key=_source_key))
     return lines
 
 
