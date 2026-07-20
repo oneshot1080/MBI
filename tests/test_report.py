@@ -86,8 +86,12 @@ def test_long_finding_title_is_truncated_in_markdown():
 
 def test_equal_rank_findings_render_identically_regardless_of_input_order():
     first = Finding(
-        "rule", "high", "Cùng tiêu đề", ("bằng chứng B",),
+        "rule", "high", "Cùng tiêu đề", ("bằng chứng B", "bằng chứng C"),
         (SourceReference(7, "https://t.me/mti/b"), SourceReference(7, "https://t.me/mti/a")),
+    )
+    first_with_reversed_evidence = Finding(
+        "rule", "high", "Cùng tiêu đề", ("bằng chứng C", "bằng chứng B"),
+        (SourceReference(7, "https://t.me/mti/a"), SourceReference(7, "https://t.me/mti/b")),
     )
     second = Finding(
         "rule", "high", "Cùng tiêu đề", ("bằng chứng A",),
@@ -96,7 +100,7 @@ def test_equal_rank_findings_render_identically_regardless_of_input_order():
     context = sample_context(processed_ids=(6, 7), excluded_ids=())
 
     forward = render_report(SynthesisResult((first, second), "Overview"), context)
-    reverse = render_report(SynthesisResult((second, first), "Overview"), context)
+    reverse = render_report(SynthesisResult((second, first_with_reversed_evidence), "Overview"), context)
 
     assert forward.markdown == reverse.markdown
     assert forward.markdown.index("bằng chứng A") < forward.markdown.index("bằng chứng B")

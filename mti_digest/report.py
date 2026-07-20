@@ -152,7 +152,7 @@ def _render_finding(index: int, finding: Finding) -> list[str]:
         f"- Quy tắc: `{_markdown_escape(finding.rule_id)}`",
         "- Bằng chứng:",
     ]
-    lines.extend(f"  - {_markdown_escape(evidence)}" for evidence in finding.evidence)
+    lines.extend(f"  - {_markdown_escape(evidence)}" for evidence in sorted(finding.evidence))
     lines.append("- Nguồn:")
     lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(finding.source_refs, key=_source_key))
     return lines
