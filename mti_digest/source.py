@@ -27,7 +27,7 @@ class TelegramSource:
         """Return the newest available message ID, or zero for an empty channel."""
         try:
             async with self._client_factory(self._config) as client:
-                entity = await client.get_entity(_source_channel(self._config))
+                entity = await client.get_entity(self._config.source_channel)
                 async for message in client.iter_messages(entity):
                     return int(message.id)
         except Exception as exc:
@@ -39,7 +39,7 @@ class TelegramSource:
         records: dict[int, MessageRecord] = {}
         try:
             async with self._client_factory(self._config) as client:
-                entity = await client.get_entity(_source_channel(self._config))
+                entity = await client.get_entity(self._config.source_channel)
                 async for message in client.iter_messages(
                     entity, min_id=message_id, reverse=True
                 ):
@@ -66,10 +66,6 @@ def normalize_message(message: Any, entity: Any) -> MessageRecord:
 
 def _new_client(config: TelegramConfig) -> TelegramClient:
     return TelegramClient(str(config.session), config.api_id, config.api_hash)
-
-
-def _source_channel(config: TelegramConfig) -> object:
-    return getattr(config, "source_channel", config.destination_chat)
 
 
 def _message_url(entity: Any, message_id: int) -> str | None:

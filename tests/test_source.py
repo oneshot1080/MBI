@@ -13,7 +13,14 @@ from mti_digest.source import TelegramSource
 
 
 def config() -> TelegramConfig:
-    return TelegramConfig(123, "hash", Path("mti.session"), "token", -10042)
+    return TelegramConfig(
+        123,
+        "hash",
+        Path("mti.session"),
+        "mti_source",
+        "token",
+        -10042,
+    )
 
 
 def msg(
@@ -52,7 +59,9 @@ class FakeTelethonClient:
         self.entity_requests.append(channel)
         return self.entity
 
-    async def iter_messages(self, entity: object, *, min_id: int, reverse: bool):
+    async def iter_messages(
+        self, entity: object, *, min_id: int = 0, reverse: bool = False
+    ):
         self.iter_requests.append((entity, min_id, reverse))
         for page in self.pages:
             for item in page:
@@ -67,7 +76,7 @@ async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
 
     assert [record.id for record in records] == [203, 204, 205]
     assert records[-1].url == "https://t.me/mti/205"
-    assert client.entity_requests == [-10042]
+    assert client.entity_requests == ["mti_source"]
     assert client.iter_requests == [(client.entity, 202, True)]
 
 
@@ -125,3 +134,14 @@ async def test_fetch_after_does_not_truncate_large_batches() -> None:
     records = await TelegramSource(config(), client_factory=lambda _: client).fetch_after(0)
 
     assert [record.id for record in records] == list(range(1, 203))
+
+
+@pytest.mark.asyncio
+async def test_latest_message_id_uses_source_channel_and_returns_newest_id() -> None:
+    client = FakeTelethonClient(pages=[[msg(205), msg(204)]])
+
+    latest_id = await TelegramSource(config(), client_factory=lambda _: client).latest_message_id()
+
+    assert latest_id == 205
+    assert client.entity_requests == ["mti_source"]
+    assert client.iter_requests == [(client.entity, 0, False)]

@@ -38,7 +38,7 @@ _SECTIONS = {
 }
 _SECTION_FIELDS = {
     "profile": {"id", "timezone"},
-    "telegram": {"api_id", "api_hash", "session", "bot_token", "destination_chat"},
+    "telegram": {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
     "batch": {"messages_per_batch", "max_characters"},
     "codex": {"binary", "timeout_seconds", "max_attempts"},
     "report": {"retention_days"},
@@ -99,7 +99,8 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
         profile_id=_string(profile, "id"), timezone=timezone,
         telegram=TelegramConfig(
             api_id=_integer(telegram, "api_id"), api_hash=_string(telegram, "api_hash"),
-            session=Path(_string(telegram, "session")), bot_token=_string(telegram, "bot_token"),
+            session=Path(_string(telegram, "session")), source_channel=_string(telegram, "source_channel"),
+            bot_token=_string(telegram, "bot_token"),
             destination_chat=_integer(telegram, "destination_chat"),
         ),
         batch=BatchConfig(_positive_integer(batch, "messages_per_batch"), _positive_integer(batch, "max_characters")),

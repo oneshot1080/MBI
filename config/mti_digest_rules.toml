@@ -6,6 +6,7 @@ timezone = "Asia/Ho_Chi_Minh"
 api_id = "${MTI_API_ID}"
 api_hash = "${MTI_API_HASH}"
 session = "${MTI_SOURCE_SESSION}"
+source_channel = "${MTI_SOURCE_CHANNEL}"
 bot_token = "${MTI_BOT_TOKEN}"
 destination_chat = "${MTI_DESTINATION_CHAT}"
 

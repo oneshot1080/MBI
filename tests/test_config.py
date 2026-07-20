@@ -24,6 +24,7 @@ timezone = "UTC"
 api_id = "${{MTI_API_ID}}"
 api_hash = "${{MTI_API_HASH}}"
 session = "${{MTI_SOURCE_SESSION}}"
+source_channel = "${{MTI_SOURCE_CHANNEL}}"
 bot_token = "${{MTI_BOT_TOKEN}}"
 destination_chat = "${{MTI_DESTINATION_CHAT}}"
 
@@ -79,6 +80,7 @@ def valid_environment() -> Mapping[str, str]:
         "MTI_API_ID": "123",
         "MTI_API_HASH": "hash",
         "MTI_SOURCE_SESSION": "/var/lib/mti-digest/telegram.session",
+        "MTI_SOURCE_CHANNEL": "mti_source",
         "MTI_BOT_TOKEN": "token",
         "MTI_DESTINATION_CHAT": "-10042",
         "MTI_CODEX_BIN": "/usr/local/bin/codex",
@@ -90,6 +92,7 @@ def test_load_config_resolves_environment_and_hashes_rules(tmp_path, monkeypatch
     monkeypatch.setenv("MTI_API_ID", "123")
     monkeypatch.setenv("MTI_API_HASH", "hash")
     monkeypatch.setenv("MTI_SOURCE_SESSION", "/var/lib/mti-digest/telegram.session")
+    monkeypatch.setenv("MTI_SOURCE_CHANNEL", "mti_source")
     monkeypatch.setenv("MTI_BOT_TOKEN", "token")
     monkeypatch.setenv("MTI_DESTINATION_CHAT", "-10042")
     monkeypatch.setenv("MTI_CODEX_BIN", "/usr/local/bin/codex")
@@ -98,6 +101,7 @@ def test_load_config_resolves_environment_and_hashes_rules(tmp_path, monkeypatch
 
     assert config.profile_id == "mti"
     assert config.telegram.api_id == 123
+    assert config.telegram.source_channel == "mti_source"
     assert config.rules[0].id == "vulnerability-high"
     assert len(config.rules_hash) == 64
 

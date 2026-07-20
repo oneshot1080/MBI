@@ -15,6 +15,7 @@ class TelegramConfig:
     api_id: int
     api_hash: str
     session: Path
+    source_channel: str
     bot_token: str
     destination_chat: int
 
