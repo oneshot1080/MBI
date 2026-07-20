@@ -63,7 +63,7 @@ def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
     assert "    sync) sync ;;" in text
     assert "    check) check ;;" in text
     assert "uv sync --frozen" in text
-    assert "systemctl restart mti-digest.timer" in text
+    assert "systemctl start mti-digest.timer" in text
     assert "systemctl reload-or-restart sni.service" not in text
 
 
@@ -89,6 +89,17 @@ def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
     assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
     assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$RUNTIME_DIR/"' in deploy
     assert 'run_as_service_user uv sync --frozen --project "$RUNTIME_DIR"' in deploy
+
+
+def test_sync_stops_timer_and_waits_for_oneshot_before_replacing_runtime() -> None:
+    text = _text("deploy.sh")
+    sync_start = text.index("sync() {")
+    sync_end = text.index("check() {")
+    sync = text[sync_start:sync_end]
+    assert "systemctl stop mti-digest.timer" in sync
+    assert "systemctl stop mti-digest.service" in sync
+    assert sync.index("systemctl stop mti-digest.timer") < sync.index("systemctl stop mti-digest.service") < sync.index("sync_dependencies")
+    assert "systemctl start mti-digest.timer" in sync
 
 
 def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:

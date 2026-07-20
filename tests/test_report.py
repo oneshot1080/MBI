@@ -129,3 +129,4 @@ def test_read_count_remains_complete_when_analyzer_excludes_messages():
     assert "Đã đọc: 2 tin" in report.summary
     assert "Đã xử lý: 1" in report.markdown
     assert "Loại trừ: 1" in report.markdown
+    assert report.filename.endswith("ids-7-8.md")

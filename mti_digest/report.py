@@ -51,7 +51,7 @@ def render_report(result: SynthesisResult, context: ReportContext) -> RenderedRe
     return RenderedReport(
         summary=summary,
         markdown=markdown,
-        filename=_filename(local_time, context.processed_ids),
+        filename=_filename(local_time, context.read_ids or context.processed_ids),
         run_id=context.run_id,
     )
 

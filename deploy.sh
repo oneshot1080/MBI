@@ -129,11 +129,15 @@ sync() {
     require_root_and_checkout
     require_command systemctl
     require_command runuser
+    # Freeze scheduling first, then wait for an in-flight oneshot to exit before
+    # replacing its private runtime tree. A stopped partial run keeps its checkpoint.
+    systemctl stop mti-digest.timer
+    systemctl stop mti-digest.service
     sync_dependencies
     validate_application
     install_units
     systemctl daemon-reload
-    systemctl restart mti-digest.timer
+    systemctl start mti-digest.timer
 }
 
 check() {
