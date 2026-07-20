@@ -1020,7 +1020,12 @@ sudo systemctl start mti-digest.service
 journalctl -u mti-digest.service --since today
 ```
 
-Document token rotation, `0600` environment permissions, Codex auth expiry/quota diagnosis, Telegram flood waits, forced re-bootstrap risk, duplicate-report interpretation, dry-run, report retention, and recovery from `delivered_uncommitted`. Explicitly state that a forced bootstrap discards pending messages and is never part of normal deployment.
+Document token rotation, the required `root:mti-digest` ownership and `0640`
+environment-file permissions (group read is required for the service account),
+Codex auth expiry/quota diagnosis, Telegram flood waits, forced re-bootstrap
+risk, duplicate-report interpretation, dry-run, report retention, and recovery
+from `delivered_uncommitted`. Explicitly state that a forced bootstrap discards
+pending messages and is never part of normal deployment.
 
 - [ ] **Step 4: Verify no tracked secret-shaped legacy files remain**
 

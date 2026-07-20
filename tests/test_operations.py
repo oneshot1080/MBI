@@ -86,6 +86,16 @@ def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:
     assert "install -d -o root -g \"$SERVICE_USER\" -m 0750 \"$ENV_DIR\"" in text
 
 
+def test_documented_environment_file_policy_matches_the_deployer() -> None:
+    runbook = _text("docs/RUNBOOK.md")
+    plan = _text("docs/superpowers/plans/2026-07-20-mti-digest.md")
+
+    for text in (runbook, plan):
+        assert "root:mti-digest" in text
+        assert "0640" in text
+        assert "0600 environment permissions" not in text
+
+
 def test_session_setup_uses_configured_non_secret_environment_and_source_channel() -> None:
     text = _text("scripts/setup_telegram_session.py")
     assert '_required_environment("MTI_API_ID")' in text
