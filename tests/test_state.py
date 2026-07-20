@@ -86,6 +86,15 @@ def test_write_manifest_persists_run_details(tmp_path):
         completed_at=datetime(2026, 7, 20, 1, 3, 4, tzinfo=UTC),
         rules_hash="abc123",
         message_count=4,
+        status="delivered_uncommitted",
+        message_id_min=10,
+        message_id_max=13,
+        chunk_count=2,
+        artifact_id="digest.md",
+        delivery_state="delivered",
+        summary_message_id=101,
+        document_message_id=102,
+        error_category="state",
     )
 
     store.write_manifest(manifest)
@@ -100,7 +109,15 @@ def test_write_manifest_persists_run_details(tmp_path):
         "rules_hash": "abc123",
         "run_id": "2026-07-20T01-02-03Z",
         "started_at": "2026-07-20T01:02:03Z",
-        "status": "started",
+        "status": "delivered_uncommitted",
+        "message_id_min": 10,
+        "message_id_max": 13,
+        "chunk_count": 2,
+        "artifact_id": "digest.md",
+        "delivery_state": "delivered",
+        "summary_message_id": 101,
+        "document_message_id": 102,
+        "error_category": "state",
     }
 
 

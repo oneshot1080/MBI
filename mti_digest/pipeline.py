@@ -6,12 +6,16 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
+from shutil import rmtree
 from typing import Any
-from uuid import uuid4
 
-from .chunking import chunk_messages
-from .errors import DigestError
+from .chunking import canonical_message_json, chunk_messages
+from .errors import (
+    AnalysisError, DeliveryError, DigestError, SourceError, StateError,
+    ValidationError,
+)
 from .models import AppConfig, MessageRecord, RunManifest, SynthesisResult
 from .report import ReportContext, RenderedReport, render_report
 from .state import PipelineState, RunLock, StateStore
@@ -25,128 +29,132 @@ RUN_STATUSES = frozenset({
 
 @dataclass(frozen=True, slots=True)
 class RunOutcome:
-    """The terminal state of one scheduled digest execution."""
-
     status: str
     run_id: str
     report_path: Path | None = None
     checkpoint: int | None = None
 
 
+@dataclass(slots=True)
+class _Lifecycle:
+    run_id: str
+    started_at: datetime
+    messages: tuple[MessageRecord, ...]
+    chunk_count: int = 0
+    artifact_id: str | None = None
+    delivery_state: str = "none"
+    summary_message_id: int | None = None
+    document_message_id: int | None = None
+    error_category: str | None = None
+
+
 class DigestPipeline:
     """Fetch, analyze, deliver, then commit a checkpoint exactly in that order."""
 
     def __init__(
-        self,
-        config: AppConfig,
-        source: Any,
-        state: StateStore,
-        codex: Any,
-        publisher: Any,
-        *,
-        report_dir: Path,
+        self, config: AppConfig, source: Any, state: StateStore, codex: Any,
+        publisher: Any, *, report_dir: Path,
         report_renderer: Callable[[SynthesisResult, ReportContext], RenderedReport] = render_report,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         lock_factory: Callable[[Path], AbstractContextManager[object]] = RunLock,
         pipeline_version: str = "0.1.0",
     ) -> None:
-        self.config = config
-        self.source = source
-        self.state = state
-        self.codex = codex
-        self.publisher = publisher
-        self.report_dir = report_dir
-        self.report_renderer = report_renderer
-        self.clock = clock
-        self.lock_factory = lock_factory
-        self.pipeline_version = pipeline_version
+        self.config, self.source, self.state = config, source, state
+        self.codex, self.publisher = codex, publisher
+        self.report_dir, self.report_renderer = report_dir, report_renderer
+        self.clock, self.lock_factory, self.pipeline_version = clock, lock_factory, pipeline_version
 
     async def bootstrap(self) -> PipelineState:
-        """Record the current newest ID, deliberately skipping historical backlog."""
+        """Record the newest source ID once, deliberately skipping all backlog."""
         with self.lock_factory(self.state.state_dir / "run.lock"):
             existing = self.state.load()
             if existing is not None:
                 return existing
-            latest_id = await self.source.latest_message_id()
-            return self.state.bootstrap(latest_id)
+            return self.state.bootstrap(await self.source.latest_message_id())
 
     async def run(self, dry_run: bool = False) -> RunOutcome:
-        """Run one full digest cycle without advancing state before confirmed delivery."""
+        """Execute one digest with recoverable artifacts and no early checkpoint commit."""
         with self.lock_factory(self.state.state_dir / "run.lock"):
             started_at = _aware(self.clock())
-            run_id = _run_id(started_at)
-            messages: tuple[MessageRecord, ...] = ()
-            delivered_uncommitted = False
-            manifest = self._manifest(run_id, started_at, 0, "started")
-            self.state.write_manifest(manifest)
+            lifecycle: _Lifecycle | None = None
             try:
                 checkpoint = self.state.load_required().last_processed_message_id
+                lifecycle = _Lifecycle(_pending_run_id(checkpoint, self.config.rules_hash), started_at, ())
+                self._record(lifecycle, "started")
                 messages = await self.source.fetch_after(checkpoint)
                 if not messages:
-                    self._write_status(run_id, started_at, 0, "no_new_messages")
-                    return RunOutcome("no_new_messages", run_id, checkpoint=checkpoint)
+                    self._record(lifecycle, "no_new_messages")
+                    return RunOutcome("no_new_messages", lifecycle.run_id, checkpoint=checkpoint)
+                lifecycle = _Lifecycle(_run_id(messages, self.config.rules_hash), started_at, messages)
+                self._record(lifecycle, "started")
 
-                run_dir = self.report_dir / ".runs" / run_id
+                run_dir = self.report_dir / ".runs" / lifecycle.run_id
+                chunks = chunk_messages(messages, self.config.batch.messages_per_batch, self.config.batch.max_characters)
+                lifecycle.chunk_count = len(chunks)
                 projection = self._rules_projection()
-                chunks = chunk_messages(
-                    messages, self.config.batch.messages_per_batch, self.config.batch.max_characters
-                )
-                extracted = [
-                    await self.codex.extract(chunk, projection, run_dir)
-                    for chunk in chunks
-                ]
+                extracted = [await self.codex.extract(chunk, projection, run_dir) for chunk in chunks]
                 expected_ids = {message.id for message in messages}
                 synthesis = await self.codex.synthesize(
                     extracted, projection, expected_ids, run_dir,
                     source_links={message.id: message.url for message in messages},
                 )
-                self._write_status(run_id, started_at, len(messages), "analyzed")
+                self._record(lifecycle, "analyzed")
 
                 report = self.report_renderer(synthesis, ReportContext(
-                    processed_ids=tuple(message.id for message in messages),
-                    excluded_ids=(),
-                    local_time=started_at,
-                    timezone=self.config.timezone,
-                    rules_hash=self.config.rules_hash,
-                    pipeline_version=self.pipeline_version,
-                    run_id=run_id,
-                    priority_ranks=self.config.priorities,
+                    processed_ids=tuple(message.id for message in messages), excluded_ids=(),
+                    local_time=started_at, timezone=self.config.timezone,
+                    rules_hash=self.config.rules_hash, pipeline_version=self.pipeline_version,
+                    run_id=lifecycle.run_id, priority_ranks=self.config.priorities,
                 ))
                 report_path = self._write_report(report)
-                self._write_status(run_id, started_at, len(messages), "rendered")
+                lifecycle.artifact_id = report_path.name
+                self._record(lifecycle, "rendered")
                 if dry_run:
-                    self._write_status(run_id, started_at, len(messages), "dry_run")
-                    return RunOutcome("dry_run", run_id, report_path, max(expected_ids))
+                    self._record(lifecycle, "dry_run")
+                    return RunOutcome("dry_run", lifecycle.run_id, report_path, max(expected_ids))
 
-                await self.publisher.publish(report, report_path)
-                self._write_status(run_id, started_at, len(messages), "delivered")
-                try:
-                    self.state.commit(max(expected_ids))
-                except Exception:
-                    delivered_uncommitted = True
-                    self._write_status(run_id, started_at, len(messages), "delivered_uncommitted")
-                    raise
-                self._write_status(run_id, started_at, len(messages), "committed")
-                self._cleanup_old_reports(started_at)
-                return RunOutcome("delivered", run_id, report_path, max(expected_ids))
+                lifecycle.summary_message_id = await self.publisher.send_summary(report)
+                lifecycle.delivery_state = "summary_sent"
+                self._record(lifecycle, "summary_sent")
+                lifecycle.document_message_id = await self.publisher.send_document(report, report_path)
+                lifecycle.delivery_state = "delivered"
+                self._record(lifecycle, "delivered")
+                self.state.commit(max(expected_ids))
+                self._record(lifecycle, "committed")
+                self._cleanup_old_artifacts(started_at)
+                return RunOutcome("delivered", lifecycle.run_id, report_path, max(expected_ids))
             except Exception as error:
-                if not delivered_uncommitted:
-                    self._write_failed_safely(run_id, started_at, len(messages))
+                if lifecycle is not None:
+                    lifecycle.error_category = _error_category(error)
+                    if lifecycle.delivery_state == "delivered":
+                        self._record_safely(lifecycle, "delivered_uncommitted")
+                    elif lifecycle.delivery_state == "summary_sent":
+                        self._record_safely(lifecycle, "summary_sent")
+                    else:
+                        self._record_safely(lifecycle, "failed")
                 if isinstance(error, DigestError):
                     raise
                 raise DigestError("digest pipeline failed") from error
 
-    def _manifest(self, run_id: str, started_at: datetime, count: int, status: str) -> RunManifest:
+    def _record(self, lifecycle: _Lifecycle, status: str) -> None:
         if status not in RUN_STATUSES:
             raise ValueError(f"unsupported run status: {status}")
-        return RunManifest(run_id, started_at, _aware(self.clock()), self.config.rules_hash, count, status)
+        ids = tuple(message.id for message in lifecycle.messages)
+        self.state.write_manifest(RunManifest(
+            run_id=lifecycle.run_id, started_at=lifecycle.started_at,
+            completed_at=_aware(self.clock()), rules_hash=self.config.rules_hash,
+            message_count=len(ids), status=status,
+            message_id_min=min(ids) if ids else None, message_id_max=max(ids) if ids else None,
+            chunk_count=lifecycle.chunk_count, artifact_id=lifecycle.artifact_id,
+            delivery_state=lifecycle.delivery_state,
+            summary_message_id=lifecycle.summary_message_id,
+            document_message_id=lifecycle.document_message_id,
+            error_category=lifecycle.error_category,
+        ))
 
-    def _write_status(self, run_id: str, started_at: datetime, count: int, status: str) -> None:
-        self.state.write_manifest(self._manifest(run_id, started_at, count, status))
-
-    def _write_failed_safely(self, run_id: str, started_at: datetime, count: int) -> None:
+    def _record_safely(self, lifecycle: _Lifecycle, status: str) -> None:
         try:
-            self._write_status(run_id, started_at, count, "failed")
+            self._record(lifecycle, status)
         except Exception:
             pass
 
@@ -156,31 +164,35 @@ class DigestPipeline:
         path.write_text(report.markdown, encoding="utf-8")
         return path
 
-    def _cleanup_old_reports(self, now: datetime) -> None:
+    def _cleanup_old_artifacts(self, now: datetime) -> None:
         cutoff = _aware(now) - timedelta(days=self.config.report.retention_days)
         if not self.report_dir.exists():
             return
         for path in self.report_dir.glob("*.md"):
-            try:
-                if datetime.fromtimestamp(path.stat().st_mtime, tz=UTC) < cutoff:
-                    path.unlink()
-            except OSError:
-                continue
+            self._remove_if_expired(path, cutoff, is_directory=False)
+        runs_dir = self.report_dir / ".runs"
+        if runs_dir.exists():
+            for path in runs_dir.iterdir():
+                if path.is_dir() and path.parent == runs_dir:
+                    self._remove_if_expired(path, cutoff, is_directory=True)
+
+    @staticmethod
+    def _remove_if_expired(path: Path, cutoff: datetime, *, is_directory: bool) -> None:
+        try:
+            if datetime.fromtimestamp(path.stat().st_mtime, tz=UTC) >= cutoff:
+                return
+            if is_directory:
+                rmtree(path)
+            else:
+                path.unlink()
+        except OSError:
+            return
 
     def _rules_projection(self) -> Mapping[str, object]:
         return {
             "rules_hash": self.config.rules_hash,
-            "rules": [
-                {
-                    "id": rule.id,
-                    "priority": rule.priority,
-                    "description": rule.description,
-                    "criteria": dict(rule.criteria),
-                }
-                for rule in self.config.rules if rule.enabled
-            ],
-            "catalogs": dict(self.config.catalogs),
-            "priorities": dict(self.config.priorities),
+            "rules": [{"id": rule.id, "priority": rule.priority, "description": rule.description, "criteria": dict(rule.criteria)} for rule in self.config.rules if rule.enabled],
+            "catalogs": dict(self.config.catalogs), "priorities": dict(self.config.priorities),
             "evidence_policy": dict(self.config.evidence_policy),
         }
 
@@ -191,5 +203,25 @@ def _aware(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _run_id(now: datetime) -> str:
-    return f"{now:%Y%m%dT%H%M%SZ}-{uuid4().hex}"
+def _run_id(messages: tuple[MessageRecord, ...], rules_hash: str) -> str:
+    payload = "\n".join([rules_hash, *(canonical_message_json(message) for message in messages)])
+    return f"mti-{sha256(payload.encode('utf-8')).hexdigest()[:24]}"
+
+
+def _pending_run_id(checkpoint: int, rules_hash: str) -> str:
+    payload = f"{checkpoint}\n{rules_hash}"
+    return f"mti-pending-{sha256(payload.encode('utf-8')).hexdigest()[:24]}"
+
+
+def _error_category(error: Exception) -> str:
+    if isinstance(error, SourceError):
+        return "source"
+    if isinstance(error, AnalysisError):
+        return "codex"
+    if isinstance(error, ValidationError):
+        return "validation"
+    if isinstance(error, DeliveryError):
+        return "delivery"
+    if isinstance(error, StateError):
+        return "state"
+    return "internal"

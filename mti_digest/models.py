@@ -117,3 +117,11 @@ class RunManifest:
     rules_hash: str
     message_count: int
     status: str = "started"
+    message_id_min: int | None = None
+    message_id_max: int | None = None
+    chunk_count: int = 0
+    artifact_id: str | None = None
+    delivery_state: str = "none"
+    summary_message_id: int | None = None
+    document_message_id: int | None = None
+    error_category: str | None = None

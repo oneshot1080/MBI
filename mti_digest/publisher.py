@@ -42,9 +42,17 @@ class TelegramPublisher:
 
     async def publish(self, report: RenderedReport, markdown_path: Path) -> DeliveryReceipt:
         """Deliver summary then report, leaving partial delivery visible to the caller."""
-        summary_id = await self._send_message(report.summary)
-        document_id = await self._send_document(report, markdown_path)
+        summary_id = await self.send_summary(report)
+        document_id = await self.send_document(report, markdown_path)
         return DeliveryReceipt(summary_message_id=summary_id, document_message_id=document_id)
+
+    async def send_summary(self, report: RenderedReport) -> int:
+        """Deliver only the summary, so callers can durably record its success."""
+        return await self._send_message(report.summary)
+
+    async def send_document(self, report: RenderedReport, markdown_path: Path) -> int:
+        """Deliver only the Markdown attachment after a recorded summary success."""
+        return await self._send_document(report, markdown_path)
 
     async def _send_message(self, summary: str) -> int:
         return await self._request(

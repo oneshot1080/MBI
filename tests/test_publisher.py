@@ -100,6 +100,18 @@ async def test_publish_preserves_html_safe_summary_then_sends_document(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_public_delivery_steps_expose_summary_success_before_document(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([ok_message(101), ok_message(102)])
+    publisher = TelegramPublisher(config(), http=http, sleep=asyncio.sleep)
+
+    assert await publisher.send_summary(report()) == 101
+    assert await publisher.send_document(report(), report_path(tmp_path)) == 102
+    assert [call.method for call in http.calls] == ["sendMessage", "sendDocument"]
+
+
+@pytest.mark.asyncio
 async def test_document_failure_raises_delivery_error_after_summary(tmp_path):
     from mti_digest.publisher import TelegramPublisher
 

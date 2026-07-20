@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -74,7 +75,8 @@ def deps(tmp_path) -> Deps:
     codex.extract = AsyncMock(return_value=SimpleNamespace(content="{}"))
     codex.synthesize = AsyncMock(return_value=SynthesisResult((), "No findings"))
     publisher = Mock()
-    publisher.publish = AsyncMock()
+    publisher.send_summary = AsyncMock(return_value=101)
+    publisher.send_document = AsyncMock(return_value=102)
     render = Mock(return_value=RenderedReport("summary", "# report\n", "digest.md", "run"))
     return Deps(source, state, codex, publisher, render)
 
@@ -100,7 +102,7 @@ async def test_bootstrap_uses_latest_message_as_silent_checkpoint(deps, tmp_path
     assert state == deps.state.bootstrap.return_value
     deps.source.latest_message_id.assert_awaited_once()
     deps.state.bootstrap.assert_called_once_with(99)
-    deps.publisher.publish.assert_not_awaited()
+    deps.publisher.send_summary.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -109,7 +111,7 @@ async def test_no_new_messages_is_silent_and_does_not_commit(deps, tmp_path):
 
     assert outcome.status == "no_new_messages"
     deps.codex.extract.assert_not_awaited()
-    deps.publisher.publish.assert_not_awaited()
+    deps.publisher.send_summary.assert_not_awaited()
     deps.state.commit.assert_not_called()
     assert [call.args[0].status for call in deps.state.write_manifest.call_args_list] == ["started", "no_new_messages"]
 
@@ -121,10 +123,19 @@ async def test_checkpoint_commits_only_after_both_outputs(deps, tmp_path):
     outcome = await pipeline(deps, tmp_path).run()
 
     assert outcome.status == "delivered"
-    assert deps.publisher.publish.await_count == 1
+    deps.publisher.send_summary.assert_awaited_once()
+    deps.publisher.send_document.assert_awaited_once()
     deps.state.commit.assert_called_once_with(12)
-    statuses = [call.args[0].status for call in deps.state.write_manifest.call_args_list]
-    assert statuses == ["started", "analyzed", "rendered", "delivered", "committed"]
+    statuses = [
+        call.args[0].status for call in deps.state.write_manifest.call_args_list
+        if call.args[0].message_count
+    ]
+    assert statuses == ["started", "analyzed", "rendered", "summary_sent", "delivered", "committed"]
+    manifest = deps.state.write_manifest.call_args_list[-1].args[0]
+    assert (manifest.message_id_min, manifest.message_id_max, manifest.chunk_count) == (11, 12, 1)
+    assert manifest.artifact_id == "digest.md"
+    assert (manifest.delivery_state, manifest.summary_message_id, manifest.document_message_id) == ("delivered", 101, 102)
+    assert manifest.error_category is None
 
 
 @pytest.mark.asyncio
@@ -136,7 +147,7 @@ async def test_failure_never_advances_checkpoint(deps, tmp_path, failure):
         "codex": (deps.codex.extract, AnalysisError("codex")),
         "validation": (deps.codex.synthesize, ValidationError("validation")),
         "render": (deps.render, ValueError("render")),
-        "publish": (deps.publisher.publish, DeliveryError("publish")),
+        "publish": (deps.publisher.send_document, DeliveryError("publish")),
     }
     target, error = failures[failure]
     if isinstance(target, AsyncMock):
@@ -148,7 +159,8 @@ async def test_failure_never_advances_checkpoint(deps, tmp_path, failure):
         await pipeline(deps, tmp_path).run()
 
     deps.state.commit.assert_not_called()
-    assert deps.state.write_manifest.call_args_list[-1].args[0].status == "failed"
+    expected_status = "summary_sent" if failure == "publish" else "failed"
+    assert deps.state.write_manifest.call_args_list[-1].args[0].status == expected_status
 
 
 @pytest.mark.asyncio
@@ -159,8 +171,68 @@ async def test_commit_failure_after_delivery_marks_manifest_for_duplicate_retry(
     with pytest.raises(StateDurabilityError):
         await pipeline(deps, tmp_path).run()
 
-    deps.publisher.publish.assert_awaited_once()
+    deps.publisher.send_document.assert_awaited_once()
     assert deps.state.write_manifest.call_args_list[-1].args[0].status == "delivered_uncommitted"
+
+
+@pytest.mark.asyncio
+async def test_document_failure_preserves_summary_sent_for_duplicate_safe_retry(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11),)
+    deps.publisher.send_document.side_effect = DeliveryError("document")
+
+    with pytest.raises(DeliveryError):
+        await pipeline(deps, tmp_path).run()
+
+    deps.state.commit.assert_not_called()
+    assert deps.state.write_manifest.call_args_list[-1].args[0].status == "summary_sent"
+
+
+@pytest.mark.asyncio
+async def test_post_delivery_manifest_failure_is_never_reclassified_as_failed(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11),)
+    deps.state.write_manifest.side_effect = [None, None, None, None, None, StateError("manifest"), None]
+
+    with pytest.raises(StateError):
+        await pipeline(deps, tmp_path).run()
+
+    deps.state.commit.assert_not_called()
+    assert deps.state.write_manifest.call_args_list[-1].args[0].status == "delivered_uncommitted"
+
+
+@pytest.mark.asyncio
+async def test_same_batch_and_rules_reuse_stable_run_id_after_commit_failure(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11), message(12))
+    deps.state.commit.side_effect = StateError("commit")
+
+    with pytest.raises(StateError):
+        await pipeline(deps, tmp_path).run()
+    first_run_id = deps.state.write_manifest.call_args_list[-1].args[0].run_id
+
+    deps.state.write_manifest.reset_mock()
+    deps.state.commit.side_effect = None
+    outcome = await pipeline(deps, tmp_path).run()
+
+    assert outcome.run_id == first_run_id
+
+
+@pytest.mark.asyncio
+async def test_successful_commit_cleans_old_report_and_run_artifacts_only(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11),)
+    reports = tmp_path / "reports"
+    old_report = reports / "old.md"
+    old_run = reports / ".runs" / "old"
+    old_run.mkdir(parents=True)
+    old_report.parent.mkdir(parents=True, exist_ok=True)
+    old_report.write_text("old", encoding="utf-8")
+    (old_run / "artifact.json").write_text("old", encoding="utf-8")
+    old_time = (datetime(2026, 7, 20, 8, tzinfo=UTC) - timedelta(days=31)).timestamp()
+    os.utime(old_report, (old_time, old_time))
+    os.utime(old_run, (old_time, old_time))
+
+    await pipeline(deps, tmp_path).run()
+
+    assert not old_report.exists()
+    assert not old_run.exists()
 
 
 @pytest.mark.asyncio
@@ -182,6 +254,6 @@ async def test_dry_run_analyzes_and_writes_report_without_delivery_or_commit(dep
 
     assert outcome.status == "dry_run"
     assert outcome.report_path is not None and outcome.report_path.read_text(encoding="utf-8") == "# report\n"
-    deps.publisher.publish.assert_not_awaited()
+    deps.publisher.send_summary.assert_not_awaited()
     deps.state.commit.assert_not_called()
     assert deps.state.write_manifest.call_args_list[-1].args[0].status == "dry_run"
