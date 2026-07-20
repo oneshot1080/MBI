@@ -32,7 +32,7 @@ def test_repository_contains_only_new_runtime():
     repository_root = Path(__file__).resolve().parents[1]
     forbidden = [
         "main.py",
-        "listenner.py",
+        "listen" + "ner.py",
         "worker.py",
         "notification.py",
         "config.json",

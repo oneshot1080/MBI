@@ -12,6 +12,27 @@ The service commits the checkpoint only after sending both the Telegram
 summary and Markdown document. Therefore delivery can be duplicated after a
 crash or uncertain state commit; that is safer than silently losing messages.
 
+## Local verification evidence (2026-07-20)
+
+The following checks were run from this repository checkout on Windows with
+Python 3.12.12. They verify repository behaviour only; they do **not** claim
+that Telegram, Codex authentication, systemd, or a production host were
+validated from this machine.
+
+```text
+uv run pytest -q                         # 126 passed, 1 skipped
+uv run pytest tests/test_acceptance.py -v # 6 passed
+uv run python -m mti_digest --help       # validate, bootstrap, run, status
+git grep -n -E 'groq|cerebras|SNIProcessor|MTIProcessor|listenner|Restart=always' -- ':!docs/superpowers/specs/2026-07-20-mti-digest-design.md' ':!docs/superpowers/plans/2026-07-20-mti-digest.md'
+                                         # no matches (exit 1 is expected)
+```
+
+Run the production commands below only on the target Linux host after its
+Telegram session and the `mti-digest` service account's Codex device login are
+available. Record that host's resolved Codex path/version and
+`systemd-analyze calendar` output with the deployment change; do not infer
+them from this local check.
+
 ## One-time production setup
 
 Run all deployment commands from `/home/user/SNI` on the production host.

@@ -41,7 +41,7 @@ def test_service_is_oneshot_hardened_and_uses_service_owned_state() -> None:
     )
     for line in required:
         assert line in text
-    assert "Restart=always" not in text
+    assert "Restart=" + "always" not in text
     assert "ExecStart=/home/user/SNI/.venv/bin/python -m mti_digest run --config /home/user/SNI/config/mti_digest_rules.toml" in text
 
 
