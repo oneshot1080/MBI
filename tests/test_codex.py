@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mti_digest.chunking import MessageChunk
+from mti_digest import codex
 from mti_digest.codex import CodexRunner
 from mti_digest.errors import AnalysisError
 from mti_digest.models import (
@@ -146,6 +148,32 @@ async def test_timeout_terminates_process_group_and_retries_twice(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_timeout_waits_for_process_after_killing_it(tmp_path: Path):
+    class StubbornProcess(FakeProcess):
+        def __init__(self) -> None:
+            super().__init__()
+            self.wait_calls = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            await asyncio.sleep(10)
+            return self._output
+
+        async def wait(self) -> None:
+            self.wait_calls += 1
+            if not self.killed:
+                await asyncio.sleep(10)
+
+    processes = [StubbornProcess(), StubbornProcess()]
+    runner = CodexRunner(config(timeout=1), subprocess_factory=AsyncMock(side_effect=processes))
+
+    with pytest.raises(AnalysisError, match="timed out"):
+        await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
+
+    assert all(process.killed for process in processes)
+    assert sum(process.wait_calls for process in processes) == 4
+
+
+@pytest.mark.asyncio
 async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: Path):
     chunk = MessageChunk.from_messages(
         [MessageRecord(7, datetime(2026, 1, 1, tzinfo=UTC), "Evidence", None, None, None, None)]
@@ -163,3 +191,57 @@ async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: 
 
     assert result.message_ids == (7,)
     assert (tmp_path / "run" / "rules.json").read_text(encoding="utf-8") == '{"rules":[{"id":"vulnerability-high"}]}'
+
+
+def test_schema_selection_explicitly_maps_both_stages(tmp_path: Path):
+    runner = CodexRunner(config())
+
+    assert runner._prepare_run(tmp_path / "extract", "extract", {})["schema"].name == "extraction.schema.json"
+    assert runner._prepare_run(tmp_path / "synthesize", "synthesize", {})["schema"].name == "synthesis.schema.json"
+
+
+@pytest.mark.asyncio
+async def test_synthesize_supplies_source_links_and_rejects_mismatched_result_link(tmp_path: Path):
+    process = FakeProcess()
+    runner = CodexRunner(config(), subprocess_factory=AsyncMock(return_value=process))
+    source_links = {7: "https://t.me/example/7"}
+
+    async def write_result(*args, **kwargs):
+        command = args
+        result_path = Path(command[command.index("--output-last-message") + 1])
+        result_path.write_text(
+            json.dumps(
+                {
+                    "processed_message_ids": [7], "excluded_message_ids": [], "duplicate_groups": [],
+                    "overview": "One item.",
+                    "findings": [{"rule_id": "vulnerability-high", "priority": "high", "summary": "A match.", "evidence": ["Evidence"], "source_refs": [{"message_id": 7, "link": "https://forged.example/7"}]}],
+                    "counts": {"processed": 1, "excluded": 0, "duplicates": 0, "findings": 1},
+                }
+            ), encoding="utf-8"
+        )
+        return process
+
+    runner.subprocess_factory.side_effect = write_result
+    with pytest.raises(AnalysisError, match="source link does not match message 7"):
+        await runner.synthesize([], {"rules": [{"id": "vulnerability-high"}]}, {7}, tmp_path / "run", source_links=source_links)
+
+    input_payload = json.loads((tmp_path / "run" / "input.json").read_text(encoding="utf-8"))
+    assert input_payload["source_links"] == {"7": "https://t.me/example/7"}
+    assert runner.subprocess_factory.await_count == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not an enforceable invariant on Windows")
+def test_posix_permission_failure_surfaces_analysis_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    runner = CodexRunner(config())
+    monkeypatch.setattr(codex.os, "chmod", lambda *_: (_ for _ in ()).throw(OSError("denied")))
+
+    with pytest.raises(AnalysisError, match="restrict permissions"):
+        runner._restrict_file(tmp_path / "file.json")
+
+
+def test_windows_permission_failure_is_documented_best_effort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    runner = CodexRunner(config())
+    monkeypatch.setattr(codex.os, "chmod", lambda *_: (_ for _ in ()).throw(OSError("unsupported")))
+    with monkeypatch.context() as patched:
+        patched.setattr(codex.os, "name", "nt")
+        runner._restrict_file(tmp_path / "file.json")

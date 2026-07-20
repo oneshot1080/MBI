@@ -19,6 +19,10 @@ from .validation import validate_extraction, validate_synthesis
 _ENV_ALLOWLIST = ("PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE")
 _STDERR_LIMIT = 2_000
 _SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
+_SCHEMAS = {
+    "extract": "extraction.schema.json",
+    "synthesize": "synthesis.schema.json",
+}
 
 
 class CodexRunner:
@@ -67,6 +71,8 @@ class CodexRunner:
         rules_projection: Mapping[str, object],
         expected_ids: set[int],
         run_dir: Path,
+        *,
+        source_links: Mapping[int, str | None],
     ) -> SynthesisResult:
         """Synthesize only validated chunk outputs and the safe rule projection."""
         prepared = self._prepare_run(run_dir, "synthesize", rules_projection)
@@ -75,6 +81,7 @@ class CodexRunner:
                 {
                     "chunk_results": [json.loads(result.content) for result in chunk_results],
                     "expected_message_ids": sorted(expected_ids),
+                    "source_links": {str(message_id): source_links[message_id] for message_id in sorted(source_links)},
                 },
                 ensure_ascii=False,
                 separators=(",", ":"),
@@ -86,7 +93,7 @@ class CodexRunner:
 
         def validate(result_path: Path) -> SynthesisResult:
             return validate_synthesis(
-                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir
+                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links
             )
 
         return await self._invoke(
@@ -156,9 +163,10 @@ class CodexRunner:
         rules_path.write_text(json.dumps(rules_projection, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
         self._restrict_file(rules_path)
         input_file = run_dir / "input.json"
-        schema = self._schema_dir / f"{stage}ion.schema.json"
-        if stage == "extract":
-            schema = self._schema_dir / "extraction.schema.json"
+        try:
+            schema = self._schema_dir / _SCHEMAS[stage]
+        except KeyError as error:
+            raise AnalysisError(f"unsupported Codex stage: {stage}") from error
         prompt_path = run_dir / "prompt.txt"
         prompt_path.write_text(self._prompt_text(stage, input_file), encoding="utf-8")
         self._restrict_file(prompt_path)
@@ -207,6 +215,11 @@ class CodexRunner:
                     process.kill()
             except (OSError, ProcessLookupError):
                 pass
+            try:
+                async with asyncio.timeout(2):
+                    await wait()
+            except TimeoutError as error:
+                raise AnalysisError("Codex process did not exit after kill") from error
 
     def _redact_stderr(self, stderr: bytes) -> str:
         return self._redact(stderr.decode("utf-8", errors="replace"))[:_STDERR_LIMIT]
@@ -219,14 +232,18 @@ class CodexRunner:
 
     @staticmethod
     def _restrict_directory(path: Path) -> None:
+        """Enforce private run directories where POSIX permissions are meaningful."""
         try:
             os.chmod(path, 0o700)
-        except OSError:
-            pass
+        except OSError as error:
+            if os.name != "nt":
+                raise AnalysisError(f"unable to restrict permissions on {path}") from error
 
     @staticmethod
     def _restrict_file(path: Path) -> None:
+        """Enforce private result/input files; Windows chmod is best-effort only."""
         try:
             os.chmod(path, 0o600)
-        except OSError:
-            pass
+        except OSError as error:
+            if os.name != "nt":
+                raise AnalysisError(f"unable to restrict permissions on {path}") from error
