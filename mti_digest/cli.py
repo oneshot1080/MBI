@@ -40,6 +40,10 @@ EXIT_ALREADY_RUNNING = 75
 _DEFAULT_CONFIG_PATH = Path("config/mti_digest_rules.toml")
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _REPORT_DIR_ENV = "MTI_REPORT_DIR"
+_CODEX_ENV_ALLOWLIST = (
+    "PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE",
+    "LANG", "LC_ALL", "LC_CTYPE",
+)
 
 
 @dataclass(slots=True)
@@ -218,6 +222,7 @@ def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> No
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                env=_codex_environment(),
                 timeout=max(1, min(timeout_seconds, 30)),
                 check=False,
             )
@@ -226,6 +231,15 @@ def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> No
             raise ConfigError("Codex authentication/readiness check failed") from error
         if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
             raise ConfigError("Codex authentication/readiness check failed")
+
+
+def _codex_environment() -> dict[str, str]:
+    """Pass only Codex runtime prerequisites, never application credentials."""
+    return {
+        name: value
+        for name in _CODEX_ENV_ALLOWLIST
+        if (value := os.environ.get(name)) is not None
+    }
 
 
 async def _bootstrap_production(config: AppConfig) -> PipelineState:

@@ -230,6 +230,38 @@ def test_codex_auth_probe_is_bounded_schema_constrained_and_noninteractive(monke
     assert runner.call_args.kwargs["timeout"] == 30
 
 
+def test_codex_auth_probe_uses_minimal_secret_free_environment(monkeypatch, tmp_path):
+    from mti_digest import cli
+
+    schema = tmp_path / "schema.json"
+    schema.write_text('{"type":"object"}', encoding="utf-8")
+    monkeypatch.setattr(cli.os, "environ", {
+        "PATH": "/usr/bin",
+        "HOME": "/home/mti",
+        "CODEX_HOME": "/var/lib/mti-digest/codex",
+        "LANG": "C.UTF-8",
+        "MTI_API_HASH": "telegram-secret",
+        "MTI_BOT_TOKEN": "bot-secret",
+    })
+
+    def probe(command, **_kwargs):
+        Path(command[command.index("--output-last-message") + 1]).write_text('{"accounts":[]}', encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    runner = Mock(side_effect=probe)
+    monkeypatch.setattr(cli.subprocess, "run", runner)
+
+    cli._check_codex_auth("codex", schema, 60)
+
+    environment = runner.call_args.kwargs["env"]
+    assert environment == {
+        "PATH": "/usr/bin",
+        "HOME": "/home/mti",
+        "CODEX_HOME": "/var/lib/mti-digest/codex",
+        "LANG": "C.UTF-8",
+    }
+
+
 def test_codex_auth_probe_failure_is_config_error(monkeypatch, tmp_path):
     from mti_digest import cli
 
