@@ -32,6 +32,7 @@ def source_ref(message_id: int, link: str | None = None):
 
 def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] | None = None):
     return {
+        "contract_version": "v1",
         "processed_message_ids": processed_ids,
         "excluded_message_ids": [],
         "duplicate_groups": [],
@@ -39,9 +40,14 @@ def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] |
         "findings": [
             {
                 "rule_id": rule_id,
+                "matched_rule_ids": [rule_id],
                 "priority": "high",
+                "confidence": 0.8,
                 "summary": "A reported vulnerability requires review.",
                 "evidence": ["https://t.me/example/1"],
+                "uncertainty": [], "recommended_actions": [], "cves": [], "cvss": [],
+                "exploitation_status": None, "affected_products": [], "platforms": [],
+                "regions": [], "targets": [], "malware_or_actor": [],
                 "source_refs": [source_ref(1)],
             }
             for rule_id in (matched_rule_ids or [])
@@ -100,6 +106,24 @@ def test_synthesis_rejects_unknown_rule(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["invented-rule"])
 
     with pytest.raises(ValidationError, match="unknown rule id"):
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+@pytest.mark.parametrize("field,value", [("contract_version", "v2"), ("confidence", None), ("matched_rule_ids", None)])
+def test_synthesis_rejects_contract_version_or_required_structured_fields(schema_dir: Path, field: str, value: object):
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    if value is None:
+        payload["findings"][0].pop(field)
+    elif field == "contract_version":
+        payload[field] = value
+    with pytest.raises(ValidationError):
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+def test_synthesis_rejects_smuggled_unknown_plural_rule_id(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    payload["findings"][0]["matched_rule_ids"] = ["vulnerability-high", "invented-rule"]
+    with pytest.raises(ValidationError, match="unknown rule id: invented-rule"):
         validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
 
 

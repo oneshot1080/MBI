@@ -107,6 +107,7 @@ class DigestPipeline:
                     local_time=started_at, timezone=self.config.timezone,
                     rules_hash=self.config.rules_hash, pipeline_version=self.pipeline_version,
                     run_id=lifecycle.run_id, priority_ranks=self.config.priorities,
+                    read_ids=tuple(message.id for message in messages),
                 ))
                 report_path = self._write_report(report)
                 lifecycle.artifact_id = report_path.name

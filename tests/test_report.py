@@ -120,3 +120,12 @@ def test_report_renders_structured_evidence_and_aggregate_accounting():
     for value in ("Độ tin cậy: 0.90", "CVE-2026-1", "CVSS unverified", "Khuyến nghị: Patch", "Message IDs đã xử lý: 7", "Theo ưu tiên: high=1", "Theo quy tắc: popular-products=1, vulnerability-high=1"):
         assert value in report.markdown
     assert "Ưu tiên: high: 1" in report.summary
+
+
+def test_read_count_remains_complete_when_analyzer_excludes_messages():
+    context = sample_context(processed_ids=(7,), excluded_ids=(8,), read_ids=(7, 8))
+    report = render_report(SynthesisResult((), "Overview", processed_message_ids=(7,), excluded_message_ids=(8,)), context)
+
+    assert "Đã đọc: 2 tin" in report.summary
+    assert "Đã xử lý: 1" in report.markdown
+    assert "Loại trừ: 1" in report.markdown

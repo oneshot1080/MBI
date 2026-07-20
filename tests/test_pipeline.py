@@ -149,6 +149,7 @@ async def test_pipeline_uses_analyzer_processed_and_excluded_accounting_in_repor
     context = deps.render.call_args.args[1]
     assert context.processed_ids == (11,)
     assert context.excluded_ids == (12,)
+    assert context.read_ids == (11, 12)
 
 
 @pytest.mark.asyncio

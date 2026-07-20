@@ -18,6 +18,12 @@ rules projection, fixed prompt, and a copied output schema there, then starts
 Codex with that directory as its working directory. No repository path,
 Telegram credential, destination, or pipeline state is passed to Codex.
 
+The service does not execute the Git checkout. During deployment, `deploy.sh`
+copies only the package, rules, and dependency metadata into
+`/var/lib/mti-digest/runtime`, creates its virtual environment there, and the
+unit makes `/home/user/SNI` inaccessible. Codex therefore cannot read the
+checkout; its working directory remains the per-stage private directory.
+
 ## Local verification evidence (2026-07-20)
 
 The following checks were run from this repository checkout on Windows with

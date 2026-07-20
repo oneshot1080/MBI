@@ -28,7 +28,7 @@ def _validate_known_rules(entries: Iterable[Mapping[str, Any]], enabled_rule_ids
         {
             rule_id
             for entry in entries
-            for rule_id in entry.get("matched_rule_ids", [entry.get("rule_id")])
+            for rule_id in (entry.get("rule_id"), *entry.get("matched_rule_ids", []))
             if rule_id is not None and rule_id not in enabled_rule_ids
         }
     )

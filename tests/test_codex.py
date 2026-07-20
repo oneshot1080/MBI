@@ -221,9 +221,9 @@ async def test_synthesize_supplies_source_links_and_rejects_mismatched_result_li
         result_path.write_text(
             json.dumps(
                 {
-                    "processed_message_ids": [7], "excluded_message_ids": [], "duplicate_groups": [],
+                    "contract_version": "v1", "processed_message_ids": [7], "excluded_message_ids": [], "duplicate_groups": [],
                     "overview": "One item.",
-                    "findings": [{"rule_id": "vulnerability-high", "priority": "high", "summary": "A match.", "evidence": ["Evidence"], "source_refs": [{"message_id": 7, "link": "https://forged.example/7"}]}],
+                        "findings": [{"rule_id": "vulnerability-high", "matched_rule_ids": ["vulnerability-high"], "priority": "high", "confidence": 0.8, "summary": "A match.", "evidence": ["Evidence"], "uncertainty": [], "recommended_actions": [], "cves": [], "cvss": [], "exploitation_status": None, "affected_products": [], "platforms": [], "regions": [], "targets": [], "malware_or_actor": [], "source_refs": [{"message_id": 7, "link": "https://forged.example/7"}]}],
                     "counts": {"processed": 1, "excluded": 0, "duplicates": 0, "findings": 1},
                 }
             ), encoding="utf-8"

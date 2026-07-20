@@ -9,7 +9,8 @@ STATE_DIR=/var/lib/mti-digest
 ENV_DIR=/etc/mti-digest
 ENV_FILE=$ENV_DIR/mti-digest.env
 CODEX_HOME=$STATE_DIR/codex
-PYTHON=$CHECKOUT_DIR/.venv/bin/python
+RUNTIME_DIR=$STATE_DIR/runtime
+PYTHON=$RUNTIME_DIR/.venv/bin/python
 
 die() {
     printf '%s\n' "$*" >&2
@@ -55,7 +56,7 @@ ensure_layout() {
     if ! id "$SERVICE_USER" >/dev/null 2>&1; then
         useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mti-digest
 }
@@ -81,7 +82,11 @@ verify_credentials() {
 
 sync_dependencies() {
     require_command uv
-    (cd "$CHECKOUT_DIR" && uv sync --frozen)
+    rm -rf "$RUNTIME_DIR"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$RUNTIME_DIR"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$RUNTIME_DIR/"
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$RUNTIME_DIR"
+    run_as_service_user uv sync --frozen --project "$RUNTIME_DIR"
 }
 
 validate_application() {

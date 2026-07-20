@@ -30,6 +30,7 @@ class ReportContext:
     run_id: str
     priority_ranks: Mapping[str, int]
     telegram_max_length: int = _DEFAULT_TELEGRAM_MAX_LENGTH
+    read_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +63,7 @@ def _as_local_time(value: datetime, timezone: ZoneInfo) -> datetime:
 def _counts(result: SynthesisResult, context: ReportContext) -> dict[str, int]:
     duplicates = sum(len(group.duplicate_message_ids) for group in result.duplicate_groups)
     return {
-        "read": len(context.processed_ids),
+        "read": len(context.read_ids or context.processed_ids),
         "processed": len(context.processed_ids),
         "excluded": len(context.excluded_ids),
         "duplicates": duplicates,

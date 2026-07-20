@@ -36,13 +36,14 @@ def test_service_is_oneshot_hardened_and_uses_service_owned_state() -> None:
         "UMask=0077",
         "NoNewPrivileges=true",
         "ProtectSystem=strict",
-        "ProtectHome=read-only",
+        "ProtectHome=tmpfs",
         "TimeoutStartSec=55min",
     )
     for line in required:
         assert line in text
     assert "Restart=" + "always" not in text
-    assert "ExecStart=/home/user/SNI/.venv/bin/python -m mti_digest run --config /home/user/SNI/config/mti_digest_rules.toml" in text
+    assert "WorkingDirectory=/var/lib/mti-digest/work" in text
+    assert "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml" in text
 
 
 def test_deploy_disables_legacy_only_after_preflight_then_enables_timer() -> None:
@@ -78,6 +79,16 @@ def test_deploy_rejects_telegram_sessions_outside_service_state() -> None:
     assert 'case "$MTI_SOURCE_SESSION" in' in text
     assert '"$STATE_DIR"/*)' in text
     assert 'MTI_SOURCE_SESSION must be inside $STATE_DIR' in text
+
+
+def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
+    text = _text("systemd/mti-digest.service")
+    deploy = _text("deploy.sh")
+    assert "ProtectHome=tmpfs" in text
+    assert "InaccessiblePaths=/home/user/SNI" in text
+    assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
+    assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$RUNTIME_DIR/"' in deploy
+    assert 'run_as_service_user uv sync --frozen --project "$RUNTIME_DIR"' in deploy
 
 
 def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:

@@ -7,11 +7,11 @@ After=network-online.target
 Type=oneshot
 User=mti-digest
 Group=mti-digest
-WorkingDirectory=/home/user/SNI
+WorkingDirectory=/var/lib/mti-digest/work
 EnvironmentFile=/etc/mti-digest/mti-digest.env
 Environment=HOME=/var/lib/mti-digest
 Environment=CODEX_HOME=/var/lib/mti-digest/codex
-ExecStart=/home/user/SNI/.venv/bin/python -m mti_digest run --config /home/user/SNI/config/mti_digest_rules.toml
+ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml
 RuntimeDirectory=mti-digest
 StateDirectory=mti-digest
 LogsDirectory=mti-digest
@@ -19,10 +19,8 @@ UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=read-only
-# Codex itself is always launched from a 0700 per-run directory containing
-# only the input projection, copied schema, and fixed prompt; it is not given
-# a repository path through the invocation or environment.
+ProtectHome=tmpfs
+InaccessiblePaths=/home/user/SNI
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
