@@ -168,3 +168,38 @@ def test_status_uses_local_state_only_and_redacts_secrets(cli_deps, capsys):
     assert "api-hash-secret" not in output
     assert "bot-token-secret" not in output
     cli_deps.source.fetch_after.assert_not_awaited()
+
+
+def test_status_works_after_credentials_are_rotated_or_missing(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    cli_deps.state.load.return_value = PipelineState(50, datetime(2026, 7, 20, tzinfo=UTC))
+    dependencies = cli_deps.as_cli()
+    dependencies.load_config.side_effect = ConfigError("missing MTI_API_HASH")
+
+    assert main(["status", "--config", str(cli_deps.config_path)], deps=dependencies) == 0
+    assert "checkpoint: 50" in capsys.readouterr().out
+    dependencies.load_config.assert_not_called()
+
+
+def test_codex_version_check_is_bounded_and_noninteractive(monkeypatch):
+    from mti_digest import cli
+
+    runner = Mock(return_value=SimpleNamespace(returncode=0))
+    monkeypatch.setattr(cli.subprocess, "run", runner)
+
+    cli._check_codex_version("/usr/local/bin/codex", 900)
+
+    assert runner.call_args.args[0] == ["/usr/local/bin/codex", "--version"]
+    assert runner.call_args.kwargs["stdin"] is cli.subprocess.DEVNULL
+    assert runner.call_args.kwargs["timeout"] == 30
+    assert runner.call_args.kwargs["check"] is False
+
+
+def test_codex_version_failure_is_config_error(monkeypatch):
+    from mti_digest import cli
+
+    monkeypatch.setattr(cli.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=1)))
+
+    with pytest.raises(ConfigError, match="readiness"):
+        cli._check_codex_version("codex", 60)

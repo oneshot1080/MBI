@@ -9,11 +9,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TextIO
 
 import aiohttp
 
@@ -49,7 +48,7 @@ class CliDependencies:
     config_path: Path = _DEFAULT_CONFIG_PATH
     load_config: Callable[[Path, Mapping[str, str]], AppConfig] = load_config
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
-    state_factory: Callable[[AppConfig], StateStore] = field(default=lambda _config: StateStore(_state_dir()))
+    state_factory: Callable[[], StateStore] = field(default=lambda: StateStore(_state_dir()))
     source_factory: Callable[[AppConfig], TelegramSource] = TelegramSource
     run_pipeline: Callable[[AppConfig, bool], Awaitable[RunOutcome]] | None = None
     bootstrap_pipeline: Callable[[AppConfig], Awaitable[PipelineState]] | None = None
@@ -76,17 +75,17 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         return int(error.code)
     config_path = Path(arguments.config)
     try:
+        if arguments.command == "status":
+            _print_status(dependencies)
+            return EXIT_OK
         config = dependencies.load_config(config_path, dependencies.environ)
         if arguments.command == "validate":
             assert dependencies.runtime_validator is not None
             dependencies.runtime_validator(config)
             _write(dependencies.stdout, "configuration valid")
             return EXIT_OK
-        if arguments.command == "status":
-            _print_status(dependencies, config)
-            return EXIT_OK
         if arguments.command == "bootstrap":
-            state = dependencies.state_factory(config)
+            state = dependencies.state_factory()
             if state.load() is not None:
                 raise StateError("state already initialized; bootstrap is refused")
             assert dependencies.bootstrap_pipeline is not None
@@ -121,8 +120,8 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
     return parser
 
 
-def _print_status(deps: CliDependencies, config: AppConfig) -> None:
-    store = deps.state_factory(config)
+def _print_status(deps: CliDependencies) -> None:
+    store = deps.state_factory()
     state = store.load()
     manifests = _manifests(Path(store.state_dir))
     manifest = _latest_manifest(manifests)
@@ -173,7 +172,7 @@ def _validate_runtime(config: AppConfig) -> None:
         json.loads(schema.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError("Codex output schema cannot be loaded") from error
-    _check_codex_auth(executable, schema, config.codex.timeout_seconds)
+    _check_codex_version(executable, config.codex.timeout_seconds)
 
 
 def _resolve_executable(binary: Path) -> str | None:
@@ -183,29 +182,22 @@ def _resolve_executable(binary: Path) -> str | None:
     return shutil.which(candidate)
 
 
-def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> None:
-    """Use a tiny schema-constrained ephemeral call to confirm usable Codex auth."""
-    with tempfile.TemporaryDirectory(prefix="mti-digest-validate-") as directory:
-        output = Path(directory) / "codex-auth.json"
-        try:
-            completed = subprocess.run(
-                [
-                    executable, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
-                    "--ignore-rules", "--sandbox", "read-only", "--ask-for-approval", "never",
-                    "--output-schema", str(schema), "--output-last-message", str(output), "--cd", directory,
-                    'Return exactly {"accounts": []}.',
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ConfigError("Codex authentication/readiness check failed") from error
-        if completed.returncode != 0 or not output.exists():
-            raise ConfigError("Codex authentication/readiness check failed")
+def _check_codex_version(executable: str, timeout_seconds: int) -> None:
+    """Confirm that the configured Codex binary can start without side effects."""
+    try:
+        completed = subprocess.run(
+            [executable, "--version"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=max(1, min(timeout_seconds, 30)),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ConfigError("Codex readiness check failed") from error
+    if completed.returncode != 0:
+        raise ConfigError("Codex readiness check failed")
 
 
 async def _bootstrap_production(config: AppConfig) -> PipelineState:
