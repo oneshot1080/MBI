@@ -24,6 +24,12 @@ class PipelineState:
     updated_at: datetime
 
 
+class StateDurabilityError(StateError):
+    """A state replacement succeeded but its directory sync did not."""
+
+    checkpoint_may_have_advanced = True
+
+
 def utc_now() -> datetime:
     """Return the current time with an explicit UTC offset."""
 
@@ -38,29 +44,40 @@ def _timestamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _atomic_json_write(path: Path, payload: dict[str, Any], error_message: str) -> None:
+def _atomic_json_write(
+    path: Path,
+    payload: dict[str, Any],
+    error_message: str,
+    post_replace_error: type[StateError] = StateError,
+) -> None:
     """Durably replace *path* with compact UTF-8 JSON from its own directory."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            json.dump(payload, temporary_file, ensure_ascii=False, separators=(",", ":"))
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, path)
-        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                json.dump(payload, temporary_file, ensure_ascii=False, separators=(",", ":"))
+                temporary_file.flush()
+                os.fsync(temporary_file.fileno())
+            os.replace(temporary_path, path)
+            temporary_path = None
+        except (OSError, TypeError, ValueError) as error:
+            raise StateError(error_message) from error
         if os.name == "posix":
-            directory_fd = os.open(path.parent, os.O_RDONLY)
             try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-    except (OSError, TypeError, ValueError) as error:
-        raise StateError(error_message) from error
+                directory_fd = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except OSError as error:
+                raise post_replace_error(
+                    f"{error_message}; durability is uncertain"
+                ) from error
     finally:
         if temporary_path is not None:
             try:
@@ -107,9 +124,14 @@ class StateStore:
     def bootstrap(self, latest_id: int) -> PipelineState:
         """Create the initial checkpoint exactly once."""
 
-        if self.state_path.exists():
-            raise StateError("state already initialized")
-        return self._write_state(PipelineState(latest_id, utc_now()))
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with FileLock(self.state_dir / ".bootstrap.lock", timeout=0):
+                if self.state_path.exists():
+                    raise StateError("state already initialized")
+                return self._write_state(PipelineState(latest_id, utc_now()))
+        except Timeout as error:
+            raise StateError("state bootstrap already in progress") from error
 
     def commit(self, last_processed_message_id: int) -> PipelineState:
         """Atomically advance the checkpoint without allowing regression."""
@@ -149,6 +171,7 @@ class StateStore:
                 "updated_at": _timestamp(state.updated_at),
             },
             "atomic state commit failed",
+            StateDurabilityError,
         )
         return state
 
