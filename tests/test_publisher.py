@@ -1,0 +1,169 @@
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from mti_digest.errors import DeliveryError
+from mti_digest.models import TelegramConfig
+from mti_digest.report import RenderedReport
+
+
+@dataclass
+class Call:
+    method: str
+    url: str
+    kwargs: dict
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: dict):
+        self.status = status
+        self._body = body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def json(self, content_type=None):
+        return self._body
+
+
+class FakeBotApi:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        method = url.rsplit("/", 1)[-1]
+        self.calls.append(Call(method, url, kwargs))
+        response = next(self.responses)
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+
+def ok_message(message_id):
+    return FakeResponse(200, {"ok": True, "result": {"message_id": message_id}})
+
+
+def error_response(status, description="bad request", retry_after=None):
+    parameters = {"retry_after": retry_after} if retry_after is not None else {}
+    return FakeResponse(status, {"ok": False, "description": description, "parameters": parameters})
+
+
+def config():
+    return TelegramConfig(
+        api_id=1,
+        api_hash="api-hash",
+        session=Path("telegram.session"),
+        source_channel="mti-source",
+        bot_token="123456:super-secret-token",
+        destination_chat=-100123,
+    )
+
+
+def report():
+    return RenderedReport(
+        summary="Summary <untrusted>",
+        markdown="# MTI Digest\n",
+        filename="mti-digest.md",
+        run_id="run-001",
+    )
+
+
+def report_path(tmp_path):
+    path = tmp_path / "mti-digest.md"
+    path.write_text("# MTI Digest\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.asyncio
+async def test_publish_sends_escaped_summary_then_document(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([ok_message(101), ok_message(102)])
+    receipt = await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert [call.method for call in http.calls] == ["sendMessage", "sendDocument"]
+    assert receipt.summary_message_id == 101
+    assert receipt.document_message_id == 102
+    summary = http.calls[0].kwargs["data"]
+    assert summary["chat_id"] == -100123
+    assert summary["parse_mode"] == "HTML"
+    assert summary["disable_web_page_preview"] is True
+    assert summary["text"] == "Summary &lt;untrusted&gt;"
+    document = http.calls[1].kwargs["data"]
+    assert document["caption"] == "MTI Digest run: run-001"
+
+
+@pytest.mark.asyncio
+async def test_document_failure_raises_delivery_error_after_summary(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([ok_message(101), error_response(400)])
+    with pytest.raises(DeliveryError, match="sendDocument failed"):
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert [call.method for call in http.calls] == ["sendMessage", "sendDocument"]
+
+
+@pytest.mark.asyncio
+async def test_retries_429_and_5xx_with_bounded_attempts(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    delays = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    http = FakeBotApi([
+        error_response(429, "slow down", retry_after=2),
+        error_response(503, "temporarily unavailable"),
+        ok_message(101),
+        ok_message(102),
+    ])
+    await TelegramPublisher(config(), http=http, sleep=sleep).publish(report(), report_path(tmp_path))
+
+    assert [call.method for call in http.calls] == ["sendMessage", "sendMessage", "sendMessage", "sendDocument"]
+    assert delays == [2, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 401, 403])
+async def test_does_not_retry_non_retryable_bot_errors(tmp_path, status):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([error_response(status, "invalid destination")])
+    with pytest.raises(DeliveryError, match="sendMessage failed"):
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert len(http.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_network_timeout_is_retried_then_redacts_token(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    token = config().bot_token
+    http = FakeBotApi([asyncio.TimeoutError(), asyncio.TimeoutError(), asyncio.TimeoutError()])
+    with pytest.raises(DeliveryError) as raised:
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert len(http.calls) == 3
+    assert token not in str(raised.value)
+    assert token not in repr(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_error_body_description_is_redacted(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    token = config().bot_token
+    http = FakeBotApi([error_response(400, f"request to /bot{token}/ failed")])
+    with pytest.raises(DeliveryError) as raised:
+        await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).publish(report(), report_path(tmp_path))
+
+    assert token not in str(raised.value)

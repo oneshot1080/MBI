@@ -1,0 +1,138 @@
+"""Telegram Bot API delivery for completed MTI digest reports."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Mapping
+
+import aiohttp
+
+from .errors import DeliveryError
+from .models import TelegramConfig
+from .report import RenderedReport
+
+_MAX_ATTEMPTS = 3
+_RETRY_DELAY_SECONDS = 2
+_SAFE_DESCRIPTION_LIMIT = 240
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryReceipt:
+    """Message identifiers emitted by a successful two-part delivery."""
+
+    summary_message_id: int
+    document_message_id: int
+
+
+class TelegramPublisher:
+    """Publish the Telegram summary before its Markdown audit attachment."""
+
+    def __init__(
+        self,
+        config: TelegramConfig,
+        *,
+        http: aiohttp.ClientSession,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._config = config
+        self._http = http
+        self._sleep = sleep
+
+    async def publish(self, report: RenderedReport, markdown_path: Path) -> DeliveryReceipt:
+        """Deliver summary then report, leaving partial delivery visible to the caller."""
+        summary_id = await self._send_message(report.summary)
+        document_id = await self._send_document(report, markdown_path)
+        return DeliveryReceipt(summary_message_id=summary_id, document_message_id=document_id)
+
+    async def _send_message(self, summary: str) -> int:
+        return await self._request(
+            "sendMessage",
+            {
+                "chat_id": self._config.destination_chat,
+                "text": escape(summary),
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+        )
+
+    async def _send_document(self, report: RenderedReport, markdown_path: Path) -> int:
+        def payload() -> dict[str, object]:
+            return {
+                "chat_id": self._config.destination_chat,
+                "caption": f"MTI Digest run: {report.run_id}",
+                "document": markdown_path.open("rb"),
+            }
+
+        return await self._request("sendDocument", payload)
+
+    async def _request(
+        self,
+        method: str,
+        payload: Mapping[str, object] | Callable[[], dict[str, object]],
+    ) -> int:
+        for attempt in range(_MAX_ATTEMPTS):
+            data = payload() if callable(payload) else payload
+            try:
+                async with self._http.post(self._url(method), data=data) as response:
+                    body = await self._json(response)
+                    message_id = _message_id(body)
+                    if response.status < 400 and message_id is not None:
+                        return message_id
+                    retry_after = _retry_after(body)
+                    if self._retryable(response.status) and attempt + 1 < _MAX_ATTEMPTS:
+                        await self._sleep(retry_after or _RETRY_DELAY_SECONDS)
+                        continue
+                    raise self._delivery_error(method, response.status, body)
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                if attempt + 1 < _MAX_ATTEMPTS:
+                    await self._sleep(_RETRY_DELAY_SECONDS)
+                    continue
+                raise DeliveryError(f"{method} failed after {_MAX_ATTEMPTS} attempts due to network error") from None
+            finally:
+                document = data.get("document") if isinstance(data, Mapping) else None
+                if hasattr(document, "close"):
+                    document.close()
+        raise AssertionError("unreachable")
+
+    async def _json(self, response: Any) -> Mapping[str, object]:
+        try:
+            body = await response.json(content_type=None)
+        except (aiohttp.ClientError, ValueError, TypeError):
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def _url(self, method: str) -> str:
+        return f"https://api.telegram.org/bot{self._config.bot_token}/{method}"
+
+    @staticmethod
+    def _retryable(status: int) -> bool:
+        return status == 429 or 500 <= status < 600
+
+    def _delivery_error(self, method: str, status: int, body: Mapping[str, object]) -> DeliveryError:
+        description = body.get("description")
+        safe = self._redact(description) if isinstance(description, str) else "Telegram Bot API rejected the request"
+        return DeliveryError(f"{method} failed: HTTP {status}: {safe}")
+
+    def _redact(self, value: str) -> str:
+        return value.replace(self._config.bot_token, "[REDACTED]")[:_SAFE_DESCRIPTION_LIMIT]
+
+
+def _message_id(body: Mapping[str, object]) -> int | None:
+    result = body.get("result")
+    if not isinstance(result, dict):
+        return None
+    message_id = result.get("message_id")
+    return message_id if isinstance(message_id, int) and not isinstance(message_id, bool) else None
+
+
+def _retry_after(body: Mapping[str, object]) -> float | None:
+    parameters = body.get("parameters")
+    if not isinstance(parameters, dict):
+        return None
+    value = parameters.get("retry_after")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return None
