@@ -6,9 +6,10 @@
   "properties": {
     "processed_message_ids": {"type": "array", "items": {"type": "integer"}, "uniqueItems": true},
     "excluded_message_ids": {"type": "array", "items": {"type": "integer"}, "uniqueItems": true},
-    "duplicate_groups": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["canonical_message_id", "duplicate_message_ids"], "properties": {"canonical_message_id": {"type": "integer"}, "duplicate_message_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": true}}}},
+    "duplicate_groups": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["canonical_message_id", "duplicate_message_ids", "source_refs"], "properties": {"canonical_message_id": {"type": "integer"}, "duplicate_message_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": true}, "source_refs": {"type": "array", "items": {"$ref": "#/$defs/source_ref"}, "minItems": 2}}}},
     "overview": {"type": "string"},
-    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["rule_id", "priority", "summary", "evidence"], "properties": {"rule_id": {"type": "string"}, "priority": {"type": "string"}, "summary": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}}}},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["rule_id", "priority", "summary", "evidence", "source_refs"], "properties": {"rule_id": {"type": "string"}, "priority": {"type": "string"}, "summary": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "source_refs": {"type": "array", "items": {"$ref": "#/$defs/source_ref"}, "minItems": 1}}}},
     "counts": {"type": "object", "additionalProperties": false, "required": ["processed", "excluded", "duplicates", "findings"], "properties": {"processed": {"type": "integer", "minimum": 0}, "excluded": {"type": "integer", "minimum": 0}, "duplicates": {"type": "integer", "minimum": 0}, "findings": {"type": "integer", "minimum": 0}}}
-  }
+  },
+  "$defs": {"source_ref": {"type": "object", "additionalProperties": false, "required": ["message_id", "link"], "properties": {"message_id": {"type": "integer"}, "link": {"type": ["string", "null"]}}}}
 }

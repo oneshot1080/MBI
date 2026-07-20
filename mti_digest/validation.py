@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from mti_digest.models import ChunkResult, Finding, SynthesisResult
+from mti_digest.models import ChunkResult, DuplicateGroup, Finding, SourceReference, SynthesisResult
 
 
 def _validate_schema(payload: Mapping[str, Any], schema_name: str, schema_dir: Path) -> None:
@@ -60,6 +60,13 @@ def validate_extraction(
     accounts = payload["accounts"]
     _validate_exact_ids((account["message_id"] for account in accounts), expected_ids)
     _validate_known_rules(accounts, enabled_rule_ids)
+    for account in accounts:
+        disposition = account["disposition"]
+        rule_ids = account["matched_rule_ids"]
+        if disposition == "matched" and not rule_ids:
+            _raise("matched disposition requires at least one rule id")
+        if disposition in {"excluded", "duplicate"} and rule_ids:
+            _raise(f"{disposition} disposition cannot have rule ids")
     return ChunkResult(
         chunk_index=0,
         message_ids=tuple(account["message_id"] for account in accounts),
@@ -72,19 +79,100 @@ def validate_synthesis(
     expected_ids: set[int],
     enabled_rule_ids: set[str],
     schema_dir: Path,
+    source_links: Mapping[int, str | None] | None = None,
 ) -> SynthesisResult:
     """Validate complete cross-chunk accounting and rule references."""
     _validate_schema(payload, "synthesis.schema.json", schema_dir)
     accounted = [*payload["processed_message_ids"], *payload["excluded_message_ids"]]
     _validate_exact_ids(accounted, expected_ids)
     _validate_known_rules(payload["findings"], enabled_rule_ids)
+    _validate_counts(payload)
+    duplicate_groups = _validate_duplicate_groups(
+        payload["duplicate_groups"], set(payload["processed_message_ids"]), expected_ids, source_links
+    )
+    for finding in payload["findings"]:
+        _validate_source_refs(finding["source_refs"], expected_ids, source_links)
     findings = tuple(
         Finding(
             rule_id=finding["rule_id"],
             priority=finding["priority"],
             summary=finding["summary"],
             evidence=tuple(finding["evidence"]),
+            source_refs=tuple(_to_source_ref(ref) for ref in finding["source_refs"]),
         )
         for finding in payload["findings"]
     )
-    return SynthesisResult(findings=findings, summary=payload["overview"])
+    return SynthesisResult(
+        findings=findings,
+        summary=payload["overview"],
+        duplicate_groups=duplicate_groups,
+    )
+
+
+def _to_source_ref(reference: Mapping[str, Any]) -> SourceReference:
+    return SourceReference(message_id=reference["message_id"], link=reference["link"])
+
+
+def _validate_source_refs(
+    references: Iterable[Mapping[str, Any]],
+    expected_ids: set[int],
+    source_links: Mapping[int, str | None] | None,
+) -> None:
+    refs = list(references)
+    _validate_exact_ids((reference["message_id"] for reference in refs), set(reference["message_id"] for reference in refs))
+    for reference in refs:
+        message_id = reference["message_id"]
+        if message_id not in expected_ids:
+            _raise(f"unknown source message id: {message_id}")
+        if source_links is not None:
+            if message_id not in source_links:
+                _raise(f"missing source link metadata for message {message_id}")
+            if reference["link"] != source_links[message_id]:
+                _raise(f"source link does not match message {message_id}")
+
+
+def _validate_duplicate_groups(
+    groups: Iterable[Mapping[str, Any]],
+    processed_ids: set[int],
+    expected_ids: set[int],
+    source_links: Mapping[int, str | None] | None,
+) -> tuple[DuplicateGroup, ...]:
+    seen_ids: set[int] = set()
+    result: list[DuplicateGroup] = []
+    for group in groups:
+        group_ids = [group["canonical_message_id"], *group["duplicate_message_ids"]]
+        unknown = sorted(set(group_ids) - expected_ids)
+        if unknown:
+            _raise(f"unknown duplicate message ids: {', '.join(map(str, unknown))}")
+        not_processed = sorted(set(group_ids) - processed_ids)
+        if not_processed:
+            _raise(f"duplicate message ids must be processed: {', '.join(map(str, not_processed))}")
+        overlap = sorted(seen_ids.intersection(group_ids))
+        if overlap:
+            _raise(f"overlapping duplicate message ids: {', '.join(map(str, overlap))}")
+        seen_ids.update(group_ids)
+        refs = group["source_refs"]
+        ref_ids = {reference["message_id"] for reference in refs}
+        if ref_ids != set(group_ids):
+            _raise("duplicate group source refs must cover canonical and duplicate message ids")
+        _validate_source_refs(refs, expected_ids, source_links)
+        result.append(
+            DuplicateGroup(
+                canonical_message_id=group["canonical_message_id"],
+                duplicate_message_ids=tuple(group["duplicate_message_ids"]),
+                source_refs=tuple(_to_source_ref(reference) for reference in refs),
+            )
+        )
+    return tuple(result)
+
+
+def _validate_counts(payload: Mapping[str, Any]) -> None:
+    expected = {
+        "processed": len(payload["processed_message_ids"]),
+        "excluded": len(payload["excluded_message_ids"]),
+        "duplicates": sum(len(group["duplicate_message_ids"]) for group in payload["duplicate_groups"]),
+        "findings": len(payload["findings"]),
+    }
+    for name, value in expected.items():
+        if payload["counts"][name] != value:
+            _raise(f"{name} count does not match actual contents")

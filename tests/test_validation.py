@@ -26,6 +26,10 @@ def extraction_payload(*, message_id: int = 1, rule_id: str = "vulnerability-hig
     }
 
 
+def source_ref(message_id: int, link: str | None = None):
+    return {"message_id": message_id, "link": link or f"https://t.me/example/{message_id}"}
+
+
 def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] | None = None):
     return {
         "processed_message_ids": processed_ids,
@@ -38,6 +42,7 @@ def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] |
                 "priority": "high",
                 "summary": "A reported vulnerability requires review.",
                 "evidence": ["https://t.me/example/1"],
+                "source_refs": [source_ref(1)],
             }
             for rule_id in (matched_rule_ids or [])
         ],
@@ -56,6 +61,31 @@ def test_extraction_rejects_duplicate_message_account(schema_dir: Path):
     payload["accounts"].append(payload["accounts"][0].copy())
 
     with pytest.raises(ValidationError, match="duplicated message ids: 1"):
+        validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+@pytest.mark.parametrize(
+    ("disposition", "rule_ids", "message"),
+    [
+        ("matched", [], "matched disposition requires at least one rule id"),
+        ("excluded", ["vulnerability-high"], "excluded disposition cannot have rule ids"),
+        ("duplicate", ["vulnerability-high"], "duplicate disposition cannot have rule ids"),
+    ],
+)
+def test_extraction_rejects_disposition_rule_contradictions(schema_dir, disposition, rule_ids, message):
+    payload = extraction_payload()
+    payload["accounts"][0]["disposition"] = disposition
+    payload["accounts"][0]["matched_rule_ids"] = rule_ids
+
+    with pytest.raises(ValidationError, match=message):
+        validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+def test_extraction_rejects_closed_schema_extra_field(schema_dir: Path):
+    payload = extraction_payload()
+    payload["unexpected"] = True
+
+    with pytest.raises(ValidationError, match="Additional properties are not allowed"):
         validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
 
 
@@ -80,3 +110,51 @@ def test_synthesis_rejects_ids_accounted_twice(schema_dir: Path):
 
     with pytest.raises(ValidationError, match="duplicated message ids: 1"):
         validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+def test_synthesis_rejects_extra_message_id(schema_dir: Path):
+    with pytest.raises(ValidationError, match="unknown message ids: 2"):
+        validate_synthesis(synthesis_payload(processed_ids=[1, 2]), {1}, {"vulnerability-high"}, schema_dir)
+
+
+def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1, 2])
+    payload["duplicate_groups"] = [
+        {"canonical_message_id": 1, "duplicate_message_ids": [2], "source_refs": [source_ref(1), source_ref(2)]}
+    ]
+    payload["counts"]["duplicates"] = 1
+
+    result = validate_synthesis(
+        payload,
+        {1, 2},
+        {"vulnerability-high"},
+        schema_dir,
+        {1: "https://t.me/example/1", 2: "https://t.me/example/2"},
+    )
+
+    assert result.duplicate_groups[0].source_refs[1].message_id == 2
+
+
+def test_synthesis_rejects_overlapping_duplicate_groups(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1, 2, 3])
+    payload["duplicate_groups"] = [
+        {"canonical_message_id": 1, "duplicate_message_ids": [2], "source_refs": [source_ref(1), source_ref(2)]},
+        {"canonical_message_id": 3, "duplicate_message_ids": [2], "source_refs": [source_ref(3), source_ref(2)]},
+    ]
+    payload["counts"]["duplicates"] = 2
+
+    with pytest.raises(ValidationError, match="overlapping duplicate message ids: 2"):
+        validate_synthesis(payload, {1, 2, 3}, {"vulnerability-high"}, schema_dir)
+
+
+def test_synthesis_rejects_incorrect_source_link_and_counts(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    payload["findings"][0]["source_refs"][0]["link"] = "https://wrong.example/1"
+    payload["counts"]["findings"] = 99
+
+    with pytest.raises(ValidationError, match="findings count does not match"):
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"})
+
+    payload["counts"]["findings"] = 1
+    with pytest.raises(ValidationError, match="source link does not match message 1"):
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"})

@@ -81,17 +81,32 @@ class ChunkResult:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceReference:
+    message_id: int
+    link: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateGroup:
+    canonical_message_id: int
+    duplicate_message_ids: tuple[int, ...]
+    source_refs: tuple[SourceReference, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Finding:
     rule_id: str
     priority: str
     summary: str
     evidence: tuple[str, ...]
+    source_refs: tuple[SourceReference, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class SynthesisResult:
     findings: tuple[Finding, ...]
     summary: str
+    duplicate_groups: tuple[DuplicateGroup, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

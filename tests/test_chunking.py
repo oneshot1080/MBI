@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mti_digest.chunking import chunk_messages
+from mti_digest.chunking import canonical_message_json, chunk_messages
 from mti_digest.models import MessageRecord
 
 
@@ -42,6 +42,26 @@ def test_chunking_keeps_oversized_message_intact_in_its_own_chunk():
         (3,),
     ]
     assert chunks[1].messages[0] == oversized
+
+
+def test_chunking_budgets_full_serialized_metadata_not_just_text():
+    first = message(1, text="x")
+    second = MessageRecord(
+        id=2,
+        timestamp=first.timestamp,
+        text="x",
+        url=first.url,
+        media_type="document",
+        reply_to_id=1,
+        forwarded_from="source-with-a-long-metadata-name" * 5,
+    )
+    budget = len(canonical_message_json(first).encode("utf-8")) + len(
+        canonical_message_json(second).encode("utf-8")
+    ) - 1
+
+    chunks = chunk_messages((first, second), max_messages=10, max_characters=budget)
+
+    assert [tuple(record.id for record in chunk.messages) for chunk in chunks] == [(1,), (2,)]
 
 
 @pytest.mark.parametrize("max_messages,max_characters", [(0, 100), (1, 0)])
