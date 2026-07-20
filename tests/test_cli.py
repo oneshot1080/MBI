@@ -203,3 +203,37 @@ def test_codex_version_failure_is_config_error(monkeypatch):
 
     with pytest.raises(ConfigError, match="readiness"):
         cli._check_codex_version("codex", 60)
+
+
+def test_codex_auth_probe_is_bounded_schema_constrained_and_noninteractive(monkeypatch, tmp_path):
+    from mti_digest import cli
+
+    schema = tmp_path / "schema.json"
+    schema.write_text('{"type":"object"}', encoding="utf-8")
+
+    def probe(command, **_kwargs):
+        output = Path(command[command.index("--output-last-message") + 1])
+        output.write_text('{"accounts":[]}', encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    runner = Mock(side_effect=probe)
+    monkeypatch.setattr(cli.subprocess, "run", runner)
+
+    cli._check_codex_auth("/usr/local/bin/codex", schema, 900)
+
+    command = runner.call_args.args[0]
+    assert command[:3] == ["/usr/local/bin/codex", "exec", "--ephemeral"]
+    assert command[command.index("--sandbox") + 1] == "read-only"
+    assert command[command.index("--ask-for-approval") + 1] == "never"
+    assert command[command.index("--output-schema") + 1] == str(schema)
+    assert runner.call_args.kwargs["stdin"] is cli.subprocess.DEVNULL
+    assert runner.call_args.kwargs["timeout"] == 30
+
+
+def test_codex_auth_probe_failure_is_config_error(monkeypatch, tmp_path):
+    from mti_digest import cli
+
+    monkeypatch.setattr(cli.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=1)))
+
+    with pytest.raises(ConfigError, match="authentication/readiness"):
+        cli._check_codex_auth("codex", tmp_path / "schema.json", 60)

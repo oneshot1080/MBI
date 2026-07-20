@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -173,6 +174,7 @@ def _validate_runtime(config: AppConfig) -> None:
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError("Codex output schema cannot be loaded") from error
     _check_codex_version(executable, config.codex.timeout_seconds)
+    _check_codex_auth(executable, schema, config.codex.timeout_seconds)
 
 
 def _resolve_executable(binary: Path) -> str | None:
@@ -198,6 +200,32 @@ def _check_codex_version(executable: str, timeout_seconds: int) -> None:
         raise ConfigError("Codex readiness check failed") from error
     if completed.returncode != 0:
         raise ConfigError("Codex readiness check failed")
+
+
+def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> None:
+    """Confirm usable Codex authentication with a harmless constrained probe."""
+    with tempfile.TemporaryDirectory(prefix="mti-digest-validate-") as directory:
+        output = Path(directory) / "codex-auth.json"
+        try:
+            completed = subprocess.run(
+                [
+                    executable, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+                    "--ignore-rules", "--sandbox", "read-only", "--ask-for-approval", "never",
+                    "--output-schema", str(schema), "--output-last-message", str(output), "--cd", directory,
+                    'Return exactly {"accounts": []}.',
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=max(1, min(timeout_seconds, 30)),
+                check=False,
+            )
+            payload = json.loads(output.read_text(encoding="utf-8")) if completed.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+            raise ConfigError("Codex authentication/readiness check failed") from error
+        if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
+            raise ConfigError("Codex authentication/readiness check failed")
 
 
 async def _bootstrap_production(config: AppConfig) -> PipelineState:
