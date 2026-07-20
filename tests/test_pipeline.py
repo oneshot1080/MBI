@@ -22,7 +22,7 @@ from mti_digest.models import (
     TelegramConfig,
 )
 from mti_digest.report import RenderedReport
-from mti_digest.state import PipelineState, StateDurabilityError
+from mti_digest.state import PipelineState, StateDurabilityError, StateStore
 
 
 def message(message_id: int) -> MessageRecord:
@@ -197,6 +197,31 @@ async def test_post_delivery_manifest_failure_is_never_reclassified_as_failed(de
 
     deps.state.commit.assert_not_called()
     assert deps.state.write_manifest.call_args_list[-1].args[0].status == "delivered_uncommitted"
+
+
+@pytest.mark.asyncio
+async def test_committed_checkpoint_is_never_reclassified_as_delivery_uncertain(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11),)
+    state = StateStore(tmp_path / "durable-state")
+    state.bootstrap(10)
+    original_write_manifest = state.write_manifest
+    seen_statuses = []
+
+    def fail_committed_manifest(manifest):
+        seen_statuses.append(manifest.status)
+        if manifest.status == "committed":
+            raise StateError("committed manifest failed")
+        original_write_manifest(manifest)
+
+    state.write_manifest = fail_committed_manifest
+    deps.state = state
+
+    with pytest.raises(StateError, match="committed manifest failed"):
+        await pipeline(deps, tmp_path).run()
+
+    assert state.load_required().last_processed_message_id == 11
+    assert "delivered_uncommitted" not in seen_statuses
+    assert seen_statuses[-1] == "committed"
 
 
 @pytest.mark.asyncio

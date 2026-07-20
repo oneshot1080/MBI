@@ -77,6 +77,7 @@ class DigestPipeline:
         with self.lock_factory(self.state.state_dir / "run.lock"):
             started_at = _aware(self.clock())
             lifecycle: _Lifecycle | None = None
+            checkpoint_committed = False
             try:
                 checkpoint = self.state.load_required().last_processed_message_id
                 lifecycle = _Lifecycle(_pending_run_id(checkpoint, self.config.rules_hash), started_at, ())
@@ -120,13 +121,16 @@ class DigestPipeline:
                 lifecycle.delivery_state = "delivered"
                 self._record(lifecycle, "delivered")
                 self.state.commit(max(expected_ids))
+                checkpoint_committed = True
                 self._record(lifecycle, "committed")
                 self._cleanup_old_artifacts(started_at)
                 return RunOutcome("delivered", lifecycle.run_id, report_path, max(expected_ids))
             except Exception as error:
                 if lifecycle is not None:
                     lifecycle.error_category = _error_category(error)
-                    if lifecycle.delivery_state == "delivered":
+                    if checkpoint_committed:
+                        self._record_safely(lifecycle, "committed")
+                    elif lifecycle.delivery_state == "delivered":
                         self._record_safely(lifecycle, "delivered_uncommitted")
                     elif lifecycle.delivery_state == "summary_sent":
                         self._record_safely(lifecycle, "summary_sent")
