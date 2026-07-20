@@ -1,0 +1,232 @@
+"""Isolated, non-interactive Codex CLI invocation for MTI analysis."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import signal
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from .chunking import MessageChunk, canonical_message_json
+from .errors import AnalysisError
+from .models import AppConfig, ChunkResult, SynthesisResult
+from .validation import validate_extraction, validate_synthesis
+
+_ENV_ALLOWLIST = ("PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE")
+_STDERR_LIMIT = 2_000
+_SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
+
+
+class CodexRunner:
+    """Run Codex with a minimal environment and validate its JSON output."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        subprocess_factory: Callable[..., Awaitable[Any]] = asyncio.create_subprocess_exec,
+    ) -> None:
+        self.config = config
+        self.subprocess_factory = subprocess_factory
+        self._schema_dir = Path(__file__).with_name("schemas")
+        self._prompt_dir = Path(__file__).with_name("prompts")
+
+    async def extract(
+        self, chunk: MessageChunk, rules_projection: Mapping[str, object], run_dir: Path
+    ) -> ChunkResult:
+        """Analyze one message chunk and return fully validated accounting."""
+        expected_ids = {message.id for message in chunk.messages}
+        prepared = self._prepare_run(run_dir, "extract", rules_projection)
+        prepared["input"].write_text(
+            json.dumps(
+                {"messages": [json.loads(canonical_message_json(message)) for message in chunk.messages]},
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        self._restrict_file(prepared["input"])
+
+        def validate(result_path: Path) -> ChunkResult:
+            return validate_extraction(
+                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir
+            )
+
+        return await self._invoke(
+            "extract", prepared["input"], prepared["schema"], run_dir, validator=validate
+        )
+
+    async def synthesize(
+        self,
+        chunk_results: Sequence[ChunkResult],
+        rules_projection: Mapping[str, object],
+        expected_ids: set[int],
+        run_dir: Path,
+    ) -> SynthesisResult:
+        """Synthesize only validated chunk outputs and the safe rule projection."""
+        prepared = self._prepare_run(run_dir, "synthesize", rules_projection)
+        prepared["input"].write_text(
+            json.dumps(
+                {
+                    "chunk_results": [json.loads(result.content) for result in chunk_results],
+                    "expected_message_ids": sorted(expected_ids),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        self._restrict_file(prepared["input"])
+
+        def validate(result_path: Path) -> SynthesisResult:
+            return validate_synthesis(
+                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir
+            )
+
+        return await self._invoke(
+            "synthesize", prepared["input"], prepared["schema"], run_dir, validator=validate
+        )
+
+    async def _invoke(
+        self,
+        stage: str,
+        input_path: Path,
+        schema_path: Path,
+        run_dir: Path,
+        *,
+        validator: Callable[[Path], Any] | None = None,
+    ) -> Any:
+        """Invoke Codex at most twice; validation failures are retryable failures."""
+        result_path = run_dir / f"{stage}.result.json"
+        prompt_text = self._prompt_text(stage, input_path)
+        command = (
+            self.config.codex.binary.as_posix(),
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--sandbox", "read-only",
+            "--ask-for-approval", "never",
+            "--output-schema", str(schema_path),
+            "--output-last-message", str(result_path),
+            "--cd", str(run_dir),
+            prompt_text,
+        )
+        failures: list[str] = []
+        for _ in range(min(2, max(1, self.config.codex.max_attempts))):
+            try:
+                if result_path.exists():
+                    result_path.unlink()
+                process = await self.subprocess_factory(
+                    *command,
+                    env=self._child_environment(),
+                    start_new_session=True,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    async with asyncio.timeout(self.config.codex.timeout_seconds):
+                        _, stderr = await process.communicate()
+                except TimeoutError as error:
+                    await self._terminate_process(process)
+                    raise AnalysisError("Codex invocation timed out") from error
+                if process.returncode != 0:
+                    raise AnalysisError(
+                        f"Codex exited with status {process.returncode}: {self._redact_stderr(stderr)}"
+                    )
+                self._restrict_file(result_path)
+                return validator(result_path) if validator is not None else result_path
+            except AnalysisError as error:
+                failures.append(str(error))
+            except Exception as error:
+                failures.append(f"invalid Codex result: {self._redact(str(error))}")
+        raise AnalysisError(f"Codex {stage} failed after {len(failures)} attempts: {failures[-1]}")
+
+    def _prepare_run(self, run_dir: Path, stage: str, rules_projection: Mapping[str, object]) -> dict[str, Path]:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self._restrict_directory(run_dir)
+        rules_path = run_dir / "rules.json"
+        rules_path.write_text(json.dumps(rules_projection, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        self._restrict_file(rules_path)
+        input_file = run_dir / "input.json"
+        schema = self._schema_dir / f"{stage}ion.schema.json"
+        if stage == "extract":
+            schema = self._schema_dir / "extraction.schema.json"
+        prompt_path = run_dir / "prompt.txt"
+        prompt_path.write_text(self._prompt_text(stage, input_file), encoding="utf-8")
+        self._restrict_file(prompt_path)
+        return {"input": input_file, "schema": schema}
+
+    def _prompt_text(self, stage: str, input_path: Path) -> str:
+        prompt = (self._prompt_dir / f"{stage}.md").read_text(encoding="utf-8").strip()
+        return f"{prompt}\n\nRead input JSON from {input_path.name} and rules from rules.json."
+
+    def _enabled_rule_ids(self) -> set[str]:
+        return {rule.id for rule in self.config.rules if rule.enabled}
+
+    def _child_environment(self) -> dict[str, str]:
+        environment = {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}
+        environment["RUST_LOG"] = "error"
+        return environment
+
+    def _read_result(self, result_path: Path) -> Mapping[str, Any]:
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise AnalysisError("invalid Codex result file") from error
+        if not isinstance(payload, dict):
+            raise AnalysisError("invalid Codex result file")
+        return payload
+
+    async def _terminate_process(self, process: Any) -> None:
+        try:
+            if os.name != "nt" and getattr(process, "pid", None):
+                os.killpg(process.pid, signal.SIGTERM)
+            else:
+                process.terminate()
+        except (OSError, ProcessLookupError):
+            pass
+        wait = getattr(process, "wait", None)
+        if wait is None:
+            return
+        try:
+            async with asyncio.timeout(2):
+                await wait()
+        except TimeoutError:
+            try:
+                if os.name != "nt" and getattr(process, "pid", None):
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except (OSError, ProcessLookupError):
+                pass
+
+    def _redact_stderr(self, stderr: bytes) -> str:
+        return self._redact(stderr.decode("utf-8", errors="replace"))[:_STDERR_LIMIT]
+
+    def _redact(self, value: str) -> str:
+        for secret in (self.config.telegram.api_hash, self.config.telegram.bot_token):
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        return _SECRET_NAME.sub("[REDACTED]", value)
+
+    @staticmethod
+    def _restrict_directory(path: Path) -> None:
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _restrict_file(path: Path) -> None:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
