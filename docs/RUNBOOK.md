@@ -24,6 +24,11 @@ copies only the package, rules, and dependency metadata into
 unit makes `/home/user/SNI` inaccessible. Codex therefore cannot read the
 checkout; its working directory remains the per-stage private directory.
 
+`deploy.sh sync` first stages and validates the replacement runtime while the
+active timer and runtime stay untouched. Only a successful staged validation
+stops the timer and current oneshot, swaps the runtime directory, and starts
+the timer again. A staging failure leaves the deployed service running.
+
 ## Local verification evidence (2026-07-20)
 
 The following checks were run from this repository checkout on Windows with

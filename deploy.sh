@@ -10,6 +10,8 @@ ENV_DIR=/etc/mti-digest
 ENV_FILE=$ENV_DIR/mti-digest.env
 CODEX_HOME=$STATE_DIR/codex
 RUNTIME_DIR=$STATE_DIR/runtime
+STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next
+PREVIOUS_RUNTIME_DIR=$STATE_DIR/runtime.previous
 PYTHON=$RUNTIME_DIR/.venv/bin/python
 
 die() {
@@ -82,16 +84,31 @@ verify_credentials() {
 
 sync_dependencies() {
     require_command uv
-    rm -rf "$RUNTIME_DIR"
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$RUNTIME_DIR"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$RUNTIME_DIR/"
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$RUNTIME_DIR"
-    run_as_service_user uv sync --frozen --project "$RUNTIME_DIR"
+    runtime_dir=$1
+    rm -rf "$runtime_dir"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$runtime_dir"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
+    run_as_service_user uv sync --frozen --project "$runtime_dir"
 }
 
 validate_application() {
+    runtime_dir=$1
     verify_credentials
-    run_as_service_user "$PYTHON" -m mti_digest validate --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
+    run_as_service_user "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/mti_digest_rules.toml"
+}
+
+activate_staged_runtime() {
+    runtime_dir=$1
+    rm -rf "$PREVIOUS_RUNTIME_DIR"
+    if [ -e "$RUNTIME_DIR" ]; then
+        mv "$RUNTIME_DIR" "$PREVIOUS_RUNTIME_DIR"
+    fi
+    if ! mv "$runtime_dir" "$RUNTIME_DIR"; then
+        [ ! -e "$PREVIOUS_RUNTIME_DIR" ] || mv "$PREVIOUS_RUNTIME_DIR" "$RUNTIME_DIR"
+        die "Unable to activate staged runtime."
+    fi
+    rm -rf "$PREVIOUS_RUNTIME_DIR"
 }
 
 install_units() {
@@ -107,7 +124,7 @@ remove_legacy_service() {
 
 bootstrap_if_needed() {
     if [ ! -e "$STATE_DIR/state.json" ]; then
-        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
+        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
     fi
 }
 
@@ -116,8 +133,9 @@ init() {
     require_command systemctl
     require_command runuser
     ensure_layout
-    sync_dependencies
-    validate_application
+    sync_dependencies "$STAGED_RUNTIME_DIR"
+    validate_application "$STAGED_RUNTIME_DIR"
+    activate_staged_runtime "$STAGED_RUNTIME_DIR"
     install_units
     remove_legacy_service
     systemctl daemon-reload
@@ -129,12 +147,13 @@ sync() {
     require_root_and_checkout
     require_command systemctl
     require_command runuser
-    # Freeze scheduling first, then wait for an in-flight oneshot to exit before
-    # replacing its private runtime tree. A stopped partial run keeps its checkpoint.
+    sync_dependencies "$STAGED_RUNTIME_DIR"
+    validate_application "$STAGED_RUNTIME_DIR"
+    # Stage failures leave the active runtime and timer untouched. Only after a
+    # validated replacement exists do we freeze scheduling and switch it.
     systemctl stop mti-digest.timer
     systemctl stop mti-digest.service
-    sync_dependencies
-    validate_application
+    activate_staged_runtime "$STAGED_RUNTIME_DIR"
     install_units
     systemctl daemon-reload
     systemctl start mti-digest.timer
@@ -146,7 +165,7 @@ check() {
     require_command systemd-analyze
     require_command runuser
     load_environment
-    run_as_service_user "$PYTHON" -m mti_digest status --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
+    run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
     systemctl status mti-digest.timer --no-pager || true
     systemctl status mti-digest.service --no-pager || true
     systemctl list-timers mti-digest.timer --all --no-pager

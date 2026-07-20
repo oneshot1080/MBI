@@ -87,8 +87,8 @@ def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
     assert "ProtectHome=tmpfs" in text
     assert "InaccessiblePaths=/home/user/SNI" in text
     assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
-    assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$RUNTIME_DIR/"' in deploy
-    assert 'run_as_service_user uv sync --frozen --project "$RUNTIME_DIR"' in deploy
+    assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"' in deploy
+    assert 'run_as_service_user uv sync --frozen --project "$runtime_dir"' in deploy
 
 
 def test_sync_stops_timer_and_waits_for_oneshot_before_replacing_runtime() -> None:
@@ -98,8 +98,19 @@ def test_sync_stops_timer_and_waits_for_oneshot_before_replacing_runtime() -> No
     sync = text[sync_start:sync_end]
     assert "systemctl stop mti-digest.timer" in sync
     assert "systemctl stop mti-digest.service" in sync
-    assert sync.index("systemctl stop mti-digest.timer") < sync.index("systemctl stop mti-digest.service") < sync.index("sync_dependencies")
+    assert sync.index("sync_dependencies") < sync.index("systemctl stop mti-digest.timer") < sync.index("systemctl stop mti-digest.service")
     assert "systemctl start mti-digest.timer" in sync
+
+
+def test_sync_stages_and_validates_new_runtime_before_touching_live_service() -> None:
+    text = _text("deploy.sh")
+    sync = text[text.index("sync() {"):text.index("check() {")]
+    assert "STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next" in text
+    assert 'sync_dependencies "$STAGED_RUNTIME_DIR"' in sync
+    assert 'validate_application "$STAGED_RUNTIME_DIR"' in sync
+    assert sync.index('validate_application "$STAGED_RUNTIME_DIR"') < sync.index("systemctl stop mti-digest.timer")
+    assert sync.index("systemctl stop mti-digest.service") < sync.index('activate_staged_runtime "$STAGED_RUNTIME_DIR"')
+    assert 'rm -rf "$RUNTIME_DIR"' not in text
 
 
 def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:
