@@ -1,71 +1,170 @@
-# Operations Runbook
+# MTI Digest Operations Runbook
 
-## Deployment
+## Operating model
 
-### Production Deployment
-1. Ensure all tests pass: `pytest`
-2. Run the installer script: `./install.sh`
-3. Verify services are running:
+`mti-digest.timer` runs `mti-digest.service` at 07:00–18:00, Monday through
+Friday, in `Asia/Ho_Chi_Minh`. The timer is intentionally non-persistent: a
+machine that is off at a scheduled time does not replay that time. A service
+run fetches all source-channel messages after the committed checkpoint,
+regardless of Telegram unread status. No messages means no Telegram output.
+
+The service commits the checkpoint only after sending both the Telegram
+summary and Markdown document. Therefore delivery can be duplicated after a
+crash or uncertain state commit; that is safer than silently losing messages.
+
+## One-time production setup
+
+Run all deployment commands from `/home/user/SNI` on the production host.
+`deploy.sh` must be run with `sudo` from that exact directory.
+
+1. Create the dedicated service account and its private directories. Create
+   `/etc/mti-digest/mti-digest.env` with `MTI_API_ID`, `MTI_API_HASH`,
+   `MTI_SOURCE_SESSION`, `MTI_SOURCE_CHANNEL`, `MTI_BOT_TOKEN`,
+   `MTI_DESTINATION_CHAT`, and an absolute `MTI_CODEX_BIN`. Do not put
+   credentials in the repository.
+   The deploy script requires the file to be owned by `root:mti-digest` and
+   mode `0640` (not `0600`): the service account needs read access while no
+   other users do.
+
    ```bash
-   sudo systemctl status llama_server
-   sudo systemctl status simple_osint
+   sudo useradd --system --home-dir /var/lib/mti-digest --create-home --shell /usr/sbin/nologin mti-digest
+   sudo install -d -o mti-digest -g mti-digest -m 0700 /var/lib/mti-digest /var/lib/mti-digest/codex
+   sudo install -d -o root -g mti-digest -m 0750 /etc/mti-digest
+   sudo install -o root -g mti-digest -m 0640 /dev/null /etc/mti-digest/mti-digest.env
+   sudoedit /etc/mti-digest/mti-digest.env
+   uv sync --frozen
    ```
 
-### Environment Variables
-Ensure the following are set in the `.env` file in the production directory:
-- `TG_API_ID`
-- `TG_API_HASH`
-- `TG_BOT_TOKEN`
-- `TG_AUDIT_BOT_TOKEN`
-- `TG_USER_ID`
+2. Sign the service account into the ChatGPT-backed Codex CLI. Complete the
+   device-auth flow in the browser when prompted. The login belongs under the
+   service account's state directory, not an administrator's home directory.
 
-## Monitoring
+   ```bash
+   sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex codex login --device-auth
+   ```
 
-### Health Check
-- Command: `./health_check.sh`
-- Expected: All services "RUNNING" or "ACTIVE"
+3. Authenticate the Telegram source account and verify access to the configured
+   source channel. This interactive command creates the service-owned session.
 
-### Logs
-- System logs: `logs/system.log`
-- Error logs: `logs/system.err.log`
-- Llama server logs: `journalctl -u llama_server`
-- Main service logs: `journalctl -u simple_osint`
+   ```bash
+   sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_API_ID="$MTI_API_ID" MTI_API_HASH="$MTI_API_HASH" MTI_SOURCE_SESSION="$MTI_SOURCE_SESSION" /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/mti_digest_rules.toml
+   ```
 
-## Common Issues
+   The required command form is:
 
-### Issue: llama.cpp Server is DOWN
-**Symptoms:** `./health_check.sh` reports server is DOWN, LLM analysis fails.
-**Solution:**
-1. Manually restart: `sudo systemctl restart llama_server`
-2. Check logs: `journalctl -u llama_server -e`
-3. Verify model file exists: `ls -l models/Arcee-VyLinh.Q4_K_M.gguf`
+   ```bash
+   sudo -u mti-digest /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/mti_digest_rules.toml
+   ```
 
-### Issue: Telegram Connection Failure
-**Symptoms:** Logs show connection timeouts or authentication errors.
-**Solution:**
-1. Verify `TG_API_ID` and `TG_API_HASH` in `.env`.
-2. Ensure the server has outbound internet access to Telegram servers.
-3. Check if the session file is corrupted (e.g., `bot_session.session`).
+   It must be run with `MTI_API_ID`, `MTI_API_HASH`, and
+   `MTI_SOURCE_SESSION` available to that account. Do not copy their values
+   into shell history; use a root-managed wrapper or a temporary protected
+   environment when running it.
 
-### Issue: High CPU/Memory Usage
-**Symptoms:** System becomes unresponsive, llama_server crashes.
-**Solution:**
-1. Monitor resources: `top` or `htop`.
-2. Check `llama_server` parameters in `/etc/systemd/system/llama_server.service`.
-3. Consider reducing context size (`-c`) or using a smaller model.
+4. Initialise the service and timer. At first installation it bootstraps to the
+   newest source message, deliberately discarding the existing backlog and
+   producing no report.
 
-## Rollback Procedures
+   ```bash
+   sudo ./deploy.sh init
+   ```
 
-### Quick Rollback
+5. Revalidate and inspect it.
+
+   ```bash
+   sudo ./deploy.sh sync
+   sudo ./deploy.sh check
+   ```
+
+## Normal deployment
+
+After `git push production master` updates `/home/user/SNI`, run:
+
 ```bash
-# Revert code to previous git commit
-git checkout HEAD^
-sudo systemctl restart simple_osint
+sudo ./deploy.sh sync
+sudo ./deploy.sh check
 ```
 
-### Dependency Rollback
+`sync` installs dependencies, validates Codex and the Telegram session, reloads
+the unit files, and restarts only the timer. It does not bootstrap again and
+does not fetch or report messages. A rule-only change is made in
+`config/mti_digest_rules.toml` and follows the same flow.
+
+To run the next batch immediately, without waiting for the timer:
+
 ```bash
-# Revert uv/pip environment
-# (Assuming a snapshot or previous state exists)
-pip install -r requirements.txt.old
+sudo systemctl start mti-digest.service
+journalctl -u mti-digest.service --since today
 ```
+
+Check the schedule, state, latest manifest, and service logs:
+
+```bash
+sudo ./deploy.sh check
+sudo -u mti-digest env MTI_STATE_DIR=/var/lib/mti-digest /home/user/SNI/.venv/bin/python -m mti_digest status --config /home/user/SNI/config/mti_digest_rules.toml
+journalctl -u mti-digest.service --since today
+```
+
+## Safe diagnostics
+
+Use a dry run to fetch and analyze current new messages while retaining the
+checkpoint and avoiding Telegram delivery:
+
+```bash
+sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python -m mti_digest run --dry-run --config /home/user/SNI/config/mti_digest_rules.toml
+```
+
+Reports are retained under `/var/lib/mti-digest/reports` for the configured
+`report.retention_days`; successful normal runs remove expired report files and
+temporary run artefacts. Copy any report needed for longer retention before it
+expires.
+
+## Recovery and failures
+
+### `delivered_uncommitted` manifest
+
+This status means both Telegram messages were delivered but the state checkpoint
+was not confirmed. Do **not** manually advance `state.json`. The next scheduled
+run will retry the same messages and may send a duplicate. Compare the report's
+run ID and source message IDs before acting on it. Investigate filesystem space,
+permissions, and journal errors; then let a successful run commit naturally.
+
+### Telegram flood waits or source failures
+
+Telethon can report a flood wait. Do not restart the service repeatedly. Read
+the requested delay and wait for it to elapse; the checkpoint remains unchanged
+and the next run retries safely. Check source-channel access and the
+service-owned session with `sudo ./deploy.sh check` before re-authenticating.
+
+### Codex authentication, quota, or expiry
+
+`deploy.sh check` runs a constrained Codex readiness probe. If it fails after a
+session expiry, sign in again as `mti-digest` using the device-auth command
+above. If it reports a quota or service error, wait for account capacity or
+service recovery; do not add provider keys or bypass the constrained execution
+flags. The next run will retain the same checkpoint.
+
+### Token rotation
+
+Rotate Telegram API credentials, bot token, or destination chat credentials in
+the relevant external service first. Update only
+`/etc/mti-digest/mti-digest.env` through `sudoedit`, preserve `root:mti-digest`
+ownership and `0640`, then run `sudo ./deploy.sh check`. Never commit a
+credential, session file, report, or service state to Git. Previously exposed
+legacy secrets must be revoked rather than copied into this system.
+
+### Forced bootstrap (last resort)
+
+Bootstrap records the latest source message ID and intentionally discards every
+pending message before it. It is never part of normal deployment or recovery.
+Use it only when an authorised decision is to abandon the pending queue. Stop
+the timer, preserve state and manifests for audit, remove the state only after
+approval, run `bootstrap` once as `mti-digest`, then restore the timer. This
+operation cannot recover discarded messages.
+
+## Rollback
+
+Rollback code with Git, run `sudo ./deploy.sh sync`, and keep the existing
+state directory. Never roll back by restoring an old checkpoint: that can cause
+large duplicate batches. The legacy `sni.service` is deliberately removed by
+`deploy.sh init`; it is not a rollback target for this MTI-only application.

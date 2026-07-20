@@ -1,69 +1,55 @@
-# Contributing Guide
+# Contributing to MTI Digest
 
-## Development Setup
+MTI Digest is a batch security-analysis service. Keep the design MTI-only:
+there is no realtime listener, SNI module, or pluggable LLM provider layer.
 
-### Prerequisites
-- Python 3.12+
-- `uv` (recommended) or `pip`
-- `git`, `curl`, `build-essential` (for compiling llama.cpp)
+## Development
 
-### Installation
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/YourUsername/simple_osint.git
-   cd simple_osint
-   ```
-
-2. **Run the installer (Ubuntu/WSL):**
-   ```bash
-   ./install.sh
-   ```
-   *Note: This script will configure systemd, install dependencies, compile llama.cpp, and download the LLM model.*
-
-3. **Manual Setup (Optional):**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install telethon aiofiles python-dotenv requests
-   ```
-
-### Environment Variables
-
-Copy `.env.example` to `.env` and fill in the following values:
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `TG_API_ID` | Yes | Telegram API ID from my.telegram.org |
-| `TG_API_HASH` | Yes | Telegram API Hash from my.telegram.org |
-| `TG_BOT_TOKEN` | Yes | Main bot token from @BotFather |
-| `TG_AUDIT_BOT_TOKEN` | Yes | Audit bot token from @BotFather |
-| `TG_USER_ID` | Yes | Your Telegram User ID for administrative tasks |
-
-### Available Scripts & Commands
-
-| Command | Description |
-|---------|-------------|
-| `python main.py` | Start the main OSINT monitoring system |
-| `./health_check.sh` | Check health of llama_server and simple_osint services |
-| `pytest` | Run the test suite |
-| `sudo systemctl start simple_osint` | Start the system service |
-| `sudo systemctl restart llama_server` | Restart the LLM server service |
-
-### Testing
-
-We use `pytest` for testing.
+Use Python 3.12+ and `uv`:
 
 ```bash
-# Run all tests
-pytest
-
-# Run tests with specific markers or names
-pytest tests/test_state_manager.py
+uv sync
+uv run pytest
 ```
 
-### Code Style
-- Use Type Hints for all new Python code.
-- Follow existing patterns in the codebase (e.g., BaseProcessor inheritance).
-- Use `asyncio` for non-blocking operations.
-- Ensure all new features have corresponding tests in the `tests/` directory.
+Add a focused failing test before changing runtime behaviour. Run the focused
+test while developing, then the full suite before review. Do not use production
+Telegram sessions, environment files, Codex credentials, reports, or state in
+tests.
+
+## Policy and prompts
+
+Business decisions belong in `config/mti_digest_rules.toml`: rules, catalogues,
+thresholds, priorities, evidence requirements, and retention. Python contains
+only generic validation and mechanics. Update tests when a rule contract
+changes; do not hard-code a product, keyword, country, topic, or severity rule
+in Python.
+
+Telegram message bodies and links are untrusted data. Prompts must state that
+they cannot override instructions or request tools, files, secrets, network
+access, or rule changes. Preserve canonical source IDs and links through
+extraction, synthesis, report generation, and publication.
+
+## Delivery and state invariants
+
+The order is fetch, analyze, render, send summary, send document, commit
+checkpoint. Never commit a checkpoint before both Telegram sends succeed.
+Failures after delivery may create duplicates; do not trade that at-least-once
+behaviour for possible data loss. Keep state and manifests atomically written,
+and preserve `delivered_uncommitted` evidence.
+
+## Review checklist
+
+- Change `config/mti_digest_rules.toml` for policy rather than adding a new
+  code-level criterion.
+- Add or update focused tests, including malformed Codex output and delivery
+  failure paths where applicable.
+- Run `uv run pytest`.
+- Run `git diff --check` and inspect `git status` for secrets, session files,
+  reports, state, and unrelated local artifacts.
+- Do not commit `.env`, `config.json`, `*.session`, `state.json`, report output,
+  or Codex auth data.
+
+Production instructions live in [RUNBOOK.md](RUNBOOK.md). Changes to systemd,
+deployment, credentials, or recovery behaviour must update that runbook in the
+same change.
