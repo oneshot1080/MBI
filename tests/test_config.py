@@ -154,6 +154,53 @@ def test_numeric_criterion_range_is_owned_by_toml(tmp_path, valid_environment):
     assert load_config(path, valid_environment).rules[0].criteria["cvss_min"] == 10.1
 
 
+def test_validation_ranges_do_not_affect_rules_hash(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path)
+    baseline = load_config(path, valid_environment).rules_hash
+
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "cvss_min = [0.0, 10.0]", "cvss_min = [0.0, 20.0]"
+        ),
+        encoding="utf-8",
+    )
+    assert load_config(path, valid_environment).rules_hash == baseline
+
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("enabled = true", "enabled = false"),
+        encoding="utf-8",
+    )
+    assert load_config(path, valid_environment).rules_hash != baseline
+
+
+@pytest.mark.parametrize("non_finite", ["nan", "inf", "-inf"])
+def test_non_finite_criterion_values_are_rejected(
+    tmp_path, valid_environment, non_finite
+):
+    path = write_valid_rules(
+        tmp_path, rule_suffix=f"custom_score = {non_finite}"
+    )
+
+    with pytest.raises(ConfigError, match="JSON-compatible"):
+        load_config(path, valid_environment)
+
+
+@pytest.mark.parametrize("non_finite", ["nan", "inf", "-inf"])
+def test_non_finite_numeric_range_bounds_are_rejected(
+    tmp_path, valid_environment, non_finite
+):
+    path = write_valid_rules(tmp_path)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "cvss_min = [0.0, 10.0]", f"cvss_min = [{non_finite}, 10.0]"
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="ordered numeric range"):
+        load_config(path, valid_environment)
+
+
 def test_rules_hash_does_not_depend_on_file_path(tmp_path, valid_environment):
     first = write_valid_rules(tmp_path / "one")
     second = write_valid_rules(tmp_path / "two")

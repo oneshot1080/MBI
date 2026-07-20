@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import tomllib
 from collections.abc import Mapping
@@ -91,7 +92,9 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
     normalized_catalogs = _freeze(catalogs)
     normalized_priorities = _freeze(priorities)
     normalized_evidence_policy = _freeze(evidence_policy)
-    rules_hash = _rules_hash(rules, normalized_catalogs, normalized_priorities, normalized_evidence_policy, _freeze(validation))
+    rules_hash = _rules_hash(
+        rules, normalized_catalogs, normalized_priorities, normalized_evidence_policy
+    )
     return AppConfig(
         profile_id=_string(profile, "id"), timezone=timezone,
         telegram=TelegramConfig(
@@ -137,8 +140,10 @@ def _rules(value: object, criteria_numeric_ranges: Mapping[str, tuple[float, flo
 
 
 def _is_json_compatible(value: object) -> bool:
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if value is None or isinstance(value, (str, int, bool)):
         return True
+    if isinstance(value, float):
+        return math.isfinite(value)
     if isinstance(value, list):
         return all(_is_json_compatible(item) for item in value)
     if isinstance(value, Mapping):
@@ -155,7 +160,15 @@ def _criteria_numeric_ranges(validation: Mapping[str, Any]) -> Mapping[str, tupl
         if not isinstance(name, str) or not isinstance(bounds, list) or len(bounds) != 2:
             raise ConfigError("validation criteria_numeric_ranges entries must be two-number lists")
         minimum, maximum = bounds
-        if any(not isinstance(bound, (int, float)) or isinstance(bound, bool) for bound in bounds) or minimum > maximum:
+        if (
+            any(
+                not isinstance(bound, (int, float))
+                or isinstance(bound, bool)
+                or (isinstance(bound, float) and not math.isfinite(bound))
+                for bound in bounds
+            )
+            or minimum > maximum
+        ):
             raise ConfigError(f"validation criteria_numeric_ranges {name} must be an ordered numeric range")
         ranges[name] = (float(minimum), float(maximum))
     return MappingProxyType(ranges)
@@ -183,11 +196,15 @@ def _resolve_environment(value: Any, environ: Mapping[str, str]) -> Any:
     return value
 
 
-def _rules_hash(rules: tuple[RuleDefinition, ...], catalogs: Mapping[str, object], priorities: Mapping[str, object], evidence_policy: Mapping[str, object], validation: Mapping[str, object]) -> str:
+def _rules_hash(
+    rules: tuple[RuleDefinition, ...],
+    catalogs: Mapping[str, object],
+    priorities: Mapping[str, object],
+    evidence_policy: Mapping[str, object],
+) -> str:
     payload = {
         "rules": [{"id": rule.id, "priority": rule.priority, "description": rule.description, "criteria": rule.criteria} for rule in rules if rule.enabled],
         "catalogs": catalogs, "priorities": priorities, "evidence_policy": evidence_policy,
-        "validation": validation,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=dict)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
