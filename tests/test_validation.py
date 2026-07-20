@@ -70,6 +70,19 @@ def test_extraction_rejects_duplicate_message_account(schema_dir: Path):
         validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
 
 
+def test_extraction_rejects_duplicate_rule_ids_without_schema_unique_items(schema_dir: Path):
+    payload = extraction_payload()
+    payload["accounts"][0]["matched_rule_ids"] = ["vulnerability-high", "vulnerability-high"]
+
+    with pytest.raises(ValidationError, match="duplicated rule ids: vulnerability-high"):
+        validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+def test_codex_output_schemas_avoid_unsupported_unique_items(schema_dir: Path):
+    for schema_name in ("extraction.schema.json", "synthesis.schema.json"):
+        assert "uniqueItems" not in (schema_dir / schema_name).read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("disposition", "rule_ids", "message"),
     [

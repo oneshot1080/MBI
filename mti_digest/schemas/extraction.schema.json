@@ -14,7 +14,7 @@
         "properties": {
           "message_id": {"type": "integer"},
           "disposition": {"enum": ["matched", "excluded", "duplicate"]},
-          "matched_rule_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "matched_rule_ids": {"type": "array", "items": {"type": "string"}},
           "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}
         }
       }

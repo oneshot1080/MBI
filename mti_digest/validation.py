@@ -24,6 +24,7 @@ def _raise(message: str) -> None:
 
 
 def _validate_known_rules(entries: Iterable[Mapping[str, Any]], enabled_rule_ids: set[str]) -> None:
+    entries = tuple(entries)
     unknown = sorted(
         {
             rule_id
@@ -34,6 +35,11 @@ def _validate_known_rules(entries: Iterable[Mapping[str, Any]], enabled_rule_ids
     )
     if unknown:
         _raise(f"unknown rule id: {', '.join(unknown)}")
+    for entry in entries:
+        rule_ids = list(entry.get("matched_rule_ids", []))
+        duplicated = sorted({rule_id for rule_id in rule_ids if rule_ids.count(rule_id) > 1})
+        if duplicated:
+            _raise(f"duplicated rule ids: {', '.join(duplicated)}")
 
 
 def _validate_exact_ids(actual_ids: Iterable[int], expected_ids: set[int]) -> None:
@@ -160,6 +166,9 @@ def _validate_duplicate_groups(
     result: list[DuplicateGroup] = []
     for group in groups:
         group_ids = [group["canonical_message_id"], *group["duplicate_message_ids"]]
+        duplicated = sorted({message_id for message_id in group_ids if group_ids.count(message_id) > 1})
+        if duplicated:
+            _raise(f"duplicated duplicate message ids: {', '.join(map(str, duplicated))}")
         unknown = sorted(set(group_ids) - expected_ids)
         if unknown:
             _raise(f"unknown duplicate message ids: {', '.join(map(str, unknown))}")
