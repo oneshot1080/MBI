@@ -44,6 +44,18 @@ def _timestamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _fsync_parent_directory(path: Path) -> None:
+    """Persist a completed rename on POSIX filesystems."""
+
+    if os.name != "posix":
+        return
+    directory_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 def _atomic_json_write(
     path: Path,
     payload: dict[str, Any],
@@ -67,17 +79,12 @@ def _atomic_json_write(
             temporary_path = None
         except (OSError, TypeError, ValueError) as error:
             raise StateError(error_message) from error
-        if os.name == "posix":
-            try:
-                directory_fd = os.open(path.parent, os.O_RDONLY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
-            except OSError as error:
-                raise post_replace_error(
-                    f"{error_message}; durability is uncertain"
-                ) from error
+        try:
+            _fsync_parent_directory(path)
+        except OSError as error:
+            raise post_replace_error(
+                f"{error_message}; durability is uncertain"
+            ) from error
     finally:
         if temporary_path is not None:
             try:

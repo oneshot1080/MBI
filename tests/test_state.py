@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
+from filelock import FileLock
 
 from mti_digest.errors import StateError
 from mti_digest.models import RunManifest
@@ -25,43 +25,14 @@ def test_bootstrap_is_create_only(tmp_path):
         store.bootstrap(901)
 
 
-def test_concurrent_bootstrap_allows_only_one_initializer(tmp_path, monkeypatch):
+def test_bootstrap_rejects_when_another_initializer_holds_the_lock(tmp_path):
     store = StateStore(tmp_path)
-    original_exists = Path.exists
-    release_first_check = threading.Event()
-    checks = 0
-    checks_lock = threading.Lock()
 
-    def synchronized_missing(path):
-        if path == store.state_path:
-            nonlocal checks
-            with checks_lock:
-                checks += 1
-                check_number = checks
-            if check_number == 1:
-                release_first_check.wait(timeout=1)
-                return False
-            release_first_check.set()
-        return original_exists(path)
+    with FileLock(tmp_path / ".bootstrap.lock", timeout=0):
+        with pytest.raises(StateError, match="bootstrap already in progress"):
+            store.bootstrap(900)
 
-    monkeypatch.setattr(Path, "exists", synchronized_missing)
-    outcomes: list[object] = []
-
-    def bootstrap(latest_id):
-        try:
-            outcomes.append(store.bootstrap(latest_id))
-        except StateError as error:
-            outcomes.append(error)
-
-    first = threading.Thread(target=bootstrap, args=(900,))
-    second = threading.Thread(target=bootstrap, args=(901,))
-    first.start()
-    second.start()
-    first.join()
-    second.join()
-
-    assert sum(isinstance(outcome, StateError) for outcome in outcomes) == 1
-    assert sum(not isinstance(outcome, StateError) for outcome in outcomes) == 1
+    assert store.load() is None
 
 
 def test_commit_keeps_previous_state_when_replace_fails(tmp_path, monkeypatch):
@@ -79,13 +50,10 @@ def test_commit_keeps_previous_state_when_replace_fails(tmp_path, monkeypatch):
 def test_commit_reports_durability_uncertainty_after_replace(tmp_path, monkeypatch):
     store = StateStore(tmp_path)
     store.bootstrap(10)
-    monkeypatch.setattr(state_module.os, "name", "posix")
-    monkeypatch.setattr(state_module.os, "open", Mock(return_value=123))
-    monkeypatch.setattr(state_module.os, "close", Mock())
     monkeypatch.setattr(
-        state_module.os,
-        "fsync",
-        Mock(side_effect=[None, OSError("directory sync failure")]),
+        state_module,
+        "_fsync_parent_directory",
+        Mock(side_effect=OSError("directory sync failure")),
     )
 
     with pytest.raises(StateDurabilityError) as raised:
