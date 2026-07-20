@@ -71,10 +71,15 @@ def successful_process() -> FakeProcess:
     return FakeProcess()
 
 
+def posix_runner(*args, **kwargs) -> CodexRunner:
+    """Exercise Linux-only production behavior through the explicit platform seam."""
+    return CodexRunner(*args, platform="posix", **kwargs)
+
+
 @pytest.mark.asyncio
 async def test_codex_command_is_noninteractive_and_isolated(tmp_path: Path):
     process = FakeProcess()
-    runner = CodexRunner(config(), subprocess_factory=AsyncMock(return_value=process))
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=process))
 
     await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
 
@@ -91,7 +96,7 @@ async def test_codex_command_is_noninteractive_and_isolated(tmp_path: Path):
 async def test_codex_environment_excludes_telegram_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MTI_BOT_TOKEN", "do-not-leak")
     monkeypatch.setenv("PATH", "/safe/bin")
-    runner = CodexRunner(config(), subprocess_factory=AsyncMock(return_value=successful_process()))
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=successful_process()))
 
     await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
 
@@ -105,7 +110,7 @@ async def test_nonzero_exit_retries_twice_and_redacts_truncated_stderr(tmp_path:
     secret = "bot-token"
     process = FakeProcess(stderr=(secret + "\n" + "x" * 5000).encode(), returncode=9)
     factory = AsyncMock(side_effect=[process, process])
-    runner = CodexRunner(config(), subprocess_factory=factory)
+    runner = posix_runner(config(), subprocess_factory=factory)
 
     with pytest.raises(AnalysisError) as error:
         await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
@@ -119,7 +124,7 @@ async def test_nonzero_exit_retries_twice_and_redacts_truncated_stderr(tmp_path:
 @pytest.mark.asyncio
 async def test_invalid_result_file_retries_exactly_twice(tmp_path: Path):
     process = FakeProcess()
-    runner = CodexRunner(config(), subprocess_factory=AsyncMock(side_effect=[process, process]))
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(side_effect=[process, process]))
     chunk = MessageChunk.from_messages(
         [MessageRecord(7, datetime(2026, 1, 1, tzinfo=UTC), "Evidence", None, None, None, None)]
     )
@@ -138,7 +143,7 @@ async def test_timeout_terminates_process_group_and_retries_twice(tmp_path: Path
             return self._output
 
     process = HangingProcess()
-    runner = CodexRunner(config(timeout=1), subprocess_factory=AsyncMock(side_effect=[process, process]))
+    runner = posix_runner(config(timeout=1), subprocess_factory=AsyncMock(side_effect=[process, process]))
 
     with pytest.raises(AnalysisError, match="timed out"):
         await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
@@ -164,7 +169,7 @@ async def test_timeout_waits_for_process_after_killing_it(tmp_path: Path):
                 await asyncio.sleep(10)
 
     processes = [StubbornProcess(), StubbornProcess()]
-    runner = CodexRunner(config(timeout=1), subprocess_factory=AsyncMock(side_effect=processes))
+    runner = posix_runner(config(timeout=1), subprocess_factory=AsyncMock(side_effect=processes))
 
     with pytest.raises(AnalysisError, match="timed out"):
         await runner._invoke("extract", input_path(tmp_path), schema_path(tmp_path), tmp_path)
@@ -179,7 +184,7 @@ async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: 
         [MessageRecord(7, datetime(2026, 1, 1, tzinfo=UTC), "Evidence", None, None, None, None)]
     )
     process = FakeProcess()
-    runner = CodexRunner(config(), subprocess_factory=AsyncMock(return_value=process))
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=process))
 
     async def write_result(*args, **kwargs):
         result_path = Path(args[args.index("--output-last-message") + 1])
@@ -194,7 +199,7 @@ async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: 
 
 
 def test_schema_selection_explicitly_maps_both_stages(tmp_path: Path):
-    runner = CodexRunner(config())
+    runner = posix_runner(config())
 
     assert runner._prepare_run(tmp_path / "extract", "extract", {})["schema"].name == "extraction.schema.json"
     assert runner._prepare_run(tmp_path / "synthesize", "synthesize", {})["schema"].name == "synthesis.schema.json"
@@ -203,7 +208,7 @@ def test_schema_selection_explicitly_maps_both_stages(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_synthesize_supplies_source_links_and_rejects_mismatched_result_link(tmp_path: Path):
     process = FakeProcess()
-    runner = CodexRunner(config(), subprocess_factory=AsyncMock(return_value=process))
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=process))
     source_links = {7: "https://t.me/example/7"}
 
     async def write_result(*args, **kwargs):
@@ -232,16 +237,21 @@ async def test_synthesize_supplies_source_links_and_rejects_mismatched_result_li
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not an enforceable invariant on Windows")
 def test_posix_permission_failure_surfaces_analysis_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    runner = CodexRunner(config())
+    runner = posix_runner(config())
     monkeypatch.setattr(codex.os, "chmod", lambda *_: (_ for _ in ()).throw(OSError("denied")))
 
     with pytest.raises(AnalysisError, match="restrict permissions"):
         runner._restrict_file(tmp_path / "file.json")
 
 
-def test_windows_permission_failure_is_documented_best_effort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    runner = CodexRunner(config())
-    monkeypatch.setattr(codex.os, "chmod", lambda *_: (_ for _ in ()).throw(OSError("unsupported")))
-    with monkeypatch.context() as patched:
-        patched.setattr(codex.os, "name", "nt")
-        runner._restrict_file(tmp_path / "file.json")
+@pytest.mark.asyncio
+async def test_windows_platform_fails_closed_before_creating_run_artifacts(tmp_path: Path):
+    runner = CodexRunner(config(), platform="nt")
+    chunk = MessageChunk.from_messages(
+        [MessageRecord(7, datetime(2026, 1, 1, tzinfo=UTC), "Evidence", None, None, None, None)]
+    )
+
+    with pytest.raises(AnalysisError, match="requires POSIX permission enforcement"):
+        await runner.extract(chunk, {"rules": []}, tmp_path / "run")
+
+    assert not (tmp_path / "run").exists()

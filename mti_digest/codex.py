@@ -33,9 +33,11 @@ class CodexRunner:
         config: AppConfig,
         *,
         subprocess_factory: Callable[..., Awaitable[Any]] = asyncio.create_subprocess_exec,
+        platform: str | None = None,
     ) -> None:
         self.config = config
         self.subprocess_factory = subprocess_factory
+        self._platform = os.name if platform is None else platform
         self._schema_dir = Path(__file__).with_name("schemas")
         self._prompt_dir = Path(__file__).with_name("prompts")
 
@@ -110,6 +112,7 @@ class CodexRunner:
         validator: Callable[[Path], Any] | None = None,
     ) -> Any:
         """Invoke Codex at most twice; validation failures are retryable failures."""
+        self._require_posix_permissions()
         result_path = run_dir / f"{stage}.result.json"
         prompt_text = self._prompt_text(stage, input_path)
         command = (
@@ -148,7 +151,8 @@ class CodexRunner:
                     raise AnalysisError(
                         f"Codex exited with status {process.returncode}: {self._redact_stderr(stderr)}"
                     )
-                self._restrict_file(result_path)
+                if result_path.exists():
+                    self._restrict_file(result_path)
                 return validator(result_path) if validator is not None else result_path
             except AnalysisError as error:
                 failures.append(str(error))
@@ -157,6 +161,7 @@ class CodexRunner:
         raise AnalysisError(f"Codex {stage} failed after {len(failures)} attempts: {failures[-1]}")
 
     def _prepare_run(self, run_dir: Path, stage: str, rules_projection: Mapping[str, object]) -> dict[str, Path]:
+        self._require_posix_permissions()
         run_dir.mkdir(parents=True, exist_ok=True)
         self._restrict_directory(run_dir)
         rules_path = run_dir / "rules.json"
@@ -195,7 +200,7 @@ class CodexRunner:
 
     async def _terminate_process(self, process: Any) -> None:
         try:
-            if os.name != "nt" and getattr(process, "pid", None):
+            if self._platform != "nt" and getattr(process, "pid", None):
                 os.killpg(process.pid, signal.SIGTERM)
             else:
                 process.terminate()
@@ -209,7 +214,7 @@ class CodexRunner:
                 await wait()
         except TimeoutError:
             try:
-                if os.name != "nt" and getattr(process, "pid", None):
+                if self._platform != "nt" and getattr(process, "pid", None):
                     os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
@@ -230,20 +235,20 @@ class CodexRunner:
                 value = value.replace(secret, "[REDACTED]")
         return _SECRET_NAME.sub("[REDACTED]", value)
 
-    @staticmethod
-    def _restrict_directory(path: Path) -> None:
-        """Enforce private run directories where POSIX permissions are meaningful."""
+    def _require_posix_permissions(self) -> None:
+        if self._platform == "nt":
+            raise AnalysisError("Codex runner requires POSIX permission enforcement")
+
+    def _restrict_directory(self, path: Path) -> None:
+        """Enforce private run directories with POSIX permission bits."""
         try:
             os.chmod(path, 0o700)
         except OSError as error:
-            if os.name != "nt":
-                raise AnalysisError(f"unable to restrict permissions on {path}") from error
+            raise AnalysisError(f"unable to restrict permissions on {path}") from error
 
-    @staticmethod
-    def _restrict_file(path: Path) -> None:
-        """Enforce private result/input files; Windows chmod is best-effort only."""
+    def _restrict_file(self, path: Path) -> None:
+        """Enforce private result/input files with POSIX permission bits."""
         try:
             os.chmod(path, 0o600)
         except OSError as error:
-            if os.name != "nt":
-                raise AnalysisError(f"unable to restrict permissions on {path}") from error
+            raise AnalysisError(f"unable to restrict permissions on {path}") from error
