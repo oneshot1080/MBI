@@ -166,6 +166,7 @@ class StateStore:
                 ),
                 "rules_hash": manifest.rules_hash,
                 "message_count": manifest.message_count,
+                "status": manifest.status,
             },
             "atomic manifest write failed",
         )

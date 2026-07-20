@@ -100,6 +100,7 @@ def test_write_manifest_persists_run_details(tmp_path):
         "rules_hash": "abc123",
         "run_id": "2026-07-20T01-02-03Z",
         "started_at": "2026-07-20T01:02:03Z",
+        "status": "started",
     }
 
 

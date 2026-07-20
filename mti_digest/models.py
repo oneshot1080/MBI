@@ -116,3 +116,4 @@ class RunManifest:
     completed_at: datetime | None
     rules_hash: str
     message_count: int
+    status: str = "started"
