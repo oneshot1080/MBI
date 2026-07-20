@@ -10,7 +10,9 @@ from mti_digest.config import load_config
 from mti_digest.errors import ConfigError
 
 
-def write_valid_rules(tmp_path: Path, rule_suffix: str = "") -> Path:
+def write_valid_rules(
+    tmp_path: Path, rule_suffix: str = "", rule_field_suffix: str = ""
+) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "rules.toml"
     path.write_text(
@@ -43,6 +45,9 @@ high = 80
 [evidence_policy]
 malware_novelty = "require-source-and-behavior"
 
+[validation.criteria_numeric_ranges]
+cvss_min = [0.0, 10.0]
+
 [catalogs]
 popular_products = ["Microsoft Windows"]
 asia_sea_countries = ["Vietnam"]
@@ -57,6 +62,7 @@ id = "vulnerability-high"
 enabled = true
 priority = "high"
 description = "High severity vulnerabilities"
+{rule_field_suffix}
 [rules.criteria]
 cvss_min = 7.0
 exploitation_signals = ["exploited"]
@@ -97,7 +103,7 @@ def test_load_config_resolves_environment_and_hashes_rules(tmp_path, monkeypatch
 
 
 def test_unknown_rule_field_fails_closed(tmp_path, valid_environment):
-    path = write_valid_rules(tmp_path, rule_suffix='unsupported = "value"')
+    path = write_valid_rules(tmp_path, rule_field_suffix='unsupported = "value"')
 
     with pytest.raises(ConfigError, match="unsupported field"):
         load_config(path, valid_environment)
@@ -136,6 +142,18 @@ def test_cvss_min_must_be_in_range(tmp_path, valid_environment, cvss_min):
         load_config(path, valid_environment)
 
 
+def test_numeric_criterion_range_is_owned_by_toml(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path)
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        .replace("cvss_min = [0.0, 10.0]", "cvss_min = [0.0, 20.0]")
+        .replace("cvss_min = 7.0", "cvss_min = 10.1"),
+        encoding="utf-8",
+    )
+
+    assert load_config(path, valid_environment).rules[0].criteria["cvss_min"] == 10.1
+
+
 def test_rules_hash_does_not_depend_on_file_path(tmp_path, valid_environment):
     first = write_valid_rules(tmp_path / "one")
     second = write_valid_rules(tmp_path / "two")
@@ -143,3 +161,44 @@ def test_rules_hash_does_not_depend_on_file_path(tmp_path, valid_environment):
     assert load_config(first, valid_environment).rules_hash == load_config(
         second, valid_environment
     ).rules_hash
+
+
+def test_custom_rule_criteria_remain_toml_data_driven(tmp_path, valid_environment):
+    path = write_valid_rules(
+        tmp_path,
+        rule_suffix='campaign_markers = ["invoice lure"]\nminimum_confidence = 0.75',
+    )
+
+    criteria = load_config(path, valid_environment).rules[0].criteria
+
+    assert criteria["campaign_markers"] == ("invoice lure",)
+    assert criteria["minimum_confidence"] == 0.75
+
+
+def test_committed_mti_rules_load_with_stable_ids_defaults_and_references(
+    valid_environment,
+):
+    path = Path(__file__).parents[1] / "config" / "mti_digest_rules.toml"
+
+    config = load_config(path, valid_environment)
+
+    assert tuple(rule.id for rule in config.rules) == (
+        "vulnerability-high",
+        "vulnerability-critical",
+        "popular-products",
+        "asia-malware",
+        "banking-public-service-malware",
+    )
+    assert config.batch.messages_per_batch == 30
+    assert config.batch.max_characters == 100000
+    assert config.codex.timeout_seconds == 900
+    assert config.codex.max_attempts == 2
+    assert config.report.retention_days == 30
+    banking_rule = config.rules[-1]
+    assert banking_rule.criteria["target_catalogs"] == (
+        "banking_targets",
+        "e_wallet_targets",
+        "e_id_targets",
+        "public_service_targets",
+    )
+    assert banking_rule.criteria["platform_catalogs"] == ("android_platforms",)

@@ -31,6 +31,7 @@ _SECTIONS = {
     "report",
     "priorities",
     "evidence_policy",
+    "validation",
     "catalogs",
     "rules",
 }
@@ -42,6 +43,7 @@ _SECTION_FIELDS = {
     "report": {"retention_days"},
     "priorities": {"critical", "high", "medium", "low"},
     "evidence_policy": {"malware_novelty"},
+    "validation": {"criteria_numeric_ranges"},
     "catalogs": {
         "popular_products",
         "asia_sea_countries",
@@ -53,17 +55,6 @@ _SECTION_FIELDS = {
     },
 }
 _RULE_FIELDS = {"id", "enabled", "priority", "description", "criteria"}
-_CRITERIA_FIELDS = {
-    "cvss_min",
-    "exploitation_signals",
-    "product_catalog",
-    "country_catalog",
-    "malware_novelty_evidence",
-    "target_catalog",
-    "platform_catalog",
-}
-
-
 def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
     """Load an MTI TOML file, resolving environment references and validating shape."""
     try:
@@ -80,11 +71,13 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
     report = _section(resolved, "report")
     priorities = _section(resolved, "priorities")
     evidence_policy = _section(resolved, "evidence_policy")
+    validation = _section(resolved, "validation")
     catalogs = _section(resolved, "catalogs")
     for name, value in (
         ("profile", profile), ("telegram", telegram), ("batch", batch),
         ("codex", codex), ("report", report), ("priorities", priorities),
-        ("evidence_policy", evidence_policy), ("catalogs", catalogs),
+        ("evidence_policy", evidence_policy), ("validation", validation),
+        ("catalogs", catalogs),
     ):
         _reject_unknown(name, value, _SECTION_FIELDS[name])
 
@@ -93,11 +86,12 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
     except ZoneInfoNotFoundError as error:
         raise ConfigError(f"invalid timezone: {profile.get('timezone')!r}") from error
 
-    rules = _rules(resolved.get("rules"))
+    criteria_numeric_ranges = _criteria_numeric_ranges(validation)
+    rules = _rules(resolved.get("rules"), criteria_numeric_ranges)
     normalized_catalogs = _freeze(catalogs)
     normalized_priorities = _freeze(priorities)
     normalized_evidence_policy = _freeze(evidence_policy)
-    rules_hash = _rules_hash(rules, normalized_catalogs, normalized_priorities, normalized_evidence_policy)
+    rules_hash = _rules_hash(rules, normalized_catalogs, normalized_priorities, normalized_evidence_policy, _freeze(validation))
     return AppConfig(
         profile_id=_string(profile, "id"), timezone=timezone,
         telegram=TelegramConfig(
@@ -119,7 +113,7 @@ def _section(data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     return value
 
 
-def _rules(value: object) -> tuple[RuleDefinition, ...]:
+def _rules(value: object, criteria_numeric_ranges: Mapping[str, tuple[float, float]]) -> tuple[RuleDefinition, ...]:
     if not isinstance(value, list) or not value:
         raise ConfigError("missing or invalid [[rules]] entries")
     rules: list[RuleDefinition] = []
@@ -131,16 +125,47 @@ def _rules(value: object) -> tuple[RuleDefinition, ...]:
         criteria = rule.get("criteria")
         if not isinstance(criteria, dict):
             raise ConfigError(f"rule {index} is missing criteria")
-        _reject_unknown(f"rule {index} criteria", criteria, _CRITERIA_FIELDS)
         rule_id = _string(rule, "id")
         if rule_id in ids:
             raise ConfigError(f"duplicate rule id: {rule_id}")
         ids.add(rule_id)
-        cvss_min = criteria.get("cvss_min")
-        if cvss_min is not None and (not isinstance(cvss_min, (int, float)) or isinstance(cvss_min, bool) or not 0.0 <= float(cvss_min) <= 10.0):
-            raise ConfigError(f"rule {rule_id} cvss_min must be within 0.0..10.0")
+        if not _is_json_compatible(criteria):
+            raise ConfigError(f"rule {rule_id} criteria must contain only JSON-compatible values")
+        _validate_numeric_criteria(rule_id, criteria, criteria_numeric_ranges)
         rules.append(RuleDefinition(rule_id, _boolean(rule, "enabled"), _string(rule, "priority"), _string(rule, "description"), _freeze(criteria)))
     return tuple(rules)
+
+
+def _is_json_compatible(value: object) -> bool:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_compatible(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(isinstance(key, str) and _is_json_compatible(item) for key, item in value.items())
+    return False
+
+
+def _criteria_numeric_ranges(validation: Mapping[str, Any]) -> Mapping[str, tuple[float, float]]:
+    raw_ranges = validation.get("criteria_numeric_ranges")
+    if not isinstance(raw_ranges, Mapping):
+        raise ConfigError("validation criteria_numeric_ranges must be a table")
+    ranges: dict[str, tuple[float, float]] = {}
+    for name, bounds in raw_ranges.items():
+        if not isinstance(name, str) or not isinstance(bounds, list) or len(bounds) != 2:
+            raise ConfigError("validation criteria_numeric_ranges entries must be two-number lists")
+        minimum, maximum = bounds
+        if any(not isinstance(bound, (int, float)) or isinstance(bound, bool) for bound in bounds) or minimum > maximum:
+            raise ConfigError(f"validation criteria_numeric_ranges {name} must be an ordered numeric range")
+        ranges[name] = (float(minimum), float(maximum))
+    return MappingProxyType(ranges)
+
+
+def _validate_numeric_criteria(rule_id: str, criteria: Mapping[str, Any], ranges: Mapping[str, tuple[float, float]]) -> None:
+    for name, (minimum, maximum) in ranges.items():
+        value = criteria.get(name)
+        if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or not minimum <= float(value) <= maximum):
+            raise ConfigError(f"rule {rule_id} {name} must be within {minimum}..{maximum}")
 
 
 def _resolve_environment(value: Any, environ: Mapping[str, str]) -> Any:
@@ -158,10 +183,11 @@ def _resolve_environment(value: Any, environ: Mapping[str, str]) -> Any:
     return value
 
 
-def _rules_hash(rules: tuple[RuleDefinition, ...], catalogs: Mapping[str, object], priorities: Mapping[str, object], evidence_policy: Mapping[str, object]) -> str:
+def _rules_hash(rules: tuple[RuleDefinition, ...], catalogs: Mapping[str, object], priorities: Mapping[str, object], evidence_policy: Mapping[str, object], validation: Mapping[str, object]) -> str:
     payload = {
         "rules": [{"id": rule.id, "priority": rule.priority, "description": rule.description, "criteria": rule.criteria} for rule in rules if rule.enabled],
         "catalogs": catalogs, "priorities": priorities, "evidence_policy": evidence_policy,
+        "validation": validation,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=dict)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

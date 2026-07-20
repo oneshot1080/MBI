@@ -30,6 +30,9 @@ low = 20
 [evidence_policy]
 malware_novelty = "require-source-and-behavior"
 
+[validation.criteria_numeric_ranges]
+cvss_min = [0.0, 10.0]
+
 [catalogs]
 popular_products = ["Microsoft Windows", "Microsoft Office", "Google Chrome", "Apple iOS", "Android", "Cisco IOS", "Fortinet FortiOS"]
 asia_sea_countries = ["Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste"]
@@ -82,6 +85,6 @@ enabled = true
 priority = "critical"
 description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
 [rules.criteria]
-target_catalog = "banking_targets"
-platform_catalog = "android_platforms"
+target_catalogs = ["banking_targets", "e_wallet_targets", "e_id_targets", "public_service_targets"]
+platform_catalogs = ["android_platforms"]
 malware_novelty_evidence = "require-source-and-behavior"
