@@ -1,0 +1,118 @@
+"""Read-only Telegram source adapter for MTI messages."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from telethon import TelegramClient
+
+from .errors import SourceError
+from .models import MessageRecord, TelegramConfig
+
+
+ClientFactory = Callable[[TelegramConfig], Any]
+
+
+class TelegramSource:
+    """Collect Telegram messages without changing their read state."""
+
+    def __init__(
+        self, config: TelegramConfig, client_factory: ClientFactory | None = None
+    ) -> None:
+        self._config = config
+        self._client_factory = client_factory or _new_client
+
+    async def latest_message_id(self) -> int:
+        """Return the newest available message ID, or zero for an empty channel."""
+        try:
+            async with self._client_factory(self._config) as client:
+                entity = await client.get_entity(_source_channel(self._config))
+                async for message in client.iter_messages(entity):
+                    return int(message.id)
+        except Exception as exc:
+            raise SourceError("failed to fetch MTI messages") from exc
+        return 0
+
+    async def fetch_after(self, message_id: int) -> tuple[MessageRecord, ...]:
+        """Fetch every message after a checkpoint in deterministic ID order."""
+        records: dict[int, MessageRecord] = {}
+        try:
+            async with self._client_factory(self._config) as client:
+                entity = await client.get_entity(_source_channel(self._config))
+                async for message in client.iter_messages(
+                    entity, min_id=message_id, reverse=True
+                ):
+                    records[message.id] = normalize_message(message, entity)
+        except Exception as exc:
+            raise SourceError("failed to fetch MTI messages") from exc
+        return tuple(records[key] for key in sorted(records))
+
+
+def normalize_message(message: Any, entity: Any) -> MessageRecord:
+    """Convert a Telethon message to the stable digest record shape."""
+    reply_to = getattr(message, "reply_to", None)
+    forward = getattr(message, "forward", None) or getattr(message, "fwd_from", None)
+    return MessageRecord(
+        id=int(message.id),
+        timestamp=message.date,
+        text=getattr(message, "message", None) or "",
+        url=_message_url(entity, int(message.id)),
+        media_type=_media_type(message),
+        reply_to_id=getattr(reply_to, "reply_to_msg_id", None),
+        forwarded_from=_forwarded_from(forward),
+    )
+
+
+def _new_client(config: TelegramConfig) -> TelegramClient:
+    return TelegramClient(str(config.session), config.api_id, config.api_hash)
+
+
+def _source_channel(config: TelegramConfig) -> object:
+    return getattr(config, "source_channel", config.destination_chat)
+
+
+def _message_url(entity: Any, message_id: int) -> str | None:
+    username = getattr(entity, "username", None)
+    if isinstance(username, str) and username:
+        return f"https://t.me/{username}/{message_id}"
+
+    entity_id = getattr(entity, "id", None)
+    if not isinstance(entity_id, int):
+        return None
+    if entity_id <= -1_000_000_000_000:
+        return f"https://t.me/c/{str(abs(entity_id))[3:]}/{message_id}"
+    if entity_id > 0 and (
+        getattr(entity, "megagroup", False) or getattr(entity, "broadcast", False)
+    ):
+        return f"https://t.me/c/{entity_id}/{message_id}"
+    return None
+
+
+def _media_type(message: Any) -> str | None:
+    media = getattr(message, "media", None)
+    if media is None:
+        return None
+    kind = getattr(media, "kind", None)
+    if isinstance(kind, str) and kind:
+        return kind
+    name = type(media).__name__
+    if name.startswith("MessageMedia"):
+        name = name.removeprefix("MessageMedia")
+    return name.lower() or None
+
+
+def _forwarded_from(forward: Any) -> str | None:
+    if forward is None:
+        return None
+    name = getattr(forward, "from_name", None)
+    if isinstance(name, str) and name:
+        return name
+    source = getattr(forward, "from_id", None)
+    if source is None:
+        return None
+    for attribute in ("user_id", "channel_id", "chat_id"):
+        value = getattr(source, attribute, None)
+        if isinstance(value, int):
+            return str(value)
+    return None

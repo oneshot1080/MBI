@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from mti_digest.errors import SourceError
+from mti_digest.models import TelegramConfig
+from mti_digest.source import TelegramSource
+
+
+def config() -> TelegramConfig:
+    return TelegramConfig(123, "hash", Path("mti.session"), "token", -10042)
+
+
+def msg(
+    message_id: int,
+    *,
+    text: str | None = "message",
+    media: object | None = None,
+    reply_to_id: int | None = None,
+    forwarded_from: str | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=message_id,
+        date=datetime(2026, 7, 20, 8, 30, tzinfo=UTC),
+        message=text,
+        media=media,
+        reply_to=(SimpleNamespace(reply_to_msg_id=reply_to_id) if reply_to_id else None),
+        forward=(SimpleNamespace(from_name=forwarded_from) if forwarded_from else None),
+    )
+
+
+class FakeTelethonClient:
+    def __init__(self, pages: list[list[SimpleNamespace]], entity: object | None = None) -> None:
+        self.pages = pages
+        self.entity = entity or SimpleNamespace(username="mti", id=-1001234567890)
+        self.send_read_acknowledge = AsyncMock()
+        self.entity_requests: list[object] = []
+        self.iter_requests: list[tuple[object, int, bool]] = []
+
+    async def __aenter__(self) -> FakeTelethonClient:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def get_entity(self, channel: object) -> object:
+        self.entity_requests.append(channel)
+        return self.entity
+
+    async def iter_messages(self, entity: object, *, min_id: int, reverse: bool):
+        self.iter_requests.append((entity, min_id, reverse))
+        for page in self.pages:
+            for item in page:
+                yield item
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
+    client = FakeTelethonClient(pages=[[msg(205), msg(204)], [msg(203), msg(203)]])
+
+    records = await TelegramSource(config(), client_factory=lambda _: client).fetch_after(202)
+
+    assert [record.id for record in records] == [203, 204, 205]
+    assert records[-1].url == "https://t.me/mti/205"
+    assert client.entity_requests == [-10042]
+    assert client.iter_requests == [(client.entity, 202, True)]
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_normalizes_message_metadata_and_private_link() -> None:
+    client = FakeTelethonClient(
+        pages=[[msg(9, text=None, media=SimpleNamespace(kind="photo"), reply_to_id=4, forwarded_from="MTI")]],
+        entity=SimpleNamespace(username=None, id=-1001234567890),
+    )
+
+    record = (await TelegramSource(config(), client_factory=lambda _: client).fetch_after(1))[0]
+
+    assert record.text == ""
+    assert record.media_type == "photo"
+    assert record.reply_to_id == 4
+    assert record.forwarded_from == "MTI"
+    assert record.url == "https://t.me/c/1234567890/9"
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_handles_non_contiguous_ids_and_unknown_link_metadata() -> None:
+    client = FakeTelethonClient(
+        pages=[[msg(8), msg(3)]], entity=SimpleNamespace(username=None, id=42)
+    )
+
+    records = await TelegramSource(config(), client_factory=lambda _: client).fetch_after(1)
+
+    assert [record.id for record in records] == [3, 8]
+    assert [record.url for record in records] == [None, None]
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_does_not_mark_messages_read() -> None:
+    client = FakeTelethonClient(pages=[[msg(2)]])
+
+    await TelegramSource(config(), client_factory=lambda _: client).fetch_after(1)
+
+    assert client.send_read_acknowledge.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_wraps_connection_errors() -> None:
+    class FailingClient(FakeTelethonClient):
+        async def __aenter__(self) -> FakeTelethonClient:
+            raise OSError("offline")
+
+    with pytest.raises(SourceError, match="failed to fetch MTI messages"):
+        await TelegramSource(config(), client_factory=lambda _: FailingClient([])).fetch_after(1)
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_does_not_truncate_large_batches() -> None:
+    client = FakeTelethonClient(pages=[[msg(message_id) for message_id in range(1, 203)]])
+
+    records = await TelegramSource(config(), client_factory=lambda _: client).fetch_after(0)
+
+    assert [record.id for record in records] == list(range(1, 203))
