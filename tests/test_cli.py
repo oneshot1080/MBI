@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from mti_digest.errors import AnalysisError, ConfigError, DeliveryError, SourceError, StateError, ValidationError
+from mti_digest.models import AppConfig, BatchConfig, CodexConfig, ReportConfig, TelegramConfig
+from mti_digest.pipeline import RunOutcome
+from mti_digest.state import PipelineState
+
+
+@dataclass
+class _Deps:
+    config_path: Path
+    state: Mock
+    source: Mock
+    run_pipeline: AsyncMock
+    bootstrap_pipeline: AsyncMock
+    runtime_validator: Mock
+
+    def as_cli(self):
+        from mti_digest.cli import CliDependencies
+
+        return CliDependencies(
+            config_path=self.config_path,
+            load_config=Mock(return_value=config()),
+            environ={},
+            state_factory=Mock(return_value=self.state),
+            source_factory=Mock(return_value=self.source),
+            run_pipeline=self.run_pipeline,
+            bootstrap_pipeline=self.bootstrap_pipeline,
+            runtime_validator=self.runtime_validator,
+        )
+
+
+def config() -> AppConfig:
+    return AppConfig(
+        profile_id="mti",
+        timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
+        telegram=TelegramConfig(1, "api-hash-secret", Path("telegram.session"), "mti", "bot-token-secret", -100),
+        batch=BatchConfig(10, 1_000),
+        codex=CodexConfig(Path("codex"), 60, 1),
+        report=ReportConfig(30),
+        rules=(),
+        rules_hash="rules-hash",
+        priorities={"critical": 0, "high": 1, "medium": 2, "low": 3},
+    )
+
+
+@pytest.fixture
+def cli_deps(tmp_path) -> _Deps:
+    state = Mock()
+    state.state_dir = tmp_path / "state"
+    state.load.return_value = None
+    state.load_required.return_value = PipelineState(50, datetime(2026, 7, 20, tzinfo=UTC))
+    source = Mock()
+    source.fetch_after = AsyncMock()
+    return _Deps(
+        config_path=tmp_path / "rules.toml",
+        state=state,
+        source=source,
+        run_pipeline=AsyncMock(return_value=RunOutcome("delivered", "run-1", tmp_path / "report.md", 60)),
+        bootstrap_pipeline=AsyncMock(return_value=PipelineState(99, datetime(2026, 7, 20, tzinfo=UTC))),
+        runtime_validator=Mock(),
+    )
+
+
+def test_validate_returns_zero_and_never_fetches(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    code = main(["validate", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli())
+
+    assert code == 0
+    assert "configuration valid" in capsys.readouterr().out
+    cli_deps.source.fetch_after.assert_not_awaited()
+
+
+def test_bootstrap_refuses_existing_state(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    cli_deps.state.load.return_value = PipelineState(50, datetime(2026, 7, 20, tzinfo=UTC))
+
+    code = main(["bootstrap", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli())
+
+    assert code == 20
+    assert "already initialized" in capsys.readouterr().err
+    cli_deps.bootstrap_pipeline.assert_not_awaited()
+
+
+def test_run_dry_run_returns_zero_and_passes_flag(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    cli_deps.run_pipeline.return_value = RunOutcome("dry_run", "run-1")
+    code = main(["run", "--dry-run", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli())
+
+    assert code == 0
+    cli_deps.run_pipeline.assert_awaited_once_with(config(), True)
+    assert "dry_run" in capsys.readouterr().out
+
+
+def test_run_no_new_messages_is_silent_success(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    cli_deps.run_pipeline.return_value = RunOutcome("no_new_messages", "run-1", checkpoint=50)
+
+    assert main(["run", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli()) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (StateError("pipeline is already running"), 75),
+        (StateError("state is not initialized"), 20),
+        (SourceError("source unavailable"), 30),
+        (AnalysisError("Codex quota"), 40),
+        (ValidationError("bad result"), 50),
+        (DeliveryError("delivery failed"), 60),
+    ],
+)
+def test_run_maps_expected_failures_to_stable_exit_codes(cli_deps, capsys, error, expected):
+    from mti_digest.cli import main
+
+    cli_deps.run_pipeline.side_effect = error
+
+    assert main(["run", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli()) == expected
+    assert str(error) in capsys.readouterr().err
+
+
+def test_config_failure_returns_config_exit_code(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    dependencies = cli_deps.as_cli()
+    dependencies.load_config.side_effect = ConfigError("missing MTI_API_HASH")
+
+    assert main(["validate", "--config", str(cli_deps.config_path)], deps=dependencies) == 10
+    assert "missing MTI_API_HASH" in capsys.readouterr().err
+
+
+def test_status_uses_local_state_only_and_redacts_secrets(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    cli_deps.state.load.return_value = PipelineState(50, datetime(2026, 7, 20, tzinfo=UTC))
+    state_dir = cli_deps.state.state_dir
+    manifest_dir = state_dir / "manifests"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "previous.json").write_text(
+        '{"completed_at":"2026-07-20T07:00:00Z","status":"committed"}',
+        encoding="utf-8",
+    )
+    (manifest_dir / "latest.json").write_text(
+        '{"completed_at":"2026-07-20T08:00:00Z","status":"failed","error_category":"source"}',
+        encoding="utf-8",
+    )
+
+    assert main(["status", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli()) == 0
+    output = capsys.readouterr().out
+    assert "checkpoint: 50" in output
+    assert "last_success: 2026-07-20T07:00:00Z" in output
+    assert "last_error_category: source" in output
+    assert "mti-digest.timer" in output
+    assert "api-hash-secret" not in output
+    assert "bot-token-secret" not in output
+    cli_deps.source.fetch_after.assert_not_awaited()
