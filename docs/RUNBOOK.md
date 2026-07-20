@@ -12,6 +12,12 @@ The service commits the checkpoint only after sending both the Telegram
 summary and Markdown document. Therefore delivery can be duplicated after a
 crash or uncertain state commit; that is safer than silently losing messages.
 
+For each Codex stage the runner creates a service-owned `0700` execution
+directory under the report state. It writes only normalized input, a secret-free
+rules projection, fixed prompt, and a copied output schema there, then starts
+Codex with that directory as its working directory. No repository path,
+Telegram credential, destination, or pipeline state is passed to Codex.
+
 ## Local verification evidence (2026-07-20)
 
 The following checks were run from this repository checkout on Windows with

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from mti_digest.errors import DeliveryError
-from mti_digest.models import TelegramConfig
+from mti_digest.models import DeliveryConfig, TelegramConfig
 from mti_digest.report import RenderedReport
 
 
@@ -163,6 +163,20 @@ async def test_retries_429_and_5xx_with_bounded_attempts(tmp_path):
 
     assert [call.method for call in http.calls] == ["sendMessage", "sendMessage", "sendMessage", "sendDocument"]
     assert delays == [2, 2]
+
+
+@pytest.mark.asyncio
+async def test_delivery_retry_policy_is_injected_from_config(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    delays = []
+    async def sleep(delay):
+        delays.append(delay)
+    http = FakeBotApi([error_response(503), ok_message(101), ok_message(102)])
+    await TelegramPublisher(config(), http=http, delivery=DeliveryConfig(2, 0.25), sleep=sleep).publish(report(), report_path(tmp_path))
+
+    assert delays == [0.25]
+    assert len(http.calls) == 3
 
 
 @pytest.mark.asyncio

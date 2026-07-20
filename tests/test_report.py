@@ -105,3 +105,18 @@ def test_equal_rank_findings_render_identically_regardless_of_input_order():
     assert forward.markdown == reverse.markdown
     assert forward.markdown.index("bằng chứng A") < forward.markdown.index("bằng chứng B")
     assert forward.markdown.index("https://t.me/mti/a") < forward.markdown.index("https://t.me/mti/b")
+
+
+def test_report_renders_structured_evidence_and_aggregate_accounting():
+    finding = Finding(
+        "vulnerability", "high", "Structured", ("proof",), (SourceReference(7, None),),
+        confidence=0.9, matched_rule_ids=("popular-products", "vulnerability-high"),
+        uncertainty=("CVSS unverified",), recommended_actions=("Patch",), cves=("CVE-2026-1",),
+        cvss=("9.8",), exploitation_status="active", affected_products=("nginx",),
+        platforms=("Linux",), regions=("Asia",), targets=("bank",), malware_or_actor=("Example",),
+    )
+    report = render_report(SynthesisResult((finding,), "Overview"), sample_context(processed_ids=(7,), excluded_ids=()))
+
+    for value in ("Độ tin cậy: 0.90", "CVE-2026-1", "CVSS unverified", "Khuyến nghị: Patch", "Message IDs đã xử lý: 7", "Theo ưu tiên: high=1", "Theo quy tắc: popular-products=1, vulnerability-high=1"):
+        assert value in report.markdown
+    assert "Ưu tiên: high: 1" in report.summary

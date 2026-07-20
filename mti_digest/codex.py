@@ -7,6 +7,7 @@ import json
 import os
 import re
 import signal
+import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -95,7 +96,8 @@ class CodexRunner:
 
         def validate(result_path: Path) -> SynthesisResult:
             return validate_synthesis(
-                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links
+                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links,
+                set(self.config.priorities) or None,
             )
 
         return await self._invoke(
@@ -169,9 +171,15 @@ class CodexRunner:
         self._restrict_file(rules_path)
         input_file = run_dir / "input.json"
         try:
-            schema = self._schema_dir / _SCHEMAS[stage]
+            source_schema = self._schema_dir / _SCHEMAS[stage]
         except KeyError as error:
             raise AnalysisError(f"unsupported Codex stage: {stage}") from error
+        schema = run_dir / "output.schema.json"
+        try:
+            shutil.copyfile(source_schema, schema)
+        except OSError as error:
+            raise AnalysisError("unable to create private Codex schema") from error
+        self._restrict_file(schema)
         prompt_path = run_dir / "prompt.txt"
         prompt_path.write_text(self._prompt_text(stage, input_file), encoding="utf-8")
         self._restrict_file(prompt_path)

@@ -80,12 +80,17 @@ def validate_synthesis(
     enabled_rule_ids: set[str],
     schema_dir: Path,
     source_links: Mapping[int, str | None] | None = None,
+    allowed_priorities: set[str] | None = None,
 ) -> SynthesisResult:
     """Validate complete cross-chunk accounting and rule references."""
     _validate_schema(payload, "synthesis.schema.json", schema_dir)
     accounted = [*payload["processed_message_ids"], *payload["excluded_message_ids"]]
     _validate_exact_ids(accounted, expected_ids)
     _validate_known_rules(payload["findings"], enabled_rule_ids)
+    if allowed_priorities is not None:
+        invalid_priorities = sorted({finding["priority"] for finding in payload["findings"] if finding["priority"] not in allowed_priorities})
+        if invalid_priorities:
+            _raise(f"unknown priority: {', '.join(invalid_priorities)}")
     _validate_counts(payload)
     duplicate_groups = _validate_duplicate_groups(
         payload["duplicate_groups"], set(payload["processed_message_ids"]), expected_ids, source_links
@@ -99,6 +104,18 @@ def validate_synthesis(
             summary=finding["summary"],
             evidence=tuple(finding["evidence"]),
             source_refs=tuple(_to_source_ref(ref) for ref in finding["source_refs"]),
+            confidence=float(finding.get("confidence", 0.0)),
+            matched_rule_ids=tuple(finding.get("matched_rule_ids", [finding["rule_id"]])),
+            uncertainty=tuple(finding.get("uncertainty", [])),
+            recommended_actions=tuple(finding.get("recommended_actions", [])),
+            cves=tuple(finding.get("cves", [])),
+            cvss=tuple(finding.get("cvss", [])),
+            exploitation_status=finding.get("exploitation_status"),
+            affected_products=tuple(finding.get("affected_products", [])),
+            platforms=tuple(finding.get("platforms", [])),
+            regions=tuple(finding.get("regions", [])),
+            targets=tuple(finding.get("targets", [])),
+            malware_or_actor=tuple(finding.get("malware_or_actor", [])),
         )
         for finding in payload["findings"]
     )
@@ -106,6 +123,8 @@ def validate_synthesis(
         findings=findings,
         summary=payload["overview"],
         duplicate_groups=duplicate_groups,
+        processed_message_ids=tuple(payload["processed_message_ids"]),
+        excluded_message_ids=tuple(payload["excluded_message_ids"]),
     )
 
 

@@ -73,6 +73,13 @@ def test_deploy_validates_the_configured_codex_binary_as_the_service_user() -> N
     assert "require_command codex" not in text
 
 
+def test_deploy_rejects_telegram_sessions_outside_service_state() -> None:
+    text = _text("deploy.sh")
+    assert 'case "$MTI_SOURCE_SESSION" in' in text
+    assert '"$STATE_DIR"/*)' in text
+    assert 'MTI_SOURCE_SESSION must be inside $STATE_DIR' in text
+
+
 def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:
     text = _text("deploy.sh")
     security_check = text.index("secure_environment_file()")

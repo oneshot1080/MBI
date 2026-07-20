@@ -40,6 +40,7 @@ EXIT_ALREADY_RUNNING = 75
 _DEFAULT_CONFIG_PATH = Path("config/mti_digest_rules.toml")
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _REPORT_DIR_ENV = "MTI_REPORT_DIR"
+_SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
 _CODEX_ENV_ALLOWLIST = (
     "PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE",
     "LANG", "LC_ALL", "LC_CTYPE",
@@ -165,6 +166,8 @@ def _manifest_time(manifest: Mapping[str, object]) -> str:
 
 def _validate_runtime(config: AppConfig) -> None:
     """Validate local prerequisites without accessing Telegram messages."""
+    if not _is_within_service_state(config.telegram.session):
+        raise ConfigError("Telegram session path must be inside /var/lib/mti-digest")
     _state_dir().mkdir(parents=True, exist_ok=True)
     _report_dir().mkdir(parents=True, exist_ok=True)
     if not config.telegram.session.exists():
@@ -256,7 +259,7 @@ async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
             TelegramSource(config),
             StateStore(_state_dir()),
             CodexRunner(config),
-            TelegramPublisher(config.telegram, http=http),
+            TelegramPublisher(config.telegram, http=http, delivery=config.delivery),
             report_dir=_report_dir(),
         )
         return await pipeline.run(dry_run=dry_run)
@@ -268,6 +271,14 @@ def _state_dir() -> Path:
 
 def _report_dir() -> Path:
     return Path(os.environ.get(_REPORT_DIR_ENV, str(_state_dir() / "reports")))
+
+
+def _is_within_service_state(path: Path) -> bool:
+    try:
+        path.resolve(strict=False).relative_to(_SERVICE_STATE_ROOT)
+    except ValueError:
+        return False
+    return True
 
 
 def _exit_code(error: Exception) -> int:

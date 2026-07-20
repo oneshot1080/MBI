@@ -77,6 +77,16 @@ def _finding_key(finding: Finding, ranks: Mapping[str, int]) -> tuple[int, float
     return (rank, -confidence, title, finding.rule_id.casefold(), _finding_fingerprint(finding))
 
 
+def _aggregate_findings(findings: tuple[Finding, ...]) -> tuple[dict[str, int], dict[str, int]]:
+    by_priority: dict[str, int] = {}
+    by_rule: dict[str, int] = {}
+    for finding in findings:
+        by_priority[finding.priority] = by_priority.get(finding.priority, 0) + 1
+        for rule_id in finding.matched_rule_ids or (finding.rule_id,):
+            by_rule[rule_id] = by_rule.get(rule_id, 0) + 1
+    return by_priority, by_rule
+
+
 def _finding_fingerprint(finding: Finding) -> str:
     """Produce a complete stable tie-breaker from message-derived finding data."""
     payload = {
@@ -103,9 +113,13 @@ def _render_summary(result: SynthesisResult, local_time: datetime, counts: Mappi
         if not counts["findings"]
         else overview
     )
+    priority_counts, rule_counts = _aggregate_findings(result.findings)
+    aggregate_priorities = " · ".join(f"{name}: {count}" for name, count in sorted(priority_counts.items())) or "không có"
+    aggregate_rules = " · ".join(f"{name}: {count}" for name, count in sorted(rule_counts.items())) or "không có"
     text = (
         f"MTI Digest · {local_time:%H:%M %d/%m/%Y}\n"
-        f"Đã đọc: {counts['read']} tin · Findings: {counts['findings']}\n{status}"
+        f"Đã đọc: {counts['read']} tin · Findings: {counts['findings']}\n"
+        f"Ưu tiên: {aggregate_priorities}\nQuy tắc: {aggregate_rules}\n{status}"
     )
     return _truncate(text, limit)
 
@@ -127,6 +141,11 @@ def _render_markdown(result: SynthesisResult, context: ReportContext, local_time
         f"- Loại trừ: {counts['excluded']}",
         f"- Tin trùng: {counts['duplicates']}",
         f"- Findings: {counts['findings']}",
+        "- Message IDs đã xử lý: " + (", ".join(map(str, sorted(context.processed_ids))) or "Không có"),
+        "",
+        "## Thống kê phát hiện",
+        "- Theo ưu tiên: " + (", ".join(f"{key}={value}" for key, value in sorted(_aggregate_findings(result.findings)[0].items())) or "Không có"),
+        "- Theo quy tắc: " + (", ".join(f"{key}={value}" for key, value in sorted(_aggregate_findings(result.findings)[1].items())) or "Không có"),
         "",
         "## Phát hiện",
     ]
@@ -149,12 +168,18 @@ def _render_finding(index: int, finding: Finding) -> list[str]:
     lines = [
         "",
         f"### {index}. [{_markdown_escape(finding.priority)}] {_markdown_escape(_truncate(finding.summary, _TITLE_LIMIT))}",
-        f"- Quy tắc: `{_markdown_escape(finding.rule_id)}`",
+        f"- Độ tin cậy: {finding.confidence:.2f}",
+        "- Quy tắc: " + ", ".join(f"`{_markdown_escape(rule)}`" for rule in sorted(finding.matched_rule_ids or (finding.rule_id,))),
         "- Bằng chứng:",
     ]
     lines.extend(f"  - {_markdown_escape(evidence)}" for evidence in sorted(finding.evidence))
     lines.append("- Nguồn:")
     lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(finding.source_refs, key=_source_key))
+    if finding.exploitation_status:
+        lines.append(f"- Khai thác: {_markdown_escape(finding.exploitation_status)}")
+    for label, values in (("CVE", finding.cves), ("CVSS", finding.cvss), ("Sản phẩm", finding.affected_products), ("Nền tảng", finding.platforms), ("Khu vực", finding.regions), ("Mục tiêu", finding.targets), ("Mã độc/tác nhân", finding.malware_or_actor), ("Bất định", finding.uncertainty), ("Khuyến nghị", finding.recommended_actions)):
+        if values:
+            lines.append(f"- {label}: " + "; ".join(_markdown_escape(value) for value in sorted(values)))
     return lines
 
 

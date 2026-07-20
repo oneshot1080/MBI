@@ -69,6 +69,10 @@ verify_credentials() {
         *) die "MTI_CODEX_BIN must be an absolute path." ;;
     esac
     [ -r "$MTI_SOURCE_SESSION" ] || die "Telegram session file is missing or unreadable by root."
+    case "$MTI_SOURCE_SESSION" in
+        "$STATE_DIR"/*) ;;
+        *) die "MTI_SOURCE_SESSION must be inside $STATE_DIR." ;;
+    esac
     run_as_service_user test -r "$MTI_SOURCE_SESSION" || die "Telegram session is not readable by $SERVICE_USER."
     [ -d "$CODEX_HOME" ] || die "Codex home directory is missing."
     run_as_service_user test -r "$CODEX_HOME/auth.json" || die "Codex login is missing for $SERVICE_USER."

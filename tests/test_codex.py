@@ -201,8 +201,12 @@ async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: 
 def test_schema_selection_explicitly_maps_both_stages(tmp_path: Path):
     runner = posix_runner(config())
 
-    assert runner._prepare_run(tmp_path / "extract", "extract", {})["schema"].name == "extraction.schema.json"
-    assert runner._prepare_run(tmp_path / "synthesize", "synthesize", {})["schema"].name == "synthesis.schema.json"
+    extract = runner._prepare_run(tmp_path / "extract", "extract", {})["schema"]
+    synthesize = runner._prepare_run(tmp_path / "synthesize", "synthesize", {})["schema"]
+    assert extract.name == synthesize.name == "output.schema.json"
+    assert extract.parent == tmp_path / "extract"
+    assert json.loads(extract.read_text(encoding="utf-8"))["$id"] == "mti-digest/extraction/v1"
+    assert json.loads(synthesize.read_text(encoding="utf-8"))["$id"] == "mti-digest/synthesis/v1"
 
 
 @pytest.mark.asyncio

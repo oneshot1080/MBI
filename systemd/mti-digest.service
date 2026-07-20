@@ -20,6 +20,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
+# Codex itself is always launched from a 0700 per-run directory containing
+# only the input projection, copied schema, and fixed prompt; it is not given
+# a repository path through the invocation or environment.
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

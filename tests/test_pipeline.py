@@ -139,6 +139,19 @@ async def test_checkpoint_commits_only_after_both_outputs(deps, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_pipeline_uses_analyzer_processed_and_excluded_accounting_in_report(deps, tmp_path):
+    from mti_digest.models import SynthesisResult
+    deps.source.fetch_after.return_value = (message(11), message(12))
+    deps.codex.synthesize.return_value = SynthesisResult((), "No findings", processed_message_ids=(11,), excluded_message_ids=(12,))
+
+    await pipeline(deps, tmp_path).run(dry_run=True)
+
+    context = deps.render.call_args.args[1]
+    assert context.processed_ids == (11,)
+    assert context.excluded_ids == (12,)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["source", "codex", "validation", "render", "publish"])
 async def test_failure_never_advances_checkpoint(deps, tmp_path, failure):
     deps.source.fetch_after.return_value = (message(11),)

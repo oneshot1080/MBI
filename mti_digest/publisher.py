@@ -10,11 +10,9 @@ from typing import Any, Awaitable, Callable, Mapping
 import aiohttp
 
 from .errors import DeliveryError
-from .models import TelegramConfig
+from .models import DeliveryConfig, TelegramConfig
 from .report import RenderedReport
 
-_MAX_ATTEMPTS = 3
-_RETRY_DELAY_SECONDS = 2
 _SAFE_DESCRIPTION_LIMIT = 240
 
 
@@ -34,10 +32,12 @@ class TelegramPublisher:
         config: TelegramConfig,
         *,
         http: aiohttp.ClientSession,
+        delivery: DeliveryConfig = DeliveryConfig(3, 2.0),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._config = config
         self._http = http
+        self._delivery = delivery
         self._sleep = sleep
 
     async def publish(self, report: RenderedReport, markdown_path: Path) -> DeliveryReceipt:
@@ -80,7 +80,7 @@ class TelegramPublisher:
         method: str,
         payload: Mapping[str, object] | Callable[[], dict[str, object]],
     ) -> int:
-        for attempt in range(_MAX_ATTEMPTS):
+        for attempt in range(self._delivery.max_attempts):
             try:
                 data = payload() if callable(payload) else payload
             except OSError:
@@ -92,15 +92,15 @@ class TelegramPublisher:
                     if response.status < 400 and body.get("ok") is True and message_id is not None:
                         return message_id
                     retry_after = _retry_after(body)
-                    if self._retryable(response.status) and attempt + 1 < _MAX_ATTEMPTS:
-                        await self._sleep(retry_after or _RETRY_DELAY_SECONDS)
+                    if self._retryable(response.status) and attempt + 1 < self._delivery.max_attempts:
+                        await self._sleep(retry_after or self._delivery.retry_delay_seconds)
                         continue
                     raise self._delivery_error(method, response.status, body)
             except (aiohttp.ClientError, asyncio.TimeoutError):
-                if attempt + 1 < _MAX_ATTEMPTS:
-                    await self._sleep(_RETRY_DELAY_SECONDS)
+                if attempt + 1 < self._delivery.max_attempts:
+                    await self._sleep(self._delivery.retry_delay_seconds)
                     continue
-                raise DeliveryError(f"{method} failed after {_MAX_ATTEMPTS} attempts due to network error") from None
+                raise DeliveryError(f"{method} failed after {self._delivery.max_attempts} attempts due to network error") from None
             finally:
                 document = data.get("document") if isinstance(data, Mapping) else None
                 if hasattr(document, "close"):

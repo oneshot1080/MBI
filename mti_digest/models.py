@@ -39,6 +39,12 @@ class ReportConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class DeliveryConfig:
+    max_attempts: int
+    retry_delay_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRecord:
     id: int
     timestamp: datetime
@@ -71,6 +77,7 @@ class AppConfig:
     catalogs: Mapping[str, object] = MappingProxyType({})
     priorities: Mapping[str, int] = MappingProxyType({})
     evidence_policy: Mapping[str, object] = MappingProxyType({})
+    delivery: DeliveryConfig = DeliveryConfig(3, 2.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +107,18 @@ class Finding:
     summary: str
     evidence: tuple[str, ...]
     source_refs: tuple[SourceReference, ...] = ()
+    confidence: float = 0.0
+    matched_rule_ids: tuple[str, ...] = ()
+    uncertainty: tuple[str, ...] = ()
+    recommended_actions: tuple[str, ...] = ()
+    cves: tuple[str, ...] = ()
+    cvss: tuple[str, ...] = ()
+    exploitation_status: str | None = None
+    affected_products: tuple[str, ...] = ()
+    platforms: tuple[str, ...] = ()
+    regions: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    malware_or_actor: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +126,8 @@ class SynthesisResult:
     findings: tuple[Finding, ...]
     summary: str
     duplicate_groups: tuple[DuplicateGroup, ...] = ()
+    processed_message_ids: tuple[int, ...] = ()
+    excluded_message_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

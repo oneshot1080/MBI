@@ -102,7 +102,8 @@ class DigestPipeline:
                 self._record(lifecycle, "analyzed")
 
                 report = self.report_renderer(synthesis, ReportContext(
-                    processed_ids=tuple(message.id for message in messages), excluded_ids=(),
+                    processed_ids=synthesis.processed_message_ids or tuple(message.id for message in messages),
+                    excluded_ids=synthesis.excluded_message_ids,
                     local_time=started_at, timezone=self.config.timezone,
                     rules_hash=self.config.rules_hash, pipeline_version=self.pipeline_version,
                     run_id=lifecycle.run_id, priority_ranks=self.config.priorities,

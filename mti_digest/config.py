@@ -18,6 +18,7 @@ from .models import (
     AppConfig,
     BatchConfig,
     CodexConfig,
+    DeliveryConfig,
     ReportConfig,
     RuleDefinition,
     TelegramConfig,
@@ -30,6 +31,7 @@ _SECTIONS = {
     "batch",
     "codex",
     "report",
+    "delivery",
     "priorities",
     "evidence_policy",
     "validation",
@@ -42,18 +44,8 @@ _SECTION_FIELDS = {
     "batch": {"messages_per_batch", "max_characters"},
     "codex": {"binary", "timeout_seconds", "max_attempts"},
     "report": {"retention_days"},
-    "priorities": {"critical", "high", "medium", "low"},
-    "evidence_policy": {"malware_novelty"},
+    "delivery": {"max_attempts", "retry_delay_seconds"},
     "validation": {"criteria_numeric_ranges"},
-    "catalogs": {
-        "popular_products",
-        "asia_sea_countries",
-        "banking_targets",
-        "android_platforms",
-        "e_wallet_targets",
-        "e_id_targets",
-        "public_service_targets",
-    },
 }
 _RULE_FIELDS = {"id", "enabled", "priority", "description", "criteria"}
 def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
@@ -70,17 +62,20 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
     batch = _section(resolved, "batch")
     codex = _section(resolved, "codex")
     report = _section(resolved, "report")
+    delivery = _section(resolved, "delivery")
     priorities = _section(resolved, "priorities")
     evidence_policy = _section(resolved, "evidence_policy")
     validation = _section(resolved, "validation")
     catalogs = _section(resolved, "catalogs")
     for name, value in (
         ("profile", profile), ("telegram", telegram), ("batch", batch),
-        ("codex", codex), ("report", report), ("priorities", priorities),
-        ("evidence_policy", evidence_policy), ("validation", validation),
-        ("catalogs", catalogs),
+        ("codex", codex), ("report", report), ("delivery", delivery),
+        ("validation", validation),
     ):
         _reject_unknown(name, value, _SECTION_FIELDS[name])
+    for name, value in (("priorities", priorities), ("evidence_policy", evidence_policy), ("catalogs", catalogs)):
+        if not _is_json_compatible(value):
+            raise ConfigError(f"{name} must contain only JSON-compatible values")
 
     try:
         timezone = ZoneInfo(_string(profile, "timezone"))
@@ -88,9 +83,9 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
         raise ConfigError(f"invalid timezone: {profile.get('timezone')!r}") from error
 
     criteria_numeric_ranges = _criteria_numeric_ranges(validation)
-    rules = _rules(resolved.get("rules"), criteria_numeric_ranges)
+    normalized_priorities = _priorities(priorities)
+    rules = _rules(resolved.get("rules"), criteria_numeric_ranges, set(normalized_priorities))
     normalized_catalogs = _freeze(catalogs)
-    normalized_priorities = _freeze(priorities)
     normalized_evidence_policy = _freeze(evidence_policy)
     rules_hash = _rules_hash(
         rules, normalized_catalogs, normalized_priorities, normalized_evidence_policy
@@ -107,6 +102,7 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
         codex=CodexConfig(Path(_string(codex, "binary")), _positive_integer(codex, "timeout_seconds"), _positive_integer(codex, "max_attempts")),
         report=ReportConfig(_positive_integer(report, "retention_days")), rules=rules, rules_hash=rules_hash,
         catalogs=normalized_catalogs, priorities=normalized_priorities, evidence_policy=normalized_evidence_policy,
+        delivery=DeliveryConfig(_positive_integer(delivery, "max_attempts"), _positive_number(delivery, "retry_delay_seconds")),
     )
 
 
@@ -117,7 +113,7 @@ def _section(data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     return value
 
 
-def _rules(value: object, criteria_numeric_ranges: Mapping[str, tuple[float, float]]) -> tuple[RuleDefinition, ...]:
+def _rules(value: object, criteria_numeric_ranges: Mapping[str, tuple[float, float]], priority_names: set[str]) -> tuple[RuleDefinition, ...]:
     if not isinstance(value, list) or not value:
         raise ConfigError("missing or invalid [[rules]] entries")
     rules: list[RuleDefinition] = []
@@ -136,7 +132,10 @@ def _rules(value: object, criteria_numeric_ranges: Mapping[str, tuple[float, flo
         if not _is_json_compatible(criteria):
             raise ConfigError(f"rule {rule_id} criteria must contain only JSON-compatible values")
         _validate_numeric_criteria(rule_id, criteria, criteria_numeric_ranges)
-        rules.append(RuleDefinition(rule_id, _boolean(rule, "enabled"), _string(rule, "priority"), _string(rule, "description"), _freeze(criteria)))
+        priority = _string(rule, "priority")
+        if priority not in priority_names:
+            raise ConfigError(f"rule {rule_id} priority must be a configured priority")
+        rules.append(RuleDefinition(rule_id, _boolean(rule, "enabled"), priority, _string(rule, "description"), _freeze(criteria)))
     return tuple(rules)
 
 
@@ -244,6 +243,24 @@ def _positive_integer(values: Mapping[str, Any], name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise ConfigError(f"{name} must be a positive integer")
     return value
+
+
+def _positive_number(values: Mapping[str, Any], name: str) -> float:
+    value = values.get(name)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"{name} must be a positive number")
+    return float(value)
+
+
+def _priorities(value: Mapping[str, Any]) -> Mapping[str, int]:
+    if not value:
+        raise ConfigError("priorities must not be empty")
+    result: dict[str, int] = {}
+    for name, rank in value.items():
+        if not isinstance(name, str) or not name or not isinstance(rank, int) or isinstance(rank, bool) or rank <= 0:
+            raise ConfigError("priorities entries must use non-empty names and positive integer ranks")
+        result[name] = rank
+    return _freeze(result)
 
 
 def _boolean(values: Mapping[str, Any], name: str) -> bool:

@@ -40,6 +40,10 @@ max_attempts = 2
 [report]
 retention_days = 30
 
+[delivery]
+max_attempts = 3
+retry_delay_seconds = 2.0
+
 [priorities]
 high = 80
 
@@ -253,3 +257,36 @@ def test_committed_mti_rules_load_with_stable_ids_defaults_and_references(
         "public_service_targets",
     )
     assert banking_rule.criteria["platform_catalogs"] == ("android_platforms",)
+
+
+def test_catalogs_and_evidence_policy_accept_data_driven_json_values(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path)
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        .replace('popular_products = ["Microsoft Windows"]', 'popular_products = ["Microsoft Windows", "nginx", "RabbitMQ", "React"]\ncustom_catalog = { labels = ["one"], enabled = true }')
+        .replace('malware_novelty = "require-source-and-behavior"', 'malware_novelty = "require-source-and-behavior"\ncustom_evidence = { source = "telegram", weight = 2 }'),
+        encoding="utf-8",
+    )
+
+    config = load_config(path, valid_environment)
+
+    assert config.catalogs["popular_products"][-3:] == ("nginx", "RabbitMQ", "React")
+    assert config.catalogs["custom_catalog"]["labels"] == ("one",)
+    assert config.evidence_policy["custom_evidence"]["weight"] == 2
+
+
+def test_rule_priority_must_be_declared_and_priorities_are_positive_numbers(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path).with_suffix(".toml")
+    path.write_text(path.read_text(encoding="utf-8").replace('priority = "high"', 'priority = "urgent"'), encoding="utf-8")
+    with pytest.raises(ConfigError, match="configured priority"):
+        load_config(path, valid_environment)
+
+    path = write_valid_rules(tmp_path / "bad")
+    path.write_text(path.read_text(encoding="utf-8").replace("high = 80", "high = 0"), encoding="utf-8")
+    with pytest.raises(ConfigError, match="priorities"):
+        load_config(path, valid_environment)
+
+
+def test_committed_product_catalog_includes_named_common_products(valid_environment):
+    config = load_config(Path(__file__).parents[1] / "config" / "mti_digest_rules.toml", valid_environment)
+    assert {"nginx", "RabbitMQ", "React"}.issubset(config.catalogs["popular_products"])
