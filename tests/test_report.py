@@ -1,0 +1,84 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from mti_digest.models import DuplicateGroup, Finding, SourceReference, SynthesisResult
+from mti_digest.report import ReportContext, render_report
+
+
+def sample_context(**overrides):
+    values = {
+        "processed_ids": (12547, 12548, 12549),
+        "excluded_ids": (12549,),
+        "local_time": datetime(2026, 7, 20, 15, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh")),
+        "timezone": ZoneInfo("Asia/Ho_Chi_Minh"),
+        "rules_hash": "a" * 64,
+        "pipeline_version": "0.1.0",
+        "run_id": "run-20260720-1500",
+        "priority_ranks": {"critical": 0, "high": 1, "medium": 2, "low": 3},
+        "telegram_max_length": 4000,
+    }
+    values.update(overrides)
+    return ReportContext(**values)
+
+
+def sample_result():
+    return SynthesisResult(
+        summary="Đã xác minh <rủi ro> trong bản tin.",
+        findings=(
+            Finding("malware", "low", "Zulu *title*", ("Chi tiết <không tin cậy>.",), (SourceReference(12548, "https://t.me/mti/12548"),)),
+            Finding("vulnerability", "high", "Alpha CVE-2026-1234", ("CVE-2026-1234 ảnh hưởng sản phẩm.",), (SourceReference(12547, "https://t.me/mti/12547"),)),
+        ),
+        duplicate_groups=(
+            DuplicateGroup(12547, (12548,), (SourceReference(12548, "https://t.me/mti/12548"), SourceReference(12547, "https://t.me/mti/12547"))),
+        ),
+    )
+
+
+def test_render_report_contains_overview_evidence_and_sources():
+    report = render_report(sample_result(), sample_context())
+
+    assert report.summary.startswith("MTI Digest · 15:00 20/07/2026")
+    assert "Đã đọc: 3 tin · Findings: 2" in report.summary
+    assert "&lt;rủi ro&gt;" in report.summary
+    assert "## Tổng quan" in report.markdown
+    assert "CVE-2026-1234" in report.markdown
+    assert "https://t.me/mti/12547" in report.markdown
+    assert "Rules hash:" in report.markdown
+    assert report.filename == "mti-digest_2026-07-20_1500_ids-12547-12549.md"
+    assert report.run_id == "run-20260720-1500"
+
+
+def test_zero_findings_still_produces_summary_and_markdown():
+    report = render_report(SynthesisResult((), "Không có phát hiện."), sample_context(processed_ids=(1, 2), excluded_ids=()))
+
+    assert "không phát hiện nội dung phù hợp" in report.summary
+    assert "Findings: 0" in report.markdown
+
+
+def test_rendering_escapes_markdown_and_sorts_findings_deterministically():
+    report = render_report(sample_result(), sample_context())
+
+    assert "Zulu \\*title\\*" in report.markdown
+    assert report.markdown.index("Alpha CVE-2026-1234") < report.markdown.index("Zulu \\*title\\*")
+    assert report.markdown.index("Tin 12547") < report.markdown.index("Tin 12548")
+
+
+def test_long_summary_is_html_escaped_truncated_and_bounded_for_telegram():
+    report = render_report(
+        SynthesisResult((), "<b>" + "x" * 500),
+        sample_context(telegram_max_length=180),
+    )
+
+    assert len(report.summary) <= 180
+    assert "&lt;b&gt;" in report.summary
+    assert report.summary.endswith("…")
+
+
+def test_long_finding_title_is_truncated_in_markdown():
+    report = render_report(
+        SynthesisResult((Finding("rule", "high", "A" * 300, ("evidence",), (SourceReference(1, None),)),), "Overview"),
+        sample_context(processed_ids=(1,), excluded_ids=()),
+    )
+
+    assert "A" * 200 not in report.markdown
+    assert "…" in report.markdown
