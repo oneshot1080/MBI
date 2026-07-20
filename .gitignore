@@ -11,6 +11,14 @@ logs/*.jsonl
 *.session-journal
 data/audit_labels.csv
 .env
+*.session
+*.session-journal
+auth.json
+state/
+reports/
+runs/
+*.jsonl
+app.log
 # Ollama & LLM
 Modelfile
 

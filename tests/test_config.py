@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from mti_digest.config import load_config
+from mti_digest.errors import ConfigError
+
+
+def write_valid_rules(tmp_path: Path, rule_suffix: str = "") -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "rules.toml"
+    path.write_text(
+        f'''[profile]
+id = "mti"
+timezone = "UTC"
+
+[telegram]
+api_id = "${{MTI_API_ID}}"
+api_hash = "${{MTI_API_HASH}}"
+session = "${{MTI_SOURCE_SESSION}}"
+bot_token = "${{MTI_BOT_TOKEN}}"
+destination_chat = "${{MTI_DESTINATION_CHAT}}"
+
+[batch]
+messages_per_batch = 30
+max_characters = 100000
+
+[codex]
+binary = "${{MTI_CODEX_BIN}}"
+timeout_seconds = 900
+max_attempts = 2
+
+[report]
+retention_days = 30
+
+[priorities]
+high = 80
+
+[evidence_policy]
+malware_novelty = "require-source-and-behavior"
+
+[catalogs]
+popular_products = ["Microsoft Windows"]
+asia_sea_countries = ["Vietnam"]
+banking_targets = ["banks", "e-wallets", "e-ID", "public services"]
+android_platforms = ["Android"]
+e_wallet_targets = ["e-wallets"]
+e_id_targets = ["e-ID"]
+public_service_targets = ["public services"]
+
+[[rules]]
+id = "vulnerability-high"
+enabled = true
+priority = "high"
+description = "High severity vulnerabilities"
+[rules.criteria]
+cvss_min = 7.0
+exploitation_signals = ["exploited"]
+{rule_suffix}
+''',
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture
+def valid_environment() -> Mapping[str, str]:
+    return {
+        "MTI_API_ID": "123",
+        "MTI_API_HASH": "hash",
+        "MTI_SOURCE_SESSION": "/var/lib/mti-digest/telegram.session",
+        "MTI_BOT_TOKEN": "token",
+        "MTI_DESTINATION_CHAT": "-10042",
+        "MTI_CODEX_BIN": "/usr/local/bin/codex",
+    }
+
+
+def test_load_config_resolves_environment_and_hashes_rules(tmp_path, monkeypatch):
+    path = write_valid_rules(tmp_path)
+    monkeypatch.setenv("MTI_API_ID", "123")
+    monkeypatch.setenv("MTI_API_HASH", "hash")
+    monkeypatch.setenv("MTI_SOURCE_SESSION", "/var/lib/mti-digest/telegram.session")
+    monkeypatch.setenv("MTI_BOT_TOKEN", "token")
+    monkeypatch.setenv("MTI_DESTINATION_CHAT", "-10042")
+    monkeypatch.setenv("MTI_CODEX_BIN", "/usr/local/bin/codex")
+
+    config = load_config(path, os.environ)
+
+    assert config.profile_id == "mti"
+    assert config.telegram.api_id == 123
+    assert config.rules[0].id == "vulnerability-high"
+    assert len(config.rules_hash) == 64
+
+
+def test_unknown_rule_field_fails_closed(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path, rule_suffix='unsupported = "value"')
+
+    with pytest.raises(ConfigError, match="unsupported field"):
+        load_config(path, valid_environment)
+
+
+def test_rule_ids_must_be_unique(tmp_path, valid_environment):
+    path = write_valid_rules(tmp_path)
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + '''
+[[rules]]
+id = "vulnerability-high"
+enabled = true
+priority = "high"
+description = "Duplicate"
+[rules.criteria]
+cvss_min = 9.0
+exploitation_signals = ["exploited"]
+''',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="duplicate rule id"):
+        load_config(path, valid_environment)
+
+
+@pytest.mark.parametrize("cvss_min", [-0.1, 10.1])
+def test_cvss_min_must_be_in_range(tmp_path, valid_environment, cvss_min):
+    path = write_valid_rules(tmp_path).with_suffix(".toml")
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("cvss_min = 7.0", f"cvss_min = {cvss_min}"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="cvss_min"):
+        load_config(path, valid_environment)
+
+
+def test_rules_hash_does_not_depend_on_file_path(tmp_path, valid_environment):
+    first = write_valid_rules(tmp_path / "one")
+    second = write_valid_rules(tmp_path / "two")
+
+    assert load_config(first, valid_environment).rules_hash == load_config(
+        second, valid_environment
+    ).rules_hash

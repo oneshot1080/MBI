@@ -1,0 +1,87 @@
+[profile]
+id = "mti"
+timezone = "Asia/Ho_Chi_Minh"
+
+[telegram]
+api_id = "${MTI_API_ID}"
+api_hash = "${MTI_API_HASH}"
+session = "${MTI_SOURCE_SESSION}"
+bot_token = "${MTI_BOT_TOKEN}"
+destination_chat = "${MTI_DESTINATION_CHAT}"
+
+[batch]
+messages_per_batch = 30
+max_characters = 100000
+
+[codex]
+binary = "${MTI_CODEX_BIN}"
+timeout_seconds = 900
+max_attempts = 2
+
+[report]
+retention_days = 30
+
+[priorities]
+critical = 100
+high = 80
+medium = 50
+low = 20
+
+[evidence_policy]
+malware_novelty = "require-source-and-behavior"
+
+[catalogs]
+popular_products = ["Microsoft Windows", "Microsoft Office", "Google Chrome", "Apple iOS", "Android", "Cisco IOS", "Fortinet FortiOS"]
+asia_sea_countries = ["Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste"]
+banking_targets = ["banks", "financial institutions"]
+android_platforms = ["Android"]
+e_wallet_targets = ["e-wallets", "mobile wallets"]
+e_id_targets = ["e-ID", "digital identity"]
+public_service_targets = ["government portals", "public services"]
+
+[[rules]]
+id = "vulnerability-high"
+enabled = true
+priority = "high"
+description = "High-severity vulnerabilities affecting tracked products."
+[rules.criteria]
+cvss_min = 7.0
+exploitation_signals = ["exploited in the wild", "proof of concept", "active exploitation"]
+product_catalog = "popular_products"
+
+[[rules]]
+id = "vulnerability-critical"
+enabled = true
+priority = "critical"
+description = "Critical vulnerabilities requiring immediate attention."
+[rules.criteria]
+cvss_min = 9.0
+exploitation_signals = ["exploited in the wild", "zero-day", "active exploitation"]
+product_catalog = "popular_products"
+
+[[rules]]
+id = "popular-products"
+enabled = true
+priority = "high"
+description = "Security events affecting popular products in the tracked catalog."
+[rules.criteria]
+product_catalog = "popular_products"
+
+[[rules]]
+id = "asia-malware"
+enabled = true
+priority = "high"
+description = "Novel malware campaigns targeting Asia and Southeast Asia."
+[rules.criteria]
+country_catalog = "asia_sea_countries"
+malware_novelty_evidence = "require-source-and-behavior"
+
+[[rules]]
+id = "banking-public-service-malware"
+enabled = true
+priority = "critical"
+description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
+[rules.criteria]
+target_catalog = "banking_targets"
+platform_catalog = "android_platforms"
+malware_novelty_evidence = "require-source-and-behavior"
