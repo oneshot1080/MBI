@@ -66,6 +66,26 @@ def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
     assert "systemctl reload-or-restart sni.service" not in text
 
 
+def test_deploy_validates_the_configured_codex_binary_as_the_service_user() -> None:
+    text = _text("deploy.sh")
+    assert ': "${MTI_CODEX_BIN:?MTI_CODEX_BIN is required}"' in text
+    assert 'run_as_service_user test -x "$MTI_CODEX_BIN"' in text
+    assert "require_command codex" not in text
+
+
+def test_deploy_hardens_the_environment_file_before_sourcing_it() -> None:
+    text = _text("deploy.sh")
+    security_check = text.index("secure_environment_file()")
+    source = text.index('. "$ENV_FILE"')
+    assert security_check < source
+    assert '[ ! -L "$ENV_FILE" ]' in text
+    assert 'stat -c' in text
+    assert '"$env_owner" = "0"' in text
+    assert '"$env_group" = "$service_group"' in text
+    assert '"$env_mode" = "640"' in text
+    assert "install -d -o root -g \"$SERVICE_USER\" -m 0750 \"$ENV_DIR\"" in text
+
+
 def test_session_setup_uses_configured_non_secret_environment_and_source_channel() -> None:
     text = _text("scripts/setup_telegram_session.py")
     assert '_required_environment("MTI_API_ID")' in text

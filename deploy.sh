@@ -30,8 +30,21 @@ run_as_service_user() {
     runuser -u "$SERVICE_USER" -- env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$@"
 }
 
+secure_environment_file() {
+    [ ! -L "$ENV_FILE" ] || die "Refusing symbolic-link environment file: $ENV_FILE"
+    [ -f "$ENV_FILE" ] || die "Missing regular environment file: $ENV_FILE"
+
+    service_group=$(id -g "$SERVICE_USER")
+    env_owner=$(stat -c '%u' -- "$ENV_FILE") || die "Unable to inspect $ENV_FILE."
+    env_group=$(stat -c '%g' -- "$ENV_FILE") || die "Unable to inspect $ENV_FILE."
+    env_mode=$(stat -c '%a' -- "$ENV_FILE") || die "Unable to inspect $ENV_FILE."
+    [ "$env_owner" = "0" ] || die "$ENV_FILE must be owned by root."
+    [ "$env_group" = "$service_group" ] || die "$ENV_FILE must use the $SERVICE_USER group."
+    [ "$env_mode" = "640" ] || die "$ENV_FILE must have mode 0640."
+}
+
 load_environment() {
-    [ -f "$ENV_FILE" ] || die "Missing $ENV_FILE. Create it with mode 0640 before deployment."
+    secure_environment_file
     set -a
     # The file is root-managed, contains simple KEY=VALUE entries, and is not printed.
     . "$ENV_FILE"
@@ -50,10 +63,16 @@ ensure_layout() {
 verify_credentials() {
     load_environment
     : "${MTI_SOURCE_SESSION:?MTI_SOURCE_SESSION is required}"
+    : "${MTI_CODEX_BIN:?MTI_CODEX_BIN is required}"
+    case "$MTI_CODEX_BIN" in
+        /*) ;;
+        *) die "MTI_CODEX_BIN must be an absolute path." ;;
+    esac
     [ -r "$MTI_SOURCE_SESSION" ] || die "Telegram session file is missing or unreadable by root."
     run_as_service_user test -r "$MTI_SOURCE_SESSION" || die "Telegram session is not readable by $SERVICE_USER."
     [ -d "$CODEX_HOME" ] || die "Codex home directory is missing."
     run_as_service_user test -r "$CODEX_HOME/auth.json" || die "Codex login is missing for $SERVICE_USER."
+    run_as_service_user test -x "$MTI_CODEX_BIN" || die "Configured Codex binary is not executable by $SERVICE_USER."
 }
 
 sync_dependencies() {
@@ -63,7 +82,6 @@ sync_dependencies() {
 
 validate_application() {
     verify_credentials
-    require_command codex
     run_as_service_user "$PYTHON" -m mti_digest validate --config "$CHECKOUT_DIR/config/mti_digest_rules.toml"
 }
 
