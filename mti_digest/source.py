@@ -31,7 +31,7 @@ class TelegramSource:
                 async for message in client.iter_messages(entity):
                     return int(message.id)
         except Exception as exc:
-            raise SourceError("failed to fetch MTI messages") from exc
+            raise _source_error("failed to fetch MTI messages", exc) from exc
         return 0
 
     async def fetch_after(self, message_id: int) -> tuple[MessageRecord, ...]:
@@ -45,7 +45,7 @@ class TelegramSource:
                 ):
                     records[message.id] = normalize_message(message, entity)
         except Exception as exc:
-            raise SourceError("failed to fetch MTI messages") from exc
+            raise _source_error("failed to fetch MTI messages", exc) from exc
         return tuple(records[key] for key in sorted(records))
 
     async def fetch_unread(self) -> tuple[MessageRecord, ...]:
@@ -58,7 +58,7 @@ class TelegramSource:
                 async for message in client.iter_messages(entity, min_id=read_id, reverse=True):
                     records[message.id] = normalize_message(message, entity)
         except Exception as exc:
-            raise SourceError("failed to fetch unread MTI messages") from exc
+            raise _source_error("failed to fetch unread MTI messages", exc) from exc
         return tuple(records[key] for key in sorted(records))
 
 
@@ -83,6 +83,11 @@ def _source_channel_ref(value: str) -> int | str:
         return int(value)
     except ValueError:
         return value
+
+
+def _source_error(message: str, error: Exception) -> SourceError:
+    """Expose a safe exception class for operator diagnostics, never its value."""
+    return SourceError(f"{message} ({type(error).__name__})")
 
 
 async def _unread_checkpoint(client: Any, entity: Any) -> int:

@@ -167,7 +167,7 @@ async def test_fetch_after_wraps_connection_errors() -> None:
         async def __aenter__(self) -> FakeTelethonClient:
             raise OSError("offline")
 
-    with pytest.raises(SourceError, match="failed to fetch MTI messages"):
+    with pytest.raises(SourceError, match=r"failed to fetch MTI messages \(OSError\)"):
         await TelegramSource(config(), client_factory=lambda _: FailingClient([])).fetch_after(1)
 
 
