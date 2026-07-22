@@ -225,6 +225,34 @@ Reports are retained under `/var/lib/mti-digest/reports` for the configured
 temporary run artefacts. Copy any report needed for longer retention before it
 expires.
 
+### Production readiness checker
+
+Run the standalone readiness checker before a deployment or while diagnosing a
+host. It prints one `PASS`, `FAIL`, or `SKIP` line per check and exits non-zero
+when a required check fails. It never prints credential values.
+
+From a clean local checkout, run static checks only:
+
+```bash
+uv run python scripts/check_production_readiness.py local --config config/mti_digest_rules.toml
+```
+
+On the production host, run runtime checks as the service account. This checks
+the service-owned session and Codex executable, then performs the existing
+Codex validation probe; it does not read Telegram or deliver a report.
+
+```bash
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py runtime --config /home/user/SNI/config/mti_digest_rules.toml'
+```
+
+Use `full` only when a non-delivering Telegram and Codex dry run is wanted. It
+may read source messages and create a Markdown report, but it does not send a
+Telegram message or advance the checkpoint.
+
+```bash
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py full --config /home/user/SNI/config/mti_digest_rules.toml'
+```
+
 ## Recovery and failures
 
 ### `delivered_uncommitted` manifest
