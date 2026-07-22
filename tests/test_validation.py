@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,10 @@ def test_extraction_rejects_duplicate_rule_ids_without_schema_unique_items(schem
 def test_codex_output_schemas_avoid_unsupported_unique_items(schema_dir: Path):
     for schema_name in ("extraction.schema.json", "synthesis.schema.json"):
         assert "uniqueItems" not in (schema_dir / schema_name).read_text(encoding="utf-8")
+    synthesis = json.loads((schema_dir / "synthesis.schema.json").read_text(encoding="utf-8"))
+    extraction = json.loads((schema_dir / "extraction.schema.json").read_text(encoding="utf-8"))
+    assert synthesis["properties"]["contract_version"]["type"] == "string"
+    assert extraction["properties"]["accounts"]["items"]["properties"]["disposition"]["type"] == "string"
 
 
 @pytest.mark.parametrize(

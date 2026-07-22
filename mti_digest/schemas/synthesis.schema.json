@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["contract_version", "processed_message_ids", "excluded_message_ids", "duplicate_groups", "overview", "findings", "counts"],
   "properties": {
-    "contract_version": {"const": "v1"},
+    "contract_version": {"type": "string", "const": "v1"},
     "processed_message_ids": {"type": "array", "items": {"type": "integer"}},
     "excluded_message_ids": {"type": "array", "items": {"type": "integer"}},
     "duplicate_groups": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["canonical_message_id", "duplicate_message_ids", "source_refs"], "properties": {"canonical_message_id": {"type": "integer"}, "duplicate_message_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1}, "source_refs": {"type": "array", "items": {"$ref": "#/$defs/source_ref"}, "minItems": 2}}}},

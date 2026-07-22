@@ -13,7 +13,7 @@
         "required": ["message_id", "disposition", "matched_rule_ids", "evidence"],
         "properties": {
           "message_id": {"type": "integer"},
-          "disposition": {"enum": ["matched", "excluded", "duplicate"]},
+          "disposition": {"type": "string", "enum": ["matched", "excluded", "duplicate"]},
           "matched_rule_ids": {"type": "array", "items": {"type": "string"}},
           "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}
         }
