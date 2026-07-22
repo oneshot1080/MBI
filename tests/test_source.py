@@ -172,6 +172,19 @@ async def test_fetch_after_wraps_connection_errors() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fetch_after_includes_safe_attribute_error_detail() -> None:
+    class FailingClient(FakeTelethonClient):
+        async def __aenter__(self) -> FakeTelethonClient:
+            raise AttributeError("missing entity attribute")
+
+    with pytest.raises(
+        SourceError,
+        match=r"failed to fetch MTI messages \(AttributeError: missing entity attribute\)",
+    ):
+        await TelegramSource(config(), client_factory=lambda _: FailingClient([])).fetch_after(1)
+
+
+@pytest.mark.asyncio
 async def test_fetch_after_does_not_truncate_large_batches() -> None:
     client = FakeTelethonClient(pages=[[msg(message_id) for message_id in range(1, 203)]])
 

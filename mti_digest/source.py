@@ -87,7 +87,10 @@ def _source_channel_ref(value: str) -> int | str:
 
 def _source_error(message: str, error: Exception) -> SourceError:
     """Expose a safe exception class for operator diagnostics, never its value."""
-    return SourceError(f"{message} ({type(error).__name__})")
+    detail = type(error).__name__
+    if isinstance(error, AttributeError):
+        detail = f"{detail}: {error}"
+    return SourceError(f"{message} ({detail})")
 
 
 async def _unread_checkpoint(client: Any, entity: Any) -> int:
