@@ -48,6 +48,19 @@ class TelegramSource:
             raise SourceError("failed to fetch MTI messages") from exc
         return tuple(records[key] for key in sorted(records))
 
+    async def fetch_unread(self) -> tuple[MessageRecord, ...]:
+        """Fetch messages currently marked unread without acknowledging them."""
+        records: dict[int, MessageRecord] = {}
+        try:
+            async with self._client_factory(self._config) as client:
+                entity = await client.get_entity(self._config.source_channel)
+                async for message in client.iter_messages(entity):
+                    if getattr(message, "unread", False):
+                        records[message.id] = normalize_message(message, entity)
+        except Exception as exc:
+            raise SourceError("failed to fetch unread MTI messages") from exc
+        return tuple(records[key] for key in sorted(records))
+
 
 def normalize_message(message: Any, entity: Any) -> MessageRecord:
     """Convert a Telethon message to the stable digest record shape."""

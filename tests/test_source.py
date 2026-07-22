@@ -27,6 +27,7 @@ def msg(
     message_id: int,
     *,
     text: str | None = "message",
+    unread: bool = True,
     media: object | None = None,
     reply_to_id: int | None = None,
     forwarded_from: str | None = None,
@@ -35,6 +36,7 @@ def msg(
         id=message_id,
         date=datetime(2026, 7, 20, 8, 30, tzinfo=UTC),
         message=text,
+        unread=unread,
         media=media,
         reply_to=(SimpleNamespace(reply_to_msg_id=reply_to_id) if reply_to_id else None),
         forward=(SimpleNamespace(from_name=forwarded_from) if forwarded_from else None),
@@ -78,6 +80,20 @@ async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
     assert records[-1].url == "https://t.me/mti/205"
     assert client.entity_requests == ["mti_source"]
     assert client.iter_requests == [(client.entity, 202, True)]
+
+
+@pytest.mark.asyncio
+async def test_fetch_unread_selects_only_unread_messages_without_acknowledging() -> None:
+    client = FakeTelethonClient(
+        pages=[[msg(7, unread=False), msg(5, unread=True), msg(6, unread=True), msg(5, unread=True)]]
+    )
+
+    records = await TelegramSource(config(), client_factory=lambda _: client).fetch_unread()
+
+    assert [record.id for record in records] == [5, 6]
+    assert records[0].text == "message"
+    assert client.send_read_acknowledge.await_count == 0
+    assert client.iter_requests == [(client.entity, 0, False)]
 
 
 @pytest.mark.asyncio
