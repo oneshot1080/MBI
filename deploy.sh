@@ -101,7 +101,7 @@ sync_dependencies() {
 validate_application() {
     runtime_dir=$1
     verify_credentials
-    run_as_service_user "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/mti_digest_rules.toml"
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/mti_digest_rules.toml"
 }
 
 activate_staged_runtime() {

@@ -38,6 +38,7 @@ def test_service_is_oneshot_hardened_and_uses_service_owned_state() -> None:
         "NoNewPrivileges=true",
         "ProtectSystem=strict",
         "ProtectHome=tmpfs",
+        "Environment=PYTHONPATH=/var/lib/mti-digest/runtime",
         "TimeoutStartSec=55min",
     )
     for line in required:
@@ -113,6 +114,7 @@ def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
     assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
     assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"' in deploy
     assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in deploy
+    assert 'run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest validate' in deploy
 
 
 def test_sync_stops_timer_and_waits_for_oneshot_before_replacing_runtime() -> None:

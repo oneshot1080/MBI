@@ -11,6 +11,7 @@ WorkingDirectory=/var/lib/mti-digest/work
 EnvironmentFile=/etc/mti-digest/mti-digest.env
 Environment=HOME=/var/lib/mti-digest
 Environment=CODEX_HOME=/var/lib/mti-digest/codex
+Environment=PYTHONPATH=/var/lib/mti-digest/runtime
 ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml
 RuntimeDirectory=mti-digest
 StateDirectory=mti-digest
