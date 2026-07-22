@@ -107,7 +107,9 @@ def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
     text = _text("systemd/mti-digest.service")
     deploy = _text("deploy.sh")
     assert "ProtectHome=tmpfs" in text
-    assert "InaccessiblePaths=/home/user/SNI" in text
+    # ProtectHome already hides /home. Adding an inaccessible path below it
+    # makes systemd fail namespace setup when that checkout path is hidden.
+    assert "InaccessiblePaths=/home/user/SNI" not in text
     assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
     assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"' in deploy
     assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in deploy

@@ -20,7 +20,6 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=tmpfs
-InaccessiblePaths=/home/user/SNI
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
