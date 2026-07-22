@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from mti_digest.errors import SourceError
+from mti_digest.models import MessageRecord
+from scripts.export_unread_mti import export, render_markdown
+
+
+def message(message_id: int) -> MessageRecord:
+    return MessageRecord(
+        id=message_id,
+        timestamp=datetime(2026, 7, 22, 1, 2, tzinfo=UTC),
+        text=f"message {message_id}",
+        url=f"https://t.me/mti/{message_id}",
+        media_type="photo",
+        reply_to_id=3,
+        forwarded_from="MTI Source",
+    )
+
+
+def test_render_markdown_includes_metadata_and_raw_text() -> None:
+    output = render_markdown((message(5),), datetime(2026, 7, 22, 1, 2, tzinfo=UTC))
+
+    assert output.startswith("# Unread MTI Messages\n")
+    assert "Generated: 2026-07-22T01:02:00+00:00" in output
+    assert "## Message 5" in output
+    assert "https://t.me/mti/5" in output
+    assert "message 5" in output
+
+
+def test_render_markdown_reports_empty_input() -> None:
+    output = render_markdown((), datetime(2026, 7, 22, tzinfo=UTC))
+
+    assert "No unread messages found." in output
+
+
+def test_export_script_can_show_help_when_invoked_directly() -> None:
+    result = subprocess.run(
+        [sys.executable, "scripts/export_unread_mti.py", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "--output" in result.stdout
+
+
+@pytest.mark.asyncio
+async def test_export_writes_only_after_successful_fetch(tmp_path, monkeypatch) -> None:
+    source = Mock()
+    source.fetch_unread = AsyncMock(return_value=(message(5),))
+    monkeypatch.setattr("scripts.export_unread_mti.load_config", lambda _path, _environ: SimpleNamespace())
+    output = tmp_path / "unread.md"
+
+    result = await export(
+        Path("config.toml"), output, {}, lambda _config: source,
+        lambda: datetime(2026, 7, 22, tzinfo=UTC),
+    )
+
+    assert result == 0
+    assert "Message 5" in output.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_export_does_not_create_output_when_fetch_fails(tmp_path, monkeypatch) -> None:
+    source = Mock()
+    source.fetch_unread = AsyncMock(side_effect=SourceError("offline"))
+    monkeypatch.setattr("scripts.export_unread_mti.load_config", lambda _path, _environ: SimpleNamespace())
+    output = tmp_path / "unread.md"
+
+    with pytest.raises(SourceError):
+        await export(
+            Path("config.toml"), output, {}, lambda _config: source,
+            lambda: datetime(2026, 7, 22, tzinfo=UTC),
+        )
+
+    assert not output.exists()
