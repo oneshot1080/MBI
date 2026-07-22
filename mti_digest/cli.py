@@ -247,7 +247,7 @@ def _codex_environment() -> dict[str, str]:
 
 async def _bootstrap_production(config: AppConfig) -> PipelineState:
     state = StateStore(_state_dir())
-    pipeline = DigestPipeline(config, TelegramSource(config), state, None, None, report_dir=_report_dir())
+    pipeline = DigestPipeline(config, TelegramSource(config.telegram), state, None, None, report_dir=_report_dir())
     return await pipeline.bootstrap()
 
 
@@ -256,7 +256,7 @@ async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
     async with aiohttp.ClientSession(timeout=timeout) as http:
         pipeline = DigestPipeline(
             config,
-            TelegramSource(config),
+            TelegramSource(config.telegram),
             StateStore(_state_dir()),
             CodexRunner(config),
             TelegramPublisher(config.telegram, http=http, delivery=config.delivery),
