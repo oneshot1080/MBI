@@ -125,7 +125,6 @@ class CodexRunner:
             "--ignore-user-config",
             "--ignore-rules",
             "--sandbox", "read-only",
-            "--ask-for-approval", "never",
             "--output-schema", str(schema_path),
             "--output-last-message", str(result_path),
             "--cd", str(run_dir),

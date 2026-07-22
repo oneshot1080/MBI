@@ -224,7 +224,7 @@ def test_codex_auth_probe_is_bounded_schema_constrained_and_noninteractive(monke
     command = runner.call_args.args[0]
     assert command[:3] == ["/usr/local/bin/codex", "exec", "--ephemeral"]
     assert command[command.index("--sandbox") + 1] == "read-only"
-    assert command[command.index("--ask-for-approval") + 1] == "never"
+    assert "--ask-for-approval" not in command
     assert command[command.index("--output-schema") + 1] == str(schema)
     assert runner.call_args.kwargs["stdin"] is cli.subprocess.DEVNULL
     assert runner.call_args.kwargs["timeout"] == 30

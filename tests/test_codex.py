@@ -88,7 +88,7 @@ async def test_codex_command_is_noninteractive_and_isolated(tmp_path: Path):
     for flag in ("--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"):
         assert flag in command
     assert command[command.index("--sandbox") + 1] == "read-only"
-    assert command[command.index("--ask-for-approval") + 1] == "never"
+    assert "--ask-for-approval" not in command
     assert runner.subprocess_factory.await_args.kwargs["start_new_session"] is True
 
 

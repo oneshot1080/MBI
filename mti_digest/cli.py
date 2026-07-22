@@ -217,7 +217,7 @@ def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> No
             completed = subprocess.run(
                 [
                     executable, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
-                    "--ignore-rules", "--sandbox", "read-only", "--ask-for-approval", "never",
+                    "--ignore-rules", "--sandbox", "read-only",
                     "--output-schema", str(schema), "--output-last-message", str(output), "--cd", directory,
                     'Return exactly {"accounts": []}.',
                 ],
