@@ -12,12 +12,12 @@ from mti_digest.models import TelegramConfig
 from mti_digest.source import TelegramSource
 
 
-def config() -> TelegramConfig:
+def config(source_channel: str = "mti_source") -> TelegramConfig:
     return TelegramConfig(
         123,
         "hash",
         Path("mti.session"),
-        "mti_source",
+        source_channel,
         "token",
         -10042,
     )
@@ -44,12 +44,21 @@ def msg(
 
 
 class FakeTelethonClient:
-    def __init__(self, pages: list[list[SimpleNamespace]], entity: object | None = None) -> None:
+    def __init__(
+        self,
+        pages: list[list[SimpleNamespace]],
+        entity: object | None = None,
+        dialogs: list[object] | None = None,
+    ) -> None:
         self.pages = pages
         self.entity = entity or SimpleNamespace(username="mti", id=-1001234567890)
+        self.dialogs = dialogs or [
+            SimpleNamespace(entity=self.entity, dialog=SimpleNamespace(read_inbox_max_id=0))
+        ]
         self.send_read_acknowledge = AsyncMock()
         self.entity_requests: list[object] = []
         self.iter_requests: list[tuple[object, int, bool]] = []
+        self.dialog_requests = 0
 
     async def __aenter__(self) -> FakeTelethonClient:
         return self
@@ -69,6 +78,11 @@ class FakeTelethonClient:
             for item in page:
                 yield item
 
+    async def iter_dialogs(self):
+        self.dialog_requests += 1
+        for dialog in self.dialogs:
+            yield dialog
+
 
 @pytest.mark.asyncio
 async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
@@ -85,15 +99,29 @@ async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
 @pytest.mark.asyncio
 async def test_fetch_unread_selects_only_unread_messages_without_acknowledging() -> None:
     client = FakeTelethonClient(
-        pages=[[msg(7, unread=False), msg(5, unread=True), msg(6, unread=True), msg(5, unread=True)]]
+        pages=[[msg(7, unread=False), msg(5, unread=True), msg(6, unread=True), msg(5, unread=True)]],
+        dialogs=[SimpleNamespace(entity=None, dialog=SimpleNamespace(read_inbox_max_id=4))],
     )
+    client.dialogs[0].entity = client.entity
 
     records = await TelegramSource(config(), client_factory=lambda _: client).fetch_unread()
 
-    assert [record.id for record in records] == [5, 6]
+    assert [record.id for record in records] == [5, 6, 7]
     assert records[0].text == "message"
     assert client.send_read_acknowledge.await_count == 0
-    assert client.iter_requests == [(client.entity, 0, False)]
+    assert client.dialog_requests == 1
+    assert client.iter_requests == [(client.entity, 4, True)]
+
+
+@pytest.mark.asyncio
+async def test_numeric_source_channel_id_is_passed_to_telethon_as_integer() -> None:
+    client = FakeTelethonClient(pages=[[msg(5)]])
+
+    await TelegramSource(
+        config("-1001234567890"), client_factory=lambda _: client
+    ).fetch_unread()
+
+    assert client.entity_requests == [-1001234567890]
 
 
 @pytest.mark.asyncio

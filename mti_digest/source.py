@@ -27,7 +27,7 @@ class TelegramSource:
         """Return the newest available message ID, or zero for an empty channel."""
         try:
             async with self._client_factory(self._config) as client:
-                entity = await client.get_entity(self._config.source_channel)
+                entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
                 async for message in client.iter_messages(entity):
                     return int(message.id)
         except Exception as exc:
@@ -39,7 +39,7 @@ class TelegramSource:
         records: dict[int, MessageRecord] = {}
         try:
             async with self._client_factory(self._config) as client:
-                entity = await client.get_entity(self._config.source_channel)
+                entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
                 async for message in client.iter_messages(
                     entity, min_id=message_id, reverse=True
                 ):
@@ -53,10 +53,10 @@ class TelegramSource:
         records: dict[int, MessageRecord] = {}
         try:
             async with self._client_factory(self._config) as client:
-                entity = await client.get_entity(self._config.source_channel)
-                async for message in client.iter_messages(entity):
-                    if getattr(message, "unread", False):
-                        records[message.id] = normalize_message(message, entity)
+                entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
+                read_id = await _unread_checkpoint(client, entity)
+                async for message in client.iter_messages(entity, min_id=read_id, reverse=True):
+                    records[message.id] = normalize_message(message, entity)
         except Exception as exc:
             raise SourceError("failed to fetch unread MTI messages") from exc
         return tuple(records[key] for key in sorted(records))
@@ -75,6 +75,28 @@ def normalize_message(message: Any, entity: Any) -> MessageRecord:
         reply_to_id=getattr(reply_to, "reply_to_msg_id", None),
         forwarded_from=_forwarded_from(forward),
     )
+
+
+def _source_channel_ref(value: str) -> int | str:
+    """Pass numeric Telegram IDs as IDs; leave usernames and links unchanged."""
+    try:
+        return int(value)
+    except ValueError:
+        return value
+
+
+async def _unread_checkpoint(client: Any, entity: Any) -> int:
+    """Find the Telegram inbox read marker for the resolved channel entity."""
+    entity_id = getattr(entity, "id", None)
+    async for dialog in client.iter_dialogs():
+        dialog_entity = getattr(dialog, "entity", None)
+        if getattr(dialog_entity, "id", None) != entity_id:
+            continue
+        marker = getattr(getattr(dialog, "dialog", None), "read_inbox_max_id", None)
+        if isinstance(marker, int):
+            return marker
+        raise SourceError("Telegram dialog has no unread read marker")
+    raise SourceError("Telegram source channel is not present in dialogs")
 
 
 def _new_client(config: TelegramConfig) -> TelegramClient:

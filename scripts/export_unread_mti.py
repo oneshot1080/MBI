@@ -16,11 +16,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from mti_digest.config import load_config
-from mti_digest.models import AppConfig, MessageRecord
+from mti_digest.models import AppConfig, MessageRecord, TelegramConfig
 from mti_digest.source import TelegramSource
 
 
-SourceFactory = Callable[[AppConfig], TelegramSource]
+SourceFactory = Callable[[TelegramConfig], TelegramSource]
 Clock = Callable[[], datetime]
 _DOTENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
@@ -92,7 +92,7 @@ async def export(
     """Fetch unread messages and write the snapshot after a successful fetch."""
     environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
     config = load_config(config_path, environment)
-    source = source_factory(config)
+    source = source_factory(config.telegram)
     records = await source.fetch_unread()
     markdown = render_markdown(records, clock())
     output_path.parent.mkdir(parents=True, exist_ok=True)
