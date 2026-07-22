@@ -13,6 +13,7 @@ RUNTIME_DIR=$STATE_DIR/runtime
 STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next
 PREVIOUS_RUNTIME_DIR=$STATE_DIR/runtime.previous
 PYTHON=$RUNTIME_DIR/.venv/bin/python
+UV_BIN=/home/user/.local/bin/uv
 
 die() {
     printf '%s\n' "$*" >&2
@@ -83,13 +84,13 @@ verify_credentials() {
 }
 
 sync_dependencies() {
-    require_command uv
+    [ -x "$UV_BIN" ] || die "Required command is unavailable: $UV_BIN"
     runtime_dir=$1
     rm -rf "$runtime_dir"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$runtime_dir"
     cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
-    run_as_service_user uv sync --frozen --project "$runtime_dir"
+    run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
 }
 
 validate_application() {

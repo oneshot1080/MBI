@@ -62,7 +62,7 @@ def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
     assert "    init) init ;;" in text
     assert "    sync) sync ;;" in text
     assert "    check) check ;;" in text
-    assert "uv sync --frozen" in text
+    assert '"$UV_BIN" sync --frozen' in text
     assert "systemctl start mti-digest.timer" in text
     assert "systemctl reload-or-restart sni.service" not in text
 
@@ -72,6 +72,13 @@ def test_deploy_validates_the_configured_codex_binary_as_the_service_user() -> N
     assert ': "${MTI_CODEX_BIN:?MTI_CODEX_BIN is required}"' in text
     assert 'run_as_service_user test -x "$MTI_CODEX_BIN"' in text
     assert "require_command codex" not in text
+
+
+def test_deploy_uses_an_absolute_uv_path_when_sudo_resets_path() -> None:
+    text = _text("deploy.sh")
+
+    assert "UV_BIN=/home/user/.local/bin/uv" in text
+    assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in text
 
 
 def test_deploy_rejects_telegram_sessions_outside_service_state() -> None:
@@ -88,7 +95,7 @@ def test_service_hides_the_checkout_and_runs_installed_runtime_copy() -> None:
     assert "InaccessiblePaths=/home/user/SNI" in text
     assert "RUNTIME_DIR=$STATE_DIR/runtime" in deploy
     assert 'cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"' in deploy
-    assert 'run_as_service_user uv sync --frozen --project "$runtime_dir"' in deploy
+    assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in deploy
 
 
 def test_sync_stops_timer_and_waits_for_oneshot_before_replacing_runtime() -> None:
