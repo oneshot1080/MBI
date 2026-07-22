@@ -177,6 +177,29 @@ def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
     assert result.duplicate_groups[0].source_refs[1].message_id == 2
 
 
+def test_synthesis_accepts_duplicate_group_for_excluded_messages(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1])
+    payload["excluded_message_ids"] = [2, 3]
+    payload["duplicate_groups"] = [
+        {"canonical_message_id": 2, "duplicate_message_ids": [3], "source_refs": [source_ref(2), source_ref(3)]}
+    ]
+    payload["counts"].update({"excluded": 2, "duplicates": 1})
+
+    result = validate_synthesis(
+        payload,
+        {1, 2, 3},
+        {"vulnerability-high"},
+        schema_dir,
+        {
+            1: "https://t.me/example/1",
+            2: "https://t.me/example/2",
+            3: "https://t.me/example/3",
+        },
+    )
+
+    assert result.duplicate_groups[0].canonical_message_id == 2
+
+
 def test_synthesis_rejects_overlapping_duplicate_groups(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2, 3])
     payload["duplicate_groups"] = [

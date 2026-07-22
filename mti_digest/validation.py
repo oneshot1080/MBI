@@ -99,7 +99,7 @@ def validate_synthesis(
             _raise(f"unknown priority: {', '.join(invalid_priorities)}")
     _validate_counts(payload)
     duplicate_groups = _validate_duplicate_groups(
-        payload["duplicate_groups"], set(payload["processed_message_ids"]), expected_ids, source_links
+        payload["duplicate_groups"], expected_ids, source_links
     )
     for finding in payload["findings"]:
         _validate_source_refs(finding["source_refs"], expected_ids, source_links)
@@ -158,7 +158,6 @@ def _validate_source_refs(
 
 def _validate_duplicate_groups(
     groups: Iterable[Mapping[str, Any]],
-    processed_ids: set[int],
     expected_ids: set[int],
     source_links: Mapping[int, str | None] | None,
 ) -> tuple[DuplicateGroup, ...]:
@@ -172,9 +171,6 @@ def _validate_duplicate_groups(
         unknown = sorted(set(group_ids) - expected_ids)
         if unknown:
             _raise(f"unknown duplicate message ids: {', '.join(map(str, unknown))}")
-        not_processed = sorted(set(group_ids) - processed_ids)
-        if not_processed:
-            _raise(f"duplicate message ids must be processed: {', '.join(map(str, not_processed))}")
         overlap = sorted(seen_ids.intersection(group_ids))
         if overlap:
             _raise(f"overlapping duplicate message ids: {', '.join(map(str, overlap))}")
