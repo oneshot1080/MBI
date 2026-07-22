@@ -134,6 +134,68 @@ the unit files, and restarts only the timer. It does not bootstrap again and
 does not fetch or report messages. A rule-only change is made in
 `config/mti_digest_rules.toml` and follows the same flow.
 
+### Push-triggered deployment
+
+If the bare production repository is `/home/user/repo/SNI.git`, install this
+hook as `/home/user/repo/SNI.git/hooks/post-receive`. It deploys only pushes to
+`master`; pushes to other branches do not change the running service.
+
+```sh
+#!/bin/sh
+set -eu
+
+TARGET=/home/user/SNI
+GIT_DIR=/home/user/repo/SNI.git
+DEPLOY="$TARGET/deploy.sh"
+
+export PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+deploy_master=0
+while read -r oldrev newrev refname; do
+    if [ "$refname" = refs/heads/master ] && \
+       [ "$newrev" != 0000000000000000000000000000000000000000 ]; then
+        deploy_master=1
+    fi
+done
+
+if [ "$deploy_master" -ne 1 ]; then
+    echo "[CI/CD] No master update; deployment skipped."
+    exit 0
+fi
+
+echo "[CI/CD] Checking out master into $TARGET..."
+git --work-tree="$TARGET" --git-dir="$GIT_DIR" checkout -f master
+
+cd "$TARGET"
+echo "[CI/CD] Syncing MTI runtime..."
+sudo -n "$DEPLOY" sync
+echo "[CI/CD] Checking MTI runtime..."
+sudo -n "$DEPLOY" check
+echo "[CI/CD] MTI deployment complete."
+```
+
+On the production host, make the hook executable and allow only the two
+required deployment commands without a password. Replace `user` with the Unix
+account that receives the Git push.
+
+```bash
+chmod 0700 /home/user/repo/SNI.git/hooks/post-receive
+sudo visudo -f /etc/sudoers.d/mti-digest-deploy
+```
+
+The sudoers file contains exactly:
+
+```text
+user ALL=(root) NOPASSWD: /home/user/SNI/deploy.sh sync, /home/user/SNI/deploy.sh check
+```
+
+Verify it before the first push:
+
+```bash
+sudo visudo -cf /etc/sudoers.d/mti-digest-deploy
+sudo -n /home/user/SNI/deploy.sh check
+```
+
 To run the next batch immediately, without waiting for the timer:
 
 ```bash
