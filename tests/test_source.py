@@ -84,6 +84,18 @@ class FakeTelethonClient:
             yield dialog
 
 
+class RecentFakeTelethonClient(FakeTelethonClient):
+    async def iter_messages(self, entity: object, *, limit: int = 0, reverse: bool = False):
+        self.iter_requests.append((entity, limit, reverse))
+        yielded = 0
+        for page in self.pages:
+            for item in page:
+                if yielded >= limit:
+                    return
+                yielded += 1
+                yield item
+
+
 @pytest.mark.asyncio
 async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
     client = FakeTelethonClient(pages=[[msg(205), msg(204)], [msg(203), msg(203)]])
@@ -94,6 +106,17 @@ async def test_fetch_after_returns_every_message_sorted_and_unique() -> None:
     assert records[-1].url == "https://t.me/mti/205"
     assert client.entity_requests == ["mti_source"]
     assert client.iter_requests == [(client.entity, 202, True)]
+
+
+@pytest.mark.asyncio
+async def test_fetch_recent_limits_messages_and_does_not_acknowledge() -> None:
+    client = RecentFakeTelethonClient(pages=[[msg(9), msg(8), msg(7), msg(6)]])
+
+    records = await TelegramSource(config(), client_factory=lambda _: client).fetch_recent(3)
+
+    assert [record.id for record in records] == [7, 8, 9]
+    assert client.iter_requests == [(client.entity, 3, False)]
+    assert client.send_read_acknowledge.await_count == 0
 
 
 @pytest.mark.asyncio

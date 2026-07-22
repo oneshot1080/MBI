@@ -243,13 +243,16 @@ def test_committed_mti_rules_load_with_stable_ids_defaults_and_references(
         "popular-products",
         "asia-malware",
         "banking-public-service-malware",
+        "rce-lpe-vulnerability",
+        "technology-vendor-exposure",
+        "banking-technology-exposure",
     )
     assert config.batch.messages_per_batch == 30
     assert config.batch.max_characters == 100000
     assert config.codex.timeout_seconds == 900
     assert config.codex.max_attempts == 2
     assert config.report.retention_days == 30
-    banking_rule = config.rules[-1]
+    banking_rule = next(rule for rule in config.rules if rule.id == "banking-public-service-malware")
     assert banking_rule.criteria["target_catalogs"] == (
         "banking_targets",
         "e_wallet_targets",
@@ -290,3 +293,20 @@ def test_rule_priority_must_be_declared_and_priorities_are_positive_numbers(tmp_
 def test_committed_product_catalog_includes_named_common_products(valid_environment):
     config = load_config(Path(__file__).parents[1] / "config" / "mti_digest_rules.toml", valid_environment)
     assert {"nginx", "RabbitMQ", "React"}.issubset(config.catalogs["popular_products"])
+
+
+def test_committed_rules_cover_high_sensitivity_enterprise_and_banking_technology(valid_environment):
+    config = load_config(Path(__file__).parents[1] / "config" / "mti_digest_rules.toml", valid_environment)
+
+    assert {"Ubuntu", "snapd", "Kubernetes", "OpenSSL", "PostgreSQL"}.issubset(
+        config.catalogs["enterprise_platforms"]
+    )
+    assert {"Microsoft", "Google", "Amazon Web Services", "Oracle", "IBM", "Cisco"}.issubset(
+        config.catalogs["technology_vendors"]
+    )
+    assert {"SWIFT", "Temenos Transact", "Oracle FLEXCUBE", "Thales HSM"}.issubset(
+        config.catalogs["banking_technology"]
+    )
+    assert {"rce-lpe-vulnerability", "banking-technology-exposure", "technology-vendor-exposure"}.issubset(
+        {rule.id for rule in config.rules}
+    )

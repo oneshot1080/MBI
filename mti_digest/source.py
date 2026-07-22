@@ -48,6 +48,20 @@ class TelegramSource:
             raise _source_error("failed to fetch MTI messages", exc) from exc
         return tuple(records[key] for key in sorted(records))
 
+    async def fetch_recent(self, limit: int) -> tuple[MessageRecord, ...]:
+        """Fetch at most ``limit`` newest messages without acknowledging them."""
+        if limit < 1:
+            raise ValueError("recent message limit must be positive")
+        records: dict[int, MessageRecord] = {}
+        try:
+            async with self._client_factory(self._config) as client:
+                entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
+                async for message in client.iter_messages(entity, limit=limit):
+                    records[message.id] = normalize_message(message, entity)
+        except Exception as exc:
+            raise _source_error("failed to fetch recent MTI messages", exc) from exc
+        return tuple(records[key] for key in sorted(records))
+
     async def fetch_unread(self) -> tuple[MessageRecord, ...]:
         """Fetch messages currently marked unread without acknowledging them."""
         records: dict[int, MessageRecord] = {}
