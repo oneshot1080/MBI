@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, BinaryIO, Callable, Mapping
 
 import aiohttp
 
@@ -66,23 +66,31 @@ class TelegramPublisher:
         )
 
     async def _send_document(self, report: RenderedReport, markdown_path: Path) -> int:
-        def payload() -> dict[str, object]:
-            return {
-                "chat_id": self._config.destination_chat,
-                "caption": f"MTI Digest run: {report.run_id}",
-                "document": markdown_path.open("rb"),
-            }
+        def payload() -> tuple[aiohttp.FormData, BinaryIO]:
+            document = markdown_path.open("rb")
+            form = aiohttp.FormData()
+            form.add_field("chat_id", str(self._config.destination_chat))
+            form.add_field("caption", f"MTI Digest run: {report.run_id}")
+            form.add_field(
+                "document", document, filename=markdown_path.name,
+                content_type="text/markdown",
+            )
+            return form, document
 
         return await self._request("sendDocument", payload)
 
     async def _request(
         self,
         method: str,
-        payload: Mapping[str, object] | Callable[[], dict[str, object]],
+        payload: Mapping[str, object] | Callable[[], tuple[object, BinaryIO]],
     ) -> int:
         for attempt in range(self._delivery.max_attempts):
+            document: BinaryIO | None = None
             try:
-                data = payload() if callable(payload) else payload
+                if callable(payload):
+                    data, document = payload()
+                else:
+                    data = payload
             except OSError:
                 raise DeliveryError(f"{method} failed: unable to open attachment") from None
             try:
@@ -96,14 +104,13 @@ class TelegramPublisher:
                         await self._sleep(retry_after or self._delivery.retry_delay_seconds)
                         continue
                     raise self._delivery_error(method, response.status, body)
-            except (aiohttp.ClientError, asyncio.TimeoutError):
+            except (aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
                 if attempt + 1 < self._delivery.max_attempts:
                     await self._sleep(self._delivery.retry_delay_seconds)
                     continue
-                raise DeliveryError(f"{method} failed after {self._delivery.max_attempts} attempts due to network error") from None
+                raise DeliveryError(f"{method} failed after {self._delivery.max_attempts} attempts due to transport error") from None
             finally:
-                document = data.get("document") if isinstance(data, Mapping) else None
-                if hasattr(document, "close"):
+                if document is not None:
                     document.close()
         raise AssertionError("unreachable")
 

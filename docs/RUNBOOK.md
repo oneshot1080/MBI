@@ -225,6 +225,24 @@ Reports are retained under `/var/lib/mti-digest/reports` for the configured
 temporary run artefacts. Copy any report needed for longer retention before it
 expires.
 
+### Delivery probe
+
+After changing Telegram delivery code, keep the timer stopped and send one
+manual transport probe. It delivers a clearly labelled summary and
+`mti-delivery-probe.md` attachment, but never reads source messages or changes
+the checkpoint:
+
+```bash
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest probe-delivery --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml'
+```
+
+Confirm that both probe messages arrive, then re-enable normal scheduling:
+
+```bash
+sudo systemctl enable --now mti-digest.timer
+sudo systemctl reset-failed mti-digest.service
+```
+
 ### Production readiness checker
 
 Run the standalone readiness checker before a deployment or while diagnosing a

@@ -116,9 +116,10 @@ def test_write_manifest_persists_run_details(tmp_path):
         "artifact_id": "digest.md",
         "delivery_state": "delivered",
         "summary_message_id": 101,
-        "document_message_id": 102,
-        "error_category": "state",
-    }
+            "document_message_id": 102,
+            "error_category": "state",
+            "error_detail": None,
+        }
 
 
 def test_second_run_lock_is_rejected(tmp_path):

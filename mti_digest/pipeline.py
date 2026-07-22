@@ -46,6 +46,7 @@ class _Lifecycle:
     summary_message_id: int | None = None
     document_message_id: int | None = None
     error_category: str | None = None
+    error_detail: str | None = None
 
 
 class DigestPipeline:
@@ -130,6 +131,7 @@ class DigestPipeline:
             except Exception as error:
                 if lifecycle is not None:
                     lifecycle.error_category = _error_category(error)
+                    lifecycle.error_detail = _safe_error_detail(error)
                     if checkpoint_committed:
                         self._record_safely(lifecycle, "committed")
                     elif lifecycle.delivery_state == "delivered":
@@ -140,7 +142,7 @@ class DigestPipeline:
                         self._record_safely(lifecycle, "failed")
                 if isinstance(error, DigestError):
                     raise
-                raise DigestError("digest pipeline failed") from error
+                raise DigestError(f"digest pipeline failed ({_safe_error_detail(error)})") from error
 
     def _record(self, lifecycle: _Lifecycle, status: str) -> None:
         if status not in RUN_STATUSES:
@@ -156,6 +158,7 @@ class DigestPipeline:
             summary_message_id=lifecycle.summary_message_id,
             document_message_id=lifecycle.document_message_id,
             error_category=lifecycle.error_category,
+            error_detail=lifecycle.error_detail,
         ))
 
     def _record_safely(self, lifecycle: _Lifecycle, status: str) -> None:
@@ -231,3 +234,8 @@ def _error_category(error: Exception) -> str:
     if isinstance(error, StateError):
         return "state"
     return "internal"
+
+
+def _safe_error_detail(error: Exception) -> str:
+    """Expose only the exception class, never a potentially sensitive message."""
+    return type(error).__name__

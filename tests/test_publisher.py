@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import aiohttp
 
 from mti_digest.errors import DeliveryError
 from mti_digest.models import DeliveryConfig, TelegramConfig
@@ -96,7 +97,7 @@ async def test_publish_preserves_html_safe_summary_then_sends_document(tmp_path)
     assert summary["disable_web_page_preview"] is True
     assert summary["text"] == "Summary &lt;untrusted&gt;"
     document = http.calls[1].kwargs["data"]
-    assert document["caption"] == "MTI Digest run: run-001"
+    assert "MTI Digest run: run-001" in [field[2] for field in document._fields]
 
 
 @pytest.mark.asyncio
@@ -109,6 +110,18 @@ async def test_public_delivery_steps_expose_summary_success_before_document(tmp_
     assert await publisher.send_summary(report()) == 101
     assert await publisher.send_document(report(), report_path(tmp_path)) == 102
     assert [call.method for call in http.calls] == ["sendMessage", "sendDocument"]
+
+
+@pytest.mark.asyncio
+async def test_document_uses_explicit_multipart_form(tmp_path):
+    from mti_digest.publisher import TelegramPublisher
+
+    http = FakeBotApi([ok_message(102)])
+    await TelegramPublisher(config(), http=http, sleep=asyncio.sleep).send_document(report(), report_path(tmp_path))
+
+    payload = http.calls[0].kwargs["data"]
+    assert isinstance(payload, aiohttp.FormData)
+    assert payload.is_multipart
 
 
 @pytest.mark.asyncio

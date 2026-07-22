@@ -146,3 +146,4 @@ class RunManifest:
     summary_message_id: int | None = None
     document_message_id: int | None = None
     error_category: str | None = None
+    error_detail: str | None = None

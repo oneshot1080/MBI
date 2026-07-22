@@ -202,6 +202,21 @@ async def test_document_failure_preserves_summary_sent_for_duplicate_safe_retry(
 
 
 @pytest.mark.asyncio
+async def test_internal_failure_records_only_safe_exception_class(deps, tmp_path):
+    deps.source.fetch_after.return_value = (message(11),)
+    deps.publisher.send_document.side_effect = TypeError("bot-token=secret-value")
+
+    with pytest.raises(DigestError, match="TypeError"):
+        await pipeline(deps, tmp_path).run()
+
+    manifest = deps.state.write_manifest.call_args_list[-1].args[0]
+    assert manifest.status == "summary_sent"
+    assert manifest.error_category == "internal"
+    assert manifest.error_detail == "TypeError"
+    assert "secret-value" not in manifest.error_detail
+
+
+@pytest.mark.asyncio
 async def test_post_delivery_manifest_failure_is_never_reclassified_as_failed(deps, tmp_path):
     deps.source.fetch_after.return_value = (message(11),)
     deps.state.write_manifest.side_effect = [None, None, None, None, None, StateError("manifest"), None]

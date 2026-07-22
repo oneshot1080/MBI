@@ -23,6 +23,7 @@ from .errors import AnalysisError, ConfigError, DeliveryError, DigestError, Sour
 from .models import AppConfig
 from .pipeline import DigestPipeline, RunOutcome
 from .publisher import TelegramPublisher
+from .report import RenderedReport
 from .source import TelegramSource
 from .state import PipelineState, StateStore
 
@@ -58,6 +59,7 @@ class CliDependencies:
     source_factory: Callable[[AppConfig], TelegramSource] = TelegramSource
     run_pipeline: Callable[[AppConfig, bool], Awaitable[RunOutcome]] | None = None
     bootstrap_pipeline: Callable[[AppConfig], Awaitable[PipelineState]] | None = None
+    probe_delivery: Callable[[AppConfig], Awaitable[None]] | None = None
     runtime_validator: Callable[[AppConfig], None] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
     stderr: TextIO = field(default_factory=lambda: sys.stderr)
@@ -67,6 +69,8 @@ class CliDependencies:
             self.run_pipeline = _run_production
         if self.bootstrap_pipeline is None:
             self.bootstrap_pipeline = _bootstrap_production
+        if self.probe_delivery is None:
+            self.probe_delivery = _probe_delivery
         if self.runtime_validator is None:
             self.runtime_validator = _validate_runtime
 
@@ -89,6 +93,11 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             assert dependencies.runtime_validator is not None
             dependencies.runtime_validator(config)
             _write(dependencies.stdout, "configuration valid")
+            return EXIT_OK
+        if arguments.command == "probe-delivery":
+            assert dependencies.probe_delivery is not None
+            asyncio.run(dependencies.probe_delivery(config))
+            _write(dependencies.stdout, "delivery probe complete")
             return EXIT_OK
         if arguments.command == "bootstrap":
             state = dependencies.state_factory()
@@ -117,6 +126,7 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
         ("validate", "validate configuration and local Codex readiness"),
         ("bootstrap", "record the current latest message and skip backlog"),
         ("run", "process messages after the committed checkpoint"),
+        ("probe-delivery", "send a manual summary and attachment transport probe"),
         ("status", "show local state and latest manifest"),
     ):
         command = subcommands.add_parser(name, help=help_text)
@@ -136,6 +146,7 @@ def _print_status(deps: CliDependencies) -> None:
     _write(deps.stdout, f"last_attempt: {manifest.get('started_at') or manifest.get('completed_at') or 'none'}")
     _write(deps.stdout, f"last_success: {successful.get('completed_at') or successful.get('started_at') or 'none'}")
     _write(deps.stdout, f"last_error_category: {manifest.get('error_category') or 'none'}")
+    _write(deps.stdout, f"last_error_detail: {manifest.get('error_detail') or 'none'}")
     _write(deps.stdout, "next_run: managed by mti-digest.timer")
 
 
@@ -263,6 +274,24 @@ async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
             report_dir=_report_dir(),
         )
         return await pipeline.run(dry_run=dry_run)
+
+
+async def _probe_delivery(config: AppConfig) -> None:
+    """Confirm Telegram summary and document transport without pipeline state."""
+    report = RenderedReport(
+        summary="MTI delivery probe: summary and attachment transport check.",
+        markdown="# MTI Delivery Probe\n\nThis message does not process source content.\n",
+        filename="mti-delivery-probe.md",
+        run_id="probe",
+    )
+    with tempfile.TemporaryDirectory(prefix="mti-delivery-probe-") as directory:
+        path = Path(directory) / report.filename
+        path.write_text(report.markdown, encoding="utf-8")
+        timeout = aiohttp.ClientTimeout(total=60)
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            publisher = TelegramPublisher(config.telegram, http=http, delivery=config.delivery)
+            await publisher.send_summary(report)
+            await publisher.send_document(report, path)
 
 
 def _state_dir() -> Path:

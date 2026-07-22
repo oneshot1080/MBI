@@ -175,6 +175,7 @@ class StateStore:
                 "summary_message_id": manifest.summary_message_id,
                 "document_message_id": manifest.document_message_id,
                 "error_category": manifest.error_category,
+                "error_detail": manifest.error_detail,
             },
             "atomic manifest write failed",
         )

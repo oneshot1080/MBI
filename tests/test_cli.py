@@ -62,6 +62,7 @@ class _Deps:
     source: Mock
     run_pipeline: AsyncMock
     bootstrap_pipeline: AsyncMock
+    probe_delivery: AsyncMock
     runtime_validator: Mock
 
     def as_cli(self):
@@ -75,6 +76,7 @@ class _Deps:
             source_factory=Mock(return_value=self.source),
             run_pipeline=self.run_pipeline,
             bootstrap_pipeline=self.bootstrap_pipeline,
+            probe_delivery=self.probe_delivery,
             runtime_validator=self.runtime_validator,
         )
 
@@ -107,6 +109,7 @@ def cli_deps(tmp_path) -> _Deps:
         source=source,
         run_pipeline=AsyncMock(return_value=RunOutcome("delivered", "run-1", tmp_path / "report.md", 60)),
         bootstrap_pipeline=AsyncMock(return_value=PipelineState(99, datetime(2026, 7, 20, tzinfo=UTC))),
+        probe_delivery=AsyncMock(),
         runtime_validator=Mock(),
     )
 
@@ -151,6 +154,16 @@ def test_run_no_new_messages_is_silent_success(cli_deps, capsys):
 
     assert main(["run", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli()) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_probe_delivery_never_uses_state_or_source(cli_deps, capsys):
+    from mti_digest.cli import main
+
+    assert main(["probe-delivery", "--config", str(cli_deps.config_path)], deps=cli_deps.as_cli()) == 0
+    cli_deps.probe_delivery.assert_awaited_once_with(config())
+    cli_deps.source.fetch_after.assert_not_awaited()
+    cli_deps.state.load.assert_not_called()
+    assert "delivery probe complete" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
