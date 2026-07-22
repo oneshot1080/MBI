@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -21,6 +22,29 @@ from mti_digest.source import TelegramSource
 
 SourceFactory = Callable[[AppConfig], TelegramSource]
 Clock = Callable[[], datetime]
+_DOTENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def load_environment(dotenv_path: Path, environ: Mapping[str, str]) -> dict[str, str]:
+    """Merge a simple dotenv file beneath the already-exported environment."""
+    merged = dict(environ)
+    if not dotenv_path.is_file():
+        return merged
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, raw_value = line.partition("=")
+        key = key.strip()
+        if not separator or not _DOTENV_KEY.fullmatch(key) or key in merged:
+            continue
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        merged[key] = value
+    return merged
 
 
 def render_markdown(records: tuple[MessageRecord, ...], generated_at: datetime) -> str:
@@ -63,9 +87,11 @@ async def export(
     environ: Mapping[str, str],
     source_factory: SourceFactory = TelegramSource,
     clock: Clock = lambda: datetime.now(UTC),
+    dotenv_path: Path | None = None,
 ) -> int:
     """Fetch unread messages and write the snapshot after a successful fetch."""
-    config = load_config(config_path, environ)
+    environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
+    config = load_config(config_path, environment)
     source = source_factory(config)
     records = await source.fetch_unread()
     markdown = render_markdown(records, clock())
@@ -77,10 +103,11 @@ async def export(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export unread MTI Telegram messages to Markdown")
     parser.add_argument("--config", type=Path, default=Path("config/mti_digest_rules.toml"))
+    parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        result = asyncio.run(export(args.config, args.output, os.environ))
+        result = asyncio.run(export(args.config, args.output, os.environ, dotenv_path=args.env_file))
     except Exception as error:
         print(f"export failed: {error}", file=sys.stderr)
         return 1

@@ -11,7 +11,7 @@ import pytest
 
 from mti_digest.errors import SourceError
 from mti_digest.models import MessageRecord
-from scripts.export_unread_mti import export, render_markdown
+from scripts.export_unread_mti import export, load_environment, render_markdown
 
 
 def message(message_id: int) -> MessageRecord:
@@ -40,6 +40,21 @@ def test_render_markdown_reports_empty_input() -> None:
     output = render_markdown((), datetime(2026, 7, 22, tzinfo=UTC))
 
     assert "No unread messages found." in output
+
+
+def test_load_environment_reads_dotenv_and_preserves_process_values(tmp_path) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "# comment\nFROM_FILE=loaded\nQUOTED=\"quoted value\"\nEXPORTED=exported\n",
+        encoding="utf-8",
+    )
+
+    environment = load_environment(dotenv, {"FROM_FILE": "process", "EXISTING": "kept"})
+
+    assert environment["FROM_FILE"] == "process"
+    assert environment["QUOTED"] == "quoted value"
+    assert environment["EXPORTED"] == "exported"
+    assert environment["EXISTING"] == "kept"
 
 
 def test_export_script_can_show_help_when_invoked_directly() -> None:
