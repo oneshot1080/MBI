@@ -79,7 +79,9 @@ def test_deploy_uses_an_absolute_uv_path_when_sudo_resets_path() -> None:
     text = _text("deploy.sh")
 
     assert "UV_BIN=/home/user/.local/bin/uv" in text
+    assert "RUNUSER_BIN=/usr/sbin/runuser" in text
     assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in text
+    assert '"$RUNUSER_BIN" -u "$SERVICE_USER" -- env' in text
 
 
 def test_deploy_script_is_executable_in_the_git_tree() -> None:

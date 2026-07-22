@@ -14,6 +14,7 @@ STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next
 PREVIOUS_RUNTIME_DIR=$STATE_DIR/runtime.previous
 PYTHON=$RUNTIME_DIR/.venv/bin/python
 UV_BIN=/home/user/.local/bin/uv
+RUNUSER_BIN=/usr/sbin/runuser
 
 die() {
     printf '%s\n' "$*" >&2
@@ -31,7 +32,11 @@ require_command() {
 }
 
 run_as_service_user() {
-    runuser -u "$SERVICE_USER" -- env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$@"
+    "$RUNUSER_BIN" -u "$SERVICE_USER" -- env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$@"
+}
+
+require_service_runner() {
+    [ -x "$RUNUSER_BIN" ] || die "Required command is unavailable: $RUNUSER_BIN"
 }
 
 secure_environment_file() {
@@ -132,7 +137,7 @@ bootstrap_if_needed() {
 init() {
     require_root_and_checkout
     require_command systemctl
-    require_command runuser
+    require_service_runner
     ensure_layout
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
@@ -147,7 +152,7 @@ init() {
 sync() {
     require_root_and_checkout
     require_command systemctl
-    require_command runuser
+    require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
     # Stage failures leave the active runtime and timer untouched. Only after a
@@ -164,7 +169,7 @@ check() {
     require_root_and_checkout
     require_command systemctl
     require_command systemd-analyze
-    require_command runuser
+    require_service_runner
     load_environment
     run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
     systemctl status mti-digest.timer --no-pager || true
