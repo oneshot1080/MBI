@@ -5,6 +5,7 @@ attempt to contact Telegram or a systemd host.
 """
 
 from pathlib import Path
+import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +80,18 @@ def test_deploy_uses_an_absolute_uv_path_when_sudo_resets_path() -> None:
 
     assert "UV_BIN=/home/user/.local/bin/uv" in text
     assert 'run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"' in text
+
+
+def test_deploy_script_is_executable_in_the_git_tree() -> None:
+    completed = subprocess.run(
+        ["git", "ls-files", "--stage", "deploy.sh"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert completed.stdout.startswith("100755 ")
 
 
 def test_deploy_rejects_telegram_sessions_outside_service_state() -> None:
