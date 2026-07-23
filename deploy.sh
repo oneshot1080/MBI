@@ -183,6 +183,10 @@ sample() {
     require_service_runner
     verify_credentials
     limit=$1
+    if [ "$limit" = "ids" ]; then
+        run_as_service_user "$PYTHON" -c 'import json; from pathlib import Path; messages = json.loads(Path("/var/lib/mti-digest/reports/.runs/recent-sample/input.json").read_text(encoding="utf-8"))["messages"]; ids = [item["id"] for item in messages]; print(f"recent_sample_count={len(ids)} min_id={min(ids)} max_id={max(ids)} ids={ids}")'
+        return
+    fi
     case "$limit" in
         *[!0-9]*|'') die "Sample limit must be a positive integer." ;;
     esac
