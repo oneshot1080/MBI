@@ -189,6 +189,13 @@ sample() {
         printf '%s\n' "MTI analysis cancellation requested"
         return
     fi
+    if [ "$limit" = "diagnose-codex" ]; then
+        run_as_service_user env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$MTI_CODEX_BIN" login status
+        run_as_service_user env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" timeout 30 "$MTI_CODEX_BIN" exec \
+            --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox read-only \
+            --cd "$STATE_DIR/work" 'Reply with exactly: OK'
+        return
+    fi
     if [ "$limit" = "rebase" ]; then
         replay_limit=${2:-75}
         case "$replay_limit" in *[!0-9]*|'') die "Replay limit must be a positive integer." ;; esac
