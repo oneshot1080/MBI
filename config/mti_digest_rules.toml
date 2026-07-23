@@ -11,13 +11,13 @@ bot_token = "${MTI_BOT_TOKEN}"
 destination_chat = "${MTI_DESTINATION_CHAT}"
 
 [batch]
-messages_per_batch = 30
+messages_per_batch = 10
 max_characters = 100000
 
 [codex]
 binary = "${MTI_CODEX_BIN}"
-timeout_seconds = 900
-max_attempts = 2
+timeout_seconds = 180
+max_attempts = 1
 
 [report]
 retention_days = 30

@@ -184,9 +184,9 @@ sample() {
     verify_credentials
     limit=$1
     if [ "$limit" = "cancel" ]; then
-        pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample' || true)
+        pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample|python -m mti_digest run|reports/.runs/mti-' || true)
         [ -z "$pids" ] || kill $pids
-        printf '%s\n' "recent sample cancellation requested"
+        printf '%s\n' "MTI analysis cancellation requested"
         return
     fi
     if [ "$limit" = "rebase" ]; then
