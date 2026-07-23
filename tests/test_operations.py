@@ -69,6 +69,15 @@ def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
     assert "systemctl reload-or-restart sni.service" not in text
 
 
+def test_deploy_exposes_read_only_recent_sample_as_the_service_user() -> None:
+    text = _text("deploy.sh")
+
+    assert "sample) sample \"${2:-70}\" ;;" in text
+    assert '"$CHECKOUT_DIR/scripts/analyze_recent_mti.py"' in text
+    assert '"$STATE_DIR/reports/recent-$limit.md"' in text
+    assert 'run_as_service_user env PYTHONPATH="$RUNTIME_DIR"' in text
+
+
 def test_deploy_validates_the_configured_codex_binary_as_the_service_user() -> None:
     text = _text("deploy.sh")
     assert ': "${MTI_CODEX_BIN:?MTI_CODEX_BIN is required}"' in text

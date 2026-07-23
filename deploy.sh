@@ -178,12 +178,27 @@ check() {
     systemd-analyze calendar 'Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh'
 }
 
+sample() {
+    require_root_and_checkout
+    require_service_runner
+    verify_credentials
+    limit=$1
+    case "$limit" in
+        *[!0-9]*|'') die "Sample limit must be a positive integer." ;;
+    esac
+    [ "$limit" -gt 0 ] || die "Sample limit must be a positive integer."
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/analyze_recent_mti.py" \
+        --config "$RUNTIME_DIR/config/mti_digest_rules.toml" --env-file "$ENV_FILE" \
+        --limit "$limit" --output "$STATE_DIR/reports/recent-$limit.md"
+}
+
 case "${1:-}" in
     init) init ;;
     sync) sync ;;
     check) check ;;
+    sample) sample "${2:-70}" ;;
     *)
-        printf 'Usage: %s {init|sync|check}\n' "$0" >&2
+        printf 'Usage: %s {init|sync|check|sample [limit]}\n' "$0" >&2
         exit 2
         ;;
 esac
