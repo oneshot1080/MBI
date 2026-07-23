@@ -148,6 +148,13 @@ class StateStore:
             raise StateError("checkpoint cannot move backwards")
         return self._write_state(PipelineState(last_processed_message_id, utc_now()))
 
+    def rebase(self, last_processed_message_id: int) -> PipelineState:
+        """Atomically replace a known-invalid checkpoint after operator recovery."""
+        if last_processed_message_id < 0:
+            raise StateError("checkpoint must be non-negative")
+        self.load_required()
+        return self._write_state(PipelineState(last_processed_message_id, utc_now()))
+
     def write_manifest(self, manifest: RunManifest) -> None:
         """Atomically write the current lifecycle record for one pipeline run."""
 

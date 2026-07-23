@@ -183,6 +183,24 @@ sample() {
     require_service_runner
     verify_credentials
     limit=$1
+    if [ "$limit" = "cancel" ]; then
+        pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample' || true)
+        [ -z "$pids" ] || kill $pids
+        printf '%s\n' "recent sample cancellation requested"
+        return
+    fi
+    if [ "$limit" = "rebase" ]; then
+        replay_limit=${2:-75}
+        case "$replay_limit" in *[!0-9]*|'') die "Replay limit must be a positive integer." ;; esac
+        [ "$replay_limit" -gt 0 ] || die "Replay limit must be a positive integer."
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/rebase_recent_mti.py" \
+            --config "$RUNTIME_DIR/config/mti_digest_rules.toml" --env-file "$ENV_FILE" --limit "$replay_limit"
+        return
+    fi
+    if [ "$limit" = "run" ]; then
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
+        return
+    fi
     if [ "$limit" = "ids" ]; then
         run_as_service_user "$PYTHON" -c 'import json; from pathlib import Path; messages = json.loads(Path("/var/lib/mti-digest/reports/.runs/recent-sample/input.json").read_text(encoding="utf-8"))["messages"]; ids = [item["id"] for item in messages]; print(f"recent_sample_count={len(ids)} min_id={min(ids)} max_id={max(ids)} ids={ids}")'
         return
@@ -200,7 +218,7 @@ case "${1:-}" in
     init) init ;;
     sync) sync ;;
     check) check ;;
-    sample) sample "${2:-70}" ;;
+    sample) sample "${2:-70}" "${3:-}" ;;
     *)
         printf 'Usage: %s {init|sync|check|sample [limit]}\n' "$0" >&2
         exit 2
