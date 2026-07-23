@@ -138,6 +138,7 @@ class CodexRunner:
                 process = await self.subprocess_factory(
                     *command,
                     env=self._child_environment(),
+                    stdin=asyncio.subprocess.DEVNULL,
                     start_new_session=True,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,

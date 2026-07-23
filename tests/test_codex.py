@@ -89,6 +89,7 @@ async def test_codex_command_is_noninteractive_and_isolated(tmp_path: Path):
         assert flag in command
     assert command[command.index("--sandbox") + 1] == "read-only"
     assert "--ask-for-approval" not in command
+    assert runner.subprocess_factory.await_args.kwargs["stdin"] is asyncio.subprocess.DEVNULL
     assert runner.subprocess_factory.await_args.kwargs["start_new_session"] is True
 
 
