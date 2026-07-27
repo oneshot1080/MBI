@@ -247,10 +247,10 @@ def test_committed_mti_rules_load_with_stable_ids_defaults_and_references(
         "technology-vendor-exposure",
         "banking-technology-exposure",
     )
-    assert config.batch.messages_per_batch == 30
-    assert config.batch.max_characters == 100000
-    assert config.codex.timeout_seconds == 900
-    assert config.codex.max_attempts == 2
+    assert config.batch.messages_per_batch == 4
+    assert config.batch.max_characters == 30000
+    assert config.codex.timeout_seconds == 600
+    assert config.codex.max_attempts == 1
     assert config.report.retention_days == 30
     banking_rule = next(rule for rule in config.rules if rule.id == "banking-public-service-malware")
     assert banking_rule.criteria["target_catalogs"] == (
