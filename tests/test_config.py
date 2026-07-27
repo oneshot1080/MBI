@@ -34,6 +34,7 @@ max_characters = 100000
 
 [codex]
 binary = "${{MTI_CODEX_BIN}}"
+model = "gpt-5.6-luna"
 timeout_seconds = 900
 max_attempts = 2
 
@@ -249,6 +250,7 @@ def test_committed_mti_rules_load_with_stable_ids_defaults_and_references(
     )
     assert config.batch.messages_per_batch == 4
     assert config.batch.max_characters == 30000
+    assert config.codex.model == "gpt-5.6-luna"
     assert config.codex.timeout_seconds == 600
     assert config.codex.max_attempts == 1
     assert config.report.retention_days == 30

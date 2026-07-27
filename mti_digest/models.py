@@ -29,6 +29,7 @@ class BatchConfig:
 @dataclass(frozen=True, slots=True)
 class CodexConfig:
     binary: Path
+    model: str
     timeout_seconds: int
     max_attempts: int
 

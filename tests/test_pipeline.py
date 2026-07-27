@@ -43,7 +43,7 @@ def config() -> AppConfig:
         timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
         telegram=TelegramConfig(1, "hash", Path("telegram.session"), "mti", "token", -100),
         batch=BatchConfig(10, 10_000),
-        codex=CodexConfig(Path("codex"), 60, 1),
+        codex=CodexConfig(Path("codex"), "gpt-5.6-luna", 60, 1),
         report=ReportConfig(30),
         rules=(),
         rules_hash="rules-hash",

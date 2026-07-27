@@ -87,7 +87,7 @@ def config() -> AppConfig:
         timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
         telegram=TelegramConfig(1, "api-hash-secret", Path("telegram.session"), "mti", "bot-token-secret", -100),
         batch=BatchConfig(10, 1_000),
-        codex=CodexConfig(Path("codex"), 60, 1),
+        codex=CodexConfig(Path("codex"), "gpt-5.6-luna", 60, 1),
         report=ReportConfig(30),
         rules=(),
         rules_hash="rules-hash",
@@ -272,10 +272,11 @@ def test_codex_auth_probe_is_bounded_schema_constrained_and_noninteractive(monke
     runner = Mock(side_effect=probe)
     monkeypatch.setattr(cli.subprocess, "run", runner)
 
-    cli._check_codex_auth("/usr/local/bin/codex", schema, 900)
+    cli._check_codex_auth("/usr/local/bin/codex", "gpt-5.6-luna", schema, 900)
 
     command = runner.call_args.args[0]
     assert command[:3] == ["/usr/local/bin/codex", "exec", "--ephemeral"]
+    assert command[command.index("--model") + 1] == "gpt-5.6-luna"
     assert command[command.index("--sandbox") + 1] == "read-only"
     assert "--ask-for-approval" not in command
     assert command[command.index("--output-schema") + 1] == str(schema)
@@ -304,7 +305,7 @@ def test_codex_auth_probe_uses_minimal_secret_free_environment(monkeypatch, tmp_
     runner = Mock(side_effect=probe)
     monkeypatch.setattr(cli.subprocess, "run", runner)
 
-    cli._check_codex_auth("codex", schema, 60)
+    cli._check_codex_auth("codex", "gpt-5.6-luna", schema, 60)
 
     environment = runner.call_args.kwargs["env"]
     assert environment == {
@@ -321,4 +322,4 @@ def test_codex_auth_probe_failure_is_config_error(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=1)))
 
     with pytest.raises(ConfigError, match="authentication/readiness"):
-        cli._check_codex_auth("codex", tmp_path / "schema.json", 60)
+        cli._check_codex_auth("codex", "gpt-5.6-luna", tmp_path / "schema.json", 60)

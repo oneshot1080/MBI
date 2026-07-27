@@ -192,7 +192,7 @@ def _validate_runtime(config: AppConfig) -> None:
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError("Codex output schema cannot be loaded") from error
     _check_codex_version(executable, config.codex.timeout_seconds)
-    _check_codex_auth(executable, schema, config.codex.timeout_seconds)
+    _check_codex_auth(executable, config.codex.model, schema, config.codex.timeout_seconds)
 
 
 def _resolve_executable(binary: Path) -> str | None:
@@ -220,7 +220,7 @@ def _check_codex_version(executable: str, timeout_seconds: int) -> None:
         raise ConfigError("Codex readiness check failed")
 
 
-def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> None:
+def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds: int) -> None:
     """Confirm usable Codex authentication with a harmless constrained probe."""
     with tempfile.TemporaryDirectory(prefix="mti-digest-validate-") as directory:
         output = Path(directory) / "codex-auth.json"
@@ -229,6 +229,7 @@ def _check_codex_auth(executable: str, schema: Path, timeout_seconds: int) -> No
                 [
                     executable, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                     "--ignore-rules", "--sandbox", "read-only",
+                    "--model", model,
                     "--output-schema", str(schema), "--output-last-message", str(output), "--cd", directory,
                     'Return exactly {"accounts": []}.',
                 ],

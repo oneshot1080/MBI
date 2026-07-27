@@ -48,7 +48,7 @@ def config(*, attempts: int = 2, timeout: int = 1) -> AppConfig:
         timezone=UTC,
         telegram=TelegramConfig(1, "api-hash", Path("session"), "source", "bot-token", 2),
         batch=BatchConfig(10, 1000),
-        codex=CodexConfig(Path("/usr/local/bin/codex"), timeout, attempts),
+        codex=CodexConfig(Path("/usr/local/bin/codex"), "gpt-5.6-luna", timeout, attempts),
         report=ReportConfig(1),
         rules=(rule,),
         rules_hash="hash",
@@ -87,6 +87,7 @@ async def test_codex_command_is_noninteractive_and_isolated(tmp_path: Path):
     assert command[:2] == ("/usr/local/bin/codex", "exec")
     for flag in ("--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"):
         assert flag in command
+    assert command[command.index("--model") + 1] == "gpt-5.6-luna"
     assert command[command.index("--sandbox") + 1] == "read-only"
     assert "--ask-for-approval" not in command
     assert runner.subprocess_factory.await_args.kwargs["stdin"] is asyncio.subprocess.DEVNULL
