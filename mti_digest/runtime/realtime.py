@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from mti_digest.application.ports import CheckpointStore, RealtimeMessageSource
@@ -20,15 +22,21 @@ class RealtimeRuntime:
     dispatch_policy: DispatchPolicy
     state_machine: RealtimeStateMachine = field(default_factory=RealtimeStateMachine)
     _listener: AsyncIterator[Message] | None = field(default=None, init=False)
+    _operation_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     async def run(self) -> None:
         """Catch up, consume the live stream, and flush on normal cancellation."""
         await self.start()
+        periodic_flush = self._start_periodic_flush()
         try:
             assert self._listener is not None
             async for message in self._listener:
                 await self.receive(message)
         finally:
+            if periodic_flush is not None:
+                periodic_flush.cancel()
+                with suppress(asyncio.CancelledError):
+                    await periodic_flush
             if self.state_machine.state is not RuntimeState.STOPPED:
                 await self.shutdown()
 
@@ -45,16 +53,18 @@ class RealtimeRuntime:
         self._listener = self.source.listen()
 
     async def receive(self, message: Message) -> None:
-        released = await self.dispatch_policy.accept(message)
-        if released:
-            await self.processor.execute(released)
+        async with self._operation_lock:
+            released = await self.dispatch_policy.accept(message)
+            if released:
+                await self.processor.execute(released)
 
     async def flush(self) -> None:
-        self.state_machine.transition(RuntimeState.FLUSHING)
-        messages = await self.dispatch_policy.flush()
-        if messages:
-            await self.processor.execute(messages)
-        self.state_machine.transition(RuntimeState.MONITORING)
+        async with self._operation_lock:
+            self.state_machine.transition(RuntimeState.FLUSHING)
+            messages = await self.dispatch_policy.flush()
+            if messages:
+                await self.processor.execute(messages)
+            self.state_machine.transition(RuntimeState.MONITORING)
 
     async def shutdown(self) -> None:
         if self.state_machine.state is RuntimeState.MONITORING:
@@ -65,3 +75,15 @@ class RealtimeRuntime:
             if close is not None:
                 await close()
         self.state_machine.transition(RuntimeState.STOPPED)
+
+    def _start_periodic_flush(self) -> asyncio.Task[None] | None:
+        interval = getattr(self.dispatch_policy, "interval", None)
+        if interval is None:
+            return None
+        return asyncio.create_task(self._flush_periodically(interval.total_seconds()))
+
+    async def _flush_periodically(self, seconds: float) -> None:
+        while True:
+            await asyncio.sleep(seconds)
+            if self.state_machine.state is RuntimeState.MONITORING:
+                await self.flush()

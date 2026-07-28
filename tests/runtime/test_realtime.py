@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, Mock
+import asyncio
+from datetime import timedelta
 
 import pytest
 
@@ -71,6 +73,24 @@ async def test_run_consumes_listener_then_flushes_before_exit() -> None:
     processor.execute.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_micro_batch_flushes_at_interval_while_listener_is_open() -> None:
+    events: list[str] = []
+    source = Mock()
+    source.fetch_after = AsyncMock(return_value=())
+    source.listen.return_value = _slow_listener(type("Message", (), {"id": 11})(), events)
+    store = Mock()
+    store.load_required.return_value = Checkpoint(10)
+    processor = Mock()
+    processor.execute = AsyncMock(side_effect=lambda _messages: events.append("process"))
+    runtime = RealtimeRuntime(source, store, processor, MicroBatchDispatchPolicy(timedelta(milliseconds=5)))
+
+    await runtime.run()
+
+    processor.execute.assert_awaited_once()
+    assert events.index("process") < events.index("listener_closed")
+
+
 async def _empty_listener():
     if False:
         yield None  # pragma: no cover
@@ -92,3 +112,10 @@ class _closeable_listener:
 
 async def _listener_with(message):
     yield message
+
+
+async def _slow_listener(message, events: list[str]):
+    yield message
+    events.append("listener_open")
+    await asyncio.sleep(0.02)
+    events.append("listener_closed")
