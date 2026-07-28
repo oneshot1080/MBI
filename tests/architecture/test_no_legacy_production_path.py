@@ -15,6 +15,4 @@ def test_bootstrap_does_not_construct_legacy_production_components() -> None:
 
 
 def test_realtime_adapter_does_not_bridge_to_legacy_pipeline() -> None:
-    source = (ROOT / "mti_digest" / "adapters" / "processing" / "pipeline.py").read_text(encoding="utf-8")
-
-    assert "self.pipeline.run" not in source
+    assert not (ROOT / "mti_digest" / "adapters" / "processing" / "pipeline.py").exists()

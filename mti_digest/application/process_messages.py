@@ -33,7 +33,9 @@ class ProcessMessagesUseCase:
     commit_checkpoint: Callable[[int], Any]
     on_delivered: Callable[[], None] | None = None
 
-    async def execute(self, messages: Sequence[Message]) -> ProcessOutcome:
+    async def execute(self, messages: Sequence[Message], *, dry_run: bool = False) -> ProcessOutcome:
+        if dry_run:
+            raise ValueError("dry_run requires a processor with a non-delivery execution path")
         ordered = tuple(sorted(messages, key=lambda item: item.id))
         if not ordered:
             raise ValueError("cannot process an empty message sequence")

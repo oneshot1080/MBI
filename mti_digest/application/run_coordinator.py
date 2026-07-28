@@ -61,7 +61,7 @@ class DigestRunCoordinator:
         self.rules_hash = rules_hash
         self.clock = clock
 
-    async def run(self) -> CoordinatedRun:
+    async def run(self, *, dry_run: bool = False) -> CoordinatedRun:
         with self.lock_factory(self.lock_path):
             checkpoint = self.checkpoint_store.load_required()
             lifecycle = RunLifecycle(self._pending_run_id(checkpoint.last_processed_message_id), self._aware(self.clock()))
@@ -76,7 +76,11 @@ class DigestRunCoordinator:
                 lifecycle.messages = messages
                 self._record(lifecycle)
                 self.processor.on_delivered = lambda: setattr(lifecycle, "delivery_state", "delivered")
-                outcome = await self.processor.execute(messages)
+                outcome = await self.processor.execute(messages, dry_run=dry_run)
+                if dry_run:
+                    lifecycle.status = "dry_run"
+                    self._record(lifecycle)
+                    return CoordinatedRun("dry_run", lifecycle.run_id, checkpoint.last_processed_message_id, outcome.report_path)
                 lifecycle.status = "committed"
                 self._record(lifecycle)
                 return CoordinatedRun("delivered", lifecycle.run_id, outcome.checkpoint, outcome.report_path)

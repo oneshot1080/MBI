@@ -10,7 +10,7 @@ import os
 
 import aiohttp
 
-from mti_digest.adapters.processing.pipeline import PipelineProcessor
+from mti_digest.application.run_coordinator import DigestRunCoordinator
 from mti_digest.composition.factory import ApplicationComponents, ApplicationFactory, create_builtin_registry
 from mti_digest.config import load_config
 from mti_digest.configuration.loader import load_settings
@@ -21,7 +21,7 @@ from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
 from mti_digest.report import RenderedReport
 from mti_digest.runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
 from mti_digest.runtime.realtime import RealtimeRuntime
-from mti_digest.state import PipelineState, StateStore
+from mti_digest.state import PipelineState, RunLock, StateStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +58,20 @@ async def run_triggered(
     application = build_application(Path("config/production.toml"), os.environ, state_dir=state_dir)
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as http:
-        pipeline = ApplicationFactory(create_builtin_registry(), state_dir).create_legacy_pipeline(
+        factory = ApplicationFactory(create_builtin_registry(), state_dir)
+        processor = factory.create_digest_processor(
             application.components, config, report_dir=report_dir, http=http,
         )
-        return await pipeline.run(dry_run=dry_run)
+        result = await DigestRunCoordinator(
+            application.components.source,
+            application.components.checkpoint_store,
+            application.components.checkpoint_store,
+            processor,
+            lock_factory=RunLock,
+            lock_path=state_dir / "run.lock",
+            rules_hash=config.rules_hash,
+        ).run(dry_run=dry_run)
+        return RunOutcome(result.status, result.run_id, result.report_path, result.checkpoint)
 
 
 async def run_realtime(
@@ -71,15 +81,15 @@ async def run_realtime(
     application = build_application(config_path, os.environ, state_dir=state_dir)
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as http:
-        pipeline = ApplicationFactory(create_builtin_registry(), state_dir).create_legacy_pipeline(
-            application.components, config, report_dir=report_dir, http=http,
-        )
         policy = (
             ImmediateDispatchPolicy()
             if settings.service.realtime.dispatch_policy == "immediate"
             else MicroBatchDispatchPolicy(timedelta(minutes=settings.service.realtime.micro_batch_interval_minutes))
         )
-        await RealtimeRuntime(application.components.source, application.components.checkpoint_store, PipelineProcessor(pipeline), policy).run()
+        processor = ApplicationFactory(create_builtin_registry(), state_dir).create_digest_processor(
+            application.components, config, report_dir=report_dir, http=http,
+        )
+        await RealtimeRuntime(application.components.source, application.components.checkpoint_store, processor, policy).run()
 
 
 async def probe_delivery(config: AppConfig, *, state_dir: Path) -> None:

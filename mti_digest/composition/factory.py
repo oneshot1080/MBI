@@ -10,6 +10,9 @@ from mti_digest.adapters.source.telegram import TelegramMessageSource
 from mti_digest.adapters.state.filesystem import FilesystemCheckpointStore
 from mti_digest.adapters.analysis.codex import CodexAnalysisAdapter
 from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
+from mti_digest.adapters.report.filesystem import FilesystemReportAdapter
+from mti_digest.adapters.report.markdown import MarkdownReportAdapter
+from mti_digest.application.digest_processor import DigestProcessor
 from mti_digest.pipeline import DigestPipeline
 from mti_digest.composition.registry import ComponentRegistry
 from mti_digest.configuration.models import ApplicationSettings
@@ -57,6 +60,17 @@ class ApplicationFactory:
             None,
             None,
             report_dir=report_dir,
+        )
+
+    def create_digest_processor(self, components: ApplicationComponents, config: AppConfig, *, report_dir: Path, http: Any) -> DigestProcessor:
+        return DigestProcessor(
+            config,
+            components.analyzer,
+            MarkdownReportAdapter(),
+            FilesystemReportAdapter(report_dir),
+            components.publisher_builder(config, http=http),
+            components.checkpoint_store,
+            report_dir,
         )
 
 
