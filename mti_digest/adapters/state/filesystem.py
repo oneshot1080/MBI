@@ -106,14 +106,22 @@ class FilesystemCheckpointStore:
         except Timeout as error:
             raise StateError("state bootstrap already in progress") from error
 
-    def commit(self, checkpoint: Checkpoint) -> Checkpoint:
+    def commit(self, checkpoint: Checkpoint | int) -> Checkpoint:
+        if isinstance(checkpoint, int) and not isinstance(checkpoint, bool):
+            checkpoint = Checkpoint(checkpoint)
+        if not isinstance(checkpoint, Checkpoint):
+            raise StateError("invalid checkpoint")
         current = self.load_required()
         if checkpoint.last_processed_message_id < current.last_processed_message_id:
             raise StateError("checkpoint cannot move backwards")
         self._write_state(FilesystemState(checkpoint.last_processed_message_id, _utc_now()))
         return checkpoint
 
-    def rebase(self, checkpoint: Checkpoint) -> Checkpoint:
+    def rebase(self, checkpoint: Checkpoint | int) -> Checkpoint:
+        if isinstance(checkpoint, int) and not isinstance(checkpoint, bool):
+            checkpoint = Checkpoint(checkpoint)
+        if not isinstance(checkpoint, Checkpoint):
+            raise StateError("invalid checkpoint")
         if checkpoint.last_processed_message_id < 0:
             raise StateError("checkpoint must be non-negative")
         self.load_required()
