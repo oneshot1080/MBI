@@ -11,6 +11,7 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Any
 
+from .application.process_messages import ProcessMessagesUseCase
 from .chunking import canonical_message_json, chunk_messages
 from .errors import (
     AnalysisError, DeliveryError, DigestError, SourceError, StateError,
@@ -90,44 +91,27 @@ class DigestPipeline:
                 lifecycle = _Lifecycle(_run_id(messages, self.config.rules_hash), started_at, messages)
                 self._record(lifecycle, "started")
 
-                run_dir = self.report_dir / ".runs" / lifecycle.run_id
-                chunks = chunk_messages(messages, self.config.batch.messages_per_batch, self.config.batch.max_characters)
-                lifecycle.chunk_count = len(chunks)
-                projection = self._rules_projection()
-                extracted = [await self.codex.extract(chunk, projection, run_dir) for chunk in chunks]
-                expected_ids = {message.id for message in messages}
-                synthesis = await self.codex.synthesize(
-                    extracted, projection, expected_ids, run_dir,
-                    source_links={message.id: message.url for message in messages},
-                )
-                self._record(lifecycle, "analyzed")
-
-                report = self.report_renderer(synthesis, ReportContext(
-                    processed_ids=synthesis.processed_message_ids or tuple(message.id for message in messages),
-                    excluded_ids=synthesis.excluded_message_ids,
-                    local_time=started_at, timezone=self.config.timezone,
-                    rules_hash=self.config.rules_hash, pipeline_version=self.pipeline_version,
-                    run_id=lifecycle.run_id, priority_ranks=self.config.priorities,
-                    read_ids=tuple(message.id for message in messages),
-                ))
-                report_path = self._write_report(report)
-                lifecycle.artifact_id = report_path.name
-                self._record(lifecycle, "rendered")
                 if dry_run:
+                    synthesis = await self._analyze(messages, lifecycle)
+                    report = self._render(synthesis, messages, lifecycle, started_at)
+                    report_path = self._write_report(report)
+                    lifecycle.artifact_id = report_path.name
+                    self._record(lifecycle, "rendered")
                     self._record(lifecycle, "dry_run")
-                    return RunOutcome("dry_run", lifecycle.run_id, report_path, max(expected_ids))
+                    return RunOutcome("dry_run", lifecycle.run_id, report_path, max(message.id for message in messages))
 
-                lifecycle.summary_message_id = await self.publisher.send_summary(report)
-                lifecycle.delivery_state = "summary_sent"
-                self._record(lifecycle, "summary_sent")
-                lifecycle.document_message_id = await self.publisher.send_document(report, report_path)
-                lifecycle.delivery_state = "delivered"
-                self._record(lifecycle, "delivered")
-                self.state.commit(max(expected_ids))
+                processor = ProcessMessagesUseCase(
+                    lambda batch: self._analyze(batch, lifecycle),
+                    lambda synthesis, batch: self._render(synthesis, batch, lifecycle, started_at),
+                    lambda report: self._write_and_record(report, lifecycle),
+                    lambda report, report_path: self._publish_and_record(report, report_path, lifecycle),
+                    lambda message_id: self.state.commit(message_id),
+                )
+                outcome = await processor.execute(messages)
                 checkpoint_committed = True
                 self._record(lifecycle, "committed")
                 self._cleanup_old_artifacts(started_at)
-                return RunOutcome("delivered", lifecycle.run_id, report_path, max(expected_ids))
+                return RunOutcome("delivered", lifecycle.run_id, outcome.report_path, outcome.checkpoint)
             except Exception as error:
                 if lifecycle is not None:
                     lifecycle.error_category = _error_category(error)
@@ -166,6 +150,54 @@ class DigestPipeline:
             self._record(lifecycle, status)
         except Exception:
             pass
+
+    async def _analyze(
+        self, messages: tuple[MessageRecord, ...], lifecycle: _Lifecycle
+    ) -> SynthesisResult:
+        run_dir = self.report_dir / ".runs" / lifecycle.run_id
+        chunks = chunk_messages(
+            messages, self.config.batch.messages_per_batch, self.config.batch.max_characters
+        )
+        lifecycle.chunk_count = len(chunks)
+        projection = self._rules_projection()
+        extracted = [await self.codex.extract(chunk, projection, run_dir) for chunk in chunks]
+        expected_ids = {message.id for message in messages}
+        synthesis = await self.codex.synthesize(
+            extracted, projection, expected_ids, run_dir,
+            source_links={message.id: message.url for message in messages},
+        )
+        self._record(lifecycle, "analyzed")
+        return synthesis
+
+    def _render(
+        self, synthesis: SynthesisResult, messages: tuple[MessageRecord, ...],
+        lifecycle: _Lifecycle, started_at: datetime,
+    ) -> RenderedReport:
+        return self.report_renderer(synthesis, ReportContext(
+            processed_ids=synthesis.processed_message_ids or tuple(message.id for message in messages),
+            excluded_ids=synthesis.excluded_message_ids,
+            local_time=started_at, timezone=self.config.timezone,
+            rules_hash=self.config.rules_hash, pipeline_version=self.pipeline_version,
+            run_id=lifecycle.run_id, priority_ranks=self.config.priorities,
+            read_ids=tuple(message.id for message in messages),
+        ))
+
+    def _write_and_record(self, report: RenderedReport, lifecycle: _Lifecycle) -> Path:
+        report_path = self._write_report(report)
+        lifecycle.artifact_id = report_path.name
+        self._record(lifecycle, "rendered")
+        return report_path
+
+    async def _publish_and_record(
+        self, report: RenderedReport, report_path: Path, lifecycle: _Lifecycle
+    ) -> tuple[int, int]:
+        lifecycle.summary_message_id = await self.publisher.send_summary(report)
+        lifecycle.delivery_state = "summary_sent"
+        self._record(lifecycle, "summary_sent")
+        lifecycle.document_message_id = await self.publisher.send_document(report, report_path)
+        lifecycle.delivery_state = "delivered"
+        self._record(lifecycle, "delivered")
+        return lifecycle.summary_message_id, lifecycle.document_message_id
 
     def _write_report(self, report: RenderedReport) -> Path:
         self.report_dir.mkdir(parents=True, exist_ok=True)
