@@ -35,6 +35,6 @@ def test_factory_reports_unknown_component_path() -> None:
 def test_factory_selects_builtin_components_without_global_state() -> None:
     components = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings(), _config())
 
-    assert type(components.source).__name__ == "TelegramSource"
+    assert type(components.source).__name__ == "TelegramMessageSource"
     assert type(components.analyzer).__name__ == "CodexRunner"
     assert type(components.checkpoint_store).__name__ == "StateStore"

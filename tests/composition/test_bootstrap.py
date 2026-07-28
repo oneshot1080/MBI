@@ -17,5 +17,5 @@ def test_bootstrap_builds_the_selected_object_graph(tmp_path: Path) -> None:
     )
 
     assert application.settings.components.source == "telegram"
-    assert type(application.components.source).__name__ == "TelegramSource"
+    assert type(application.components.source).__name__ == "TelegramMessageSource"
     assert application.components.checkpoint_store.state_dir == tmp_path
