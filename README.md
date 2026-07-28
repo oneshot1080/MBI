@@ -80,7 +80,7 @@ rules và extension points.
 | Đổi rule, provider, mode, schedule hoặc microbatch interval | [`config/production.toml`](config/production.toml) |
 | Deploy, kiểm tra health, xoay credential, recovery hoặc rollback | [Operations Runbook](docs/RUNBOOK.md) |
 | Hiểu kiến trúc hoặc thêm adapter/provider | [System Overview](docs/architecture/system-overview.md) |
-| Chỉnh code, bổ sung test và chuẩn bị review | [Contributing Guide](docs/CONTRIBUTING.md) |
+| Chỉnh code, bổ sung tính năng/config, test và chuẩn bị review | [Contributing Guide](docs/CONTRIBUTING.md) |
 
 ## Bản đồ tài liệu
 
@@ -92,8 +92,8 @@ rules và extension points.
   recovery, rollback và quản lý secret trên production.
 - **[`config/production.toml`](config/production.toml):** nguồn chân lý runtime
   cho cấu hình production.
-- **[Contributing Guide](docs/CONTRIBUTING.md):** quy ước phát triển, test và
-  review.
+- **[Contributing Guide](docs/CONTRIBUTING.md):** quy trình phát triển theo
+  thứ tự, bản đồ “thêm gì ở đâu”, test và review.
 
 ## Local development
 
