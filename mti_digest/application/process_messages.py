@@ -31,6 +31,7 @@ class ProcessMessagesUseCase:
     write_report: Callable[[Report], Path]
     publish: Callable[[Report, Path], Awaitable[DeliveryReceipt]]
     commit_checkpoint: Callable[[int], Any]
+    on_delivered: Callable[[], None] | None = None
 
     async def execute(self, messages: Sequence[Message]) -> ProcessOutcome:
         ordered = tuple(sorted(messages, key=lambda item: item.id))
@@ -40,5 +41,7 @@ class ProcessMessagesUseCase:
         report = self.render(analysis, ordered)
         report_path = self.write_report(report)
         receipt = await self.publish(report, report_path)
+        if self.on_delivered is not None:
+            self.on_delivered()
         self.commit_checkpoint(ordered[-1].id)
         return ProcessOutcome(report, report_path, receipt, ordered[-1].id)
