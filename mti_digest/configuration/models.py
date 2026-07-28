@@ -47,3 +47,13 @@ class ComponentSettings:
     analyzer: str
     publisher: str
     state_store: str
+
+
+@dataclass(frozen=True, slots=True)
+class ApplicationSettings:
+    """Validated identity and runtime topology of one production config bundle."""
+
+    config_version: int
+    service: ServiceSettings
+    components: ComponentSettings
+    bundle_hash: str
