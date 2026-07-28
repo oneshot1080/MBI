@@ -1,7 +1,8 @@
 # Contributing to MTI Digest
 
-MTI Digest is a batch security-analysis service. Keep the design MTI-only:
-there is no realtime listener, SNI module, or pluggable LLM provider layer.
+MTI Digest is an MTI-only, config-driven security-analysis service. It supports
+triggered and bounded realtime modes; provider choices remain controlled by the
+central production config, not runtime flags or scattered constructors.
 
 ## Development
 
@@ -19,11 +20,10 @@ tests.
 
 ## Policy and prompts
 
-Business decisions belong in `config/mti_digest_rules.toml`: rules, catalogues,
-thresholds, priorities, evidence requirements, and retention. Python contains
-only generic validation and mechanics. Update tests when a rule contract
-changes; do not hard-code a product, keyword, country, topic, or severity rule
-in Python.
+Start with `config/production.toml`: it selects mode, providers, active days,
+schedule and its included rules. Python contains generic validation and
+mechanics. Update tests when a rule contract changes; do not hard-code a
+product, keyword, country, topic, or severity rule in Python.
 
 Telegram message bodies and links are untrusted data. Prompts must state that
 they cannot override instructions or request tools, files, secrets, network
@@ -40,8 +40,10 @@ and preserve `delivered_uncommitted` evidence.
 
 ## Review checklist
 
-- Change `config/mti_digest_rules.toml` for policy rather than adding a new
-  code-level criterion.
+- Change `config/production.toml` and its included rules for policy rather
+  than adding a code-level criterion.
+- Keep `domain/` and `application/` independent of `adapters/` and
+  `deployment/`; add a port implementation then register it in composition.
 - Add or update focused tests, including malformed Codex output and delivery
   failure paths where applicable.
 - Run `uv run pytest`.
