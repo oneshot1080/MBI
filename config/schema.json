@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MTI Digest production configuration",
+  "type": "object",
+  "required": ["config_version", "includes", "service", "components"],
+  "additionalProperties": false,
+  "properties": {
+    "config_version": {"const": 1},
+    "includes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "service": {"type": "object"},
+    "components": {"type": "object"}
+  }
+}
