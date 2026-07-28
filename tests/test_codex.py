@@ -200,6 +200,39 @@ async def test_extract_writes_secret_free_inputs_and_validates_result(tmp_path: 
     assert (tmp_path / "run" / "rules.json").read_text(encoding="utf-8") == '{"rules":[{"id":"vulnerability-high"}]}'
 
 
+@pytest.mark.asyncio
+async def test_extract_generates_schema_that_requires_every_chunk_message_id(tmp_path: Path):
+    process = FakeProcess()
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=process))
+    message_ids = (7, 8, 9, 10)
+    chunk = MessageChunk.from_messages(
+        [MessageRecord(message_id, datetime(2026, 1, 1, tzinfo=UTC), "Evidence", None, None, None, None) for message_id in message_ids]
+    )
+
+    async def write_result(*args, **kwargs):
+        schema_path = Path(args[args.index("--output-schema") + 1])
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        accounts = schema["properties"]["accounts"]
+        assert accounts["type"] == "object"
+        assert accounts["required"] == [str(message_id) for message_id in message_ids]
+        assert accounts["additionalProperties"] is False
+        for message_id in message_ids:
+            assert accounts["properties"][str(message_id)]["properties"]["message_id"] == {"const": message_id}
+
+        result_path = Path(args[args.index("--output-last-message") + 1])
+        result_path.write_text(json.dumps({"accounts": {
+            str(message_id): {"message_id": message_id, "disposition": "excluded", "matched_rule_ids": [], "evidence": ["No rule match."]}
+            for message_id in message_ids
+        }}), encoding="utf-8")
+        return process
+
+    runner.subprocess_factory.side_effect = write_result
+
+    result = await runner.extract(chunk, {"rules": [{"id": "vulnerability-high"}]}, tmp_path / "run")
+
+    assert result.message_ids == message_ids
+
+
 def test_schema_selection_explicitly_maps_both_stages(tmp_path: Path):
     runner = posix_runner(config())
 

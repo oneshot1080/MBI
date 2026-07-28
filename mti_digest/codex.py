@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import json
 import os
 import re
@@ -47,7 +48,10 @@ class CodexRunner:
     ) -> ChunkResult:
         """Analyze one message chunk and return fully validated accounting."""
         expected_ids = {message.id for message in chunk.messages}
-        prepared = self._prepare_run(run_dir, "extract", rules_projection)
+        prepared = self._prepare_run(
+            run_dir, "extract", rules_projection,
+            schema_payload=self._extraction_schema(expected_ids),
+        )
         prepared["input"].write_text(
             json.dumps(
                 {"messages": [json.loads(canonical_message_json(message)) for message in chunk.messages]},
@@ -60,8 +64,9 @@ class CodexRunner:
         self._restrict_file(prepared["input"])
 
         def validate(result_path: Path) -> ChunkResult:
+            payload = self._normalize_extraction_payload(self._read_result(result_path))
             return validate_extraction(
-                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir
+                payload, expected_ids, self._enabled_rule_ids(), self._schema_dir
             )
 
         return await self._invoke(
@@ -163,7 +168,14 @@ class CodexRunner:
                 failures.append(f"invalid Codex result: {self._redact(str(error))}")
         raise AnalysisError(f"Codex {stage} failed after {len(failures)} attempts: {failures[-1]}")
 
-    def _prepare_run(self, run_dir: Path, stage: str, rules_projection: Mapping[str, object]) -> dict[str, Path]:
+    def _prepare_run(
+        self,
+        run_dir: Path,
+        stage: str,
+        rules_projection: Mapping[str, object],
+        *,
+        schema_payload: Mapping[str, object] | None = None,
+    ) -> dict[str, Path]:
         self._require_posix_permissions()
         run_dir.mkdir(parents=True, exist_ok=True)
         self._restrict_directory(run_dir)
@@ -177,7 +189,13 @@ class CodexRunner:
             raise AnalysisError(f"unsupported Codex stage: {stage}") from error
         schema = run_dir / "output.schema.json"
         try:
-            shutil.copyfile(source_schema, schema)
+            if schema_payload is None:
+                shutil.copyfile(source_schema, schema)
+            else:
+                schema.write_text(
+                    json.dumps(schema_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                    encoding="utf-8",
+                )
         except OSError as error:
             raise AnalysisError("unable to create private Codex schema") from error
         self._restrict_file(schema)
@@ -185,6 +203,38 @@ class CodexRunner:
         prompt_path.write_text(self._prompt_text(stage, input_file), encoding="utf-8")
         self._restrict_file(prompt_path)
         return {"input": input_file, "schema": schema}
+
+    def _extraction_schema(self, expected_ids: set[int]) -> dict[str, object]:
+        """Require one named account for every input message in this chunk."""
+        try:
+            schema = json.loads((self._schema_dir / _SCHEMAS["extract"]).read_text(encoding="utf-8"))
+            account_schema = schema["properties"]["accounts"]["items"]
+        except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise AnalysisError("unable to create extraction schema") from error
+
+        properties: dict[str, object] = {}
+        required = [str(message_id) for message_id in sorted(expected_ids)]
+        for message_id in sorted(expected_ids):
+            account = deepcopy(account_schema)
+            account["properties"]["message_id"] = {"const": message_id}
+            properties[str(message_id)] = account
+        schema["properties"]["accounts"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": required,
+            "properties": properties,
+        }
+        return schema
+
+    @staticmethod
+    def _normalize_extraction_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Convert the dynamically keyed extraction contract back to the domain array."""
+        accounts = payload.get("accounts")
+        if not isinstance(accounts, Mapping):
+            return payload
+        normalized = dict(payload)
+        normalized["accounts"] = list(accounts.values())
+        return normalized
 
     def _prompt_text(self, stage: str, input_path: Path) -> str:
         prompt = (self._prompt_dir / f"{stage}.md").read_text(encoding="utf-8").strip()
