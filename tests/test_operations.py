@@ -72,7 +72,7 @@ def test_deploy_exposes_only_idempotent_init_sync_and_check() -> None:
 def test_deploy_exposes_read_only_recent_sample_as_the_service_user() -> None:
     text = _text("deploy.sh")
 
-    assert "sample) sample \"${2:-70}\" ;;" in text
+    assert "sample) sample \"${2:-70}\" \"${3:-}\" ;;" in text
     assert '"$CHECKOUT_DIR/scripts/analyze_recent_mti.py"' in text
     assert '"$STATE_DIR/reports/recent-$limit.md"' in text
     assert 'run_as_service_user env PYTHONPATH="$RUNTIME_DIR"' in text

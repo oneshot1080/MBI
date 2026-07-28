@@ -30,6 +30,7 @@ messages_per_batch = 1
 max_characters = 1
 [codex]
 binary = "${MTI_CODEX_BIN}"
+model = "gpt-5.6-luna"
 timeout_seconds = 1
 max_attempts = 1
 [report]
