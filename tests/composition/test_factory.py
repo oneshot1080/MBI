@@ -37,5 +37,5 @@ def test_factory_selects_builtin_components_without_global_state() -> None:
     components = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings(), _config())
 
     assert type(components.source).__name__ == "TelegramMessageSource"
-    assert type(components.analyzer).__name__ == "CodexRunner"
+    assert type(components.analyzer).__name__ == "CodexAnalysisAdapter"
     assert isinstance(components.checkpoint_store, FilesystemCheckpointStore)

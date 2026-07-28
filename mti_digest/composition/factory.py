@@ -8,11 +8,11 @@ from typing import Any
 
 from mti_digest.adapters.source.telegram import TelegramMessageSource
 from mti_digest.adapters.state.filesystem import FilesystemCheckpointStore
-from mti_digest.codex import CodexRunner
+from mti_digest.adapters.analysis.codex import CodexAnalysisAdapter
+from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
 from mti_digest.composition.registry import ComponentRegistry
 from mti_digest.configuration.models import ApplicationSettings
 from mti_digest.models import AppConfig
-from mti_digest.publisher import TelegramPublisher
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +40,7 @@ class ApplicationFactory:
 def create_builtin_registry() -> ComponentRegistry:
     registry = ComponentRegistry()
     registry.sources.register("telegram", lambda config: TelegramMessageSource(config.telegram))
-    registry.analyzers.register("codex", CodexRunner)
-    registry.publishers.register("telegram", lambda config, http: TelegramPublisher(config.telegram, http=http, delivery=config.delivery))
+    registry.analyzers.register("codex", CodexAnalysisAdapter)
+    registry.publishers.register("telegram", lambda config, http: TelegramReportPublisher(config.telegram, http=http, delivery=config.delivery))
     registry.state_stores.register("filesystem", FilesystemCheckpointStore)
     return registry
