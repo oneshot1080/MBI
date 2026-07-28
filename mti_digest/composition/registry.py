@@ -35,3 +35,13 @@ class BuilderRegistry(Generic[T]):
             raise ComponentResolutionError(
                 f"unknown component at {self._field_path}: {name!r}"
             ) from error
+
+
+class ComponentRegistry:
+    """All selectable concrete kinds, owned by one composition root."""
+
+    def __init__(self) -> None:
+        self.sources: BuilderRegistry[object] = BuilderRegistry("components.source")
+        self.analyzers: BuilderRegistry[object] = BuilderRegistry("components.analyzer")
+        self.publishers: BuilderRegistry[object] = BuilderRegistry("components.publisher")
+        self.state_stores: BuilderRegistry[object] = BuilderRegistry("components.state_store")

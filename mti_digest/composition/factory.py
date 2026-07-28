@@ -1,0 +1,46 @@
+"""Concrete component selection; this is the only provider-aware factory."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from mti_digest.codex import CodexRunner
+from mti_digest.composition.registry import ComponentRegistry
+from mti_digest.configuration.models import ApplicationSettings
+from mti_digest.models import AppConfig
+from mti_digest.publisher import TelegramPublisher
+from mti_digest.source import TelegramSource
+from mti_digest.state import StateStore
+
+
+@dataclass(frozen=True, slots=True)
+class ApplicationComponents:
+    source: object
+    analyzer: object
+    publisher_builder: object
+    checkpoint_store: object
+
+
+class ApplicationFactory:
+    def __init__(self, registry: ComponentRegistry, state_dir: Path) -> None:
+        self._registry = registry
+        self._state_dir = state_dir
+
+    def create(self, settings: ApplicationSettings, config: AppConfig) -> ApplicationComponents:
+        return ApplicationComponents(
+            source=self._registry.sources.resolve(settings.components.source)(config),
+            analyzer=self._registry.analyzers.resolve(settings.components.analyzer)(config),
+            publisher_builder=self._registry.publishers.resolve(settings.components.publisher),
+            checkpoint_store=self._registry.state_stores.resolve(settings.components.state_store)(self._state_dir),
+        )
+
+
+def create_builtin_registry() -> ComponentRegistry:
+    registry = ComponentRegistry()
+    registry.sources.register("telegram", lambda config: TelegramSource(config.telegram))
+    registry.analyzers.register("codex", CodexRunner)
+    registry.publishers.register("telegram", lambda config, http: TelegramPublisher(config.telegram, http=http, delivery=config.delivery))
+    registry.state_stores.register("filesystem", StateStore)
+    return registry
