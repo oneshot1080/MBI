@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from mti_digest.adapters.source.telegram import TelegramMessageSource
+from mti_digest.adapters.state.filesystem import FilesystemCheckpointStore
 from mti_digest.codex import CodexRunner
 from mti_digest.composition.registry import ComponentRegistry
 from mti_digest.configuration.models import ApplicationSettings
 from mti_digest.models import AppConfig
 from mti_digest.publisher import TelegramPublisher
-from mti_digest.state import StateStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,5 +42,5 @@ def create_builtin_registry() -> ComponentRegistry:
     registry.sources.register("telegram", lambda config: TelegramMessageSource(config.telegram))
     registry.analyzers.register("codex", CodexRunner)
     registry.publishers.register("telegram", lambda config, http: TelegramPublisher(config.telegram, http=http, delivery=config.delivery))
-    registry.state_stores.register("filesystem", StateStore)
+    registry.state_stores.register("filesystem", FilesystemCheckpointStore)
     return registry
