@@ -124,6 +124,26 @@ def test_validate_returns_zero_and_never_fetches(cli_deps, capsys):
     cli_deps.source.fetch_after.assert_not_awaited()
 
 
+def test_compile_deployment_writes_validated_plan_without_loading_legacy_config(
+    cli_deps, monkeypatch, capsys, tmp_path
+):
+    from mti_digest import cli
+
+    compiler = Mock()
+    monkeypatch.setattr(cli, "_compile_deployment", compiler)
+
+    dependencies = cli_deps.as_cli()
+    code = cli.main(
+        ["compile-deployment", "--config", str(cli_deps.config_path), "--output", str(tmp_path / "units")],
+        deps=dependencies,
+    )
+
+    assert code == 0
+    compiler.assert_called_once_with(cli_deps.config_path, tmp_path / "units")
+    dependencies.load_config.assert_not_called()
+    assert "deployment plan compiled" in capsys.readouterr().out
+
+
 def test_bootstrap_refuses_existing_state(cli_deps, capsys):
     from mti_digest.cli import main
 

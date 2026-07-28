@@ -19,6 +19,8 @@ import aiohttp
 
 from .codex import CodexRunner
 from .config import load_config
+from .configuration.loader import load_settings
+from .deployment.systemd_compiler import SystemdCompiler
 from .errors import AnalysisError, ConfigError, DeliveryError, DigestError, SourceError, StateError, ValidationError
 from .models import AppConfig
 from .pipeline import DigestPipeline, RunOutcome
@@ -88,6 +90,10 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         if arguments.command == "status":
             _print_status(dependencies)
             return EXIT_OK
+        if arguments.command == "compile-deployment":
+            _compile_deployment(config_path, Path(arguments.output))
+            _write(dependencies.stdout, "deployment plan compiled")
+            return EXIT_OK
         config = dependencies.load_config(config_path, dependencies.environ)
         if arguments.command == "validate":
             assert dependencies.runtime_validator is not None
@@ -127,10 +133,13 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
         ("bootstrap", "record the current latest message and skip backlog"),
         ("run", "process messages after the committed checkpoint"),
         ("probe-delivery", "send a manual summary and attachment transport probe"),
+        ("compile-deployment", "compile validated systemd units into an output directory"),
         ("status", "show local state and latest manifest"),
     ):
         command = subcommands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, default=default_config, help="path to mti_digest_rules.toml")
+        if name == "compile-deployment":
+            command.add_argument("--output", type=Path, required=True, help="empty output directory for generated units")
         if name == "run":
             command.add_argument("--dry-run", action="store_true", help="render without delivery or checkpoint commit")
     return parser
@@ -293,6 +302,19 @@ async def _probe_delivery(config: AppConfig) -> None:
             publisher = TelegramPublisher(config.telegram, http=http, delivery=config.delivery)
             await publisher.send_summary(report)
             await publisher.send_document(report, path)
+
+
+def _compile_deployment(config_path: Path, output_dir: Path) -> None:
+    """Write a complete validated plan beneath an explicit output directory."""
+    settings = load_settings(config_path)
+    plan = SystemdCompiler().compile(settings)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if any(output_dir.iterdir()):
+        raise ConfigError("deployment output directory must be empty")
+    for unit in plan.units:
+        if Path(unit.name).name != unit.name:
+            raise ConfigError("invalid generated unit name")
+        (output_dir / unit.name).write_text(unit.content, encoding="utf-8")
 
 
 def _state_dir() -> Path:
