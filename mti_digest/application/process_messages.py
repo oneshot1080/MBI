@@ -11,14 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mti_digest.domain.models import Message
+from mti_digest.domain.models import DeliveryReceipt, Message, Report
 
 
 @dataclass(frozen=True, slots=True)
 class ProcessOutcome:
-    report: object
+    report: Report
     report_path: Path
-    receipt: object
+    receipt: DeliveryReceipt
     checkpoint: int
 
 
@@ -27,9 +27,9 @@ class ProcessMessagesUseCase:
     """Analyze, render, publish, then atomically advance a source checkpoint."""
 
     analyze: Callable[[Sequence[Message]], Awaitable[object]]
-    render: Callable[[object, Sequence[Message]], object]
-    write_report: Callable[[object], Path]
-    publish: Callable[[object, Path], Awaitable[object]]
+    render: Callable[[object, Sequence[Message]], Report]
+    write_report: Callable[[Report], Path]
+    publish: Callable[[Report, Path], Awaitable[DeliveryReceipt]]
     commit_checkpoint: Callable[[int], Any]
 
     async def execute(self, messages: Sequence[Message]) -> ProcessOutcome:
