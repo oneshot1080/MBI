@@ -30,6 +30,10 @@ def test_triggered_plan_contains_only_timer_and_service() -> None:
     assert {unit.name for unit in plan.units} == {"mti-digest.service", "mti-digest.timer"}
     assert "Mon..Fri" in _unit(plan, "mti-digest.timer")
     assert "07..18" in _unit(plan, "mti-digest.timer")
+    service = _unit(plan, "mti-digest.service")
+    for setting in ("User=mti-digest", "Group=mti-digest", "NoNewPrivileges=true", "ProtectSystem=strict"):
+        assert setting in service
+    assert "production.toml" in service
 
 
 def test_realtime_plan_contains_approved_daily_transitions() -> None:
@@ -39,6 +43,9 @@ def test_realtime_plan_contains_approved_daily_transitions() -> None:
     assert "08:00:00" in _unit(plan, "mti-digest-realtime-start.timer")
     assert "19:00:00" in _unit(plan, "mti-digest-realtime-stop.timer")
     assert "Mon..Fri" in _unit(plan, "mti-digest-overnight.timer")
+    service = _unit(plan, "mti-digest-realtime.service")
+    assert "Type=simple" in service
+    assert "Restart=on-failure" in service
 
 
 def test_raw_calendar_is_emitted_verbatim_after_validation() -> None:

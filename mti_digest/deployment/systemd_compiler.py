@@ -47,7 +47,20 @@ class SystemdCompiler:
 
     @staticmethod
     def _service(command: str) -> str:
-        return "[Unit]\nDescription=MTI digest\n\n[Service]\nType=oneshot\nExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest " + command + " --config /var/lib/mti-digest/runtime/config/production.toml\n"
+        realtime = command == "realtime"
+        service_type = "simple" if realtime else "oneshot"
+        restart = "Restart=on-failure\nRestartSec=30s\n" if realtime else ""
+        return (
+            "[Unit]\nDescription=MTI digest\n\n[Service]\n"
+            f"Type={service_type}\nUser=mti-digest\nGroup=mti-digest\n"
+            "EnvironmentFile=/etc/mti-digest/mti-digest.env\n"
+            "Environment=HOME=/var/lib/mti-digest\nEnvironment=CODEX_HOME=/var/lib/mti-digest/codex\n"
+            "Environment=PYTHONPATH=/var/lib/mti-digest/runtime\nStateDirectory=mti-digest\n"
+            "WorkingDirectory=/var/lib/mti-digest/work\nUMask=0077\nNoNewPrivileges=true\n"
+            "ProtectSystem=strict\nProtectHome=tmpfs\nTimeoutStartSec=55min\n"
+            f"{restart}ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest {command} "
+            "--config /var/lib/mti-digest/runtime/config/production.toml\n"
+        )
 
     @staticmethod
     def _timer(name: str, service: str, calendar: str) -> SystemdUnit:

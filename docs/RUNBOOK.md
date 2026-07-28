@@ -2,11 +2,15 @@
 
 ## Operating model
 
-`mti-digest.timer` runs `mti-digest.service` at 07:00–18:00, Monday through
-Friday, in `Asia/Ho_Chi_Minh`. The timer is intentionally non-persistent: a
-machine that is off at a scheduled time does not replay that time. A service
-run fetches all source-channel messages after the committed checkpoint,
-regardless of Telegram unread status. No messages means no Telegram output.
+`config/production.toml` is the sole production entrypoint. It selects mode,
+active days, timezone, provider keys, rule bundle, schedule and interval; a
+Git change becomes active only with the next deployment or batch.
+
+In `triggered` mode a compiled systemd timer runs one digest. In `realtime`
+mode, 07:00 reports checkpoint backlog, 08:00 performs a second catch-up then
+opens the listener, 08:00–19:00 uses immediate or micro-batch dispatch, and
+19:00 flushes before stopping. Off-hours messages are recovered from the
+durable checkpoint at the next catch-up.
 
 The service commits the checkpoint only after sending both the Telegram
 summary and Markdown document. Therefore delivery can be duplicated after a
@@ -24,10 +28,10 @@ copies only the package, rules, and dependency metadata into
 unit makes `/home/user/SNI` inaccessible. Codex therefore cannot read the
 checkout; its working directory remains the per-stage private directory.
 
-`deploy.sh sync` first stages and validates the replacement runtime while the
-active timer and runtime stay untouched. Only a successful staged validation
-stops the timer and current oneshot, swaps the runtime directory, and starts
-the timer again. A staging failure leaves the deployed service running.
+`deploy.sh sync` stages and validates the replacement runtime while the active
+runtime remains untouched. It then compiles units and runs `systemd-analyze
+verify` before stopping scheduling. Any staging failure leaves deployed runtime
+and units running.
 
 ## Local verification evidence (2026-07-20)
 
@@ -91,13 +95,13 @@ Run all deployment commands from `/home/user/SNI` on the production host.
    source channel. This interactive command creates the service-owned session.
 
    ```bash
-   sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_API_ID="$MTI_API_ID" MTI_API_HASH="$MTI_API_HASH" MTI_SOURCE_SESSION="$MTI_SOURCE_SESSION" /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/mti_digest_rules.toml
+   sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_API_ID="$MTI_API_ID" MTI_API_HASH="$MTI_API_HASH" MTI_SOURCE_SESSION="$MTI_SOURCE_SESSION" /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/production.toml
    ```
 
    The required command form is:
 
    ```bash
-   sudo -u mti-digest /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/mti_digest_rules.toml
+   sudo -u mti-digest /home/user/SNI/.venv/bin/python scripts/setup_telegram_session.py --config /home/user/SNI/config/production.toml
    ```
 
    It must be run with `MTI_API_ID`, `MTI_API_HASH`, and
@@ -132,7 +136,7 @@ sudo ./deploy.sh check
 `sync` installs dependencies, validates Codex and the Telegram session, reloads
 the unit files, and restarts only the timer. It does not bootstrap again and
 does not fetch or report messages. A rule-only change is made in
-`config/mti_digest_rules.toml` and follows the same flow.
+`config/production.toml` and its included rule bundle follows the same flow.
 
 ### Push-triggered deployment
 
@@ -207,7 +211,7 @@ Check the schedule, state, latest manifest, and service logs:
 
 ```bash
 sudo ./deploy.sh check
-sudo -u mti-digest env MTI_STATE_DIR=/var/lib/mti-digest /home/user/SNI/.venv/bin/python -m mti_digest status --config /home/user/SNI/config/mti_digest_rules.toml
+sudo -u mti-digest env MTI_STATE_DIR=/var/lib/mti-digest /home/user/SNI/.venv/bin/python -m mti_digest status --config /home/user/SNI/config/production.toml
 journalctl -u mti-digest.service --since today
 ```
 
@@ -217,7 +221,7 @@ Use a dry run to fetch and analyze current new messages while retaining the
 checkpoint and avoiding Telegram delivery:
 
 ```bash
-sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python -m mti_digest run --dry-run --config /home/user/SNI/config/mti_digest_rules.toml
+sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python -m mti_digest run --dry-run --config /home/user/SNI/config/production.toml
 ```
 
 Reports are retained under `/var/lib/mti-digest/reports` for the configured
@@ -233,7 +237,7 @@ manual transport probe. It delivers a clearly labelled summary and
 the checkpoint:
 
 ```bash
-sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest probe-delivery --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml'
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest probe-delivery --config /var/lib/mti-digest/runtime/config/production.toml'
 ```
 
 Confirm that both probe messages arrive, then re-enable normal scheduling:
@@ -252,7 +256,7 @@ when a required check fails. It never prints credential values.
 From a clean local checkout, run static checks only:
 
 ```bash
-uv run python scripts/check_production_readiness.py local --config config/mti_digest_rules.toml
+uv run python scripts/check_production_readiness.py local --config config/production.toml
 ```
 
 On the production host, run runtime checks as the service account. This checks
@@ -260,7 +264,7 @@ the service-owned session and Codex executable, then performs the existing
 Codex validation probe; it does not read Telegram or deliver a report.
 
 ```bash
-sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py runtime --config /home/user/SNI/config/mti_digest_rules.toml'
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py runtime --config /home/user/SNI/config/production.toml'
 ```
 
 Use `full` only when a non-delivering Telegram and Codex dry run is wanted. It
@@ -268,7 +272,7 @@ may read source messages and create a Markdown report, but it does not send a
 Telegram message or advance the checkpoint.
 
 ```bash
-sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py full --config /home/user/SNI/config/mti_digest_rules.toml'
+sudo sh -c 'set -a; . /etc/mti-digest/mti-digest.env; set +a; exec runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex MTI_STATE_DIR=/var/lib/mti-digest MTI_REPORT_DIR=/var/lib/mti-digest/reports /home/user/SNI/.venv/bin/python /home/user/SNI/scripts/check_production_readiness.py full --config /home/user/SNI/config/production.toml'
 ```
 
 ## Recovery and failures
