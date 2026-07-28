@@ -216,7 +216,7 @@ class CodexRunner:
         required = [str(message_id) for message_id in sorted(expected_ids)]
         for message_id in sorted(expected_ids):
             account = deepcopy(account_schema)
-            account["properties"]["message_id"] = {"const": message_id}
+            account["properties"]["message_id"] = {"type": "integer", "const": message_id}
             properties[str(message_id)] = account
         schema["properties"]["accounts"] = {
             "type": "object",

@@ -217,7 +217,9 @@ async def test_extract_generates_schema_that_requires_every_chunk_message_id(tmp
         assert accounts["required"] == [str(message_id) for message_id in message_ids]
         assert accounts["additionalProperties"] is False
         for message_id in message_ids:
-            assert accounts["properties"][str(message_id)]["properties"]["message_id"] == {"const": message_id}
+            assert accounts["properties"][str(message_id)]["properties"]["message_id"] == {
+                "type": "integer", "const": message_id,
+            }
 
         result_path = Path(args[args.index("--output-last-message") + 1])
         result_path.write_text(json.dumps({"accounts": {
