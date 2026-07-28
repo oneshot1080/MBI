@@ -85,7 +85,7 @@ async def analyze(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Analyze a recent MTI sample without delivery")
-    parser.add_argument("--config", type=Path, default=Path("config/mti_digest_rules.toml"))
+    parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
     parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--output", type=Path, required=True)

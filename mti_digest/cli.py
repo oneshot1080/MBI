@@ -46,7 +46,7 @@ EXIT_VALIDATION = 50
 EXIT_DELIVERY = 60
 EXIT_ALREADY_RUNNING = 75
 
-_DEFAULT_CONFIG_PATH = Path("config/mti_digest_rules.toml")
+_DEFAULT_CONFIG_PATH = Path("config/production.toml")
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _REPORT_DIR_ENV = "MTI_REPORT_DIR"
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
@@ -147,7 +147,7 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
         ("status", "show local state and latest manifest"),
     ):
         command = subcommands.add_parser(name, help=help_text)
-        command.add_argument("--config", type=Path, default=default_config, help="path to mti_digest_rules.toml")
+        command.add_argument("--config", type=Path, default=default_config, help="path to the production config entrypoint")
         if name == "compile-deployment":
             command.add_argument("--output", type=Path, required=True, help="empty output directory for generated units")
         if name == "run":

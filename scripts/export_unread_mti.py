@@ -102,7 +102,7 @@ async def export(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export unread MTI Telegram messages to Markdown")
-    parser.add_argument("--config", type=Path, default=Path("config/mti_digest_rules.toml"))
+    parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
     parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)

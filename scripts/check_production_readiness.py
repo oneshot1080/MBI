@@ -186,7 +186,7 @@ def _error_detail(error: Exception) -> str:
 def main(argv: Sequence[str] | None = None, deps: Dependencies | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check MTI production readiness without delivering a report")
     parser.add_argument("mode", choices=("local", "runtime", "full"))
-    parser.add_argument("--config", type=Path, default=Path("config/mti_digest_rules.toml"))
+    parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
     arguments = parser.parse_args(argv)
     results = run(arguments.mode, arguments.config, deps or Dependencies.production())
     for result in results:
