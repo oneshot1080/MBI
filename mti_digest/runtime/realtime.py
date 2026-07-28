@@ -1,0 +1,56 @@
+"""Recoverable realtime listener with catch-up-before-listen ordering."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+
+from mti_digest.application.ports import CheckpointStore, RealtimeMessageSource
+from mti_digest.application.process_messages import ProcessMessagesUseCase
+from mti_digest.domain.models import Message
+from mti_digest.runtime.dispatch import DispatchPolicy
+from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState
+
+
+@dataclass(slots=True)
+class RealtimeRuntime:
+    source: RealtimeMessageSource
+    checkpoint_store: CheckpointStore
+    processor: ProcessMessagesUseCase
+    dispatch_policy: DispatchPolicy
+    state_machine: RealtimeStateMachine = field(default_factory=RealtimeStateMachine)
+    _listener: AsyncIterator[Message] | None = field(default=None, init=False)
+
+    async def run_overnight_batch(self) -> None:
+        checkpoint = self.checkpoint_store.load_required()
+        messages = await self.source.fetch_after(checkpoint)
+        if messages:
+            await self.processor.execute(messages)
+
+    async def start(self) -> None:
+        self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
+        await self.run_overnight_batch()
+        self.state_machine.transition(RuntimeState.MONITORING)
+        self._listener = self.source.listen()
+
+    async def receive(self, message: Message) -> None:
+        released = await self.dispatch_policy.accept(message)
+        if released:
+            await self.processor.execute(released)
+
+    async def flush(self) -> None:
+        self.state_machine.transition(RuntimeState.FLUSHING)
+        messages = await self.dispatch_policy.flush()
+        if messages:
+            await self.processor.execute(messages)
+        self.state_machine.transition(RuntimeState.MONITORING)
+
+    async def shutdown(self) -> None:
+        if self.state_machine.state is RuntimeState.MONITORING:
+            await self.flush()
+        self.state_machine.transition(RuntimeState.SHUTTING_DOWN)
+        if self._listener is not None:
+            close = getattr(self._listener, "aclose", None)
+            if close is not None:
+                await close()
+        self.state_machine.transition(RuntimeState.STOPPED)
