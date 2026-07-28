@@ -12,6 +12,7 @@ CODEX_HOME=$STATE_DIR/codex
 RUNTIME_DIR=$STATE_DIR/runtime
 STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next
 PREVIOUS_RUNTIME_DIR=$STATE_DIR/runtime.previous
+STAGED_UNITS_DIR=$STATE_DIR/units.next
 PYTHON=$RUNTIME_DIR/.venv/bin/python
 UV_BIN=/home/user/.local/bin/uv
 RUNUSER_BIN=/usr/sbin/runuser
@@ -101,7 +102,16 @@ sync_dependencies() {
 validate_application() {
     runtime_dir=$1
     verify_credentials
-    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/mti_digest_rules.toml"
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/production.toml"
+}
+
+compile_and_verify_units() {
+    runtime_dir=$1
+    rm -rf "$STAGED_UNITS_DIR"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STAGED_UNITS_DIR"
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest compile-deployment \
+        --config "$runtime_dir/config/production.toml" --output "$STAGED_UNITS_DIR"
+    systemd-analyze verify "$STAGED_UNITS_DIR"/*
 }
 
 activate_staged_runtime() {
@@ -118,8 +128,9 @@ activate_staged_runtime() {
 }
 
 install_units() {
-    install -m 0644 "$CHECKOUT_DIR/systemd/mti-digest.service" /etc/systemd/system/mti-digest.service
-    install -m 0644 "$CHECKOUT_DIR/systemd/mti-digest.timer" /etc/systemd/system/mti-digest.timer
+    for unit in "$STAGED_UNITS_DIR"/*; do
+        install -m 0644 "$unit" "/etc/systemd/system/$(basename "$unit")"
+    done
 }
 
 remove_legacy_service() {
@@ -130,7 +141,7 @@ remove_legacy_service() {
 
 bootstrap_if_needed() {
     if [ ! -e "$STATE_DIR/state.json" ]; then
-        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
+        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$RUNTIME_DIR/config/production.toml"
     fi
 }
 
@@ -141,6 +152,7 @@ init() {
     ensure_layout
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
+    compile_and_verify_units "$STAGED_RUNTIME_DIR"
     activate_staged_runtime "$STAGED_RUNTIME_DIR"
     install_units
     remove_legacy_service
@@ -155,6 +167,7 @@ sync() {
     require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
+    compile_and_verify_units "$STAGED_RUNTIME_DIR"
     # Stage failures leave the active runtime and timer untouched. Only after a
     # validated replacement exists do we freeze scheduling and switch it.
     systemctl stop mti-digest.timer
@@ -171,7 +184,7 @@ check() {
     require_command systemd-analyze
     require_service_runner
     load_environment
-    run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
+    run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/production.toml"
     systemctl status mti-digest.timer --no-pager || true
     systemctl status mti-digest.service --no-pager || true
     systemctl list-timers mti-digest.timer --all --no-pager
@@ -201,11 +214,11 @@ sample() {
         case "$replay_limit" in *[!0-9]*|'') die "Replay limit must be a positive integer." ;; esac
         [ "$replay_limit" -gt 0 ] || die "Replay limit must be a positive integer."
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/rebase_recent_mti.py" \
-            --config "$RUNTIME_DIR/config/mti_digest_rules.toml" --env-file "$ENV_FILE" --limit "$replay_limit"
+            --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE" --limit "$replay_limit"
         return
     fi
     if [ "$limit" = "run" ]; then
-        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --config "$RUNTIME_DIR/config/mti_digest_rules.toml"
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --config "$RUNTIME_DIR/config/production.toml"
         return
     fi
     if [ "$limit" = "ids" ]; then
@@ -217,7 +230,7 @@ sample() {
     esac
     [ "$limit" -gt 0 ] || die "Sample limit must be a positive integer."
     run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/analyze_recent_mti.py" \
-        --config "$RUNTIME_DIR/config/mti_digest_rules.toml" --env-file "$ENV_FILE" \
+        --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE" \
         --limit "$limit" --output "$STATE_DIR/reports/recent-$limit.md"
 }
 

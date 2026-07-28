@@ -143,7 +143,8 @@ def test_sync_stages_and_validates_new_runtime_before_touching_live_service() ->
     assert "STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next" in text
     assert 'sync_dependencies "$STAGED_RUNTIME_DIR"' in sync
     assert 'validate_application "$STAGED_RUNTIME_DIR"' in sync
-    assert sync.index('validate_application "$STAGED_RUNTIME_DIR"') < sync.index("systemctl stop mti-digest.timer")
+    assert 'compile_and_verify_units "$STAGED_RUNTIME_DIR"' in sync
+    assert sync.index('compile_and_verify_units "$STAGED_RUNTIME_DIR"') < sync.index("systemctl stop mti-digest.timer")
     assert sync.index("systemctl stop mti-digest.service") < sync.index('activate_staged_runtime "$STAGED_RUNTIME_DIR"')
     assert 'rm -rf "$RUNTIME_DIR"' not in text
 
