@@ -16,43 +16,22 @@ from mti_digest.state import PipelineState
 
 
 @pytest.mark.asyncio
-async def test_production_pipelines_pass_telegram_config_to_source(monkeypatch, tmp_path) -> None:
+async def test_production_commands_delegate_concrete_wiring_to_bootstrap(monkeypatch, tmp_path) -> None:
     from mti_digest import cli
 
-    telegram = object()
-    config = SimpleNamespace(telegram=telegram, delivery=object())
-    seen: list[object] = []
-
-    class Pipeline:
-        def __init__(self, _config, source, *_args, **_kwargs) -> None:
-            seen.append(source)
-
-        async def bootstrap(self) -> PipelineState:
-            return PipelineState(last_processed_message_id=1, updated_at=datetime.now(UTC))
-
-        async def run(self, dry_run: bool) -> RunOutcome:
-            assert dry_run is True
-            return RunOutcome("dry_run", "run-1")
-
-    class Session:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args) -> None:
-            return None
-
-    monkeypatch.setattr(cli, "TelegramSource", lambda value: seen.append(value) or object())
-    monkeypatch.setattr(cli, "DigestPipeline", Pipeline)
-    monkeypatch.setattr(cli, "StateStore", lambda *_args: object())
-    monkeypatch.setattr(cli, "TelegramPublisher", lambda *_args, **_kwargs: object())
-    monkeypatch.setattr(cli.aiohttp, "ClientSession", lambda *_args, **_kwargs: Session())
+    config = SimpleNamespace()
+    bootstrap = AsyncMock(return_value=PipelineState(1, datetime.now(UTC)))
+    triggered = AsyncMock(return_value=RunOutcome("dry_run", "run-1"))
+    monkeypatch.setattr(cli, "bootstrap_triggered", bootstrap)
+    monkeypatch.setattr(cli, "run_triggered", triggered)
     monkeypatch.setattr(cli, "_state_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "_report_dir", lambda: tmp_path)
 
     await cli._bootstrap_production(config)
     await cli._run_production(config, dry_run=True)
 
-    assert seen[::2] == [telegram, telegram]
+    bootstrap.assert_awaited_once_with(config, state_dir=tmp_path, report_dir=tmp_path)
+    triggered.assert_awaited_once_with(config, state_dir=tmp_path, report_dir=tmp_path, dry_run=True)
 
 
 @dataclass

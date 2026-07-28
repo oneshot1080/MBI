@@ -12,28 +12,22 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 from typing import TextIO
 
-import aiohttp
-
-from .adapters.processing.pipeline import PipelineProcessor
-from .adapters.source.telegram import TelegramMessageSource
-from .adapters.state.filesystem import FilesystemCheckpointStore
-from .codex import CodexRunner
+from .bootstrap import (
+    bootstrap_triggered,
+    probe_delivery as bootstrap_probe_delivery,
+    run_realtime as bootstrap_realtime,
+    run_triggered,
+)
 from .config import load_config
 from .configuration.loader import load_settings
 from .deployment.systemd_compiler import SystemdCompiler
 from .errors import AnalysisError, ConfigError, DeliveryError, DigestError, SourceError, StateError, ValidationError
 from .models import AppConfig
-from .pipeline import DigestPipeline, RunOutcome
-from .publisher import TelegramPublisher
-from .report import RenderedReport
-from .source import TelegramSource
+from .pipeline import RunOutcome
 from .state import PipelineState, StateStore
-from .runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
-from .runtime.realtime import RealtimeRuntime
 
 
 EXIT_OK = 0
@@ -64,7 +58,7 @@ class CliDependencies:
     load_config: Callable[[Path, Mapping[str, str]], AppConfig] = load_config
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     state_factory: Callable[[], StateStore] = field(default=lambda: StateStore(_state_dir()))
-    source_factory: Callable[[AppConfig], TelegramSource] = TelegramSource
+    source_factory: Callable[[AppConfig], object] = lambda _config: object()
     run_pipeline: Callable[[AppConfig, bool], Awaitable[RunOutcome]] | None = None
     bootstrap_pipeline: Callable[[AppConfig], Awaitable[PipelineState]] | None = None
     probe_delivery: Callable[[AppConfig], Awaitable[None]] | None = None
@@ -277,23 +271,13 @@ def _codex_environment() -> dict[str, str]:
 
 
 async def _bootstrap_production(config: AppConfig) -> PipelineState:
-    state = StateStore(_state_dir())
-    pipeline = DigestPipeline(config, TelegramSource(config.telegram), state, None, None, report_dir=_report_dir())
-    return await pipeline.bootstrap()
+    return await bootstrap_triggered(config, state_dir=_state_dir(), report_dir=_report_dir())
 
 
 async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
-    timeout = aiohttp.ClientTimeout(total=60)
-    async with aiohttp.ClientSession(timeout=timeout) as http:
-        pipeline = DigestPipeline(
-            config,
-            TelegramSource(config.telegram),
-            StateStore(_state_dir()),
-            CodexRunner(config),
-            TelegramPublisher(config.telegram, http=http, delivery=config.delivery),
-            report_dir=_report_dir(),
-        )
-        return await pipeline.run(dry_run=dry_run)
+    return await run_triggered(
+        config, state_dir=_state_dir(), report_dir=_report_dir(), dry_run=dry_run
+    )
 
 
 async def _run_realtime_production(config: AppConfig, config_path: Path) -> None:
@@ -301,50 +285,14 @@ async def _run_realtime_production(config: AppConfig, config_path: Path) -> None
     settings = load_settings(config_path)
     if settings.service.mode != "realtime":
         raise ConfigError("realtime command requires service.mode = 'realtime'")
-    source = TelegramMessageSource(config.telegram)
-    state = StateStore(_state_dir())
-    timeout = aiohttp.ClientTimeout(total=60)
-    async with aiohttp.ClientSession(timeout=timeout) as http:
-        pipeline = DigestPipeline(
-            config,
-            source.legacy_source,
-            state,
-            CodexRunner(config),
-            TelegramPublisher(config.telegram, http=http, delivery=config.delivery),
-            report_dir=_report_dir(),
-        )
-        policy = (
-            ImmediateDispatchPolicy()
-            if settings.service.realtime.dispatch_policy == "immediate"
-            else MicroBatchDispatchPolicy(
-                timedelta(minutes=settings.service.realtime.micro_batch_interval_minutes)
-            )
-        )
-        runtime = RealtimeRuntime(
-            source,
-            FilesystemCheckpointStore(state),
-            PipelineProcessor(pipeline),
-            policy,
-        )
-        await runtime.run()
+    await bootstrap_realtime(
+        config, config_path, state_dir=_state_dir(), report_dir=_report_dir()
+    )
 
 
 async def _probe_delivery(config: AppConfig) -> None:
     """Confirm Telegram summary and document transport without pipeline state."""
-    report = RenderedReport(
-        summary="MTI delivery probe: summary and attachment transport check.",
-        markdown="# MTI Delivery Probe\n\nThis message does not process source content.\n",
-        filename="mti-delivery-probe.md",
-        run_id="probe",
-    )
-    with tempfile.TemporaryDirectory(prefix="mti-delivery-probe-") as directory:
-        path = Path(directory) / report.filename
-        path.write_text(report.markdown, encoding="utf-8")
-        timeout = aiohttp.ClientTimeout(total=60)
-        async with aiohttp.ClientSession(timeout=timeout) as http:
-            publisher = TelegramPublisher(config.telegram, http=http, delivery=config.delivery)
-            await publisher.send_summary(report)
-            await publisher.send_document(report, path)
+    await bootstrap_probe_delivery(config)
 
 
 def _compile_deployment(config_path: Path, output_dir: Path) -> None:
