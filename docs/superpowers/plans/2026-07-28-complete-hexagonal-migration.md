@@ -211,6 +211,43 @@ git add mti_digest/bootstrap.py mti_digest/cli.py mti_digest/composition tests/c
 git commit -m "refactor: make composition root own production graph"
 ```
 
+### Task 5b: Tách lifecycle khỏi DigestPipeline thành DigestRunCoordinator
+
+**Files:**
+- Create: `mti_digest/application/run_coordinator.py`
+- Modify: `mti_digest/application/process_messages.py`
+- Create: `mti_digest/application/run_ports.py`
+- Modify: `mti_digest/adapters/state/filesystem.py`
+- Modify: `tests/application/test_run_coordinator.py`
+- Modify: `tests/test_pipeline.py`
+
+**Interfaces:**
+- Consumes: `MessageSource`, `ProcessMessagesUseCase`, `CheckpointStore`, `ReportStore`, `RunManifestStore`, `RunLock`.
+- Produces: lifecycle parity cho `started`, `no_new_messages`, `analyzed`, `rendered`, `summary_sent`, `delivered`, `committed`, `delivered_uncommitted`, `failed` và dry-run.
+
+- [ ] **Step 1: Viết test đỏ cho lifecycle state machine**
+
+Bao phủ empty batch, analyzer failure, report failure, summary-only delivery, document delivery, commit failure và successful commit.
+
+- [ ] **Step 2: Tách `RunManifestStore` và `RunLock` khỏi `DigestPipeline`**
+
+Giữ nguyên JSON fields, run ID, atomic write và error category; không đổi format state production.
+
+- [ ] **Step 3: Đưa run coordinator gọi `ProcessMessagesUseCase`**
+
+Coordinator giữ lock/checkpoint/manifest/cleanup; use case chỉ giữ ordering analyze → render → write → publish → commit.
+
+- [ ] **Step 4: Chạy parity tests**
+
+Run: `uv run pytest tests/application/test_run_coordinator.py tests/test_pipeline.py -v`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add mti_digest/application mti_digest/adapters/state tests/application/test_run_coordinator.py tests/test_pipeline.py
+git commit -m "refactor: extract digest run lifecycle coordinator"
+```
+
 ### Task 6: Chuyển triggered production path và xác minh production gate
 
 **Files:**
