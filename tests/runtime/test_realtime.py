@@ -55,6 +55,22 @@ async def test_shutdown_flushes_then_closes_listener() -> None:
     assert events == ["process", "close_listener"]
 
 
+@pytest.mark.asyncio
+async def test_run_consumes_listener_then_flushes_before_exit() -> None:
+    source = Mock()
+    source.fetch_after = AsyncMock(return_value=())
+    source.listen.return_value = _listener_with(type("Message", (), {"id": 11})())
+    store = Mock()
+    store.load_required.return_value = Checkpoint(10)
+    processor = Mock()
+    processor.execute = AsyncMock()
+    runtime = RealtimeRuntime(source, store, processor, ImmediateDispatchPolicy())
+
+    await runtime.run()
+
+    processor.execute.assert_awaited_once()
+
+
 async def _empty_listener():
     if False:
         yield None  # pragma: no cover
@@ -72,3 +88,7 @@ class _closeable_listener:
 
     async def aclose(self) -> None:
         self.events.append("close_listener")
+
+
+async def _listener_with(message):
+    yield message

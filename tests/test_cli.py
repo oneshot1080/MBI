@@ -144,6 +144,17 @@ def test_compile_deployment_writes_validated_plan_without_loading_legacy_config(
     assert "deployment plan compiled" in capsys.readouterr().out
 
 
+def test_realtime_command_delegates_to_realtime_runtime(cli_deps, monkeypatch):
+    from mti_digest import cli
+
+    runner = AsyncMock()
+    monkeypatch.setattr(cli, "_run_realtime_production", runner)
+    dependencies = cli_deps.as_cli()
+
+    assert cli.main(["realtime", "--config", str(cli_deps.config_path)], deps=dependencies) == 0
+    runner.assert_awaited_once_with(config(), cli_deps.config_path)
+
+
 def test_bootstrap_refuses_existing_state(cli_deps, capsys):
     from mti_digest.cli import main
 

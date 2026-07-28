@@ -12,11 +12,15 @@ import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import TextIO
 
 import aiohttp
 
+from .adapters.processing.pipeline import PipelineProcessor
+from .adapters.source.telegram import TelegramMessageSource
+from .adapters.state.filesystem import FilesystemCheckpointStore
 from .codex import CodexRunner
 from .config import load_config
 from .configuration.loader import load_settings
@@ -28,6 +32,8 @@ from .publisher import TelegramPublisher
 from .report import RenderedReport
 from .source import TelegramSource
 from .state import PipelineState, StateStore
+from .runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
+from .runtime.realtime import RealtimeRuntime
 
 
 EXIT_OK = 0
@@ -95,6 +101,9 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             _write(dependencies.stdout, "deployment plan compiled")
             return EXIT_OK
         config = dependencies.load_config(config_path, dependencies.environ)
+        if arguments.command == "realtime":
+            asyncio.run(_run_realtime_production(config, config_path))
+            return EXIT_OK
         if arguments.command == "validate":
             assert dependencies.runtime_validator is not None
             dependencies.runtime_validator(config)
@@ -134,6 +143,7 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
         ("run", "process messages after the committed checkpoint"),
         ("probe-delivery", "send a manual summary and attachment transport probe"),
         ("compile-deployment", "compile validated systemd units into an output directory"),
+        ("realtime", "run realtime monitoring with catch-up and graceful flush"),
         ("status", "show local state and latest manifest"),
     ):
         command = subcommands.add_parser(name, help=help_text)
@@ -284,6 +294,39 @@ async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
             report_dir=_report_dir(),
         )
         return await pipeline.run(dry_run=dry_run)
+
+
+async def _run_realtime_production(config: AppConfig, config_path: Path) -> None:
+    """Run the config-selected Telegram listener through the recoverable runtime."""
+    settings = load_settings(config_path)
+    if settings.service.mode != "realtime":
+        raise ConfigError("realtime command requires service.mode = 'realtime'")
+    source = TelegramMessageSource(config.telegram)
+    state = StateStore(_state_dir())
+    timeout = aiohttp.ClientTimeout(total=60)
+    async with aiohttp.ClientSession(timeout=timeout) as http:
+        pipeline = DigestPipeline(
+            config,
+            source.legacy_source,
+            state,
+            CodexRunner(config),
+            TelegramPublisher(config.telegram, http=http, delivery=config.delivery),
+            report_dir=_report_dir(),
+        )
+        policy = (
+            ImmediateDispatchPolicy()
+            if settings.service.realtime.dispatch_policy == "immediate"
+            else MicroBatchDispatchPolicy(
+                timedelta(minutes=settings.service.realtime.micro_batch_interval_minutes)
+            )
+        )
+        runtime = RealtimeRuntime(
+            source,
+            FilesystemCheckpointStore(state),
+            PipelineProcessor(pipeline),
+            policy,
+        )
+        await runtime.run()
 
 
 async def _probe_delivery(config: AppConfig) -> None:

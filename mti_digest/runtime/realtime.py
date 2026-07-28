@@ -21,6 +21,17 @@ class RealtimeRuntime:
     state_machine: RealtimeStateMachine = field(default_factory=RealtimeStateMachine)
     _listener: AsyncIterator[Message] | None = field(default=None, init=False)
 
+    async def run(self) -> None:
+        """Catch up, consume the live stream, and flush on normal cancellation."""
+        await self.start()
+        try:
+            assert self._listener is not None
+            async for message in self._listener:
+                await self.receive(message)
+        finally:
+            if self.state_machine.state is not RuntimeState.STOPPED:
+                await self.shutdown()
+
     async def run_overnight_batch(self) -> None:
         checkpoint = self.checkpoint_store.load_required()
         messages = await self.source.fetch_after(checkpoint)
