@@ -111,6 +111,17 @@ def test_load_config_resolves_environment_and_hashes_rules(tmp_path, monkeypatch
     assert len(config.rules_hash) == 64
 
 
+def test_versioned_production_entrypoint_loads_legacy_rule_bundle(
+    valid_environment: Mapping[str, str],
+) -> None:
+    config = load_config(
+        Path(__file__).parents[1] / "config" / "production.toml", valid_environment
+    )
+
+    assert config.profile_id == "mti"
+    assert config.rules[0].id == "vulnerability-high"
+
+
 def test_unknown_rule_field_fails_closed(tmp_path, valid_environment):
     path = write_valid_rules(tmp_path, rule_field_suffix='unsupported = "value"')
 

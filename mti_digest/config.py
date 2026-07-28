@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .configuration.loader import load_settings
 from .errors import ConfigError
 from .models import (
     AppConfig,
@@ -54,6 +55,8 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigError(f"unable to load configuration: {error}") from error
+    if raw.get("config_version") == 1:
+        return _load_versioned_config(path, environ, raw)
     _reject_unknown("document", raw, _SECTIONS)
     resolved = _resolve_environment(raw, environ)
 
@@ -107,6 +110,17 @@ def load_config(path: Path, environ: Mapping[str, str]) -> AppConfig:
         catalogs=normalized_catalogs, priorities=normalized_priorities, evidence_policy=normalized_evidence_policy,
         delivery=DeliveryConfig(_positive_integer(delivery, "max_attempts"), _positive_number(delivery, "retry_delay_seconds")),
     )
+
+
+def _load_versioned_config(
+    path: Path, environ: Mapping[str, str], raw: Mapping[str, object]
+) -> AppConfig:
+    """Validate a versioned bundle, then adapt its legacy rule document."""
+    load_settings(path)
+    includes = raw.get("includes")
+    if not isinstance(includes, list) or len(includes) != 1 or not isinstance(includes[0], str):
+        raise ConfigError("versioned configuration must include exactly one legacy rule document")
+    return load_config(path.parent / includes[0], environ)
 
 
 def _section(data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
