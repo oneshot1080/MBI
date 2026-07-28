@@ -276,6 +276,33 @@ async def test_synthesize_supplies_source_links_and_rejects_mismatched_result_li
     assert runner.subprocess_factory.await_count == 2
 
 
+@pytest.mark.asyncio
+async def test_synthesize_generates_schema_that_requires_every_message_id(tmp_path: Path):
+    process = FakeProcess()
+    runner = posix_runner(config(), subprocess_factory=AsyncMock(return_value=process))
+    message_ids = {7, 8}
+
+    async def write_result(*args, **kwargs):
+        schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text(encoding="utf-8"))
+        accounting = schema["properties"]["message_accounts"]
+        assert accounting["required"] == ["7", "8"]
+        assert accounting["properties"]["7"]["properties"]["message_id"] == {"type": "integer", "const": 7}
+        result_path = Path(args[args.index("--output-last-message") + 1])
+        result_path.write_text(json.dumps({
+            "contract_version": "v1", "message_accounts": {
+                "7": {"message_id": 7, "disposition": "processed"},
+                "8": {"message_id": 8, "disposition": "excluded"},
+            }, "duplicate_groups": [], "overview": "Two items.", "findings": [],
+            "counts": {"processed": 1, "excluded": 1, "duplicates": 0, "findings": 0},
+        }), encoding="utf-8")
+        return process
+
+    runner.subprocess_factory.side_effect = write_result
+    result = await runner.synthesize([], {"rules": [{"id": "vulnerability-high"}]}, message_ids, tmp_path / "run", source_links={7: None, 8: None})
+    assert result.processed_message_ids == (7,)
+    assert result.excluded_message_ids == (8,)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not an enforceable invariant on Windows")
 def test_posix_permission_failure_surfaces_analysis_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     runner = posix_runner(config())

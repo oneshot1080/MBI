@@ -83,7 +83,12 @@ class CodexRunner:
         source_links: Mapping[int, str | None],
     ) -> SynthesisResult:
         """Synthesize only validated chunk outputs and the safe rule projection."""
-        prepared = self._prepare_run(run_dir, "synthesize", rules_projection)
+        prepared = self._prepare_run(
+            run_dir,
+            "synthesize",
+            rules_projection,
+            schema_payload=self._synthesis_schema(expected_ids),
+        )
         prepared["input"].write_text(
             json.dumps(
                 {
@@ -101,7 +106,7 @@ class CodexRunner:
 
         def validate(result_path: Path) -> SynthesisResult:
             return validate_synthesis(
-                self._read_result(result_path), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links,
+                self._normalize_synthesis_payload(self._read_result(result_path)), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links,
                 set(self.config.priorities) or None,
             )
 
@@ -234,6 +239,57 @@ class CodexRunner:
             return payload
         normalized = dict(payload)
         normalized["accounts"] = list(accounts.values())
+        return normalized
+
+    def _synthesis_schema(self, expected_ids: set[int]) -> dict[str, object]:
+        """Require a processed or excluded disposition for every input message."""
+        try:
+            schema = json.loads((self._schema_dir / _SCHEMAS["synthesize"]).read_text(encoding="utf-8"))
+            properties = schema["properties"]
+            required = schema["required"]
+        except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise AnalysisError("unable to create synthesis schema") from error
+
+        properties.pop("processed_message_ids", None)
+        properties.pop("excluded_message_ids", None)
+        required.remove("processed_message_ids")
+        required.remove("excluded_message_ids")
+        accounts: dict[str, object] = {}
+        for message_id in sorted(expected_ids):
+            accounts[str(message_id)] = {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["message_id", "disposition"],
+                "properties": {
+                    "message_id": {"type": "integer", "const": message_id},
+                    "disposition": {"type": "string", "enum": ["processed", "excluded"]},
+                },
+            }
+        properties["message_accounts"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [str(message_id) for message_id in sorted(expected_ids)],
+            "properties": accounts,
+        }
+        required.append("message_accounts")
+        return schema
+
+    @staticmethod
+    def _normalize_synthesis_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Convert keyed synthesis dispositions back to the stable public contract."""
+        accounts = payload.get("message_accounts")
+        if not isinstance(accounts, Mapping):
+            return payload
+        normalized = dict(payload)
+        normalized.pop("message_accounts", None)
+        normalized["processed_message_ids"] = [
+            account["message_id"] for account in accounts.values()
+            if account["disposition"] == "processed"
+        ]
+        normalized["excluded_message_ids"] = [
+            account["message_id"] for account in accounts.values()
+            if account["disposition"] == "excluded"
+        ]
         return normalized
 
     def _prompt_text(self, stage: str, input_path: Path) -> str:
