@@ -10,22 +10,15 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, cast
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.configuration import TelegramProviderConfig, load_production_config  # noqa: E402, I001
 from mti_digest.domain.models import Message  # noqa: E402, I001
 from scripts.production_client import load_application  # noqa: E402, I001
 
 
-class UnreadSource(Protocol):
-    async def fetch_unread(self) -> tuple[Message, ...]: ...
-
-
-SourceFactory = Callable[[TelegramProviderConfig], UnreadSource]
 Clock = Callable[[], datetime]
 _DOTENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
@@ -90,18 +83,12 @@ async def export(
     config_path: Path,
     output_path: Path,
     environ: Mapping[str, str],
-    source_factory: SourceFactory | None = None,
     clock: Clock = lambda: datetime.now(UTC),
     dotenv_path: Path | None = None,
 ) -> int:
     """Fetch unread messages and write the snapshot after a successful fetch."""
     environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
-    if source_factory is None:
-        source = cast(UnreadSource, load_application(config_path, environment).source)
-    else:
-        # Dependency injection is intentionally test-only; production always uses Application.
-        source = source_factory(load_production_config(config_path, environment).providers.telegram)
-    records = await source.fetch_unread()
+    records = await load_application(config_path, environment).unread_messages()
     markdown = render_markdown(records, clock())
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(markdown, encoding="utf-8")

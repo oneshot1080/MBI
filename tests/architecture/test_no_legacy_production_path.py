@@ -3,8 +3,8 @@ from pathlib import Path
 ROOT = Path(__file__).parents[2]
 
 
-def test_bootstrap_does_not_construct_legacy_production_components() -> None:
-    source = (ROOT / "mti_digest" / "bootstrap.py").read_text(encoding="utf-8")
+def test_composition_root_does_not_construct_legacy_production_components() -> None:
+    source = (ROOT / "mti_digest" / "composition" / "application.py").read_text(encoding="utf-8")
 
     assert "DigestPipeline(" not in source
     assert "StateStore(" not in source

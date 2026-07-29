@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, TextIO
 
-from mti_digest.bootstrap import build_application
+from mti_digest.composition.application import build_application
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.systemd_compiler import SystemdCompiler

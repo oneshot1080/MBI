@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,23 +14,22 @@ import aiohttp
 from mti_digest.adapters.state.checkpoint import FilesystemRunLock
 from mti_digest.application.ports import (
     Analyzer,
-    RealtimeMessageSource,
+    MaintenanceMessageSource,
     ReportRenderer,
-    ReportStore,
     RunLock,
-    RunManifestStore,
 )
 from mti_digest.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
+from mti_digest.application.stages import chunk_messages
 from mti_digest.composition.builtins import create_builtin_registry
 from mti_digest.composition.registry import (
-    CheckpointRepository,
     ComponentRegistry,
     PublisherBuilder,
-    Repositories,
+    ReportStoreBuilder,
+    StateRepositories,
 )
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
@@ -39,9 +39,13 @@ from mti_digest.domain.models import (
     BatchWindow,
     Checkpoint,
     JsonValue,
+    Message,
     RenderedReport,
+    ReportContext,
     RunOutcome,
 )
+from mti_digest.errors import StateError
+from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.realtime import RealtimeRuntime
 
 
@@ -50,22 +54,26 @@ class Application:
     """The configured service API; callers never select concrete adapters."""
 
     config: ProductionConfig
-    source: RealtimeMessageSource
-    analyzer: Analyzer
-    renderer: ReportRenderer
-    checkpoints: CheckpointRepository
-    manifests: RunManifestStore
-    reports: ReportStore
-    publisher_builder: PublisherBuilder
-    repositories: Repositories
-    registry: ComponentRegistry
-    state_dir: Path
+    _source: MaintenanceMessageSource
+    _analyzer: Analyzer
+    _renderer: ReportRenderer
+    _repositories: StateRepositories
+    _publisher_builder: PublisherBuilder
+    _report_store_builder: ReportStoreBuilder
+    _dispatch_policy_builder: Callable[[ProductionConfig], DispatchPolicy]
+    _state_dir: Path
 
     async def bootstrap(self) -> Checkpoint:
-        existing = self.checkpoints.load()
+        existing = self._repositories.checkpoints.load()
         if existing is not None:
             return existing
-        return self.checkpoints.bootstrap(await self.source.latest_message_id())
+        return self._repositories.checkpoints.bootstrap(await self._source.latest_message_id())
+
+    def current_checkpoint(self) -> Checkpoint:
+        return self._repositories.checkpoints.load_required()
+
+    async def unread_messages(self) -> tuple[Message, ...]:
+        return await self._source.fetch_unread()
 
     async def run(self, *, dry_run: bool = False, report_dir: Path | None = None) -> RunOutcome:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
@@ -76,13 +84,11 @@ class Application:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             request, dependencies = self._run_configuration(http, False, report_dir)
             await RealtimeRuntime(
-                self.source,
+                self._source,
                 RunDigest(),
                 request,
                 dependencies,
-                self.registry.dispatch_policies.resolve(
-                    self.config.service.realtime.dispatch_policy
-                )(self.config),
+                self._dispatch_policy_builder(self.config),
             ).run()
 
     async def probe(self) -> None:
@@ -92,13 +98,75 @@ class Application:
             filename="mti-delivery-probe.md",
             run_id="probe",
         )
-        path = self.repositories.reports.write(report)
+        path = self._report_store_builder(
+            self.config.runtime.report_directory, self.config.retention.report_days
+        ).write(report)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
-            await self.publisher_builder(self.config, http).publish(report, path)
+            await self._publisher_builder(self.config, http).publish(report, path)
 
     def rebase(self, last_processed_message_id: int) -> Checkpoint:
         """Explicitly move the durable checkpoint for maintenance tooling."""
-        return self.checkpoints.rebase(Checkpoint(last_processed_message_id))
+        return self._repositories.checkpoints.rebase(Checkpoint(last_processed_message_id))
+
+    async def rebase_recent(self, limit: int) -> tuple[int, int, int]:
+        """Atomically rewind to a bounded recent source window for replay tooling."""
+        if limit < 1:
+            raise StateError("recent replay limit must be positive")
+        with _run_lock(self._state_dir / "run.lock"):
+            messages = await self._source.fetch_recent(limit)
+            if not messages:
+                raise StateError("cannot rebase from an empty source channel")
+            checkpoint = min(message.id for message in messages) - 1
+            previous = self.current_checkpoint().last_processed_message_id
+            if checkpoint >= previous:
+                raise StateError("recent source window does not require a backward rebase")
+            self.rebase(checkpoint)
+            return previous, checkpoint, len(messages)
+
+    async def analyze_recent(self, limit: int, output_path: Path) -> int:
+        """Analyze a bounded source sample without delivery or checkpoint mutation."""
+        if limit < 1:
+            raise StateError("recent sample limit must be positive")
+        messages = await self._source.fetch_recent(limit)
+        if not messages:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text("# MTI recent sample\n\nRead: 0 messages\n", encoding="utf-8")
+            return 0
+        policy = _analysis_policy(self.config)
+        run_dir = output_path.parent / ".runs" / "recent-sample"
+        chunks = chunk_messages(
+            messages, self.config.pipeline.messages_per_batch, self.config.pipeline.max_characters
+        )
+        extracted = await asyncio.gather(
+            *(
+                self._analyzer.extract(chunk, policy, run_dir / f"extract-{index:04d}")
+                for index, chunk in enumerate(chunks)
+            )
+        )
+        analysis = await self._analyzer.synthesize(
+            tuple(extracted),
+            policy,
+            frozenset(message.id for message in messages),
+            run_dir / "synthesize",
+            source_links={message.id: message.url for message in messages},
+        )
+        report = self._renderer.render(
+            analysis,
+            ReportContext(
+                tuple(message.id for message in messages),
+                analysis.excluded_message_ids,
+                datetime.now(UTC),
+                self.config.service.timezone,
+                self.config.bundle_hash,
+                "recent-sample",
+                "recent-sample",
+                MappingProxyType(dict(self.config.rules.priorities)),
+                read_ids=tuple(message.id for message in messages),
+            ),
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(report.markdown, encoding="utf-8")
+        return len(messages)
 
     def _run_configuration(
         self,
@@ -114,19 +182,19 @@ class Application:
             ),
             timezone=self.config.service.timezone,
             report_dir=directory,
-            lock_path=self.state_dir / "run.lock",
+            lock_path=self._state_dir / "run.lock",
             retention_days=self.config.retention.report_days,
             dry_run=dry_run,
         )
         dependencies = RunDigestDependencies(
-            source=self.source,
-            checkpoints=self.repositories.checkpoints,
-            manifests=self.repositories.manifests,
+            source=self._source,
+            checkpoints=self._repositories.checkpoints,
+            manifests=self._repositories.manifests,
             lock_factory=_run_lock,
-            analyzer=self.analyzer,
-            renderer=self.renderer,
-            reports=self.repositories.reports,
-            publisher=self.publisher_builder(self.config, http),
+            analyzer=self._analyzer,
+            renderer=self._renderer,
+            reports=self._report_store_builder(directory, self.config.retention.report_days),
+            publisher=self._publisher_builder(self.config, http),
             clock=lambda: datetime.now(UTC),
         )
         return request, dependencies
@@ -140,21 +208,23 @@ class ApplicationFactory:
         self._state_dir = state_dir
 
     def create(self, config: ProductionConfig) -> Application:
-        repositories = self._registry.repositories.resolve(config.components.state_store)(
-            self._state_dir, config.runtime.report_directory
+        repositories = self._registry.state_stores.resolve(config.components.state_store)(
+            self._state_dir
         )
         return Application(
             config=config,
-            source=self._registry.sources.resolve(config.components.source)(config),
-            analyzer=self._registry.analyzers.resolve(config.components.analyzer)(config),
-            renderer=self._registry.renderers.resolve("markdown")(config),
-            checkpoints=repositories.checkpoints,
-            manifests=repositories.manifests,
-            reports=repositories.reports,
-            publisher_builder=self._registry.publishers.resolve(config.components.publisher),
-            repositories=repositories,
-            registry=self._registry,
-            state_dir=self._state_dir,
+            _source=self._registry.sources.resolve(config.components.source)(config),
+            _analyzer=self._registry.analyzers.resolve(config.components.analyzer)(config),
+            _renderer=self._registry.renderers.resolve(config.components.renderer)(config),
+            _repositories=repositories,
+            _publisher_builder=self._registry.publishers.resolve(config.components.publisher),
+            _report_store_builder=self._registry.report_stores.resolve(
+                config.components.report_store
+            ),
+            _dispatch_policy_builder=self._registry.dispatch_policies.resolve(
+                config.service.realtime.dispatch_policy
+            ),
+            _state_dir=self._state_dir,
         )
 
 

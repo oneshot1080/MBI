@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from mti_digest.domain.models import Checkpoint, Message
-from scripts import rebase_recent_mti
+from scripts import analyze_recent_mti, rebase_recent_mti
 
 
 @pytest.mark.parametrize(
@@ -34,32 +32,49 @@ def test_operational_scripts_expose_network_free_help(script: str) -> None:
     assert "usage:" in completed.stdout.lower()
 
 
-class _Source:
-    async def fetch_recent(self, limit: int) -> tuple[Message, ...]:
-        assert limit == 3
-        return (
-            Message(7, datetime(2026, 7, 29, tzinfo=UTC), "one", None, None, None, None),
-            Message(8, datetime(2026, 7, 29, tzinfo=UTC), "two", None, None, None, None),
-        )
-
-
 @pytest.mark.asyncio
-async def test_rebase_uses_the_composed_application_with_a_fake_source(
+async def test_rebase_delegates_the_atomic_operation_to_the_composed_application(
     monkeypatch, tmp_path: Path
 ) -> None:
     rebased: list[int] = []
+
+    async def rebase_recent(limit: int) -> tuple[int, int, int]:
+        rebased.append(limit)
+        return 20, 6, 2
+
     application = SimpleNamespace(
-        state_dir=tmp_path,
-        source=_Source(),
-        checkpoints=SimpleNamespace(load_required=lambda: Checkpoint(20)),
-        rebase=lambda message_id: rebased.append(message_id),
+        rebase_recent=rebase_recent,
     )
     monkeypatch.setattr(rebase_recent_mti, "load_application", lambda *_: application)
 
     checkpoint = await rebase_recent_mti.rebase(Path("production.toml"), 3, tmp_path / ".env")
 
     assert checkpoint == 6
-    assert rebased == [6]
+    assert rebased == [3]
+
+
+@pytest.mark.asyncio
+async def test_recent_sample_delegates_analysis_to_the_composed_application(
+    monkeypatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[int, Path]] = []
+
+    async def analyze_recent(limit: int, output: Path) -> int:
+        seen.append((limit, output))
+        return 2
+
+    monkeypatch.setattr(
+        analyze_recent_mti,
+        "load_application",
+        lambda *_: SimpleNamespace(analyze_recent=analyze_recent),
+    )
+
+    count = await analyze_recent_mti.analyze(
+        Path("production.toml"), tmp_path / "sample.md", 2, {}, tmp_path / ".env"
+    )
+
+    assert count == 2
+    assert seen == [(2, tmp_path / "sample.md")]
 
 
 def test_scripts_do_not_import_removed_legacy_modules() -> None:

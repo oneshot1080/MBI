@@ -7,21 +7,14 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from typing import Protocol, cast
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.adapters.state import FilesystemRunLock  # noqa: E402
-from mti_digest.domain.models import Message  # noqa: E402
 from mti_digest.errors import StateError  # noqa: E402
 from scripts.export_unread_mti import load_environment  # noqa: E402
 from scripts.production_client import load_application  # noqa: E402
-
-
-class RecentSource(Protocol):
-    async def fetch_recent(self, limit: int) -> tuple[Message, ...]: ...
 
 
 async def rebase(config_path: Path, limit: int, env_file: Path) -> int:
@@ -29,16 +22,8 @@ async def rebase(config_path: Path, limit: int, env_file: Path) -> int:
         raise StateError("recent replay limit must be positive")
     environment = load_environment(env_file, os.environ)
     application = load_application(config_path, environment)
-    with FilesystemRunLock(application.state_dir / "run.lock"):
-        records = await cast(RecentSource, application.source).fetch_recent(limit)
-        if not records:
-            raise StateError("cannot rebase from an empty source channel")
-        checkpoint: int = min(record.id for record in records) - 1
-        previous = application.checkpoints.load_required().last_processed_message_id
-        if checkpoint >= previous:
-            raise StateError("recent source window does not require a backward rebase")
-        application.rebase(checkpoint)
-    print(f"rebased checkpoint: {previous} -> {checkpoint}; replay_count={len(records)}")
+    previous, checkpoint, replay_count = await application.rebase_recent(limit)
+    print(f"rebased checkpoint: {previous} -> {checkpoint}; replay_count={replay_count}")
     return checkpoint
 
 

@@ -5,7 +5,7 @@ MTI dùng Ports & Adapters với một Composition Root. Nó tách chính sách 
 ## Hướng phụ thuộc
 
 ```text
-domain  ←  application  ←  composition  ←  cli / bootstrap / runtime
+domain  ←  application  ←  composition  ←  cli / runtime
              ↑                 ↑
           ports          adapters + configuration
 
@@ -26,20 +26,20 @@ Kiểm thử `tests/architecture/test_dependency_rules.py` và `tests/architectu
 `build_application()` tải `ProductionConfig`, tạo built-in `ComponentRegistry`, rồi `ApplicationFactory.create()` tạo `Application` bất biến.
 
 ```text
-Application
- ├─ source: TelegramMessageSource
- ├─ analyzer: CodexAnalysisAdapter
+Application (chỉ lộ config + operation công khai)
+ ├─ _source: TelegramMessageSource
+ ├─ _analyzer: CodexAnalysisAdapter
  │   └─ AnalysisPipeline(RetryingAnalysisBackend(CodexCliAnalyzer))
- ├─ renderer: MarkdownReportAdapter
- ├─ repositories: FilesystemRepositories
+ ├─ _renderer: MarkdownReportAdapter
+ ├─ _repositories: FilesystemRepositories
  │   ├─ checkpoints: FilesystemCheckpointRepository
- │   ├─ manifests: FilesystemRunManifestRepository
- │   └─ reports: FilesystemReportAdapter
- ├─ publisher_builder → TelegramReportPublisher (tạo cùng HTTP session)
- └─ registry.dispatch_policies → ImmediateDispatchPolicy hoặc MicroBatchDispatchPolicy
+ │   └─ manifests: FilesystemRunManifestRepository
+ ├─ _report_store_builder → FilesystemReportAdapter theo report directory của từng run
+ ├─ _publisher_builder → TelegramReportPublisher (tạo cùng HTTP session)
+ └─ _dispatch_policy_builder → ImmediateDispatchPolicy hoặc MicroBatchDispatchPolicy
 ```
 
-`Application` có sáu operation công khai: `bootstrap`, `run`, `realtime`, `probe`, `rebase` và factory `build_application`. Caller không được new adapter trực tiếp; như vậy config và composition vẫn là nguồn chọn implementation duy nhất.
+`Application` chỉ lộ `config` cùng các operation có ý nghĩa nghiệp vụ: `bootstrap`, `run`, `realtime`, `probe`, `current_checkpoint`, `rebase`, `rebase_recent`, `unread_messages` và `analyze_recent`. Caller không được new hoặc đọc adapter/repository trực tiếp; composition vẫn là nguồn chọn implementation duy nhất. `report_dir` của một run được dùng đồng thời cho artifact và report store, nên không còn tình trạng ghi hai nơi.
 
 ## Luồng triggered
 

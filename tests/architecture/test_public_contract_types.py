@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterable
+from dataclasses import fields
 from typing import Any, get_args, get_origin, get_type_hints
 
 from mti_digest.application import ports
@@ -31,12 +32,14 @@ def _public_annotations() -> Iterable[tuple[str, str, str, object]]:
     for name in (
         "MessageSource",
         "RealtimeMessageSource",
+        "RecentMessageSource",
         "CheckpointStore",
         "Analyzer",
         "ReportRenderer",
         "ReportStore",
         "ReportPublisher",
         "RunManifestStore",
+        "RunLock",
         "RunLockFactory",
     ):
         protocol = getattr(ports, name)
@@ -66,3 +69,11 @@ def test_public_application_contracts_expose_no_any_or_object() -> None:
 
 def test_application_factory_returns_the_typed_application() -> None:
     assert get_type_hints(ApplicationFactory.create)["return"] is Application
+
+
+def test_application_does_not_expose_adapter_or_repository_implementations() -> None:
+    """Changing an adapter must not change the API consumed by CLI and scripts."""
+
+    assert {field.name for field in fields(Application) if not field.name.startswith("_")} == {
+        "config"
+    }

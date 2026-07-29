@@ -4,7 +4,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -71,11 +70,10 @@ def test_export_script_can_show_help_when_invoked_directly() -> None:
 
 @pytest.mark.asyncio
 async def test_export_writes_only_after_successful_fetch(tmp_path, monkeypatch) -> None:
-    source = Mock()
-    source.fetch_unread = AsyncMock(return_value=(message(5),))
+    application = Mock()
+    application.unread_messages = AsyncMock(return_value=(message(5),))
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_production_config",
-        lambda _path, _environ: SimpleNamespace(providers=SimpleNamespace(telegram=object())),
+        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
     )
     output = tmp_path / "unread.md"
 
@@ -83,7 +81,6 @@ async def test_export_writes_only_after_successful_fetch(tmp_path, monkeypatch) 
         Path("config.toml"),
         output,
         {},
-        lambda _config: source,
         lambda: datetime(2026, 7, 22, tzinfo=UTC),
     )
 
@@ -92,29 +89,27 @@ async def test_export_writes_only_after_successful_fetch(tmp_path, monkeypatch) 
 
 
 @pytest.mark.asyncio
-async def test_export_passes_telegram_config_to_source_factory(tmp_path, monkeypatch) -> None:
-    telegram_config = object()
-    app_config = SimpleNamespace(providers=SimpleNamespace(telegram=telegram_config))
-    source = Mock()
-    source.fetch_unread = AsyncMock(return_value=())
-    seen: list[object] = []
+async def test_export_uses_the_composed_application_for_unread_messages(
+    tmp_path, monkeypatch
+) -> None:
+    application = Mock()
+    application.unread_messages = AsyncMock(return_value=())
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_production_config", lambda _path, _environ: app_config
+        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
     )
     output = tmp_path / "unread.md"
 
-    await export(Path("config.toml"), output, {}, lambda config: seen.append(config) or source)
+    await export(Path("config.toml"), output, {})
 
-    assert seen == [telegram_config]
+    application.unread_messages.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
 async def test_export_does_not_create_output_when_fetch_fails(tmp_path, monkeypatch) -> None:
-    source = Mock()
-    source.fetch_unread = AsyncMock(side_effect=SourceError("offline"))
+    application = Mock()
+    application.unread_messages = AsyncMock(side_effect=SourceError("offline"))
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_production_config",
-        lambda _path, _environ: SimpleNamespace(providers=SimpleNamespace(telegram=object())),
+        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
     )
     output = tmp_path / "unread.md"
 
@@ -123,7 +118,6 @@ async def test_export_does_not_create_output_when_fetch_fails(tmp_path, monkeypa
             Path("config.toml"),
             output,
             {},
-            lambda _config: source,
             lambda: datetime(2026, 7, 22, tzinfo=UTC),
         )
 

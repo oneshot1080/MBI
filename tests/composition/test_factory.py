@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -37,10 +38,11 @@ def test_factory_reports_unknown_component_path() -> None:
 
 def test_factory_selects_builtin_components_without_global_state() -> None:
     application = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings())
+    _request, dependencies = application._run_configuration(Mock(), False, None)
 
-    assert type(application.source).__name__ == "TelegramMessageSource"
-    assert type(application.analyzer).__name__ == "CodexAnalysisAdapter"
-    assert isinstance(application.checkpoints, FilesystemCheckpointRepository)
+    assert type(dependencies.source).__name__ == "TelegramMessageSource"
+    assert type(dependencies.analyzer).__name__ == "CodexAnalysisAdapter"
+    assert isinstance(dependencies.checkpoints, FilesystemCheckpointRepository)
 
 
 def test_config_selects_a_fake_analyzer_registered_on_its_own_registry() -> None:
@@ -54,5 +56,32 @@ def test_config_selects_a_fake_analyzer_registered_on_its_own_registry() -> None
     config = replace(_settings(), components=replace(_settings().components, analyzer="fake"))
 
     application = ApplicationFactory(registry, Path("state")).create(config)
+    _request, dependencies = application._run_configuration(Mock(), False, None)
 
-    assert type(application.analyzer) is FakeAnalyzer
+    assert type(dependencies.analyzer) is FakeAnalyzer
+
+
+def test_config_selects_report_store_for_the_requested_report_directory() -> None:
+    """A CLI report-directory override must control the file store, not only run artifacts."""
+
+    class FakeReportStore:
+        def __init__(self, directory: Path, retention_days: int) -> None:
+            self.directory = directory
+            self.retention_days = retention_days
+
+    from dataclasses import replace
+
+    registry = create_builtin_registry()
+    registry.report_stores.register(
+        "fake", lambda directory, retention_days: FakeReportStore(directory, retention_days)
+    )
+    config = replace(_settings(), components=replace(_settings().components, report_store="fake"))
+    application = ApplicationFactory(registry, Path("state")).create(config)
+
+    _request, dependencies = application._run_configuration(
+        Mock(), False, Path("requested-reports")
+    )
+
+    assert isinstance(dependencies.reports, FakeReportStore)
+    assert dependencies.reports.directory == Path("requested-reports")
+    assert dependencies.reports.retention_days == config.retention.report_days

@@ -15,7 +15,7 @@ Các include có trách nhiệm riêng:
 | --- | --- |
 | `service.toml` | mode, timezone, active days, triggered/realtime schedule |
 | `runtime.toml` | state/work/report directory |
-| `components.toml` | tên source/analyzer/publisher/state store |
+| `components.toml` | tên source/analyzer/renderer/publisher/state store/report store |
 | `pipeline.toml` | `messages_per_batch`, `max_characters` |
 | `providers.toml` | reference secret Telegram, Codex binary/model |
 | `mti_digest_rules.toml` | catalogs, priorities, rule entries/criteria |

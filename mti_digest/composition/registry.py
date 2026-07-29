@@ -10,7 +10,7 @@ import aiohttp
 from mti_digest.application.ports import (
     Analyzer,
     CheckpointStore,
-    RealtimeMessageSource,
+    MaintenanceMessageSource,
     ReportPublisher,
     ReportRenderer,
     ReportStore,
@@ -54,7 +54,7 @@ class NamedRegistry(Generic[T]):
 
 
 class SourceBuilder(Protocol):
-    def __call__(self, config: ProductionConfig) -> RealtimeMessageSource: ...
+    def __call__(self, config: ProductionConfig) -> MaintenanceMessageSource: ...
 
 
 class AnalyzerBuilder(Protocol):
@@ -75,19 +75,20 @@ class CheckpointRepository(CheckpointStore, Protocol):
     def rebase(self, checkpoint: Checkpoint) -> Checkpoint: ...
 
 
-class Repositories(Protocol):
+class StateRepositories(Protocol):
     @property
     def checkpoints(self) -> CheckpointRepository: ...
 
     @property
     def manifests(self) -> RunManifestStore: ...
 
-    @property
-    def reports(self) -> ReportStore: ...
+
+class StateStoreBuilder(Protocol):
+    def __call__(self, state_dir: Path) -> StateRepositories: ...
 
 
-class RepositoryBuilder(Protocol):
-    def __call__(self, state_dir: Path, report_dir: Path) -> Repositories: ...
+class ReportStoreBuilder(Protocol):
+    def __call__(self, report_dir: Path, retention_days: int) -> ReportStore: ...
 
 
 class DispatchPolicyBuilder(Protocol):
@@ -102,8 +103,11 @@ class ComponentRegistry:
         self.analyzers: NamedRegistry[AnalyzerBuilder] = NamedRegistry("components.analyzer")
         self.renderers: NamedRegistry[RendererBuilder] = NamedRegistry("components.renderer")
         self.publishers: NamedRegistry[PublisherBuilder] = NamedRegistry("components.publisher")
-        self.repositories: NamedRegistry[RepositoryBuilder] = NamedRegistry(
+        self.state_stores: NamedRegistry[StateStoreBuilder] = NamedRegistry(
             "components.state_store"
+        )
+        self.report_stores: NamedRegistry[ReportStoreBuilder] = NamedRegistry(
+            "components.report_store"
         )
         self.dispatch_policies: NamedRegistry[DispatchPolicyBuilder] = NamedRegistry(
             "service.realtime.dispatch_policy"
@@ -120,7 +124,8 @@ __all__ = [
     "NamedRegistry",
     "PublisherBuilder",
     "RendererBuilder",
-    "Repositories",
-    "RepositoryBuilder",
+    "ReportStoreBuilder",
+    "StateRepositories",
+    "StateStoreBuilder",
     "SourceBuilder",
 ]

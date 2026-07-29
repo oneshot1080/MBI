@@ -52,8 +52,10 @@ class RuntimeConfig:
 class ComponentConfig:
     source: str
     analyzer: str
+    renderer: str
     publisher: str
     state_store: str
+    report_store: str
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,7 +14,7 @@ config/
   service.toml runtime.toml components.toml pipeline.toml
   providers.toml mti_digest_rules.toml resilience.toml retention.toml schema.json
 mti_digest/
-  __main__.py cli.py bootstrap.py errors.py
+  __main__.py cli.py errors.py
   domain/models.py
   application/ ports.py run_digest.py analysis_pipeline.py stages.py
   configuration/ models.py loader.py validation.py
@@ -49,8 +49,8 @@ docs/ architecture development operations reference superpowers
 | `mti_digest/configuration/loader.py` | Loader | production entrypoint/includes/env → validated config+hash | duplicate include/rule, schedule overlap, missing env | configuration tests; no adapter reads raw env for config |
 | `mti_digest/configuration/validation.py` | Validation types | invalid config → `ConfigSchemaError/ConfigValueError` | config exit 10 | configuration tests |
 | `mti_digest/composition` | Composition Root | config+registry → immutable `Application` | unresolved/duplicate component | `tests/composition`; only layer selecting concrete adapters |
-| `mti_digest/composition/application.py` | Application factory | `ProductionConfig` → `Application`, six operations | registry/config failures | factory/bootstrap tests; primary extension wiring point |
-| `mti_digest/composition/registry.py` | Registry | component name → builder/Protocol | duplicate/unresolved names | registry tests; add named provider/policy here |
+| `mti_digest/composition/application.py` | Application factory + maintenance use cases | `ProductionConfig` → encapsulated `Application`; run/realtime/probe/rebase/sample operations | registry/config/source/state failures | factory/bootstrap/scripts tests; primary extension wiring point |
+| `mti_digest/composition/registry.py` | Registry | component name → source/analyzer/renderer/publisher/state-store/report-store/policy builder | duplicate/unresolved names | registry tests; add named provider/policy here |
 | `mti_digest/composition/builtins.py` | Built-ins | production config → Telegram/Codex/filesystem/microbatch builders | concrete provider config | composition tests; keep no business policy |
 | `mti_digest/adapters/analysis` | Codex adapter | chunk/policy → JSON/result | `AnalysisError`, timeout/retry/redaction/schema | `tests/test_codex.py`, analyzer contract; LLM/schema extension point |
 | `mti_digest/adapters/analysis/codex.py` | Codex CLI transport | prompt/input/rules/schema → `CodexAnalysisAdapter` | non-zero CLI, result JSON, timeout, secret redaction | Codex/pipeline tests; POSIX permission enforcement |
@@ -58,7 +58,7 @@ docs/ architecture development operations reference superpowers
 | `mti_digest/adapters/source/telegram.py` | Telegram read-only source | Telethon/channel/checkpoint → `TelegramMessageSource` | session/auth/network/entity | `tests/test_source.py`, source contract; never change unread flag |
 | `mti_digest/adapters/publishing` | Delivery adapter | rendered report/path → `DeliveryReceipt` | delivery/retry/HTTP/redaction | publisher contract; new destination/publisher here |
 | `mti_digest/adapters/publishing/telegram.py` | Telegram Bot API | summary+document → `TelegramReportPublisher.publish` | partial delivery fails; retries configured | `tests/test_publisher.py`, publisher contract |
-| `mti_digest/adapters/report` | Render/store adapter | analysis/context → Markdown file | rendering/file/retention | report renderer contract; new format here |
+| `mti_digest/adapters/report` | Renderer + report-store adapters | analysis/context → rendered report → file | rendering/file/retention | report renderer contract; new format/store here |
 | `mti_digest/adapters/report/markdown.py` | Markdown renderer | result/context → `RenderedReport` | formatting/evidence link/filename | `tests/test_report.py`, renderer contract |
 | `mti_digest/adapters/report/filesystem.py` | Report store | report → path; prune | filesystem retention | report tests; retention owner |
 | `mti_digest/adapters/state` | Durable repository | checkpoint/manifest → atomic JSON | lock/durability/invalid state | state contract/acceptance; migration owner |
@@ -73,15 +73,14 @@ docs/ architecture development operations reference superpowers
 | `mti_digest/deployment` | Pure systemd compiler | `ProductionConfig` → `DeploymentPlan/SystemdUnit` | invalid schedule/unit output | deployment tests; add unit/mode here |
 | `mti_digest/deployment/systemd_compiler.py` | Compiler | service config → `.service/.timer` content | structured/raw calendar error | exact output/drift tests |
 | `mti_digest/cli.py` | Operational facade | argv/config → command/exit code | stable 10/20/30/40/50/60/75 | `tests/test_cli.py`; add command here |
-| `mti_digest/bootstrap.py` | Bootstrap facade | config/env/state dir → `Application` | config/registry failure | composition bootstrap tests |
 | `mti_digest/errors.py` | Error taxonomy | internal failure → `DigestError` subclasses | CLI mapping | CLI/application tests |
 | `mti_digest/prompts` | LLM instructions | policy+input files → extract/synthesize prompt | prompt injection treated as data | Codex/schema tests; deploy with schema change |
 | `mti_digest/schemas` | Structured output contract | LLM JSON → extraction/synthesis schema | contract mismatch | Codex/validation tests |
-| `scripts/analyze_recent_mti.py` | Sample analysis | config/env/recent N → local Markdown artifact | provider/source errors | scripts tests; not scheduled service |
+| `scripts/analyze_recent_mti.py` | Sample-analysis facade | config/env/recent N → Application maintenance operation → local Markdown artifact | provider/source/analysis errors | scripts tests; not scheduled service |
 | `scripts/check_production_readiness.py` | Readiness audit | mode/config/dependencies → check results | missing config/session/Codex/git state | production readiness tests |
-| `scripts/export_unread_mti.py` | Export tool | unread source → Markdown export | source/render errors | export tests; does not alter flags |
+| `scripts/export_unread_mti.py` | Export facade | Application unread operation → Markdown export | source/render errors | export tests; does not alter flags |
 | `scripts/production_client.py` | Script composition helper | config/env → `Application` | config/build failure | script tests |
-| `scripts/rebase_recent_mti.py` | Controlled checkpoint maintenance | config/env/limit → rebase result | state/source failures | operational script tests; high-risk operator action |
+| `scripts/rebase_recent_mti.py` | Controlled checkpoint maintenance facade | config/env/limit → atomic Application rebase operation | state/source failures | operational script tests; high-risk operator action |
 | `scripts/setup_telegram_session.py` | Session bootstrap | config → session file | interactive auth/path/permission | script tests; run as service user procedure |
 | `scripts/validate_quality.py` | CI local quality gate | source/tests → exit status | Ruff/mypy/format failure | architecture quality wiring |
 | `config/production.toml` | Config root | include list → v2 bundle | invalid includes/version | configuration tests; single source entrypoint |

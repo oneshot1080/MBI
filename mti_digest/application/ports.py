@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
+from types import TracebackType
 from typing import Protocol, Self, runtime_checkable
 
 from mti_digest.application.stages import MessageChunk
@@ -38,6 +39,22 @@ class RealtimeMessageSource(MessageSource, Protocol):
     def listen(self) -> RealtimeListener: ...
 
 
+class RecentMessageSource(RealtimeMessageSource, Protocol):
+    """Source capability needed by bounded maintenance operations."""
+
+    async def fetch_recent(self, limit: int) -> tuple[Message, ...]: ...
+
+
+class UnreadMessageSource(Protocol):
+    """Source capability needed by unread-message export tooling."""
+
+    async def fetch_unread(self) -> tuple[Message, ...]: ...
+
+
+class MaintenanceMessageSource(RecentMessageSource, UnreadMessageSource, Protocol):
+    """The complete source contract used by the production application."""
+
+
 class CheckpointStore(Protocol):
     def load(self) -> Checkpoint | None: ...
 
@@ -59,7 +76,7 @@ class RunLock(Protocol):
         self,
         exc_type: type[BaseException] | None,
         exc_value: BaseException | None,
-        traceback: object | None,
+        traceback: TracebackType | None,
     ) -> None: ...
 
 

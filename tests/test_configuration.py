@@ -57,8 +57,10 @@ report_directory = "/var/lib/mti-digest/reports"
             """[components]
 source = "telegram"
 analyzer = "codex"
+renderer = "markdown"
 publisher = "telegram"
 state_store = "filesystem"
+report_store = "filesystem"
 """,
         ),
         (

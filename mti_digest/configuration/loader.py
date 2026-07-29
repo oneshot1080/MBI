@@ -275,16 +275,22 @@ def _runtime(raw: Mapping[str, Any]) -> RuntimeConfig:
 
 
 def _components(raw: Mapping[str, Any]) -> ComponentConfig:
-    _unknown("components", raw, {"source", "analyzer", "publisher", "state_store"})
+    _unknown(
+        "components",
+        raw,
+        {"source", "analyzer", "renderer", "publisher", "state_store", "report_store"},
+    )
     values = {
         name: _string(raw, name, f"components.{name}")
-        for name in ("source", "analyzer", "publisher", "state_store")
+        for name in ("source", "analyzer", "renderer", "publisher", "state_store", "report_store")
     }
     allowed = {
         "source": {"telegram"},
         "analyzer": {"codex"},
+        "renderer": {"markdown"},
         "publisher": {"telegram"},
         "state_store": {"filesystem"},
+        "report_store": {"filesystem"},
     }
     for name, value in values.items():
         if value not in allowed[name]:

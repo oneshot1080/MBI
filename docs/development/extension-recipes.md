@@ -41,18 +41,18 @@ Mỗi công thức dưới đây là checklist thực thi. Trước mọi công 
 
 ## Thêm state store
 
-- **Sửa:** adapter repository mới, `composition/registry.py`, builtins, `components.toml`, contract/state tests, runbook migration nếu format đổi.
+- **Sửa:** adapter checkpoint/manifest mới, `composition/registry.py`, builtins, `components.toml`, contract/state tests, runbook migration nếu format đổi.
 - **Không sửa:** domain `Checkpoint`/`RunManifest` khi backend chỉ thay hạ tầng; không bypass `CheckpointStore`.
-- **Trình tự:** implement checkpoint, manifest, report repository cùng atomicity/lock; register `state_store`; test bootstrap, monotonic commit, concurrent lock, manifest delivery-before-commit.
+- **Trình tự:** implement checkpoint và manifest với atomicity/lock; register `state_store`; test bootstrap, monotonic commit, concurrent lock, manifest delivery-before-commit. Report store là component độc lập, không gộp vào state store.
 - **Validation:** `tests/contracts/test_filesystem_state_adapter.py tests/application/test_run_digest.py tests/test_acceptance.py -q` hoặc equivalent backend contract.
 - **Deploy/rollback:** backup state trước cutover; chạy one-time migration; rollback backend/config chỉ khi backend cũ còn đọc được snapshot.
 - **SOLID/pattern:** Repository + Factory/Registry; state schema là operational contract.
 
 ## Thêm renderer/report format
 
-- **Sửa:** `adapters/report/<format>.py`, registry renderer builder nếu renderer selectable, report contract tests, docs/runbook attachment expectation.
+- **Sửa:** `adapters/report/<format>.py`, registry renderer/report-store builder, `components.toml` (`renderer` và/hoặc `report_store`), report contract tests, docs/runbook attachment expectation.
 - **Không sửa:** analyzer result schema, publisher delivery ordering.
-- **Trình tự:** map `AnalysisResult` + `ReportContext` thành `RenderedReport`; filename deterministic/safe; nếu publisher luôn cần Markdown, giữ `markdown` làm default hoặc tạo publisher compatible format mới.
+- **Trình tự:** map `AnalysisResult` + `ReportContext` thành `RenderedReport`; filename deterministic/safe; register renderer và chọn `components.renderer`. Nếu lưu format mới, đăng ký report store và chọn `components.report_store`; store phải nhận đúng directory của từng run.
 - **Validation:** `tests/contracts/test_report_renderer_contract.py tests/test_report.py -q`; kiểm tra summary, evidence/link, filename và retention.
 - **Deploy/rollback:** format đổi có thể ảnh hưởng người nhận/retention; rollback renderer name/config, không xoá report cũ.
 - **SOLID/pattern:** Adapter; renderer không gọi network hay đọc config global.

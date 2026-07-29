@@ -13,10 +13,10 @@ def test_domain_and_application_do_not_import_adapters_or_deployment() -> None:
             assert not any(name in text for name in forbidden), path
 
 
-def test_cli_delegates_provider_construction_to_bootstrap() -> None:
+def test_cli_delegates_provider_construction_to_the_composition_root() -> None:
     text = (ROOT / "mti_digest" / "cli.py").read_text(encoding="utf-8")
 
-    assert "from mti_digest.bootstrap import build_application" in text
+    assert "from mti_digest.composition.application import build_application" in text
     assert "TelegramPublisher" not in text
     assert "TelegramSource" not in text
     assert "CodexRunner" not in text

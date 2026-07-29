@@ -19,7 +19,7 @@ config/production.toml + biến môi trường bí mật
         │ load + validate
         ▼
 Composition Root (ApplicationFactory / registry)
-        │ chọn source, analyzer, publisher, state store, dispatch policy
+        │ chọn source, analyzer, renderer, publisher, state store, report store, dispatch policy
         ▼
 RunDigest: lock → fetch-after-checkpoint → chunk/extract/synthesize
         │ → render/write report → publish summary + document

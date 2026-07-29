@@ -80,7 +80,6 @@ PRODUCTION_PATHS = (
     "mti_digest/prompts",
     "mti_digest/schemas",
     "mti_digest/cli.py",
-    "mti_digest/bootstrap.py",
     "mti_digest/errors.py",
     "mti_digest/__main__.py",
     "mti_digest/configuration/validation.py",
