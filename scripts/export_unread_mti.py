@@ -15,12 +15,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.config import load_config
-from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.domain.models import Message
-from mti_digest.models import AppConfig
-from mti_digest.adapters.source.telegram import TelegramMessageSource
-
+from mti_digest.adapters.source.telegram import TelegramMessageSource  # noqa: E402, I001
+from mti_digest.configuration import TelegramProviderConfig, load_production_config  # noqa: E402, I001
+from mti_digest.domain.models import Message  # noqa: E402, I001
 
 SourceFactory = Callable[[TelegramProviderConfig], TelegramMessageSource]
 Clock = Callable[[], datetime]
@@ -93,8 +90,8 @@ async def export(
 ) -> int:
     """Fetch unread messages and write the snapshot after a successful fetch."""
     environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
-    config = load_config(config_path, environment)
-    source = source_factory(config.telegram)
+    config = load_production_config(config_path, environment)
+    source = source_factory(config.providers.telegram)
     records = await source.fetch_unread()
     markdown = render_markdown(records, clock())
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        result = asyncio.run(export(args.config, args.output, os.environ, dotenv_path=args.env_file))
+        result = asyncio.run(
+            export(args.config, args.output, os.environ, dotenv_path=args.env_file)
+        )
     except Exception as error:
         print(f"export failed: {error}", file=sys.stderr)
         return 1

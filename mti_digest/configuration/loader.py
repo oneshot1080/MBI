@@ -7,7 +7,6 @@ import json
 import math
 import os
 import re
-import tomllib
 from collections.abc import Mapping
 from datetime import time
 from pathlib import Path
@@ -15,15 +14,37 @@ from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import tomllib
+
 from .models import (
-    CodexProviderConfig, ComponentConfig, DispatchPolicy, PipelineConfig, ProductionConfig,
-    ProvidersConfig, RealtimeSchedule, ResilienceConfig, RetentionConfig, RuleDefinition,
-    RulesConfig, RuntimeConfig, ServiceConfig, TelegramProviderConfig, TriggerSchedule,
+    CodexProviderConfig,
+    ComponentConfig,
+    PipelineConfig,
+    ProductionConfig,
+    ProvidersConfig,
+    RealtimeSchedule,
+    ResilienceConfig,
+    RetentionConfig,
+    RuleDefinition,
+    RulesConfig,
+    RuntimeConfig,
+    ServiceConfig,
+    TelegramProviderConfig,
+    TriggerSchedule,
 )
 from .validation import ConfigSchemaError, ConfigValueError
 
 _ENV = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
-_RESPONSIBILITIES = {"service", "runtime", "components", "pipeline", "providers", "rules", "resilience", "retention"}
+_RESPONSIBILITIES = {
+    "service",
+    "runtime",
+    "components",
+    "pipeline",
+    "providers",
+    "rules",
+    "resilience",
+    "retention",
+}
 _ENV_ALLOWLIST = {
     "providers.telegram.api_id": "MTI_API_ID",
     "providers.telegram.api_hash": "MTI_API_HASH",
@@ -33,10 +54,17 @@ _ENV_ALLOWLIST = {
     "providers.telegram.destination_chat": "MTI_DESTINATION_CHAT",
     "providers.codex.binary": "MTI_CODEX_BIN",
 }
-_DAYS = {name: index for index, name in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"))}
+_DAYS = {
+    name: index
+    for index, name in enumerate(
+        ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    )
+}
 
 
-def load_production_config(path: Path, environ: Mapping[str, str] | None = None) -> ProductionConfig:
+def load_production_config(
+    path: Path, environ: Mapping[str, str] | None = None
+) -> ProductionConfig:
     """Parse and validate every responsibility include into one immutable object."""
     environment = os.environ if environ is None else environ
     root = _document(path)
@@ -56,11 +84,15 @@ def load_production_config(path: Path, environ: Mapping[str, str] | None = None)
         try:
             included_path.relative_to(base)
         except ValueError as error:
-            raise ConfigSchemaError(f"includes[{index}] must stay under config directory") from error
+            raise ConfigSchemaError(
+                f"includes[{index}] must stay under config directory"
+            ) from error
         document = _document(included_path)
         _unknown(f"includes[{index}]", document, _RESPONSIBILITIES)
         if len(document) != 1:
-            raise ConfigSchemaError(f"includes[{index}] must contain exactly one responsibility table")
+            raise ConfigSchemaError(
+                f"includes[{index}] must contain exactly one responsibility table"
+            )
         responsibility = next(iter(document))
         if responsibility in merged:
             raise ConfigSchemaError(f"duplicate responsibility: {responsibility}")
@@ -94,7 +126,10 @@ def _document(path: Path) -> dict[str, Any]:
 
 def _resolve(value: Any, environment: Mapping[str, str], path: str = "") -> Any:
     if isinstance(value, dict):
-        return {key: _resolve(item, environment, f"{path}.{key}" if path else key) for key, item in value.items()}
+        return {
+            key: _resolve(item, environment, f"{path}.{key}" if path else key)
+            for key, item in value.items()
+        }
     if isinstance(value, list):
         return [_resolve(item, environment, f"{path}[{index}]") for index, item in enumerate(value)]
     if isinstance(value, str):
@@ -106,7 +141,9 @@ def _resolve(value: Any, environment: Mapping[str, str], path: str = "") -> Any:
         try:
             return environment[match.group(1)]
         except KeyError as error:
-            raise ConfigValueError(f"{path}: missing environment variable {match.group(1)}") from error
+            raise ConfigValueError(
+                f"{path}: missing environment variable {match.group(1)}"
+            ) from error
     return value
 
 
@@ -122,7 +159,11 @@ def _service(raw: Mapping[str, Any]) -> ServiceConfig:
     active_days = raw.get("active_days")
     if not isinstance(active_days, list) or not active_days:
         raise ConfigValueError("service.active_days must be a non-empty array")
-    days = tuple(_DAYS[_string({"day": day}, "day", f"service.active_days[{i}]")] for i, day in enumerate(active_days) if isinstance(day, str) and day in _DAYS)
+    days = tuple(
+        _DAYS[_string({"day": day}, "day", f"service.active_days[{i}]")]
+        for i, day in enumerate(active_days)
+        if isinstance(day, str) and day in _DAYS
+    )
     if len(days) != len(active_days):
         raise ConfigValueError("service.active_days contains an invalid day")
     if len(set(days)) != len(days):
@@ -134,7 +175,11 @@ def _service(raw: Mapping[str, Any]) -> ServiceConfig:
 
 
 def _trigger(raw: Mapping[str, Any]) -> TriggerSchedule:
-    _unknown("service.trigger", raw, {"schedule_type", "every_minutes", "active_start", "active_end", "raw_calendar"})
+    _unknown(
+        "service.trigger",
+        raw,
+        {"schedule_type", "every_minutes", "active_start", "active_end", "raw_calendar"},
+    )
     schedule = _string(raw, "schedule_type", "service.trigger.schedule_type")
     if schedule not in {"structured", "raw_calendar"}:
         raise ConfigValueError("service.trigger.schedule_type must be structured or raw_calendar")
@@ -145,46 +190,100 @@ def _trigger(raw: Mapping[str, Any]) -> TriggerSchedule:
     end = _optional_time(raw, "active_end", "service.trigger.active_end")
     calendar = _optional_string(raw, "raw_calendar", "service.trigger.raw_calendar")
     if schedule == "structured" and (every is None or start is None or end is None):
-        raise ConfigValueError("service.trigger structured schedules require every_minutes, active_start and active_end")
+        raise ConfigValueError(
+            "service.trigger structured schedules require every_minutes, active_start and active_end"
+        )
     return TriggerSchedule(schedule, every, start, end, calendar)
 
 
 def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
-    _unknown("service.realtime", raw, {"active_start", "active_end", "overnight_report_at", "morning_report_at", "dispatch_policy", "micro_batch_interval_minutes"})
+    _unknown(
+        "service.realtime",
+        raw,
+        {
+            "active_start",
+            "active_end",
+            "overnight_report_at",
+            "morning_report_at",
+            "dispatch_policy",
+            "micro_batch_interval_minutes",
+        },
+    )
     policy = _string(raw, "dispatch_policy", "service.realtime.dispatch_policy")
     if policy not in {"immediate", "micro_batch"}:
         raise ConfigValueError("service.realtime.dispatch_policy must be immediate or micro_batch")
-    return RealtimeSchedule(_time(raw, "active_start", "service.realtime.active_start"), _time(raw, "active_end", "service.realtime.active_end"), _time(raw, "overnight_report_at", "service.realtime.overnight_report_at"), _time(raw, "morning_report_at", "service.realtime.morning_report_at"), policy, _positive_int(raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"))
+    return RealtimeSchedule(
+        _time(raw, "active_start", "service.realtime.active_start"),
+        _time(raw, "active_end", "service.realtime.active_end"),
+        _time(raw, "overnight_report_at", "service.realtime.overnight_report_at"),
+        _time(raw, "morning_report_at", "service.realtime.morning_report_at"),
+        policy,
+        _positive_int(
+            raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
+        ),
+    )
 
 
 def _validate_schedule(trigger: TriggerSchedule, realtime: RealtimeSchedule) -> None:
     if trigger.schedule_type == "structured" and trigger.raw_calendar:
-        raise ConfigValueError("service.trigger.raw_calendar must be empty for structured schedules")
+        raise ConfigValueError(
+            "service.trigger.raw_calendar must be empty for structured schedules"
+        )
     if trigger.schedule_type == "raw_calendar" and not trigger.raw_calendar:
-        raise ConfigValueError("service.trigger.raw_calendar must be set for raw_calendar schedules")
+        raise ConfigValueError(
+            "service.trigger.raw_calendar must be set for raw_calendar schedules"
+        )
     if trigger.every_minutes is not None and trigger.every_minutes <= 0:
         raise ConfigValueError("service.trigger.every_minutes must be positive")
-    if trigger.active_start is not None and trigger.active_end is not None and trigger.active_end <= trigger.active_start:
-        raise ConfigValueError("service.trigger.active_end must be after service.trigger.active_start")
+    if (
+        trigger.active_start is not None
+        and trigger.active_end is not None
+        and trigger.active_end <= trigger.active_start
+    ):
+        raise ConfigValueError(
+            "service.trigger.active_end must be after service.trigger.active_start"
+        )
     if realtime.active_end <= realtime.active_start:
-        raise ConfigValueError("service.realtime.active_end must be after service.realtime.active_start")
+        raise ConfigValueError(
+            "service.realtime.active_end must be after service.realtime.active_start"
+        )
     if realtime.overnight_report_at >= realtime.morning_report_at:
-        raise ConfigValueError("service.realtime.overnight_report_at must be before service.realtime.morning_report_at")
+        raise ConfigValueError(
+            "service.realtime.overnight_report_at must be before service.realtime.morning_report_at"
+        )
     if realtime.morning_report_at > realtime.active_start:
-        raise ConfigValueError("service.realtime.morning_report_at must not be after service.realtime.active_start")
-    if realtime.micro_batch_interval_minutes >= (realtime.active_end.hour * 60 + realtime.active_end.minute) - (realtime.active_start.hour * 60 + realtime.active_start.minute):
-        raise ConfigValueError("service.realtime.micro_batch_interval_minutes must fit inside realtime window")
+        raise ConfigValueError(
+            "service.realtime.morning_report_at must not be after service.realtime.active_start"
+        )
+    if realtime.micro_batch_interval_minutes >= (
+        realtime.active_end.hour * 60 + realtime.active_end.minute
+    ) - (realtime.active_start.hour * 60 + realtime.active_start.minute):
+        raise ConfigValueError(
+            "service.realtime.micro_batch_interval_minutes must fit inside realtime window"
+        )
 
 
 def _runtime(raw: Mapping[str, Any]) -> RuntimeConfig:
     _unknown("runtime", raw, {"state_directory", "work_directory", "report_directory"})
-    return RuntimeConfig(Path(_string(raw, "state_directory", "runtime.state_directory")), Path(_string(raw, "work_directory", "runtime.work_directory")), Path(_string(raw, "report_directory", "runtime.report_directory")))
+    return RuntimeConfig(
+        Path(_string(raw, "state_directory", "runtime.state_directory")),
+        Path(_string(raw, "work_directory", "runtime.work_directory")),
+        Path(_string(raw, "report_directory", "runtime.report_directory")),
+    )
 
 
 def _components(raw: Mapping[str, Any]) -> ComponentConfig:
     _unknown("components", raw, {"source", "analyzer", "publisher", "state_store"})
-    values = {name: _string(raw, name, f"components.{name}") for name in ("source", "analyzer", "publisher", "state_store")}
-    allowed = {"source": {"telegram"}, "analyzer": {"codex"}, "publisher": {"telegram"}, "state_store": {"filesystem"}}
+    values = {
+        name: _string(raw, name, f"components.{name}")
+        for name in ("source", "analyzer", "publisher", "state_store")
+    }
+    allowed = {
+        "source": {"telegram"},
+        "analyzer": {"codex"},
+        "publisher": {"telegram"},
+        "state_store": {"filesystem"},
+    }
     for name, value in values.items():
         if value not in allowed[name]:
             raise ConfigValueError(f"components.{name} has unsupported component {value!r}")
@@ -193,24 +292,49 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
 
 def _pipeline(raw: Mapping[str, Any]) -> PipelineConfig:
     _unknown("pipeline", raw, {"messages_per_batch", "max_characters"})
-    return PipelineConfig(_positive_int(raw, "messages_per_batch", "pipeline.messages_per_batch"), _positive_int(raw, "max_characters", "pipeline.max_characters"))
+    return PipelineConfig(
+        _positive_int(raw, "messages_per_batch", "pipeline.messages_per_batch"),
+        _positive_int(raw, "max_characters", "pipeline.max_characters"),
+    )
 
 
 def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
     _unknown("providers", raw, {"telegram", "codex"})
     telegram = _table(raw, "telegram", "providers.telegram")
     codex = _table(raw, "codex", "providers.codex")
-    _unknown("providers.telegram", telegram, {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"})
+    _unknown(
+        "providers.telegram",
+        telegram,
+        {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
+    )
     _unknown("providers.codex", codex, {"binary", "model"})
-    return ProvidersConfig(TelegramProviderConfig(_positive_int(telegram, "api_id", "providers.telegram.api_id"), _string(telegram, "api_hash", "providers.telegram.api_hash"), Path(_string(telegram, "session", "providers.telegram.session")), _string(telegram, "source_channel", "providers.telegram.source_channel"), _string(telegram, "bot_token", "providers.telegram.bot_token"), _integer(telegram, "destination_chat", "providers.telegram.destination_chat")), CodexProviderConfig(Path(_string(codex, "binary", "providers.codex.binary")), _string(codex, "model", "providers.codex.model")))
+    return ProvidersConfig(
+        TelegramProviderConfig(
+            _positive_int(telegram, "api_id", "providers.telegram.api_id"),
+            _string(telegram, "api_hash", "providers.telegram.api_hash"),
+            Path(_string(telegram, "session", "providers.telegram.session")),
+            _string(telegram, "source_channel", "providers.telegram.source_channel"),
+            _string(telegram, "bot_token", "providers.telegram.bot_token"),
+            _integer(telegram, "destination_chat", "providers.telegram.destination_chat"),
+        ),
+        CodexProviderConfig(
+            Path(_string(codex, "binary", "providers.codex.binary")),
+            _string(codex, "model", "providers.codex.model"),
+        ),
+    )
 
 
 def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
-    _unknown("rules", raw, {"priorities", "evidence_policy", "catalogs", "numeric_ranges", "entries"})
+    _unknown(
+        "rules", raw, {"priorities", "evidence_policy", "catalogs", "numeric_ranges", "entries"}
+    )
     priorities = raw.get("priorities")
     if not isinstance(priorities, dict) or not priorities:
         raise ConfigValueError("rules.priorities must be a non-empty table")
-    priority_values = {name: _positive_int({"value": value}, "value", f"rules.priorities.{name}") for name, value in priorities.items()}
+    priority_values = {
+        name: _positive_int({"value": value}, "value", f"rules.priorities.{name}")
+        for name, value in priorities.items()
+    }
     entries = raw.get("entries")
     if not isinstance(entries, list) or not entries:
         raise ConfigValueError("rules.entries must be a non-empty array")
@@ -233,7 +357,15 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
             raise ConfigValueError(f"{path}.criteria must be a table")
         if not _json_compatible(criteria):
             raise ConfigValueError(f"{path}.criteria must contain JSON-compatible values")
-        result.append(RuleDefinition(rule_id, _bool(item, "enabled", f"{path}.enabled"), priority, _string(item, "description", f"{path}.description"), _freeze(criteria)))
+        result.append(
+            RuleDefinition(
+                rule_id,
+                _bool(item, "enabled", f"{path}.enabled"),
+                priority,
+                _string(item, "description", f"{path}.description"),
+                _freeze(criteria),
+            )
+        )
     catalogs = raw.get("catalogs", {})
     evidence = raw.get("evidence_policy", {})
     ranges = raw.get("numeric_ranges", {})
@@ -245,15 +377,45 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         raise ConfigValueError("rules.numeric_ranges must be a table")
     numeric = {}
     for name, bounds in ranges.items():
-        if not isinstance(bounds, list) or len(bounds) != 2 or any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in bounds) or bounds[0] > bounds[1]:
+        if (
+            not isinstance(bounds, list)
+            or len(bounds) != 2
+            or any(
+                not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+                for v in bounds
+            )
+            or bounds[0] > bounds[1]
+        ):
             raise ConfigValueError(f"rules.numeric_ranges.{name} must be an ordered numeric range")
         numeric[name] = (float(bounds[0]), float(bounds[1]))
-    return RulesConfig(tuple(result), _freeze(catalogs), _freeze(priority_values), _freeze(evidence), _freeze(numeric))
+    return RulesConfig(
+        tuple(result),
+        _freeze(catalogs),
+        _freeze(priority_values),
+        _freeze(evidence),
+        _freeze(numeric),
+    )
 
 
 def _resilience(raw: Mapping[str, Any]) -> ResilienceConfig:
-    _unknown("resilience", raw, {"codex_timeout_seconds", "codex_max_attempts", "delivery_max_attempts", "delivery_retry_delay_seconds"})
-    return ResilienceConfig(_positive_int(raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds"), _positive_int(raw, "codex_max_attempts", "resilience.codex_max_attempts"), _positive_int(raw, "delivery_max_attempts", "resilience.delivery_max_attempts"), _positive_float(raw, "delivery_retry_delay_seconds", "resilience.delivery_retry_delay_seconds"))
+    _unknown(
+        "resilience",
+        raw,
+        {
+            "codex_timeout_seconds",
+            "codex_max_attempts",
+            "delivery_max_attempts",
+            "delivery_retry_delay_seconds",
+        },
+    )
+    return ResilienceConfig(
+        _positive_int(raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds"),
+        _positive_int(raw, "codex_max_attempts", "resilience.codex_max_attempts"),
+        _positive_int(raw, "delivery_max_attempts", "resilience.delivery_max_attempts"),
+        _positive_float(
+            raw, "delivery_retry_delay_seconds", "resilience.delivery_retry_delay_seconds"
+        ),
+    )
 
 
 def _retention(raw: Mapping[str, Any]) -> RetentionConfig:
@@ -306,7 +468,12 @@ def _positive_int(raw: Mapping[str, Any], name: str, path: str) -> int:
 
 def _positive_float(raw: Mapping[str, Any], name: str, path: str) -> float:
     value = raw.get(name)
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
         raise ConfigValueError(f"{path} must be a positive number")
     return float(value)
 
@@ -351,5 +518,10 @@ def _freeze(value: Any) -> Any:
 
 
 def _hash(root: Mapping[str, Any], includes: list[tuple[str, Mapping[str, Any]]]) -> str:
-    payload = {"root": root, "includes": [{"path": name, "content": content} for name, content in includes]}
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    payload = {
+        "root": root,
+        "includes": [{"path": name, "content": content} for name, content in includes],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    ).hexdigest()

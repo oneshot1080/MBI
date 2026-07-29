@@ -30,7 +30,7 @@ class FilesystemRunManifestRepository:
     def __init__(self, state_dir: Path) -> None:
         self.manifest_dir = state_dir / "manifests"
 
-    def write(self, manifest: RunManifest) -> None:
+    def write_manifest(self, manifest: RunManifest) -> None:
         atomic_json_write(
             _manifest_path(self.manifest_dir, manifest.run_id),
             {

@@ -1,4 +1,4 @@
-"""Classify a bounded recent MTI sample without delivery or checkpoint changes."""
+"""Analyze a bounded recent MTI sample without delivery or checkpoint changes."""
 
 from __future__ import annotations
 
@@ -6,77 +6,76 @@ import argparse
 import asyncio
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.chunking import chunk_messages
-from mti_digest.codex import CodexRunner
-from mti_digest.config import load_config
-from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.models import AppConfig
-from mti_digest.report import ReportContext, render_report
-from mti_digest.adapters.source.telegram import TelegramMessageSource
-from scripts.export_unread_mti import load_environment
+from mti_digest.adapters.analysis.codex import CodexAnalysisAdapter  # noqa: E402, I001
+from mti_digest.adapters.report.markdown import MarkdownReportAdapter  # noqa: E402, I001
+from mti_digest.adapters.source.telegram import TelegramMessageSource  # noqa: E402, I001
+from mti_digest.application.stages import chunk_messages  # noqa: E402, I001
+from mti_digest.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
+from mti_digest.domain.models import AnalysisPolicy, AnalysisRule, ReportContext  # noqa: E402, I001
+from scripts.export_unread_mti import load_environment  # noqa: E402, I001
 
 
-SourceFactory = Callable[[TelegramProviderConfig], TelegramMessageSource]
-RunnerFactory = Callable[[AppConfig], CodexRunner]
-
-
-def _rules_projection(config: AppConfig) -> dict[str, object]:
-    return {
-        "rules_hash": config.rules_hash,
-        "rules": [
-            {"id": rule.id, "priority": rule.priority, "description": rule.description, "criteria": dict(rule.criteria)}
-            for rule in config.rules if rule.enabled
-        ],
-        "catalogs": dict(config.catalogs),
-        "priorities": dict(config.priorities),
-        "evidence_policy": dict(config.evidence_policy),
-    }
+def _policy(config: ProductionConfig) -> AnalysisPolicy:
+    return AnalysisPolicy(
+        config.bundle_hash,
+        tuple(
+            AnalysisRule(rule.id, rule.priority, rule.description, rule.criteria)
+            for rule in config.rules.rules
+            if rule.enabled
+        ),
+        config.rules.catalogs,
+        config.rules.priorities,
+        config.rules.evidence_policy,
+    )
 
 
 async def analyze(
-    config_path: Path,
-    output_path: Path,
-    limit: int,
-    environ: Mapping[str, str],
-    source_factory: SourceFactory = TelegramMessageSource,
-    runner_factory: RunnerFactory = CodexRunner,
-    dotenv_path: Path | None = None,
+    config_path: Path, output_path: Path, limit: int, environ: Mapping[str, str], dotenv_path: Path
 ) -> int:
-    """Analyze at most ``limit`` newest messages and write only a local report."""
-    environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
-    config = load_config(config_path, environment)
-    records = await source_factory(config.telegram).fetch_recent(limit)
+    config = load_production_config(config_path, load_environment(dotenv_path, environ))
+    records = await TelegramMessageSource(config.providers.telegram).fetch_recent(limit)
     if not records:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text("# MTI recent sample\n\nĐã đọc: 0 tin\n", encoding="utf-8")
+        output_path.write_text("# MTI recent sample\n\nRead: 0 messages\n", encoding="utf-8")
         return 0
-    runner = runner_factory(config)
+    policy = _policy(config)
+    analyzer = CodexAnalysisAdapter(config)
     run_dir = output_path.parent / ".runs" / "recent-sample"
-    projection = _rules_projection(config)
-    chunks = chunk_messages(records, config.batch.messages_per_batch, config.batch.max_characters)
-    extracted = [await runner.extract(chunk, projection, run_dir) for chunk in chunks]
-    source_links = {record.id: record.url for record in records}
-    synthesis = await runner.synthesize(extracted, projection, set(source_links), run_dir, source_links=source_links)
-    report = render_report(
-        synthesis,
+    chunks = chunk_messages(
+        records, config.pipeline.messages_per_batch, config.pipeline.max_characters
+    )
+    extracted = tuple(
+        await analyzer.extract(chunk, policy, run_dir / f"extract-{index:04d}")
+        for index, chunk in enumerate(chunks)
+    )
+    analysis = await analyzer.synthesize(
+        extracted,
+        policy,
+        frozenset(record.id for record in records),
+        run_dir / "synthesize",
+        source_links={record.id: record.url for record in records},
+    )
+    report = MarkdownReportAdapter().render(
+        analysis,
         ReportContext(
-            processed_ids=synthesis.processed_message_ids or tuple(source_links),
-            excluded_ids=synthesis.excluded_message_ids,
-            local_time=datetime.now(UTC),
-            timezone=config.timezone,
-            rules_hash=config.rules_hash,
-            pipeline_version="recent-sample",
-            run_id="recent-sample",
-            priority_ranks=config.priorities,
-            read_ids=tuple(source_links),
+            tuple(record.id for record in records),
+            analysis.excluded_message_ids,
+            datetime.now(UTC),
+            config.service.timezone,
+            config.bundle_hash,
+            "recent-sample",
+            "recent-sample",
+            MappingProxyType(dict(config.rules.priorities)),
+            read_ids=tuple(record.id for record in records),
         ),
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        count = asyncio.run(analyze(args.config, args.output, args.limit, os.environ, dotenv_path=args.env_file))
+        count = asyncio.run(
+            analyze(args.config, args.output, args.limit, os.environ, args.env_file)
+        )
     except Exception as error:
         print(f"recent analysis failed: {error}", file=sys.stderr)
         return 1

@@ -12,23 +12,26 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.adapters.source.telegram import TelegramMessageSource
-from mti_digest.adapters.state import FilesystemCheckpointRepository, FilesystemRunLock
-from mti_digest.config import load_config
-from mti_digest.domain.models import Checkpoint
-from mti_digest.errors import StateError
-from scripts.export_unread_mti import load_environment
+from mti_digest.adapters.source.telegram import TelegramMessageSource  # noqa: E402
+from mti_digest.adapters.state import (  # noqa: E402
+    FilesystemCheckpointRepository,
+    FilesystemRunLock,
+)
+from mti_digest.configuration import load_production_config  # noqa: E402
+from mti_digest.domain.models import Checkpoint  # noqa: E402
+from mti_digest.errors import StateError  # noqa: E402
+from scripts.export_unread_mti import load_environment  # noqa: E402
 
 
 async def rebase(config_path: Path, limit: int, env_file: Path) -> int:
     if limit < 1:
         raise StateError("recent replay limit must be positive")
     environment = load_environment(env_file, os.environ)
-    config = load_config(config_path, environment)
+    config = load_production_config(config_path, environment)
     state_dir = Path(os.environ.get("MTI_STATE_DIR", "/var/lib/mti-digest"))
     store = FilesystemCheckpointRepository(state_dir)
     with FilesystemRunLock(state_dir / "run.lock"):
-        records = await TelegramMessageSource(config.telegram).fetch_recent(limit)
+        records = await TelegramMessageSource(config.providers.telegram).fetch_recent(limit)
         if not records:
             raise StateError("cannot rebase from an empty source channel")
         checkpoint = min(record.id for record in records) - 1

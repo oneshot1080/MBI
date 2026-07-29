@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from builtins import anext
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -69,8 +70,24 @@ async def test_source_contract_maps_telethon_messages_to_domain() -> None:
     result = await source.fetch_after(Checkpoint(1))
 
     assert result == (
-        Message(2, datetime(2026, 7, 20, 8, 30, tzinfo=UTC), "message", "https://t.me/mti/2", None, None, None),
-        Message(3, datetime(2026, 7, 20, 8, 30, tzinfo=UTC), "message", "https://t.me/mti/3", None, None, None),
+        Message(
+            2,
+            datetime(2026, 7, 20, 8, 30, tzinfo=UTC),
+            "message",
+            "https://t.me/mti/2",
+            None,
+            None,
+            None,
+        ),
+        Message(
+            3,
+            datetime(2026, 7, 20, 8, 30, tzinfo=UTC),
+            "message",
+            "https://t.me/mti/3",
+            None,
+            None,
+            None,
+        ),
     )
     assert client.requests == [(1, True)]
 
@@ -125,7 +142,7 @@ async def test_source_contract_reconnects_after_connection_failure() -> None:
         raise AssertionError("stream ended")
 
     result_task = asyncio.create_task(first_event())
-    while recovered.handler is None:
+    while recovered.handler is None:  # noqa: ASYNC110 - awaits a test double callback
         await asyncio.sleep(0)
     await recovered.handler(SimpleNamespace(message=message(21)))
     assert (await result_task).id == 21
@@ -140,7 +157,9 @@ async def test_source_contract_private_channel_normalization_and_media_metadata(
     raw.forward = SimpleNamespace(from_name="MTI")
     client = FakeClient([raw], entity=SimpleNamespace(username=None, id=-1001234567890))
 
-    result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_after(Checkpoint(1))
+    result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_after(
+        Checkpoint(1)
+    )
 
     assert result[0].text == ""
     assert result[0].media_type == "photo"

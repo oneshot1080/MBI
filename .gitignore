@@ -26,6 +26,8 @@ Modelfile
 .vscode/
 .claude/
 .pytest_cache/
+.pytest-tmp/
+.uv-cache/
 .python-version
 
 # Logs/Data

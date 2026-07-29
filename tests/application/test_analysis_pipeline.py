@@ -47,12 +47,19 @@ class RecordingBackend:
             "duplicate_groups": [],
             "overview": "No findings.",
             "findings": [],
-            "counts": {"processed": len(call.expected_message_ids), "excluded": 0, "duplicates": 0, "findings": 0},
+            "counts": {
+                "processed": len(call.expected_message_ids),
+                "excluded": 0,
+                "duplicates": 0,
+                "findings": 0,
+            },
         }
 
 
 @pytest.mark.asyncio
-async def test_pipeline_accounts_for_every_message_once_across_chunked_provider_calls(tmp_path: Path) -> None:
+async def test_pipeline_accounts_for_every_message_once_across_chunked_provider_calls(
+    tmp_path: Path,
+) -> None:
     backend = RecordingBackend()
     pipeline = AnalysisPipeline(backend)
     messages = (_message(1), _message(2), _message(3))
@@ -65,7 +72,9 @@ async def test_pipeline_accounts_for_every_message_once_across_chunked_provider_
     )
 
     assert result.processed_message_ids == (1, 2, 3)
-    assert [tuple(message.id for message in call.chunk.messages) for call in backend.extraction_calls] == [(1, 2), (3,)]
+    assert [
+        tuple(message.id for message in call.chunk.messages) for call in backend.extraction_calls
+    ] == [(1, 2), (3,)]
     assert backend.synthesis_calls[0].expected_message_ids == (1, 2, 3)
 
 
@@ -75,7 +84,12 @@ async def test_pipeline_rejects_unreadable_analyzer_marker_before_synthesis(tmp_
         async def extract(self, call: ExtractionCall, artifacts: Path) -> dict[str, object]:
             return {
                 "accounts": [
-                    {"message_id": message.id, "disposition": "excluded", "matched_rule_ids": [], "evidence": ["Input content unavailable"]}
+                    {
+                        "message_id": message.id,
+                        "disposition": "excluded",
+                        "matched_rule_ids": [],
+                        "evidence": ["Input content unavailable"],
+                    }
                     for message in call.chunk.messages
                 ]
             }

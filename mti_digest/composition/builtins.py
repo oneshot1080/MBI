@@ -13,12 +13,26 @@ from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
 from mti_digest.adapters.report.filesystem import FilesystemReportAdapter
 from mti_digest.adapters.report.markdown import MarkdownReportAdapter
 from mti_digest.adapters.source.telegram import TelegramMessageSource
-from mti_digest.adapters.state.filesystem import FilesystemCheckpointStore
-from mti_digest.application.ports import ReportStore, RunManifestStore
-from mti_digest.composition.registry import CheckpointRepository, ComponentRegistry, Repositories
+from mti_digest.adapters.state.checkpoint import (
+    FilesystemCheckpointRepository,
+)
+from mti_digest.adapters.state.manifest import FilesystemRunManifestRepository
+from mti_digest.application.ports import (
+    Analyzer,
+    ReportPublisher,
+    ReportStore,
+    RunManifestStore,
+)
+from mti_digest.composition.registry import (
+    CheckpointRepository,
+    ComponentRegistry,
+    Repositories,
+)
 from mti_digest.configuration.models import ProductionConfig
-from mti_digest.domain.models import Checkpoint, RunManifest
-from mti_digest.runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
+from mti_digest.runtime.dispatch import (
+    ImmediateDispatchPolicy,
+    MicroBatchDispatchPolicy,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,43 +42,13 @@ class FilesystemRepositories:
     reports: ReportStore
 
 
-@dataclass(frozen=True, slots=True)
-class FilesystemCheckpointRepository:
-    """Translate the durable filesystem state shape to application ports."""
-
-    store: FilesystemCheckpointStore
-
-    @property
-    def state_dir(self) -> Path:
-        return self.store.state_dir
-
-    def load(self) -> Checkpoint | None:
-        state = self.store.load()
-        return None if state is None else Checkpoint(state.last_processed_message_id)
-
-    def load_required(self) -> Checkpoint:
-        return self.store.load_required()
-
-    def bootstrap(self, latest_id: int) -> Checkpoint:
-        return self.store.bootstrap(latest_id)
-
-    def commit(self, checkpoint: Checkpoint) -> Checkpoint:
-        return self.store.commit(checkpoint)
-
-    def rebase(self, checkpoint: Checkpoint) -> Checkpoint:
-        return self.store.rebase(checkpoint)
-
-    def write_manifest(self, manifest: RunManifest) -> None:
-        self.store.write_manifest(manifest)
-
-
 def create_builtin_registry() -> ComponentRegistry:
     """Create a fresh registry; it is safe to customize per application instance."""
     registry = ComponentRegistry()
     registry.sources.register(
         "telegram", lambda config: TelegramMessageSource(config.providers.telegram)
     )
-    registry.analyzers.register("codex", CodexAnalysisAdapter)
+    registry.analyzers.register("codex", _codex_analyzer)
     registry.renderers.register("markdown", lambda _config: MarkdownReportAdapter())
     registry.publishers.register("telegram", _telegram_publisher)
     registry.repositories.register("filesystem", _filesystem_repositories)
@@ -73,9 +57,7 @@ def create_builtin_registry() -> ComponentRegistry:
     return registry
 
 
-def _telegram_publisher(
-    config: ProductionConfig, http: aiohttp.ClientSession
-) -> TelegramReportPublisher:
+def _telegram_publisher(config: ProductionConfig, http: aiohttp.ClientSession) -> ReportPublisher:
     telegram = config.providers.telegram
     resilience = config.resilience
     return TelegramReportPublisher(
@@ -86,9 +68,16 @@ def _telegram_publisher(
     )
 
 
+def _codex_analyzer(config: ProductionConfig) -> Analyzer:
+    return CodexAnalysisAdapter(config)
+
+
 def _filesystem_repositories(state_dir: Path, report_dir: Path) -> Repositories:
-    store = FilesystemCheckpointRepository(FilesystemCheckpointStore(state_dir))
-    return FilesystemRepositories(store, store, FilesystemReportAdapter(report_dir))
+    return FilesystemRepositories(
+        FilesystemCheckpointRepository(state_dir),
+        FilesystemRunManifestRepository(state_dir),
+        FilesystemReportAdapter(report_dir),
+    )
 
 
 def _micro_batch_policy(config: ProductionConfig) -> MicroBatchDispatchPolicy:

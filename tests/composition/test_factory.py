@@ -4,24 +4,31 @@ from pathlib import Path
 
 import pytest
 
+from mti_digest.adapters.state.checkpoint import FilesystemCheckpointRepository
 from mti_digest.composition.application import ApplicationFactory
 from mti_digest.composition.builtins import create_builtin_registry
 from mti_digest.composition.registry import ComponentResolutionError
-from mti_digest.composition.builtins import FilesystemCheckpointRepository
 from mti_digest.configuration.loader import load_production_config
 
 
 def _settings():
     return load_production_config(
         Path("config/production.toml"),
-        {"MTI_API_ID": "1", "MTI_API_HASH": "hash", "MTI_SOURCE_SESSION": "session",
-         "MTI_SOURCE_CHANNEL": "source", "MTI_BOT_TOKEN": "token", "MTI_DESTINATION_CHAT": "1",
-         "MTI_CODEX_BIN": "codex"},
+        {
+            "MTI_API_ID": "1",
+            "MTI_API_HASH": "hash",
+            "MTI_SOURCE_SESSION": "session",
+            "MTI_SOURCE_CHANNEL": "source",
+            "MTI_BOT_TOKEN": "token",
+            "MTI_DESTINATION_CHAT": "1",
+            "MTI_CODEX_BIN": "codex",
+        },
     )
 
 
 def test_factory_reports_unknown_component_path() -> None:
     from dataclasses import replace
+
     settings = replace(_settings(), components=replace(_settings().components, source="missing"))
 
     with pytest.raises(ComponentResolutionError, match=r"components\.source.*missing"):

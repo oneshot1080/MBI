@@ -110,7 +110,9 @@ def validate_extraction(
             _raise("matched disposition requires at least one rule id")
         if disposition in {"excluded", "duplicate"} and rule_ids:
             _raise(f"{disposition} disposition cannot have rule ids")
-    return ChunkResult(0, tuple(_integer(account, "message_id") for account in accounts), _json(payload))
+    return ChunkResult(
+        0, tuple(_integer(account, "message_id") for account in accounts), _json(payload)
+    )
 
 
 def validate_synthesis(
@@ -128,11 +130,15 @@ def validate_synthesis(
     findings = _objects(payload, "findings")
     _validate_known_rules(findings, enabled_rule_ids)
     if allowed_priorities is not None:
-        invalid = sorted({_string(finding, "priority") for finding in findings} - allowed_priorities)
+        invalid = sorted(
+            {_string(finding, "priority") for finding in findings} - allowed_priorities
+        )
         if invalid:
             _raise(f"unknown priority: {', '.join(invalid)}")
     _validate_counts(payload, processed, excluded, findings)
-    duplicate_groups = _duplicate_groups(_objects(payload, "duplicate_groups"), expected_ids, source_links)
+    duplicate_groups = _duplicate_groups(
+        _objects(payload, "duplicate_groups"), expected_ids, source_links
+    )
     return AnalysisResult(
         findings=tuple(_finding(item, expected_ids, source_links) for item in findings),
         summary=_string(payload, "overview"),
@@ -171,11 +177,19 @@ def _validate_known_rules(entries: Iterable[JsonObject], enabled_rule_ids: set[s
 
 def _validate_supported_evidence(accounts: Iterable[JsonObject]) -> None:
     markers = (
-        "no message content", "input content unavailable", "input content could not be inspected",
-        "input and rules files could not be read", "no supported matching evidence",
+        "no message content",
+        "input content unavailable",
+        "input content could not be inspected",
+        "input and rules files could not be read",
+        "no supported matching evidence",
         "workspace read-only sandbox failed",
     )
-    if any(marker in evidence.casefold() for account in accounts for evidence in _strings(account, "evidence") for marker in markers):
+    if any(
+        marker in evidence.casefold()
+        for account in accounts
+        for evidence in _strings(account, "evidence")
+        for marker in markers
+    ):
         _raise("unsupported analyzer evidence: analyzer could not inspect input")
 
 
@@ -191,25 +205,42 @@ def _validate_exact_ids(actual: Iterable[int], expected: set[int]) -> None:
         _raise(f"unknown message ids: {', '.join(map(str, extra))}")
 
 
-def _finding(value: JsonObject, expected_ids: set[int], links: Mapping[int, str | None] | None) -> Finding:
+def _finding(
+    value: JsonObject, expected_ids: set[int], links: Mapping[int, str | None] | None
+) -> Finding:
     refs = _source_refs(_objects(value, "source_refs"), expected_ids, links)
     confidence = value["confidence"]
     return Finding(
-        _string(value, "rule_id"), _string(value, "priority"), _string(value, "summary"),
-        _strings(value, "evidence"), refs, float(cast(int | float, confidence)),
-        _strings(value, "matched_rule_ids"), _strings(value, "uncertainty"),
-        _strings(value, "recommended_actions"), _strings(value, "cves"), _strings(value, "cvss"),
-        _optional_string(value, "exploitation_status"), _strings(value, "affected_products"),
-        _strings(value, "platforms"), _strings(value, "regions"), _strings(value, "targets"),
+        _string(value, "rule_id"),
+        _string(value, "priority"),
+        _string(value, "summary"),
+        _strings(value, "evidence"),
+        refs,
+        float(cast(int | float, confidence)),
+        _strings(value, "matched_rule_ids"),
+        _strings(value, "uncertainty"),
+        _strings(value, "recommended_actions"),
+        _strings(value, "cves"),
+        _strings(value, "cvss"),
+        _optional_string(value, "exploitation_status"),
+        _strings(value, "affected_products"),
+        _strings(value, "platforms"),
+        _strings(value, "regions"),
+        _strings(value, "targets"),
         _strings(value, "malware_or_actor"),
     )
 
 
-def _duplicate_groups(values: Iterable[JsonObject], expected_ids: set[int], links: Mapping[int, str | None] | None) -> tuple[DuplicateGroup, ...]:
+def _duplicate_groups(
+    values: Iterable[JsonObject], expected_ids: set[int], links: Mapping[int, str | None] | None
+) -> tuple[DuplicateGroup, ...]:
     groups: list[DuplicateGroup] = []
     used: set[int] = set()
     for value in values:
-        canonical, duplicates = _integer(value, "canonical_message_id"), _integers(value, "duplicate_message_ids")
+        canonical, duplicates = (
+            _integer(value, "canonical_message_id"),
+            _integers(value, "duplicate_message_ids"),
+        )
         ids = (canonical, *duplicates)
         _validate_exact_ids(ids, set(ids))
         unknown, overlap = set(ids) - expected_ids, used.intersection(ids)
@@ -225,8 +256,13 @@ def _duplicate_groups(values: Iterable[JsonObject], expected_ids: set[int], link
     return tuple(groups)
 
 
-def _source_refs(values: Iterable[JsonObject], expected_ids: set[int], links: Mapping[int, str | None] | None) -> tuple[SourceReference, ...]:
-    refs = tuple(SourceReference(_integer(value, "message_id"), _optional_string(value, "link")) for value in values)
+def _source_refs(
+    values: Iterable[JsonObject], expected_ids: set[int], links: Mapping[int, str | None] | None
+) -> tuple[SourceReference, ...]:
+    refs = tuple(
+        SourceReference(_integer(value, "message_id"), _optional_string(value, "link"))
+        for value in values
+    )
     _validate_exact_ids((ref.message_id for ref in refs), {ref.message_id for ref in refs})
     for ref in refs:
         if ref.message_id not in expected_ids:
@@ -239,9 +275,22 @@ def _source_refs(values: Iterable[JsonObject], expected_ids: set[int], links: Ma
     return refs
 
 
-def _validate_counts(payload: JsonObject, processed: tuple[int, ...], excluded: tuple[int, ...], findings: tuple[JsonObject, ...]) -> None:
+def _validate_counts(
+    payload: JsonObject,
+    processed: tuple[int, ...],
+    excluded: tuple[int, ...],
+    findings: tuple[JsonObject, ...],
+) -> None:
     counts = _object(payload, "counts")
-    expected = {"processed": len(processed), "excluded": len(excluded), "duplicates": sum(len(_integers(group, "duplicate_message_ids")) for group in _objects(payload, "duplicate_groups")), "findings": len(findings)}
+    expected = {
+        "processed": len(processed),
+        "excluded": len(excluded),
+        "duplicates": sum(
+            len(_integers(group, "duplicate_message_ids"))
+            for group in _objects(payload, "duplicate_groups")
+        ),
+        "findings": len(findings),
+    }
     for name, value in expected.items():
         if _integer(counts, name) != value:
             _raise(f"{name} count does not match actual contents")
@@ -291,7 +340,9 @@ def _integer(value: JsonObject, key: str) -> int:
 
 def _integers(value: JsonObject, key: str) -> tuple[int, ...]:
     candidate = value[key]
-    if not isinstance(candidate, list) or any(isinstance(item, bool) or not isinstance(item, int) for item in candidate):
+    if not isinstance(candidate, list) or any(
+        isinstance(item, bool) or not isinstance(item, int) for item in candidate
+    ):
         raise ValidationError(f"{key} must be an array of integers")
     return tuple(cast(list[int], candidate))
 

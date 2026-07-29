@@ -50,7 +50,9 @@ class CodexCliAnalyzer:
         payload = await self._run(
             "extract",
             {
-                "messages": [json.loads(canonical_message_json(message)) for message in call.chunk.messages],
+                "messages": [
+                    json.loads(canonical_message_json(message)) for message in call.chunk.messages
+                ],
             },
             call.policy.projection(),
             artifacts,
@@ -85,7 +87,10 @@ class CodexCliAnalyzer:
         artifacts.mkdir(parents=True, exist_ok=True)
         self._restrict(artifacts, directory=True)
         input_path, rules_path, schema_path, result_path = (
-            artifacts / "input.json", artifacts / "rules.json", artifacts / "output.schema.json", artifacts / "result.json"
+            artifacts / "input.json",
+            artifacts / "rules.json",
+            artifacts / "output.schema.json",
+            artifacts / "result.json",
         )
         self._write_json(input_path, payload)
         self._write_json(rules_path, policy)
@@ -95,16 +100,36 @@ class CodexCliAnalyzer:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
         prompt = (self._prompts / f"{stage}.md").read_text(encoding="utf-8").strip()
         command = (
-            self._config.providers.codex.binary.as_posix(), "exec", "--ephemeral", "--skip-git-repo-check",
-            "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--model",
-            self._config.providers.codex.model, "--output-schema", str(schema_path), "--output-last-message",
-            str(result_path), "--cd", str(artifacts), f"{prompt}\n\nRead input JSON from input.json and rules from rules.json.",
+            self._config.providers.codex.binary.as_posix(),
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--sandbox",
+            "read-only",
+            "--model",
+            self._config.providers.codex.model,
+            "--output-schema",
+            str(schema_path),
+            "--output-last-message",
+            str(result_path),
+            "--cd",
+            str(artifacts),
+            f"{prompt}\n\nRead input JSON from input.json and rules from rules.json.",
         )
         try:
-            process = cast(_Process, await asyncio.create_subprocess_exec(
-                *command, env=self._child_environment(), stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True,
-            ))
+            process = cast(
+                _Process,
+                await asyncio.create_subprocess_exec(
+                    *command,
+                    env=self._child_environment(),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                ),
+            )
             try:
                 async with asyncio.timeout(self._config.resilience.codex_timeout_seconds):
                     _, stderr = await process.communicate()
@@ -114,7 +139,9 @@ class CodexCliAnalyzer:
         except OSError as error:
             raise AnalysisError(f"unable to invoke Codex: {error}") from error
         if process.returncode != 0:
-            raise AnalysisError(f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[:_STDERR_LIMIT]}")
+            raise AnalysisError(
+                f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[:_STDERR_LIMIT]}"
+            )
         self._restrict(result_path)
         try:
             value = json.loads(result_path.read_text(encoding="utf-8"))
@@ -126,20 +153,32 @@ class CodexCliAnalyzer:
 
     def _schema(self, stage: str, expected_ids: set[int]) -> JsonObject:
         schema_name = {"extract": "extraction", "synthesize": "synthesis"}[stage]
-        value = json.loads((self._schemas / f"{schema_name}.schema.json").read_text(encoding="utf-8"))
+        value = json.loads(
+            (self._schemas / f"{schema_name}.schema.json").read_text(encoding="utf-8")
+        )
         schema = cast(JsonObject, value)
         properties = cast(dict[str, object], schema["properties"])
         required = cast(list[str], schema["required"])
         if stage == "extract":
             account = deepcopy(cast(JsonObject, cast(JsonObject, properties["accounts"])["items"]))
-            properties["accounts"] = _account_map(account, expected_ids, "disposition", ("matched", "excluded", "duplicate"))
+            properties["accounts"] = _account_map(
+                account, expected_ids, "disposition", ("matched", "excluded", "duplicate")
+            )
             return schema
         properties.pop("processed_message_ids")
         properties.pop("excluded_message_ids")
         required.remove("processed_message_ids")
         required.remove("excluded_message_ids")
         properties["message_accounts"] = _account_map(
-            {"type": "object", "additionalProperties": False, "required": ["message_id", "disposition"], "properties": {"message_id": {"type": "integer"}, "disposition": {"type": "string", "enum": ["processed", "excluded"]}}},
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["message_id", "disposition"],
+                "properties": {
+                    "message_id": {"type": "integer"},
+                    "disposition": {"type": "string", "enum": ["processed", "excluded"]},
+                },
+            },
             expected_ids,
             "disposition",
             ("processed", "excluded"),
@@ -161,15 +200,30 @@ class CodexCliAnalyzer:
         accounts = payload.get("message_accounts")
         if not isinstance(accounts, Mapping):
             return payload
-        values = tuple(cast(JsonObject, value) for value in accounts.values() if isinstance(value, Mapping))
+        values = tuple(
+            cast(JsonObject, value) for value in accounts.values() if isinstance(value, Mapping)
+        )
         normalized = dict(payload)
         normalized.pop("message_accounts", None)
-        normalized["processed_message_ids"] = [_integer(value, "message_id") for value in values if value.get("disposition") == "processed"]
-        normalized["excluded_message_ids"] = [_integer(value, "message_id") for value in values if value.get("disposition") == "excluded"]
+        normalized["processed_message_ids"] = [
+            _integer(value, "message_id")
+            for value in values
+            if value.get("disposition") == "processed"
+        ]
+        normalized["excluded_message_ids"] = [
+            _integer(value, "message_id")
+            for value in values
+            if value.get("disposition") == "excluded"
+        ]
         return normalized
 
     def _write_json(self, path: Path, value: Mapping[str, object]) -> None:
-        path.write_text(json.dumps(_plain_json(value), ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        path.write_text(
+            json.dumps(
+                _plain_json(value), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ),
+            encoding="utf-8",
+        )
         self._restrict(path)
 
     def _child_environment(self) -> dict[str, str]:
@@ -222,14 +276,23 @@ class CodexAnalysisAdapter:
             RetryingAnalysisBackend(CodexCliAnalyzer(config), config.resilience.codex_max_attempts)
         )
 
-    async def extract(self, chunk: "MessageChunk", policy: AnalysisPolicy, run_dir: Path) -> ChunkResult:
+    async def extract(
+        self, chunk: "MessageChunk", policy: AnalysisPolicy, run_dir: Path
+    ) -> ChunkResult:
         return await self._pipeline.extract(chunk, policy, run_dir)
 
     async def synthesize(
-        self, chunks: tuple[ChunkResult, ...], policy: AnalysisPolicy, expected_message_ids: frozenset[int], run_dir: Path,
-        *, source_links: Mapping[int, str | None],
+        self,
+        chunks: tuple[ChunkResult, ...],
+        policy: AnalysisPolicy,
+        expected_message_ids: frozenset[int],
+        run_dir: Path,
+        *,
+        source_links: Mapping[int, str | None],
     ) -> AnalysisResult:
-        return await self._pipeline.synthesize(chunks, policy, expected_message_ids, run_dir, source_links=source_links)
+        return await self._pipeline.synthesize(
+            chunks, policy, expected_message_ids, run_dir, source_links=source_links
+        )
 
 
 from mti_digest.application.stages import MessageChunk  # noqa: E402
@@ -245,7 +308,9 @@ def _plain_json(value: object) -> object:
     raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
 
-def _account_map(account: JsonObject, expected_ids: set[int], disposition_key: str, allowed: tuple[str, ...]) -> JsonObject:
+def _account_map(
+    account: JsonObject, expected_ids: set[int], disposition_key: str, allowed: tuple[str, ...]
+) -> JsonObject:
     properties: dict[str, object] = {}
     for message_id in sorted(expected_ids):
         value = deepcopy(dict(account))
@@ -253,7 +318,12 @@ def _account_map(account: JsonObject, expected_ids: set[int], disposition_key: s
         item_properties["message_id"] = {"type": "integer", "const": message_id}
         item_properties[disposition_key] = {"type": "string", "enum": list(allowed)}
         properties[str(message_id)] = value
-    return {"type": "object", "additionalProperties": False, "required": [str(item) for item in sorted(expected_ids)], "properties": properties}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [str(item) for item in sorted(expected_ids)],
+        "properties": properties,
+    }
 
 
 def _integer(value: JsonObject, key: str) -> int:

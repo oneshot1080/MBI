@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TextIO, Protocol
+from typing import Protocol, TextIO
 
 from mti_digest.bootstrap import build_application
 from mti_digest.configuration.loader import load_production_config

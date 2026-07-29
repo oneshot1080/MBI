@@ -66,7 +66,9 @@ class RendererBuilder(Protocol):
 
 
 class PublisherBuilder(Protocol):
-    def __call__(self, config: ProductionConfig, http: aiohttp.ClientSession) -> ReportPublisher: ...
+    def __call__(
+        self, config: ProductionConfig, http: aiohttp.ClientSession
+    ) -> ReportPublisher: ...
 
 
 class CheckpointRepository(CheckpointStore, Protocol):
@@ -100,14 +102,25 @@ class ComponentRegistry:
         self.analyzers: NamedRegistry[AnalyzerBuilder] = NamedRegistry("components.analyzer")
         self.renderers: NamedRegistry[RendererBuilder] = NamedRegistry("components.renderer")
         self.publishers: NamedRegistry[PublisherBuilder] = NamedRegistry("components.publisher")
-        self.repositories: NamedRegistry[RepositoryBuilder] = NamedRegistry("components.state_store")
+        self.repositories: NamedRegistry[RepositoryBuilder] = NamedRegistry(
+            "components.state_store"
+        )
         self.dispatch_policies: NamedRegistry[DispatchPolicyBuilder] = NamedRegistry(
             "service.realtime.dispatch_policy"
         )
 
 
 __all__ = [
-    "AnalyzerBuilder", "CheckpointRepository", "ComponentRegistry", "ComponentResolutionError", "DispatchPolicyBuilder",
-    "DuplicateComponentError", "NamedRegistry", "PublisherBuilder", "RendererBuilder",
-    "Repositories", "RepositoryBuilder", "SourceBuilder",
+    "AnalyzerBuilder",
+    "CheckpointRepository",
+    "ComponentRegistry",
+    "ComponentResolutionError",
+    "DispatchPolicyBuilder",
+    "DuplicateComponentError",
+    "NamedRegistry",
+    "PublisherBuilder",
+    "RendererBuilder",
+    "Repositories",
+    "RepositoryBuilder",
+    "SourceBuilder",
 ]

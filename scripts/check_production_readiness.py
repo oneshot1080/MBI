@@ -15,9 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.config import load_config
-from mti_digest.models import AppConfig
-
+from mti_digest.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
 
 Status = Literal["PASS", "FAIL", "SKIP"]
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -82,22 +80,30 @@ def _local_checks(config_path: Path, deps: Dependencies) -> list[CheckResult]:
         _check_text_file(
             "systemd service",
             deps.root / "systemd" / "mti-digest.service",
-            ("User=mti-digest", "EnvironmentFile=/etc/mti-digest/mti-digest.env", "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run"),
+            (
+                "User=mti-digest",
+                "EnvironmentFile=/etc/mti-digest/mti-digest.env",
+                "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run",
+            ),
         ),
         _check_text_file(
             "systemd timer",
             deps.root / "systemd" / "mti-digest.timer",
             ("OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh", "Unit=mti-digest.service"),
         ),
-        _check_text_file("deploy script", deps.root / "deploy.sh", ("sync) sync ;;", "check) check ;;")),
+        _check_text_file(
+            "deploy script", deps.root / "deploy.sh", ("sync) sync ;;", "check) check ;;")
+        ),
         _check_file("runbook", deps.root / "docs" / "RUNBOOK.md"),
         _check_git_worktree(deps.git_status()),
     ]
 
 
-def _runtime_checks(config_path: Path, deps: Dependencies) -> tuple[list[CheckResult], AppConfig | None]:
+def _runtime_checks(
+    config_path: Path, deps: Dependencies
+) -> tuple[list[CheckResult], ProductionConfig | None]:
     try:
-        config = load_config(config_path, deps.environ)
+        config = load_production_config(config_path, deps.environ)
     except Exception as error:
         return [CheckResult("runtime configuration", "FAIL", _error_detail(error))], None
 
@@ -105,20 +111,22 @@ def _runtime_checks(config_path: Path, deps: Dependencies) -> tuple[list[CheckRe
     if all(result.status == "PASS" for result in results):
         results.append(_run_cli_check("Codex validation", ("validate",), config_path, deps))
     else:
-        results.append(CheckResult("Codex validation", "SKIP", "runtime prerequisites did not pass"))
+        results.append(
+            CheckResult("Codex validation", "SKIP", "runtime prerequisites did not pass")
+        )
     return results, config
 
 
 def _check_placeholder_config(config_path: Path, environ: Mapping[str, str]) -> CheckResult:
     try:
-        load_config(config_path, {**_PLACEHOLDERS, **environ})
+        load_production_config(config_path, {**_PLACEHOLDERS, **environ})
     except Exception as error:
         return CheckResult("configuration", "FAIL", _error_detail(error))
     return CheckResult("configuration", "PASS", "valid with placeholder credentials")
 
 
-def _check_telegram_session(config: AppConfig) -> CheckResult:
-    session = config.telegram.session
+def _check_telegram_session(config: ProductionConfig) -> CheckResult:
+    session = config.providers.telegram.session
     try:
         session.resolve(strict=False).relative_to(_SERVICE_STATE_ROOT)
     except ValueError:
@@ -128,14 +136,16 @@ def _check_telegram_session(config: AppConfig) -> CheckResult:
     return CheckResult("Telegram session", "PASS", "service-compatible")
 
 
-def _check_codex_binary(config: AppConfig) -> CheckResult:
-    binary = config.codex.binary
+def _check_codex_binary(config: ProductionConfig) -> CheckResult:
+    binary = config.providers.codex.binary
     if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
         return CheckResult("Codex executable", "FAIL", "missing or not executable")
     return CheckResult("Codex executable", "PASS", "service-compatible")
 
 
-def _run_cli_check(name: str, arguments: Sequence[str], config_path: Path, deps: Dependencies) -> CheckResult:
+def _run_cli_check(
+    name: str, arguments: Sequence[str], config_path: Path, deps: Dependencies
+) -> CheckResult:
     command = (sys.executable, "-m", "mti_digest", *arguments, "--config", str(config_path))
     try:
         completed = deps.run_command(command)
@@ -184,7 +194,9 @@ def _error_detail(error: Exception) -> str:
 
 
 def main(argv: Sequence[str] | None = None, deps: Dependencies | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check MTI production readiness without delivering a report")
+    parser = argparse.ArgumentParser(
+        description="Check MTI production readiness without delivering a report"
+    )
     parser.add_argument("mode", choices=("local", "runtime", "full"))
     parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
     arguments = parser.parse_args(argv)

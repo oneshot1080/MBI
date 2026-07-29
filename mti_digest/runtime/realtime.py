@@ -8,7 +8,11 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
 from mti_digest.application.ports import RealtimeMessageSource
-from mti_digest.application.run_digest import RunDigest, RunDigestDependencies, RunDigestRequest
+from mti_digest.application.run_digest import (
+    RunDigest,
+    RunDigestDependencies,
+    RunDigestRequest,
+)
 from mti_digest.domain.models import Message
 from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState

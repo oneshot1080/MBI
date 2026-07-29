@@ -10,15 +10,20 @@ from types import MappingProxyType
 
 import aiohttp
 
-from mti_digest.adapters.state.filesystem import FilesystemRunLock
+from mti_digest.adapters.state.checkpoint import FilesystemRunLock
 from mti_digest.application.ports import (
     Analyzer,
     RealtimeMessageSource,
     ReportRenderer,
     ReportStore,
+    RunLock,
     RunManifestStore,
 )
-from mti_digest.application.run_digest import RunDigest, RunDigestDependencies, RunDigestRequest
+from mti_digest.application.run_digest import (
+    RunDigest,
+    RunDigestDependencies,
+    RunDigestRequest,
+)
 from mti_digest.composition.builtins import create_builtin_registry
 from mti_digest.composition.registry import (
     CheckpointRepository,
@@ -117,7 +122,7 @@ class Application:
             source=self.source,
             checkpoints=self.repositories.checkpoints,
             manifests=self.repositories.manifests,
-            lock_factory=FilesystemRunLock,
+            lock_factory=_run_lock,
             analyzer=self.analyzer,
             renderer=self.renderer,
             reports=self.repositories.reports,
@@ -178,6 +183,10 @@ def _analysis_policy(config: ProductionConfig) -> AnalysisPolicy:
         priorities=MappingProxyType(dict(config.rules.priorities)),
         evidence_policy=_json_mapping(config.rules.evidence_policy),
     )
+
+
+def _run_lock(path: Path) -> RunLock:
+    return FilesystemRunLock(path)
 
 
 def _json_mapping(values: Mapping[str, object]) -> Mapping[str, JsonValue]:

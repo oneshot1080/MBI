@@ -41,8 +41,16 @@ from mti_digest.errors import (
 )
 
 RunStatus = Literal[
-    "started", "no_new_messages", "analyzed", "rendered", "summary_sent",
-    "delivered", "committed", "delivered_uncommitted", "failed", "dry_run",
+    "started",
+    "no_new_messages",
+    "analyzed",
+    "rendered",
+    "summary_sent",
+    "delivered",
+    "committed",
+    "delivered_uncommitted",
+    "failed",
+    "dry_run",
 ]
 
 
@@ -79,31 +87,51 @@ class RunDigestDependencies:
 class RunDigest:
     """Fetch, analyze, deliver, then advance a checkpoint in one explicit order."""
 
-    async def execute(self, request: RunDigestRequest, dependencies: RunDigestDependencies) -> RunOutcome:
+    async def execute(
+        self, request: RunDigestRequest, dependencies: RunDigestDependencies
+    ) -> RunOutcome:
         with dependencies.lock_factory(request.lock_path):
             started_at = _aware(dependencies.clock())
             checkpoint = dependencies.checkpoints.load_required()
-            manifest = _manifest(_pending_run_id(checkpoint, request.policy), started_at, request.policy)
+            manifest = _manifest(
+                _pending_run_id(checkpoint, request.policy), started_at, request.policy
+            )
             dependencies.manifests.write_manifest(manifest)
             try:
-                messages = _ordered(request.messages) if request.messages is not None else _ordered(
-                    await dependencies.source.fetch_after(checkpoint)
+                messages = (
+                    _ordered(request.messages)
+                    if request.messages is not None
+                    else _ordered(await dependencies.source.fetch_after(checkpoint))
                 )
                 if not messages:
-                    finished = replace(manifest, status="no_new_messages", completed_at=_aware(dependencies.clock()))
+                    finished = replace(
+                        manifest,
+                        status="no_new_messages",
+                        completed_at=_aware(dependencies.clock()),
+                    )
                     dependencies.manifests.write_manifest(finished)
-                    return RunOutcome("no_new_messages", finished.run_id, checkpoint=checkpoint.last_processed_message_id)
+                    return RunOutcome(
+                        "no_new_messages",
+                        finished.run_id,
+                        checkpoint=checkpoint.last_processed_message_id,
+                    )
 
                 run_id = _run_id(messages, request.policy)
                 manifest = _manifest(run_id, started_at, request.policy, messages)
                 dependencies.manifests.write_manifest(manifest)
                 analysis, chunk_count = await self._analyze(messages, run_id, request, dependencies)
-                manifest = replace(manifest, status="analyzed", chunk_count=chunk_count, completed_at=_aware(dependencies.clock()))
+                manifest = replace(
+                    manifest,
+                    status="analyzed",
+                    chunk_count=chunk_count,
+                    completed_at=_aware(dependencies.clock()),
+                )
                 dependencies.manifests.write_manifest(manifest)
                 report = dependencies.renderer.render(
                     analysis,
                     ReportContext(
-                        processed_ids=analysis.processed_message_ids or tuple(item.id for item in messages),
+                        processed_ids=analysis.processed_message_ids
+                        or tuple(item.id for item in messages),
                         excluded_ids=analysis.excluded_message_ids,
                         local_time=started_at,
                         timezone=request.timezone,
@@ -116,18 +144,24 @@ class RunDigest:
                 )
                 report_path = dependencies.reports.write(report)
                 manifest = replace(
-                    manifest, status="rendered", artifact_id=report_path.name,
+                    manifest,
+                    status="rendered",
+                    artifact_id=report_path.name,
                     completed_at=_aware(dependencies.clock()),
                 )
                 dependencies.manifests.write_manifest(manifest)
                 if request.dry_run:
-                    finished = replace(manifest, status="dry_run", completed_at=_aware(dependencies.clock()))
+                    finished = replace(
+                        manifest, status="dry_run", completed_at=_aware(dependencies.clock())
+                    )
                     dependencies.manifests.write_manifest(finished)
                     return RunOutcome("dry_run", run_id, report_path, messages[-1].id)
 
                 receipt = await dependencies.publisher.publish(report, report_path)
                 delivered = replace(
-                    manifest, status="delivered", delivery_state="delivered",
+                    manifest,
+                    status="delivered",
+                    delivery_state="delivered",
                     summary_message_id=receipt.summary_message_id,
                     document_message_id=receipt.document_message_id,
                     completed_at=_aware(dependencies.clock()),
@@ -136,9 +170,13 @@ class RunDigest:
                 manifest = delivered
                 # This is deliberately after the durable delivery manifest: delivery precedes checkpoint.
                 committed = dependencies.checkpoints.commit(Checkpoint(messages[-1].id))
-                finished = replace(delivered, status="committed", completed_at=_aware(dependencies.clock()))
+                finished = replace(
+                    delivered, status="committed", completed_at=_aware(dependencies.clock())
+                )
                 dependencies.manifests.write_manifest(finished)
-                return RunOutcome("delivered", run_id, report_path, committed.last_processed_message_id)
+                return RunOutcome(
+                    "delivered", run_id, report_path, committed.last_processed_message_id
+                )
             except Exception as error:
                 failure = _failed_manifest(manifest, error, dependencies.clock)
                 _record_safely(dependencies.manifests, failure)
@@ -153,7 +191,9 @@ class RunDigest:
         request: RunDigestRequest,
         dependencies: RunDigestDependencies,
     ) -> tuple[AnalysisResult, int]:
-        chunks = chunk_messages(messages, request.batch.messages_per_batch, request.batch.max_characters)
+        chunks = chunk_messages(
+            messages, request.batch.messages_per_batch, request.batch.max_characters
+        )
         run_dir = request.report_dir / ".runs" / run_id
         extracted = []
         for index, chunk in enumerate(chunks):
@@ -181,17 +221,28 @@ def _manifest(
 ) -> RunManifest:
     ids = tuple(item.id for item in messages)
     return RunManifest(
-        run_id=run_id, started_at=started_at, completed_at=started_at,
-        rules_hash=policy.rules_hash, message_count=len(ids),
-        message_id_min=min(ids) if ids else None, message_id_max=max(ids) if ids else None,
+        run_id=run_id,
+        started_at=started_at,
+        completed_at=started_at,
+        rules_hash=policy.rules_hash,
+        message_count=len(ids),
+        message_id_min=min(ids) if ids else None,
+        message_id_max=max(ids) if ids else None,
     )
 
 
-def _failed_manifest(manifest: RunManifest, error: Exception, clock: Callable[[], datetime]) -> RunManifest:
-    status: RunStatus = "delivered_uncommitted" if manifest.delivery_state == "delivered" else "failed"
+def _failed_manifest(
+    manifest: RunManifest, error: Exception, clock: Callable[[], datetime]
+) -> RunManifest:
+    status: RunStatus = (
+        "delivered_uncommitted" if manifest.delivery_state == "delivered" else "failed"
+    )
     return replace(
-        manifest, status=status, error_category=_error_category(error),
-        error_detail=type(error).__name__, completed_at=_aware(clock()),
+        manifest,
+        status=status,
+        error_category=_error_category(error),
+        error_detail=type(error).__name__,
+        completed_at=_aware(clock()),
     )
 
 

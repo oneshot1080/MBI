@@ -5,9 +5,9 @@ from collections.abc import Callable
 import pytest
 
 from mti_digest.composition.registry import (
-    NamedRegistry,
     ComponentResolutionError,
     DuplicateComponentError,
+    NamedRegistry,
 )
 
 

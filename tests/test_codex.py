@@ -12,7 +12,9 @@ from mti_digest.errors import AnalysisError
 
 
 @pytest.mark.asyncio
-async def test_retry_policy_retries_transport_failure_without_owning_validation(tmp_path: Path) -> None:
+async def test_retry_policy_retries_transport_failure_without_owning_validation(
+    tmp_path: Path,
+) -> None:
     class FlakyTransport:
         def __init__(self) -> None:
             self.calls = 0
@@ -29,7 +31,9 @@ async def test_retry_policy_retries_transport_failure_without_owning_validation(
     transport = FlakyTransport()
     backend = RetryingAnalysisBackend(transport, attempts=2)
 
-    payload = await backend.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+    payload = await backend.extract(
+        ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path
+    )
 
     assert payload == {"accounts": []}
     assert transport.calls == 2

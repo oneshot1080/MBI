@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mti_digest.application.run_digest import RunDigest, RunDigestDependencies, RunDigestRequest
+from mti_digest.application.run_digest import (
+    RunDigest,
+    RunDigestDependencies,
+    RunDigestRequest,
+)
 from mti_digest.domain.models import RunOutcome
 
 

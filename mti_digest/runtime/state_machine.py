@@ -32,5 +32,7 @@ class RealtimeStateMachine:
             RuntimeState.STOPPED: set(),
         }
         if target not in allowed[self.state]:
-            raise InvalidTransitionError(f"cannot transition from {self.state.name} to {target.name}")
+            raise InvalidTransitionError(
+                f"cannot transition from {self.state.name} to {target.name}"
+            )
         self.state = target

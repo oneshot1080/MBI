@@ -115,11 +115,15 @@ class TelegramMessageSource:
     async def _resolve_entity(self, client: Any) -> Any:
         return await client.get_entity(_source_channel_ref(self.config.source_channel))
 
-    async def _fetch(self, *, min_id: int = 0, limit: int = 0, reverse: bool) -> tuple[Message, ...]:
+    async def _fetch(
+        self, *, min_id: int = 0, limit: int = 0, reverse: bool
+    ) -> tuple[Message, ...]:
         try:
             async with self._client() as client:
                 entity = await self._resolve_entity(client)
-                return await self._collect(client, entity, min_id=min_id, limit=limit, reverse=reverse)
+                return await self._collect(
+                    client, entity, min_id=min_id, limit=limit, reverse=reverse
+                )
         except Exception as exc:
             raise _source_error("failed to fetch MTI messages", exc) from exc
 
@@ -192,7 +196,9 @@ def _message_url(entity: Any, message_id: int) -> str | None:
         return None
     if entity_id <= -1_000_000_000_000:
         return f"https://t.me/c/{str(abs(entity_id))[3:]}/{message_id}"
-    if entity_id > 0 and (getattr(entity, "megagroup", False) or getattr(entity, "broadcast", False)):
+    if entity_id > 0 and (
+        getattr(entity, "megagroup", False) or getattr(entity, "broadcast", False)
+    ):
         return f"https://t.me/c/{entity_id}/{message_id}"
     return None
 

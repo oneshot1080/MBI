@@ -55,9 +55,11 @@ def test_chunking_budgets_full_serialized_metadata_not_just_text():
         reply_to_id=1,
         forwarded_from="source-with-a-long-metadata-name" * 5,
     )
-    budget = len(canonical_message_json(first).encode("utf-8")) + len(
-        canonical_message_json(second).encode("utf-8")
-    ) - 1
+    budget = (
+        len(canonical_message_json(first).encode("utf-8"))
+        + len(canonical_message_json(second).encode("utf-8"))
+        - 1
+    )
 
     chunks = chunk_messages((first, second), max_messages=10, max_characters=budget)
 

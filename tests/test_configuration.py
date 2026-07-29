@@ -16,9 +16,7 @@ def _write_config(tmp_path: Path, *includes: tuple[str, str]) -> Path:
         names.append(name)
     root = tmp_path / "production.toml"
     root.write_text(
-        "config_version = 2\nincludes = ["
-        + ", ".join(f'"{name}"' for name in names)
-        + "]\n",
+        "config_version = 2\nincludes = [" + ", ".join(f'"{name}"' for name in names) + "]\n",
         encoding="utf-8",
     )
     return root
@@ -142,7 +140,10 @@ def test_loads_one_immutable_typed_config_from_responsibility_includes(tmp_path,
 
 def test_rejects_unknown_field_with_full_path(tmp_path, environment):
     includes = list(_valid_includes())
-    includes[0] = (includes[0][0], includes[0][1].replace("[service]\n", "[service]\nunknown = true\n"))
+    includes[0] = (
+        includes[0][0],
+        includes[0][1].replace("[service]\n", "[service]\nunknown = true\n"),
+    )
     with pytest.raises(ConfigError, match=r"service\.unknown"):
         load_production_config(_write_config(tmp_path, *includes), environment)
 
@@ -177,18 +178,27 @@ def test_rejects_environment_interpolation_outside_allowlist(tmp_path, environme
 
 def test_rejects_invalid_component_and_interval_with_field_paths(tmp_path, environment):
     includes = list(_valid_includes())
-    includes[2] = (includes[2][0], includes[2][1].replace('source = "telegram"', 'source = "unknown"'))
+    includes[2] = (
+        includes[2][0],
+        includes[2][1].replace('source = "telegram"', 'source = "unknown"'),
+    )
     with pytest.raises(ConfigError, match=r"components\.source"):
         load_production_config(_write_config(tmp_path, *includes), environment)
 
     includes = list(_valid_includes())
-    includes[6] = (includes[6][0], includes[6][1].replace("codex_timeout_seconds = 600", "codex_timeout_seconds = 0"))
+    includes[6] = (
+        includes[6][0],
+        includes[6][1].replace("codex_timeout_seconds = 600", "codex_timeout_seconds = 0"),
+    )
     with pytest.raises(ConfigError, match=r"resilience\.codex_timeout_seconds"):
         load_production_config(_write_config(tmp_path, *includes), environment)
 
 
 def test_rejects_overlapping_trigger_schedule(tmp_path, environment):
     includes = list(_valid_includes())
-    includes[0] = (includes[0][0], includes[0][1].replace('active_end = "18:00"', 'active_end = "06:00"'))
+    includes[0] = (
+        includes[0][0],
+        includes[0][1].replace('active_end = "18:00"', 'active_end = "06:00"'),
+    )
     with pytest.raises(ConfigError, match=r"service\.trigger\.active_end"):
         load_production_config(_write_config(tmp_path, *includes), environment)

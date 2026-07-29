@@ -90,7 +90,7 @@ def test_manifest_repository_round_trips_existing_production_format(tmp_path):
         error_category="state",
     )
 
-    repository.write(manifest)
+    repository.write_manifest(manifest)
 
     assert repository.load(manifest.run_id) == manifest
 
@@ -100,7 +100,7 @@ def test_manifest_repository_rejects_path_traversal(tmp_path):
     manifest = RunManifest("../escape", datetime.now(UTC), None, "rules", 0)
 
     with pytest.raises(StateError, match="invalid manifest run id"):
-        repository.write(manifest)
+        repository.write_manifest(manifest)
 
 
 def test_run_lock_rejects_concurrent_runs(tmp_path):

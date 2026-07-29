@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 from mti_digest.adapters.state.checkpoint import FilesystemCheckpointRepository
 from mti_digest.domain.models import Checkpoint
 

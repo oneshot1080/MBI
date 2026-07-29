@@ -13,8 +13,7 @@ from pathlib import Path
 
 from telethon import TelegramClient
 
-from mti_digest.config import load_config
-
+from mti_digest.configuration import load_production_config
 
 STATE_ROOT = Path("/var/lib/mti-digest")
 
@@ -50,14 +49,14 @@ async def setup(config_path: Path) -> None:
     session_path = _session_path()
     _prepare_parent(session_path)
 
-    config = load_config(config_path, os.environ)
-    if config.telegram.session.resolve(strict=False) != session_path:
+    config = load_production_config(config_path, os.environ)
+    if config.providers.telegram.session.resolve(strict=False) != session_path:
         raise SystemExit("MTI_SOURCE_SESSION does not match the supplied configuration")
 
     client = TelegramClient(str(session_path), api_id, api_hash)
     try:
         await client.start()
-        await client.get_entity(config.telegram.source_channel)
+        await client.get_entity(config.providers.telegram.source_channel)
     except Exception:
         raise SystemExit("Telegram authentication or source-channel access failed") from None
     finally:

@@ -62,7 +62,9 @@ class FakeClient:
 async def test_fetch_after_paginates_sorts_and_deduplicates() -> None:
     client = FakeClient([[msg(205), msg(204)], [msg(203), msg(203)]])
 
-    result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_after(Checkpoint(202))
+    result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_after(
+        Checkpoint(202)
+    )
 
     assert [item.id for item in result] == [203, 204, 205]
     assert client.iter_requests == [(202, True)]
@@ -92,7 +94,9 @@ async def test_fetch_unread_uses_dialog_checkpoint_without_marking_read() -> Non
 async def test_numeric_channel_reference_is_passed_as_integer() -> None:
     client = FakeClient([[msg(5)]])
 
-    await TelegramMessageSource(config("-1001234567890"), client_factory=lambda _: client).fetch_after(Checkpoint(1))
+    await TelegramMessageSource(
+        config("-1001234567890"), client_factory=lambda _: client
+    ).fetch_after(Checkpoint(1))
 
     assert client.channel == -1001234567890
 
@@ -107,4 +111,6 @@ async def test_source_wraps_provider_failures_with_safe_error() -> None:
             return None
 
     with pytest.raises(SourceError, match=r"failed to fetch MTI messages \(OSError\)"):
-        await TelegramMessageSource(config(), client_factory=lambda _: FailingClient()).fetch_after(Checkpoint(1))
+        await TelegramMessageSource(config(), client_factory=lambda _: FailingClient()).fetch_after(
+            Checkpoint(1)
+        )

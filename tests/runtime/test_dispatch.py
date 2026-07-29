@@ -5,7 +5,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mti_digest.domain.models import Message
-from mti_digest.runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
+from mti_digest.runtime.dispatch import (
+    ImmediateDispatchPolicy,
+    MicroBatchDispatchPolicy,
+)
 
 
 def _message(message_id: int) -> Message:

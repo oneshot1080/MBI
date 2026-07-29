@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from pathlib import Path
-from typing import Any, BinaryIO, TypeVar
+from typing import Any, BinaryIO, ParamSpec, TypeVar
 
 import aiohttp
 
@@ -17,24 +17,38 @@ from mti_digest.errors import DeliveryError
 _LOGGER = logging.getLogger(__name__)
 _SAFE_DESCRIPTION_LIMIT = 240
 T = TypeVar("T")
+P = ParamSpec("P")
 
 
-def _logged(operation: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
-    async def wrapped(*args: Any, **kwargs: Any) -> T:
+def _logged(operation: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, Coroutine[Any, Any, T]]:
+    async def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
         try:
             result = await operation(*args, **kwargs)
         except Exception:
-            _LOGGER.exception("telegram delivery operation failed", extra={"operation": operation.__name__})
+            _LOGGER.exception(
+                "telegram delivery operation failed", extra={"operation": operation.__name__}
+            )
             raise
-        _LOGGER.info("telegram delivery operation succeeded", extra={"operation": operation.__name__})
+        _LOGGER.info(
+            "telegram delivery operation succeeded", extra={"operation": operation.__name__}
+        )
         return result
+
     return wrapped
 
 
 class TelegramReportPublisher:
     """Deliver summary first and document second; receipt means both succeeded."""
 
-    def __init__(self, config: TelegramProviderConfig, *, http: aiohttp.ClientSession, max_attempts: int = 3, retry_delay_seconds: float = 2.0, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    def __init__(
+        self,
+        config: TelegramProviderConfig,
+        *,
+        http: aiohttp.ClientSession,
+        max_attempts: int = 3,
+        retry_delay_seconds: float = 2.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self._config = config
         self._http = http
         self._max_attempts = max_attempts
@@ -54,7 +68,15 @@ class TelegramReportPublisher:
         return await self._send_document(report, markdown_path)
 
     async def _send_message(self, summary: str) -> int:
-        return await self._request("sendMessage", {"chat_id": self._config.destination_chat, "text": summary, "parse_mode": "HTML", "disable_web_page_preview": True})
+        return await self._request(
+            "sendMessage",
+            {
+                "chat_id": self._config.destination_chat,
+                "text": summary,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+        )
 
     async def _send_document(self, report: RenderedReport, markdown_path: Path) -> int:
         def payload() -> tuple[aiohttp.FormData, BinaryIO]:
@@ -62,11 +84,16 @@ class TelegramReportPublisher:
             form = aiohttp.FormData()
             form.add_field("chat_id", str(self._config.destination_chat))
             form.add_field("caption", f"MTI Digest run: {report.run_id}")
-            form.add_field("document", document, filename=markdown_path.name, content_type="text/markdown")
+            form.add_field(
+                "document", document, filename=markdown_path.name, content_type="text/markdown"
+            )
             return form, document
+
         return await self._request("sendDocument", payload)
 
-    async def _request(self, method: str, payload: Mapping[str, object] | Callable[[], tuple[object, BinaryIO]]) -> int:
+    async def _request(
+        self, method: str, payload: Mapping[str, object] | Callable[[], tuple[object, BinaryIO]]
+    ) -> int:
         for attempt in range(self._max_attempts):
             document: BinaryIO | None = None
             try:
@@ -88,12 +115,16 @@ class TelegramReportPublisher:
                 if attempt + 1 < self._max_attempts:
                     await self._sleep(self._retry_delay_seconds)
                     continue
-                raise DeliveryError(f"{method} failed after {self._max_attempts} attempts due to transport error") from None
+                raise DeliveryError(
+                    f"{method} failed after {self._max_attempts} attempts due to transport error"
+                ) from None
             except (aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
                 if attempt + 1 < self._max_attempts:
                     await self._sleep(self._retry_delay_seconds)
                     continue
-                raise DeliveryError(f"{method} failed after {self._max_attempts} attempts due to transport error") from None
+                raise DeliveryError(
+                    f"{method} failed after {self._max_attempts} attempts due to transport error"
+                ) from None
             finally:
                 if document is not None:
                     document.close()
@@ -113,9 +144,15 @@ class TelegramReportPublisher:
     def _retryable(status: int) -> bool:
         return status == 429 or 500 <= status < 600
 
-    def _delivery_error(self, method: str, status: int, body: Mapping[str, object]) -> DeliveryError:
+    def _delivery_error(
+        self, method: str, status: int, body: Mapping[str, object]
+    ) -> DeliveryError:
         description = body.get("description")
-        safe = self._redact(description) if isinstance(description, str) else "Telegram Bot API rejected the request"
+        safe = (
+            self._redact(description)
+            if isinstance(description, str)
+            else "Telegram Bot API rejected the request"
+        )
         return DeliveryError(f"{method} failed: HTTP {status}: {safe}")
 
     def _redact(self, value: str) -> str:
@@ -135,4 +172,8 @@ def _retry_after(body: Mapping[str, object]) -> float | None:
     if not isinstance(parameters, dict):
         return None
     value = parameters.get("retry_after")
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+    return (
+        float(value)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+        else None
+    )

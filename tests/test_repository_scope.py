@@ -1,5 +1,5 @@
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 def _tracked_sensitive_paths(tracked_paths: set[str]) -> set[str]:
@@ -42,9 +42,7 @@ def test_repository_contains_only_new_runtime():
     ]
 
     tracked_paths = set(
-        subprocess.check_output(
-            ["git", "ls-files"], text=True, cwd=repository_root
-        ).splitlines()
+        subprocess.check_output(["git", "ls-files"], text=True, cwd=repository_root).splitlines()
     )
     sensitive_paths = _tracked_sensitive_paths(tracked_paths)
 

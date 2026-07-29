@@ -12,13 +12,14 @@ from mti_digest.domain.models import (
     AnalysisResult,
     Checkpoint,
     DeliveryReceipt,
+    DuplicateGroup,
+    Finding,
     Message,
     RenderedReport,
     RunManifest,
     RunOutcome,
+    SourceReference,
 )
-from mti_digest.models import MessageRecord
-from mti_digest.models import RunManifest as LegacyRunManifest
 
 
 def test_domain_values_are_frozen_and_preserve_run_data() -> None:
@@ -26,8 +27,14 @@ def test_domain_values_are_frozen_and_preserve_run_data() -> None:
     values = (
         Message(7, started_at, "body", "https://example.test/7", None, None, None),
         Checkpoint(7),
-        AnalysisPolicy("rules-v1", MappingProxyType({"enabled": True})),
-        AnalysisResult("summary"),
+        AnalysisPolicy("rules-v1", catalogs=MappingProxyType({"enabled": True})),
+        AnalysisResult(
+            (Finding("rule", "high", "summary", ("evidence",), (SourceReference(7, None),)),),
+            "summary",
+            (DuplicateGroup(7, (8,), (SourceReference(8, None),)),),
+            (7,),
+            (8,),
+        ),
         RenderedReport("summary", "# report\n", "report.md", "run-7"),
         DeliveryReceipt(summary_message_id=17, document_message_id=18),
         RunManifest("run-7", started_at, None, "rules-v1", 1),
@@ -35,7 +42,7 @@ def test_domain_values_are_frozen_and_preserve_run_data() -> None:
     )
 
     assert values[0].id == 7
-    assert values[3].summary == "summary"
+    assert values[3].findings[0].source_refs[0].message_id == 7
     assert values[5].document_message_id == 18
     assert values[7].checkpoint == 7
     with pytest.raises(FrozenInstanceError):
@@ -46,6 +53,8 @@ def test_domain_message_is_implemented_in_the_domain_module() -> None:
     assert Message.__module__ == "mti_digest.domain.models"
 
 
-def test_legacy_model_names_reexport_domain_values_for_compatibility() -> None:
-    assert MessageRecord is Message
-    assert LegacyRunManifest is RunManifest
+def test_delivery_receipt_captures_the_two_delivery_identifiers() -> None:
+    receipt = DeliveryReceipt(17, 18, external_id="dry-run")
+
+    assert receipt.summary_message_id == 17
+    assert receipt.document_message_id == 18

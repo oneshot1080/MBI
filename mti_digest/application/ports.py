@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol, Self, runtime_checkable
 
+from mti_digest.application.stages import MessageChunk
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
-    ChunkResult,
     Checkpoint,
+    ChunkResult,
     DeliveryReceipt,
     Message,
     RenderedReport,
@@ -46,8 +46,19 @@ class RunManifestStore(Protocol):
     def write_manifest(self, manifest: RunManifest) -> None: ...
 
 
+class RunLock(Protocol):
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: object | None,
+    ) -> None: ...
+
+
 class RunLockFactory(Protocol):
-    def __call__(self, path: Path) -> AbstractContextManager[None]: ...
+    def __call__(self, path: Path) -> RunLock: ...
 
 
 class Analyzer(Protocol):
@@ -57,7 +68,7 @@ class Analyzer(Protocol):
 
     async def synthesize(
         self,
-        chunks: Sequence[ChunkResult],
+        chunks: tuple[ChunkResult, ...],
         policy: AnalysisPolicy,
         expected_message_ids: frozenset[int],
         run_dir: Path,
@@ -76,6 +87,3 @@ class ReportStore(Protocol):
 
 class ReportPublisher(Protocol):
     async def publish(self, report: RenderedReport, report_path: Path) -> DeliveryReceipt: ...
-
-
-from mti_digest.application.stages import MessageChunk  # noqa: E402  # imported after protocol values

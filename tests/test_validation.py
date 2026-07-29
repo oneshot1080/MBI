@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+
 from mti_digest.application.stages import validate_extraction, validate_synthesis
 from mti_digest.errors import ValidationError
 
@@ -45,14 +46,26 @@ def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] |
                 "confidence": 0.8,
                 "summary": "A reported vulnerability requires review.",
                 "evidence": ["https://t.me/example/1"],
-                "uncertainty": [], "recommended_actions": [], "cves": [], "cvss": [],
-                "exploitation_status": None, "affected_products": [], "platforms": [],
-                "regions": [], "targets": [], "malware_or_actor": [],
+                "uncertainty": [],
+                "recommended_actions": [],
+                "cves": [],
+                "cvss": [],
+                "exploitation_status": None,
+                "affected_products": [],
+                "platforms": [],
+                "regions": [],
+                "targets": [],
+                "malware_or_actor": [],
                 "source_refs": [source_ref(1)],
             }
             for rule_id in (matched_rule_ids or [])
         ],
-        "counts": {"processed": len(processed_ids), "excluded": 0, "duplicates": 0, "findings": len(matched_rule_ids or [])},
+        "counts": {
+            "processed": len(processed_ids),
+            "excluded": 0,
+            "duplicates": 0,
+            "findings": len(matched_rule_ids or []),
+        },
     }
 
 
@@ -84,7 +97,10 @@ def test_codex_output_schemas_avoid_unsupported_unique_items(schema_dir: Path):
     synthesis = json.loads((schema_dir / "synthesis.schema.json").read_text(encoding="utf-8"))
     extraction = json.loads((schema_dir / "extraction.schema.json").read_text(encoding="utf-8"))
     assert synthesis["properties"]["contract_version"]["type"] == "string"
-    assert extraction["properties"]["accounts"]["items"]["properties"]["disposition"]["type"] == "string"
+    assert (
+        extraction["properties"]["accounts"]["items"]["properties"]["disposition"]["type"]
+        == "string"
+    )
 
 
 @pytest.mark.parametrize(
@@ -95,7 +111,9 @@ def test_codex_output_schemas_avoid_unsupported_unique_items(schema_dir: Path):
         ("duplicate", ["vulnerability-high"], "duplicate disposition cannot have rule ids"),
     ],
 )
-def test_extraction_rejects_disposition_rule_contradictions(schema_dir, disposition, rule_ids, message):
+def test_extraction_rejects_disposition_rule_contradictions(
+    schema_dir, disposition, rule_ids, message
+):
     payload = extraction_payload()
     payload["accounts"][0]["disposition"] = disposition
     payload["accounts"][0]["matched_rule_ids"] = rule_ids
@@ -126,8 +144,12 @@ def test_synthesis_rejects_unknown_rule(schema_dir: Path):
         validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
 
 
-@pytest.mark.parametrize("field,value", [("contract_version", "v2"), ("confidence", None), ("matched_rule_ids", None)])
-def test_synthesis_rejects_contract_version_or_required_structured_fields(schema_dir: Path, field: str, value: object):
+@pytest.mark.parametrize(
+    "field,value", [("contract_version", "v2"), ("confidence", None), ("matched_rule_ids", None)]
+)
+def test_synthesis_rejects_contract_version_or_required_structured_fields(
+    schema_dir: Path, field: str, value: object
+):
     payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
     if value is None:
         payload["findings"][0].pop(field)
@@ -155,20 +177,29 @@ def test_synthesis_rejects_ids_accounted_twice(schema_dir: Path):
 
 def test_synthesis_rejects_extra_message_id(schema_dir: Path):
     with pytest.raises(ValidationError, match="unknown message ids: 2"):
-        validate_synthesis(synthesis_payload(processed_ids=[1, 2]), {1}, {"vulnerability-high"}, schema_dir)
+        validate_synthesis(
+            synthesis_payload(processed_ids=[1, 2]), {1}, {"vulnerability-high"}, schema_dir
+        )
 
 
 def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2])
     payload["duplicate_groups"] = [
-        {"canonical_message_id": 1, "duplicate_message_ids": [2], "source_refs": [source_ref(1), source_ref(2)]}
+        {
+            "canonical_message_id": 1,
+            "duplicate_message_ids": [2],
+            "source_refs": [source_ref(1), source_ref(2)],
+        }
     ]
     payload["counts"]["duplicates"] = 1
 
     result = validate_synthesis(
         payload,
-        {1, 2}, {"vulnerability-high"}, schema_dir,
-        {1: "https://t.me/example/1", 2: "https://t.me/example/2"}, None,
+        {1, 2},
+        {"vulnerability-high"},
+        schema_dir,
+        {1: "https://t.me/example/1", 2: "https://t.me/example/2"},
+        None,
     )
 
     assert result.duplicate_groups[0].source_refs[1].message_id == 2
@@ -178,18 +209,25 @@ def test_synthesis_accepts_duplicate_group_for_excluded_messages(schema_dir: Pat
     payload = synthesis_payload(processed_ids=[1])
     payload["excluded_message_ids"] = [2, 3]
     payload["duplicate_groups"] = [
-        {"canonical_message_id": 2, "duplicate_message_ids": [3], "source_refs": [source_ref(2), source_ref(3)]}
+        {
+            "canonical_message_id": 2,
+            "duplicate_message_ids": [3],
+            "source_refs": [source_ref(2), source_ref(3)],
+        }
     ]
     payload["counts"].update({"excluded": 2, "duplicates": 1})
 
     result = validate_synthesis(
         payload,
-        {1, 2, 3}, {"vulnerability-high"}, schema_dir,
+        {1, 2, 3},
+        {"vulnerability-high"},
+        schema_dir,
         {
             1: "https://t.me/example/1",
             2: "https://t.me/example/2",
             3: "https://t.me/example/3",
-        }, None,
+        },
+        None,
     )
 
     assert result.duplicate_groups[0].canonical_message_id == 2
@@ -198,8 +236,16 @@ def test_synthesis_accepts_duplicate_group_for_excluded_messages(schema_dir: Pat
 def test_synthesis_rejects_overlapping_duplicate_groups(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2, 3])
     payload["duplicate_groups"] = [
-        {"canonical_message_id": 1, "duplicate_message_ids": [2], "source_refs": [source_ref(1), source_ref(2)]},
-        {"canonical_message_id": 3, "duplicate_message_ids": [2], "source_refs": [source_ref(3), source_ref(2)]},
+        {
+            "canonical_message_id": 1,
+            "duplicate_message_ids": [2],
+            "source_refs": [source_ref(1), source_ref(2)],
+        },
+        {
+            "canonical_message_id": 3,
+            "duplicate_message_ids": [2],
+            "source_refs": [source_ref(3), source_ref(2)],
+        },
     ]
     payload["counts"]["duplicates"] = 2
 
@@ -213,18 +259,28 @@ def test_synthesis_rejects_incorrect_source_link_and_counts(schema_dir: Path):
     payload["counts"]["findings"] = 99
 
     with pytest.raises(ValidationError, match="findings count does not match"):
-        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None)
+        validate_synthesis(
+            payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None
+        )
 
     payload["counts"]["findings"] = 1
     with pytest.raises(ValidationError, match="source link does not match message 1"):
-        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None)
+        validate_synthesis(
+            payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None
+        )
 
-@pytest.mark.parametrize("evidence", [
-    "No message content was available for classification.",
-    "Input content unavailable for classification.",
-    "The supplied input and rules files could not be read, so no supported matching evidence is available.",
-])
-def test_extraction_rejects_unsupported_evidence_as_analysis_failure(schema_dir: Path, evidence: str):
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "No message content was available for classification.",
+        "Input content unavailable for classification.",
+        "The supplied input and rules files could not be read, so no supported matching evidence is available.",
+    ],
+)
+def test_extraction_rejects_unsupported_evidence_as_analysis_failure(
+    schema_dir: Path, evidence: str
+):
     payload = extraction_payload()
     payload["accounts"][0]["disposition"] = "excluded"
     payload["accounts"][0]["matched_rule_ids"] = []
