@@ -1,4 +1,4 @@
-"""Operational command line interface for the scheduled MTI digest."""
+"""Thin operational CLI over the validated production application."""
 
 from __future__ import annotations
 
@@ -10,25 +10,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, Protocol
 
-from .bootstrap import (
-    bootstrap_triggered,
-    probe_delivery as bootstrap_probe_delivery,
-    run_realtime as bootstrap_realtime,
-    run_triggered,
+from mti_digest.bootstrap import build_application
+from mti_digest.configuration.loader import load_production_config
+from mti_digest.configuration.models import ProductionConfig
+from mti_digest.deployment.systemd_compiler import SystemdCompiler
+from mti_digest.domain.models import Checkpoint, RunOutcome
+from mti_digest.errors import (
+    AnalysisError,
+    ConfigError,
+    DeliveryError,
+    DigestError,
+    SourceError,
+    StateError,
+    ValidationError,
 )
-from .config import load_config
-from .configuration.loader import load_settings
-from .deployment.systemd_compiler import SystemdCompiler
-from .errors import AnalysisError, ConfigError, DeliveryError, DigestError, SourceError, StateError, ValidationError
-from .models import AppConfig
-from .pipeline import RunOutcome
-from .state import PipelineState, StateStore
-
 
 EXIT_OK = 0
 EXIT_INTERNAL = 1
@@ -40,96 +40,95 @@ EXIT_VALIDATION = 50
 EXIT_DELIVERY = 60
 EXIT_ALREADY_RUNNING = 75
 
-_DEFAULT_CONFIG_PATH = Path("config/production.toml")
 _STATE_DIR_ENV = "MTI_STATE_DIR"
-_REPORT_DIR_ENV = "MTI_REPORT_DIR"
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
 _CODEX_ENV_ALLOWLIST = (
-    "PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE",
-    "LANG", "LC_ALL", "LC_CTYPE",
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "CODEX_CA_CERTIFICATE",
+    "SSL_CERT_FILE",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
 )
+
+
+class ApplicationOperations(Protocol):
+    @property
+    def config(self) -> ProductionConfig: ...
+
+    async def bootstrap(self) -> Checkpoint: ...
+    async def run(self, *, dry_run: bool = False, report_dir: Path | None = None) -> RunOutcome: ...
+    async def realtime(self, *, report_dir: Path | None = None) -> None: ...
+    async def probe(self) -> None: ...
 
 
 @dataclass(slots=True)
 class CliDependencies:
-    """Injectable boundary for deterministic CLI tests and production wiring."""
+    """Injectable CLI boundaries; production defaults remain concrete-free here."""
 
-    config_path: Path = _DEFAULT_CONFIG_PATH
-    load_config: Callable[[Path, Mapping[str, str]], AppConfig] = load_config
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
-    state_factory: Callable[[], StateStore] = field(default=lambda: StateStore(_state_dir()))
-    source_factory: Callable[[AppConfig], object] = lambda _config: object()
-    run_pipeline: Callable[[AppConfig, bool], Awaitable[RunOutcome]] | None = None
-    bootstrap_pipeline: Callable[[AppConfig], Awaitable[PipelineState]] | None = None
-    probe_delivery: Callable[[AppConfig], Awaitable[None]] | None = None
-    runtime_validator: Callable[[AppConfig], None] | None = None
+    load_config: Callable[[Path, Mapping[str, str]], ProductionConfig] = load_production_config
+    load_application: Callable[[Path, Mapping[str, str], Path], ApplicationOperations] = (
+        lambda path, environ, state_dir: build_application(path, environ, state_dir=state_dir)
+    )
+    validate_runtime: Callable[[ProductionConfig], None] | None = None
+    compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
     stderr: TextIO = field(default_factory=lambda: sys.stderr)
 
-    def __post_init__(self) -> None:
-        if self.run_pipeline is None:
-            self.run_pipeline = _run_production
-        if self.bootstrap_pipeline is None:
-            self.bootstrap_pipeline = _bootstrap_production
-        if self.probe_delivery is None:
-            self.probe_delivery = _probe_delivery
-        if self.runtime_validator is None:
-            self.runtime_validator = _validate_runtime
-
 
 def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None) -> int:
-    """Run one operational action and return a stable process exit category."""
     dependencies = deps or CliDependencies()
-    parser = _parser(dependencies.config_path)
+    parser = _parser()
     try:
         arguments = parser.parse_args(argv)
-    except SystemExit as error:
-        return int(error.code)
-    config_path = Path(arguments.config)
-    try:
-        if arguments.command == "status":
-            _print_status(dependencies)
+        command = arguments.command
+        if command == "status":
+            _print_status(dependencies, _state_dir(dependencies.environ))
             return EXIT_OK
-        if arguments.command == "compile-deployment":
-            _compile_deployment(config_path, Path(arguments.output))
+        config_path = Path(arguments.config)
+        if command == "compile-deployment":
+            config = dependencies.load_config(config_path, dependencies.environ)
+            (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
             _write(dependencies.stdout, "deployment plan compiled")
             return EXIT_OK
-        config = dependencies.load_config(config_path, dependencies.environ)
-        if arguments.command == "realtime":
-            asyncio.run(_run_realtime_production(config, config_path))
-            return EXIT_OK
-        if arguments.command == "validate":
-            assert dependencies.runtime_validator is not None
-            dependencies.runtime_validator(config)
+
+        state_dir = _state_dir(dependencies.environ)
+        application = dependencies.load_application(config_path, dependencies.environ, state_dir)
+        if command == "validate":
+            (dependencies.validate_runtime or _validate_runtime)(application.config)
             _write(dependencies.stdout, "configuration valid")
-            return EXIT_OK
-        if arguments.command == "probe-delivery":
-            assert dependencies.probe_delivery is not None
-            asyncio.run(dependencies.probe_delivery(config))
+        elif command == "bootstrap":
+            checkpoint = asyncio.run(application.bootstrap())
+            _write(
+                dependencies.stdout,
+                f"bootstrap complete: checkpoint {checkpoint.last_processed_message_id}",
+            )
+        elif command == "probe-delivery":
+            asyncio.run(application.probe())
             _write(dependencies.stdout, "delivery probe complete")
-            return EXIT_OK
-        if arguments.command == "bootstrap":
-            state = dependencies.state_factory()
-            if state.load() is not None:
-                raise StateError("state already initialized; bootstrap is refused")
-            assert dependencies.bootstrap_pipeline is not None
-            checkpoint = asyncio.run(dependencies.bootstrap_pipeline(config))
-            _write(dependencies.stdout, f"bootstrap complete: checkpoint {checkpoint.last_processed_message_id}")
-            return EXIT_OK
-        assert arguments.command == "run"
-        assert dependencies.run_pipeline is not None
-        outcome = asyncio.run(dependencies.run_pipeline(config, arguments.dry_run))
-        if outcome.status != "no_new_messages":
-            _write(dependencies.stdout, f"run {outcome.status}: {outcome.run_id}")
+        elif command == "realtime":
+            if application.config.service.mode != "realtime":
+                raise ConfigError("realtime command requires service.mode = 'realtime'")
+            asyncio.run(application.realtime())
+        else:
+            outcome = asyncio.run(application.run(dry_run=arguments.dry_run))
+            if outcome.status != "no_new_messages":
+                _write(dependencies.stdout, f"run {outcome.status}: {outcome.run_id}")
         return EXIT_OK
+    except SystemExit as error:
+        return error.code if isinstance(error.code, int) else 1
     except Exception as error:
-        code = _exit_code(error)
         _write(dependencies.stderr, _safe_error(error))
-        return code
+        return _exit_code(error)
 
 
-def _parser(default_config: Path) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mti-digest", description="Scheduled MTI Telegram security digest")
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mti-digest", description="Scheduled MTI Telegram security digest"
+    )
     subcommands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("validate", "validate configuration and local Codex readiness"),
@@ -141,39 +140,74 @@ def _parser(default_config: Path) -> argparse.ArgumentParser:
         ("status", "show local state and latest manifest"),
     ):
         command = subcommands.add_parser(name, help=help_text)
-        command.add_argument("--config", type=Path, default=default_config, help="path to the production config entrypoint")
+        if name != "status":
+            command.add_argument(
+                "--config", type=Path, required=True, help="production config entrypoint"
+            )
         if name == "compile-deployment":
-            command.add_argument("--output", type=Path, required=True, help="empty output directory for generated units")
+            command.add_argument(
+                "--output", type=Path, required=True, help="empty output directory"
+            )
         if name == "run":
-            command.add_argument("--dry-run", action="store_true", help="render without delivery or checkpoint commit")
+            command.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="render without delivery or checkpoint commit",
+            )
     return parser
 
 
-def _print_status(deps: CliDependencies) -> None:
-    store = deps.state_factory()
-    state = store.load()
-    manifests = _manifests(Path(store.state_dir))
-    manifest = _latest_manifest(manifests)
+def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
+    plan = SystemdCompiler().compile(config)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if any(output_dir.iterdir()):
+        raise ConfigError("deployment output directory must be empty")
+    for unit in plan.units:
+        if Path(unit.name).name != unit.name:
+            raise ConfigError("invalid generated unit name")
+        (output_dir / unit.name).write_text(unit.content, encoding="utf-8")
+
+
+def _print_status(deps: CliDependencies, state_dir: Path) -> None:
+    state_path = state_dir / "state.json"
+    checkpoint = "uninitialized"
+    try:
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and isinstance(payload.get("last_processed_message_id"), int):
+            checkpoint = str(payload["last_processed_message_id"])
+    except (OSError, json.JSONDecodeError):
+        pass
+    manifests = _manifests(state_dir)
+    latest = _latest_manifest(manifests)
     successful = _latest_success(manifests)
-    _write(deps.stdout, f"checkpoint: {state.last_processed_message_id if state else 'uninitialized'}")
-    _write(deps.stdout, f"last_attempt: {manifest.get('started_at') or manifest.get('completed_at') or 'none'}")
-    _write(deps.stdout, f"last_success: {successful.get('completed_at') or successful.get('started_at') or 'none'}")
-    _write(deps.stdout, f"last_error_category: {manifest.get('error_category') or 'none'}")
-    _write(deps.stdout, f"last_error_detail: {manifest.get('error_detail') or 'none'}")
+    _write(deps.stdout, f"checkpoint: {checkpoint}")
+    _write(
+        deps.stdout,
+        f"last_attempt: {latest.get('started_at') or latest.get('completed_at') or 'none'}",
+    )
+    _write(
+        deps.stdout,
+        f"last_success: {successful.get('completed_at') or successful.get('started_at') or 'none'}",
+    )
+    _write(deps.stdout, f"last_error_category: {latest.get('error_category') or 'none'}")
+    _write(deps.stdout, f"last_error_detail: {latest.get('error_detail') or 'none'}")
     _write(deps.stdout, "next_run: managed by mti-digest.timer")
 
 
 def _manifests(state_dir: Path) -> list[Mapping[str, object]]:
-    manifests = state_dir / "manifests"
-    candidates: list[Mapping[str, object]] = []
-    try:
-        for path in manifests.glob("*.json"):
+    result: list[Mapping[str, object]] = []
+    for path in (state_dir / "manifests").glob("*.json"):
+        try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict):
-                candidates.append(payload)
-    except (OSError, json.JSONDecodeError):
-        return []
-    return candidates
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict):
+            result.append(payload)
+    return result
+
+
+def _manifest_time(manifest: Mapping[str, object]) -> str:
+    return str(manifest.get("completed_at") or manifest.get("started_at") or "")
 
 
 def _latest_manifest(manifests: Sequence[Mapping[str, object]]) -> Mapping[str, object]:
@@ -181,22 +215,20 @@ def _latest_manifest(manifests: Sequence[Mapping[str, object]]) -> Mapping[str, 
 
 
 def _latest_success(manifests: Sequence[Mapping[str, object]]) -> Mapping[str, object]:
-    return max((item for item in manifests if item.get("status") == "committed"), key=_manifest_time, default={})
+    return max(
+        (item for item in manifests if item.get("status") == "committed"),
+        key=_manifest_time,
+        default={},
+    )
 
 
-def _manifest_time(manifest: Mapping[str, object]) -> str:
-    return str(manifest.get("completed_at") or manifest.get("started_at") or "")
-
-
-def _validate_runtime(config: AppConfig) -> None:
-    """Validate local prerequisites without accessing Telegram messages."""
-    if not _is_within_service_state(config.telegram.session):
+def _validate_runtime(config: ProductionConfig) -> None:
+    session = config.providers.telegram.session
+    if not _is_within_service_state(session):
         raise ConfigError("Telegram session path must be inside /var/lib/mti-digest")
-    _state_dir().mkdir(parents=True, exist_ok=True)
-    _report_dir().mkdir(parents=True, exist_ok=True)
-    if not config.telegram.session.exists():
+    if not session.exists():
         raise ConfigError("Telegram session file is missing")
-    executable = _resolve_executable(config.codex.binary)
+    executable = _resolve_executable(config.providers.codex.binary)
     if executable is None:
         raise ConfigError("Codex executable is missing or not executable")
     schema = Path(__file__).with_name("schemas") / "extraction.schema.json"
@@ -204,19 +236,18 @@ def _validate_runtime(config: AppConfig) -> None:
         json.loads(schema.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError("Codex output schema cannot be loaded") from error
-    _check_codex_version(executable, config.codex.timeout_seconds)
-    _check_codex_auth(executable, config.codex.model, schema, config.codex.timeout_seconds)
+    _check_codex_version(executable, config.resilience.codex_timeout_seconds)
+    _check_codex_auth(
+        executable, config.providers.codex.model, schema, config.resilience.codex_timeout_seconds
+    )
 
 
 def _resolve_executable(binary: Path) -> str | None:
     candidate = str(binary)
-    if binary.is_file() and os.access(binary, os.X_OK):
-        return candidate
-    return shutil.which(candidate)
+    return candidate if binary.is_file() and os.access(binary, os.X_OK) else shutil.which(candidate)
 
 
 def _check_codex_version(executable: str, timeout_seconds: int) -> None:
-    """Confirm that the configured Codex binary can start without side effects."""
     try:
         completed = subprocess.run(
             [executable, "--version"],
@@ -234,16 +265,27 @@ def _check_codex_version(executable: str, timeout_seconds: int) -> None:
 
 
 def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds: int) -> None:
-    """Confirm usable Codex authentication with a harmless constrained probe."""
     with tempfile.TemporaryDirectory(prefix="mti-digest-validate-") as directory:
         output = Path(directory) / "codex-auth.json"
         try:
             completed = subprocess.run(
                 [
-                    executable, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
-                    "--ignore-rules", "--sandbox", "read-only",
-                    "--model", model,
-                    "--output-schema", str(schema), "--output-last-message", str(output), "--cd", directory,
+                    executable,
+                    "exec",
+                    "--ephemeral",
+                    "--skip-git-repo-check",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--sandbox",
+                    "read-only",
+                    "--model",
+                    model,
+                    "--output-schema",
+                    str(schema),
+                    "--output-last-message",
+                    str(output),
+                    "--cd",
+                    directory,
                     'Return exactly {"accounts": []}.',
                 ],
                 stdin=subprocess.DEVNULL,
@@ -254,7 +296,11 @@ def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds
                 timeout=max(1, min(timeout_seconds, 30)),
                 check=False,
             )
-            payload = json.loads(output.read_text(encoding="utf-8")) if completed.returncode == 0 else None
+            payload = (
+                json.loads(output.read_text(encoding="utf-8"))
+                if completed.returncode == 0
+                else None
+            )
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
             raise ConfigError("Codex authentication/readiness check failed") from error
         if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
@@ -262,56 +308,13 @@ def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds
 
 
 def _codex_environment() -> dict[str, str]:
-    """Pass only Codex runtime prerequisites, never application credentials."""
     return {
-        name: value
-        for name in _CODEX_ENV_ALLOWLIST
-        if (value := os.environ.get(name)) is not None
+        name: value for name in _CODEX_ENV_ALLOWLIST if (value := os.environ.get(name)) is not None
     }
 
 
-async def _bootstrap_production(config: AppConfig) -> PipelineState:
-    return await bootstrap_triggered(config, state_dir=_state_dir(), report_dir=_report_dir())
-
-
-async def _run_production(config: AppConfig, dry_run: bool) -> RunOutcome:
-    return await run_triggered(
-        config, state_dir=_state_dir(), report_dir=_report_dir(), dry_run=dry_run
-    )
-
-
-async def _run_realtime_production(config: AppConfig, config_path: Path) -> None:
-    """Run the config-selected Telegram listener through the recoverable runtime."""
-    settings = load_settings(config_path)
-    if settings.service.mode != "realtime":
-        raise ConfigError("realtime command requires service.mode = 'realtime'")
-    await bootstrap_realtime(config, config_path, state_dir=_state_dir(), report_dir=_report_dir())
-
-
-async def _probe_delivery(config: AppConfig) -> None:
-    """Confirm Telegram summary and document transport without pipeline state."""
-    await bootstrap_probe_delivery(config, state_dir=_state_dir())
-
-
-def _compile_deployment(config_path: Path, output_dir: Path) -> None:
-    """Write a complete validated plan beneath an explicit output directory."""
-    settings = load_settings(config_path)
-    plan = SystemdCompiler().compile(settings)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if any(output_dir.iterdir()):
-        raise ConfigError("deployment output directory must be empty")
-    for unit in plan.units:
-        if Path(unit.name).name != unit.name:
-            raise ConfigError("invalid generated unit name")
-        (output_dir / unit.name).write_text(unit.content, encoding="utf-8")
-
-
-def _state_dir() -> Path:
-    return Path(os.environ.get(_STATE_DIR_ENV, "/var/lib/mti-digest"))
-
-
-def _report_dir() -> Path:
-    return Path(os.environ.get(_REPORT_DIR_ENV, str(_state_dir() / "reports")))
+def _state_dir(environ: Mapping[str, str]) -> Path:
+    return Path(environ.get(_STATE_DIR_ENV, "/var/lib/mti-digest/state"))
 
 
 def _is_within_service_state(path: Path) -> bool:
@@ -339,11 +342,12 @@ def _exit_code(error: Exception) -> int:
 
 
 def _safe_error(error: Exception) -> str:
-    if isinstance(error, DigestError):
-        return str(error)
-    return "unexpected internal error"
+    return str(error) if isinstance(error, DigestError) else "unexpected internal error"
 
 
 def _write(stream: TextIO, value: str) -> None:
     stream.write(f"{value}\n")
     stream.flush()
+
+
+__all__ = ["CliDependencies", "main"]
