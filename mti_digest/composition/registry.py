@@ -1,11 +1,24 @@
-"""Typed, local component registries used by the composition root."""
+"""Typed component extension points owned by the composition root."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Generic, TypeVar
+from pathlib import Path
+from typing import Generic, Protocol, TypeVar
 
-T = TypeVar("T")
+import aiohttp
+
+from mti_digest.application.ports import (
+    Analyzer,
+    CheckpointStore,
+    RealtimeMessageSource,
+    ReportPublisher,
+    ReportRenderer,
+    ReportStore,
+    RunManifestStore,
+)
+from mti_digest.configuration.models import ProductionConfig
+from mti_digest.domain.models import Checkpoint
+from mti_digest.runtime.dispatch import DispatchPolicy
 
 
 class DuplicateComponentError(ValueError):
@@ -16,19 +29,22 @@ class ComponentResolutionError(ValueError):
     """Raised when config selects an unavailable component."""
 
 
-class BuilderRegistry(Generic[T]):
-    """A small registry with no global mutation or import-time registration."""
+T = TypeVar("T")
+
+
+class NamedRegistry(Generic[T]):
+    """A local registry. Construction never mutates a module global."""
 
     def __init__(self, field_path: str) -> None:
         self._field_path = field_path
-        self._builders: dict[str, Callable[..., T]] = {}
+        self._builders: dict[str, T] = {}
 
-    def register(self, name: str, builder: Callable[..., T]) -> None:
+    def register(self, name: str, builder: T) -> None:
         if name in self._builders:
             raise DuplicateComponentError(f"duplicate component {name!r} for {self._field_path}")
         self._builders[name] = builder
 
-    def resolve(self, name: str) -> Callable[..., T]:
+    def resolve(self, name: str) -> T:
         try:
             return self._builders[name]
         except KeyError as error:
@@ -37,11 +53,61 @@ class BuilderRegistry(Generic[T]):
             ) from error
 
 
+class SourceBuilder(Protocol):
+    def __call__(self, config: ProductionConfig) -> RealtimeMessageSource: ...
+
+
+class AnalyzerBuilder(Protocol):
+    def __call__(self, config: ProductionConfig) -> Analyzer: ...
+
+
+class RendererBuilder(Protocol):
+    def __call__(self, config: ProductionConfig) -> ReportRenderer: ...
+
+
+class PublisherBuilder(Protocol):
+    def __call__(self, config: ProductionConfig, http: aiohttp.ClientSession) -> ReportPublisher: ...
+
+
+class CheckpointRepository(CheckpointStore, Protocol):
+    def rebase(self, checkpoint: Checkpoint) -> Checkpoint: ...
+
+
+class Repositories(Protocol):
+    @property
+    def checkpoints(self) -> CheckpointRepository: ...
+
+    @property
+    def manifests(self) -> RunManifestStore: ...
+
+    @property
+    def reports(self) -> ReportStore: ...
+
+
+class RepositoryBuilder(Protocol):
+    def __call__(self, state_dir: Path, report_dir: Path) -> Repositories: ...
+
+
+class DispatchPolicyBuilder(Protocol):
+    def __call__(self, config: ProductionConfig) -> DispatchPolicy: ...
+
+
 class ComponentRegistry:
-    """All selectable concrete kinds, owned by one composition root."""
+    """All configurable extension points in one explicitly-owned object."""
 
     def __init__(self) -> None:
-        self.sources: BuilderRegistry[object] = BuilderRegistry("components.source")
-        self.analyzers: BuilderRegistry[object] = BuilderRegistry("components.analyzer")
-        self.publishers: BuilderRegistry[object] = BuilderRegistry("components.publisher")
-        self.state_stores: BuilderRegistry[object] = BuilderRegistry("components.state_store")
+        self.sources: NamedRegistry[SourceBuilder] = NamedRegistry("components.source")
+        self.analyzers: NamedRegistry[AnalyzerBuilder] = NamedRegistry("components.analyzer")
+        self.renderers: NamedRegistry[RendererBuilder] = NamedRegistry("components.renderer")
+        self.publishers: NamedRegistry[PublisherBuilder] = NamedRegistry("components.publisher")
+        self.repositories: NamedRegistry[RepositoryBuilder] = NamedRegistry("components.state_store")
+        self.dispatch_policies: NamedRegistry[DispatchPolicyBuilder] = NamedRegistry(
+            "service.realtime.dispatch_policy"
+        )
+
+
+__all__ = [
+    "AnalyzerBuilder", "CheckpointRepository", "ComponentRegistry", "ComponentResolutionError", "DispatchPolicyBuilder",
+    "DuplicateComponentError", "NamedRegistry", "PublisherBuilder", "RendererBuilder",
+    "Repositories", "RepositoryBuilder", "SourceBuilder",
+]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mti_digest.bootstrap import build_application
+from mti_digest.composition.application import build_application
 
 
 def test_bootstrap_builds_the_selected_object_graph(tmp_path: Path) -> None:
@@ -16,6 +16,6 @@ def test_bootstrap_builds_the_selected_object_graph(tmp_path: Path) -> None:
         state_dir=tmp_path,
     )
 
-    assert application.settings.components.source == "telegram"
-    assert type(application.components.source).__name__ == "TelegramMessageSource"
-    assert application.components.checkpoint_store.state_dir == tmp_path
+    assert application.config.components.source == "telegram"
+    assert type(application.source).__name__ == "TelegramMessageSource"
+    assert application.checkpoints.state_dir == tmp_path

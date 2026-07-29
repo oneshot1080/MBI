@@ -1,41 +1,51 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import time
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.composition.factory import ApplicationFactory, create_builtin_registry
+from mti_digest.composition.application import ApplicationFactory
+from mti_digest.composition.builtins import create_builtin_registry
 from mti_digest.composition.registry import ComponentResolutionError
-from mti_digest.configuration.models import ApplicationSettings, ComponentSettings, RealtimeSettings, ServiceSettings, TriggeredSettings
-from mti_digest.models import AppConfig, BatchConfig, CodexConfig, ReportConfig, TelegramConfig
-from mti_digest.adapters.state.filesystem import FilesystemCheckpointStore
+from mti_digest.composition.builtins import FilesystemCheckpointRepository
+from mti_digest.configuration.loader import load_production_config
 
 
-def _settings() -> ApplicationSettings:
-    return ApplicationSettings(
-        1,
-        ServiceSettings("triggered", ZoneInfo("UTC"), (0,), TriggeredSettings("structured", 60, time(7), time(18), None), RealtimeSettings(time(8), time(19), time(7), time(8), "micro_batch", 10)),
-        ComponentSettings("telegram", "codex", "telegram", "filesystem"), "a" * 64,
+def _settings():
+    return load_production_config(
+        Path("config/production.toml"),
+        {"MTI_API_ID": "1", "MTI_API_HASH": "hash", "MTI_SOURCE_SESSION": "session",
+         "MTI_SOURCE_CHANNEL": "source", "MTI_BOT_TOKEN": "token", "MTI_DESTINATION_CHAT": "1",
+         "MTI_CODEX_BIN": "codex"},
     )
 
 
-def _config() -> AppConfig:
-    return AppConfig("mti", ZoneInfo("UTC"), TelegramConfig(1, "hash", Path("session"), "source", "token", 1), BatchConfig(1, 1), CodexConfig(Path("codex"), "model", 1, 1), ReportConfig(1), (), "hash")
-
-
 def test_factory_reports_unknown_component_path() -> None:
+    from dataclasses import replace
     settings = replace(_settings(), components=replace(_settings().components, source="missing"))
 
     with pytest.raises(ComponentResolutionError, match=r"components\.source.*missing"):
-        ApplicationFactory(create_builtin_registry(), Path("state")).create(settings, _config())
+        ApplicationFactory(create_builtin_registry(), Path("state")).create(settings)
 
 
 def test_factory_selects_builtin_components_without_global_state() -> None:
-    components = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings(), _config())
+    application = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings())
 
-    assert type(components.source).__name__ == "TelegramMessageSource"
-    assert type(components.analyzer).__name__ == "CodexAnalysisAdapter"
-    assert isinstance(components.checkpoint_store, FilesystemCheckpointStore)
+    assert type(application.source).__name__ == "TelegramMessageSource"
+    assert type(application.analyzer).__name__ == "CodexAnalysisAdapter"
+    assert isinstance(application.checkpoints, FilesystemCheckpointRepository)
+
+
+def test_config_selects_a_fake_analyzer_registered_on_its_own_registry() -> None:
+    class FakeAnalyzer:
+        pass
+
+    from dataclasses import replace
+
+    registry = create_builtin_registry()
+    registry.analyzers.register("fake", lambda _config: FakeAnalyzer())
+    config = replace(_settings(), components=replace(_settings().components, analyzer="fake"))
+
+    application = ApplicationFactory(registry, Path("state")).create(config)
+
+    assert type(application.analyzer) is FakeAnalyzer
