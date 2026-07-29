@@ -20,7 +20,7 @@ from mti_digest.application.ports import (
     RunLockFactory,
     RunManifestStore,
 )
-from mti_digest.chunking import canonical_message_json, chunk_messages
+from mti_digest.application.stages import canonical_message_json, chunk_messages
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisResult,

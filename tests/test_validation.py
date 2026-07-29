@@ -4,9 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from jsonschema import ValidationError
-
-from mti_digest.validation import validate_extraction, validate_synthesis
+from mti_digest.application.stages import validate_extraction, validate_synthesis
+from mti_digest.errors import ValidationError
 
 
 @pytest.fixture
@@ -168,10 +167,8 @@ def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
 
     result = validate_synthesis(
         payload,
-        {1, 2},
-        {"vulnerability-high"},
-        schema_dir,
-        {1: "https://t.me/example/1", 2: "https://t.me/example/2"},
+        {1, 2}, {"vulnerability-high"}, schema_dir,
+        {1: "https://t.me/example/1", 2: "https://t.me/example/2"}, None,
     )
 
     assert result.duplicate_groups[0].source_refs[1].message_id == 2
@@ -187,14 +184,12 @@ def test_synthesis_accepts_duplicate_group_for_excluded_messages(schema_dir: Pat
 
     result = validate_synthesis(
         payload,
-        {1, 2, 3},
-        {"vulnerability-high"},
-        schema_dir,
+        {1, 2, 3}, {"vulnerability-high"}, schema_dir,
         {
             1: "https://t.me/example/1",
             2: "https://t.me/example/2",
             3: "https://t.me/example/3",
-        },
+        }, None,
     )
 
     assert result.duplicate_groups[0].canonical_message_id == 2
@@ -218,11 +213,11 @@ def test_synthesis_rejects_incorrect_source_link_and_counts(schema_dir: Path):
     payload["counts"]["findings"] = 99
 
     with pytest.raises(ValidationError, match="findings count does not match"):
-        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"})
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None)
 
     payload["counts"]["findings"] = 1
     with pytest.raises(ValidationError, match="source link does not match message 1"):
-        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"})
+        validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None)
 
 @pytest.mark.parametrize("evidence", [
     "No message content was available for classification.",

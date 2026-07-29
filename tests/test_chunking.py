@@ -4,12 +4,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mti_digest.chunking import canonical_message_json, chunk_messages
-from mti_digest.models import MessageRecord
+from mti_digest.application.stages import canonical_message_json, chunk_messages
+from mti_digest.domain.models import Message
 
 
-def message(message_id: int, text: str = "message") -> MessageRecord:
-    return MessageRecord(
+def message(message_id: int, text: str = "message") -> Message:
+    return Message(
         id=message_id,
         timestamp=datetime(2026, 7, 20, tzinfo=UTC),
         text=text,
@@ -46,7 +46,7 @@ def test_chunking_keeps_oversized_message_intact_in_its_own_chunk():
 
 def test_chunking_budgets_full_serialized_metadata_not_just_text():
     first = message(1, text="x")
-    second = MessageRecord(
+    second = Message(
         id=2,
         timestamp=first.timestamp,
         text="x",

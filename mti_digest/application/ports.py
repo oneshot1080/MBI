@@ -78,4 +78,4 @@ class ReportPublisher(Protocol):
     async def publish(self, report: RenderedReport, report_path: Path) -> DeliveryReceipt: ...
 
 
-from mti_digest.chunking import MessageChunk  # noqa: E402  # imported after protocol values
+from mti_digest.application.stages import MessageChunk  # noqa: E402  # imported after protocol values
