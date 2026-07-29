@@ -16,6 +16,8 @@ Captured on 2026-07-29 from commit `0c24331ea2a5498eacd47dfd695377fe945026b8` in
 - `config/production.toml` SHA-256: `A385488F1204B0587D258AB22B60036B74666242F843727511E7BFEDE4B05E26`
 - `config/mti_digest_rules.toml` SHA-256: `D8D79BD183DA59A71DAB381F77DFE2B68B31D9BD856AF5664BFC3DAD92F7F75`
 
+The bundle hash is reproducible with `uv run python -c "from pathlib import Path; from mti_digest.configuration.loader import load_settings; print(load_settings(Path('config/production.toml')).bundle_hash)"`. The algorithm parses the root and each declared `includes` entry with TOML, preserves declared include order, records each include as `{"path": path.name, "content": content}`, serializes `{"root": root, "includes": [...]}` with `json.dumps(..., sort_keys=True, separators=(',', ':'), ensure_ascii=True)`, then SHA-256 hashes the UTF-8 bytes. Include paths resolve relative to the root config directory, must remain beneath it, and duplicate include paths are rejected.
+
 ## Operational surface
 
 Production Python entrypoint: `python -m mti_digest` (`mti_digest/__main__.py`). Its commands are `validate`, `bootstrap`, `run`, `probe-delivery`, `compile-deployment`, `realtime`, and `status`; `run` additionally supports `--dry-run`.

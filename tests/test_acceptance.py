@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.errors import AnalysisError, DeliveryError, StateError, ValidationError
+from mti_digest.codex import CodexRunner
+from mti_digest.errors import AnalysisError, DeliveryError, StateError
 from mti_digest.models import (
     AppConfig,
     BatchConfig,
@@ -75,6 +76,27 @@ class AcceptanceCodex:
 
     async def _extract(self, chunk, _projection, _run_dir):
         return SimpleNamespace(content="\n".join(message.text for message in chunk.messages))
+
+
+class ValidationBoundaryCodex:
+    def __init__(self, result: dict[str, object]) -> None:
+        self.result = result
+        self.runner = CodexRunner(
+            acceptance_config(), subprocess_factory=self._subprocess, platform="posix"
+        )
+
+    async def extract(self, _chunk, _projection, _run_dir):
+        return SimpleNamespace(content=json.dumps({"accounts": []}))
+
+    async def synthesize(self, chunks, projection, expected_ids, run_dir, *, source_links):
+        return await self.runner.synthesize(
+            chunks, projection, expected_ids, run_dir, source_links=source_links
+        )
+
+    async def _subprocess(self, *command, **_kwargs):
+        result_path = Path(command[command.index("--output-last-message") + 1])
+        result_path.write_text(json.dumps(self.result), encoding="utf-8")
+        return SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
 
 
 def findings_for(messages: tuple[MessageRecord, ...]) -> SynthesisResult:
@@ -211,10 +233,10 @@ async def test_zero_findings_still_delivers_summary_and_markdown(tmp_path):
 @pytest.mark.asyncio
 async def test_malformed_codex_output_preserves_checkpoint_and_records_failure(tmp_path):
     messages = load_fixture_messages("messages_201.json")[:2]
-    pipeline, _source, state, codex, publisher = build_pipeline(tmp_path, messages)
-    codex.synthesize.side_effect = ValidationError("closed schema rejected analyzer output")
+    pipeline, _source, state, _codex, publisher = build_pipeline(tmp_path, messages)
+    pipeline.codex = ValidationBoundaryCodex({"message_accounts": {"1001": {"message_id": 1001, "disposition": "processed"}}})
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(AnalysisError, match="invalid Codex result"):
         await pipeline.run()
 
     assert state.load_required().last_processed_message_id == 1000
@@ -308,10 +330,15 @@ async def test_analyzer_failure_preserves_checkpoint_and_records_codex_failure(t
 @pytest.mark.asyncio
 async def test_invalid_llm_accounting_preserves_checkpoint_and_records_validation_failure(tmp_path):
     messages = load_fixture_messages("messages_201.json")[:2]
-    pipeline, _source, state, codex, publisher = build_pipeline(tmp_path, messages)
-    codex.synthesize.side_effect = ValidationError("missing message ids: 1002")
+    pipeline, _source, state, _codex, publisher = build_pipeline(tmp_path, messages)
+    pipeline.codex = ValidationBoundaryCodex({
+        "message_accounts": {
+            "1001": {"message_id": 1001, "disposition": "processed"},
+            "1002": {"message_id": 1001, "disposition": "processed"},
+        }
+    })
 
-    with pytest.raises(ValidationError, match="missing message ids: 1002"):
+    with pytest.raises(AnalysisError, match="invalid Codex result"):
         await pipeline.run()
 
     assert state.load_required().last_processed_message_id == 1000
@@ -319,4 +346,4 @@ async def test_invalid_llm_accounting_preserves_checkpoint_and_records_validatio
     manifest = next((tmp_path / "state" / "manifests").glob("*.json"))
     payload = json.loads(manifest.read_text(encoding="utf-8"))
     assert payload["status"] == "failed"
-    assert payload["error_category"] == "validation"
+    assert payload["error_category"] == "codex"

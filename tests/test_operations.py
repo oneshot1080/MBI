@@ -184,9 +184,18 @@ def test_session_setup_uses_configured_non_secret_environment_and_source_channel
 
 
 def test_cli_entrypoints_and_installed_service_entrypoint_are_stable() -> None:
-    cli = _text("mti_digest/cli.py")
-    for command in ("validate", "bootstrap", "run", "probe-delivery", "compile-deployment", "realtime", "status"):
-        assert f'("{command}",' in cli
+    from mti_digest.cli import _parser
+    from mti_digest.configuration.loader import load_settings
+    from mti_digest.deployment.systemd_compiler import SystemdCompiler
 
-    service = _text("systemd/mti-digest.service")
-    assert "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml" in service
+    parser = _parser(ROOT / "config/production.toml")
+    for command in ("validate", "bootstrap", "run", "probe-delivery", "realtime", "status"):
+        assert parser.parse_args([command]).command == command
+    assert parser.parse_args(["compile-deployment", "--output", "units"]).command == "compile-deployment"
+
+    plan = SystemdCompiler().compile(load_settings(ROOT / "config/production.toml"))
+    assert [unit.name for unit in plan.units] == ["mti-digest.service", "mti-digest.timer"]
+    service, timer = plan.units
+    assert "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/production.toml" in service.content
+    assert "OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh" in timer.content
+    assert "Persistent=true" in timer.content
