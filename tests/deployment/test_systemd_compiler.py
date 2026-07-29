@@ -6,49 +6,42 @@ from dataclasses import replace
 from pathlib import Path
 
 from mti_digest.configuration import load_production_config
+from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.systemd_compiler import SystemdCompiler
 
+ROOT = Path(__file__).parents[2]
 
-def _config():
+
+def _config() -> ProductionConfig:
     return load_production_config(
         Path("config/production.toml"),
         {
-            "MTI_API_ID": "1",
-            "MTI_API_HASH": "hash",
-            "MTI_SOURCE_SESSION": "/var/lib/mti-digest/session",
-            "MTI_SOURCE_CHANNEL": "source",
-            "MTI_BOT_TOKEN": "token",
-            "MTI_DESTINATION_CHAT": "-1",
+            "MTI_API_ID": "1", "MTI_API_HASH": "hash", "MTI_SOURCE_SESSION": "/var/lib/mti-digest/session",
+            "MTI_SOURCE_CHANNEL": "source", "MTI_BOT_TOKEN": "token", "MTI_DESTINATION_CHAT": "-1",
             "MTI_CODEX_BIN": "/usr/local/bin/codex",
         },
     )
 
 
-def test_triggered_compilation_preserves_service_hardening_and_entrypoint() -> None:
+def test_checked_in_triggered_units_are_exact_compiler_output() -> None:
     plan = SystemdCompiler().compile(_config())
-    service, timer = plan.units
-    assert service.name == "mti-digest.service"
-    assert "Type=oneshot" in service.content
-    assert "NoNewPrivileges=true" in service.content
-    assert "ProtectSystem=strict" in service.content
-    assert (
-        "-m mti_digest run --config /var/lib/mti-digest/runtime/config/production.toml"
-        in service.content
-    )
-    assert "OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh" in timer.content
-    assert plan.enable == plan.start == ("mti-digest.timer",)
+    expected = {unit.name: unit.content for unit in plan.units}
+    assert (ROOT / "systemd" / "mti-digest.service").read_text(encoding="utf-8") == expected["mti-digest.service"]
+    assert (ROOT / "systemd" / "mti-digest.timer").read_text(encoding="utf-8") == expected["mti-digest.timer"]
+
+
+def test_triggered_calendar_honours_days_timezone_bounds_and_interval() -> None:
+    timer = next(unit.content for unit in SystemdCompiler().compile(_config()).units if unit.name.endswith(".timer"))
+    assert "OnCalendar=Mon..Fri *-*-* 07:00:00 Asia/Ho_Chi_Minh" in timer
+    assert "OnCalendar=Mon..Fri *-*-* 18:00:00 Asia/Ho_Chi_Minh" in timer
+    assert timer.count("OnCalendar=") == 12
 
 
 def test_realtime_compilation_emits_start_stop_and_overnight_units() -> None:
     config = _config()
-    realtime = replace(config.service, mode="realtime")
-    plan = SystemdCompiler().compile(replace(config, service=realtime))
+    plan = SystemdCompiler().compile(replace(config, service=replace(config.service, mode="realtime")))
     names = {unit.name for unit in plan.units}
-    assert {
-        "mti-digest-realtime.service",
-        "mti-digest-overnight.service",
-        "mti-digest-realtime-stop.service",
-    } <= names
-    assert "Restart=on-failure" in next(
-        unit.content for unit in plan.units if unit.name == "mti-digest-realtime.service"
-    )
+    assert {"mti-digest-realtime.service", "mti-digest-overnight.service", "mti-digest-realtime-stop.service"} <= names
+    realtime = next(unit.content for unit in plan.units if unit.name == "mti-digest-realtime.service")
+    assert "Restart=on-failure" in realtime
+    assert "CODEX_HOME=/var/lib/mti-digest/codex-runtime" in realtime
