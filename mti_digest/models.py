@@ -8,12 +8,6 @@ from types import MappingProxyType
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
-from mti_digest.domain.models import Message
-from mti_digest.domain.models import RunManifest as DomainRunManifest
-
-# Compatibility re-exports for legacy callers. The implementations live in domain.
-MessageRecord = Message
-RunManifest = DomainRunManifest
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,53 +68,3 @@ class AppConfig:
     priorities: Mapping[str, int] = MappingProxyType({})
     evidence_policy: Mapping[str, object] = MappingProxyType({})
     delivery: DeliveryConfig = DeliveryConfig(3, 2.0)
-
-
-@dataclass(frozen=True, slots=True)
-class ChunkResult:
-    chunk_index: int
-    message_ids: tuple[int, ...]
-    content: str
-
-
-@dataclass(frozen=True, slots=True)
-class SourceReference:
-    message_id: int
-    link: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class DuplicateGroup:
-    canonical_message_id: int
-    duplicate_message_ids: tuple[int, ...]
-    source_refs: tuple[SourceReference, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class Finding:
-    rule_id: str
-    priority: str
-    summary: str
-    evidence: tuple[str, ...]
-    source_refs: tuple[SourceReference, ...] = ()
-    confidence: float = 0.0
-    matched_rule_ids: tuple[str, ...] = ()
-    uncertainty: tuple[str, ...] = ()
-    recommended_actions: tuple[str, ...] = ()
-    cves: tuple[str, ...] = ()
-    cvss: tuple[str, ...] = ()
-    exploitation_status: str | None = None
-    affected_products: tuple[str, ...] = ()
-    platforms: tuple[str, ...] = ()
-    regions: tuple[str, ...] = ()
-    targets: tuple[str, ...] = ()
-    malware_or_actor: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class SynthesisResult:
-    findings: tuple[Finding, ...]
-    summary: str
-    duplicate_groups: tuple[DuplicateGroup, ...] = ()
-    processed_message_ids: tuple[int, ...] = ()
-    excluded_message_ids: tuple[int, ...] = ()

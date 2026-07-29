@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping, Protocol, runtime_checkable
+from typing import Mapping, Protocol, TypeAlias, runtime_checkable
+from zoneinfo import ZoneInfo
+
+JsonScalar: TypeAlias = str | int | float | bool | None
+JsonValue: TypeAlias = JsonScalar | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,8 +37,8 @@ class Checkpoint:
 class DeliveryReceipt:
     """Acknowledgement returned only after a report is delivered."""
 
-    summary_message_id: int | None = None
-    document_message_id: int | None = None
+    summary_message_id: int | None
+    document_message_id: int | None
     external_id: str | None = None
 
 
@@ -43,14 +47,120 @@ class AnalysisPolicy:
     """Rules projection supplied to an analyzer without provider details."""
 
     rules_hash: str
-    rules: Mapping[str, object] = MappingProxyType({})
+    rules: tuple["AnalysisRule", ...] = ()
+    catalogs: Mapping[str, JsonValue] = MappingProxyType({})
+    priorities: Mapping[str, int] = MappingProxyType({})
+    evidence_policy: Mapping[str, JsonValue] = MappingProxyType({})
+
+    def projection(self) -> Mapping[str, JsonValue]:
+        """Return the immutable provider payload derived from trusted policy values."""
+        return MappingProxyType(
+            {
+                "rules_hash": self.rules_hash,
+                "rules": tuple(
+                    MappingProxyType(
+                        {
+                            "id": rule.id,
+                            "priority": rule.priority,
+                            "description": rule.description,
+                            "criteria": rule.criteria,
+                        }
+                    )
+                    for rule in self.rules
+                ),
+                "catalogs": self.catalogs,
+                "priorities": self.priorities,
+                "evidence_policy": self.evidence_policy,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisRule:
+    """One enabled rule supplied to an analysis provider."""
+
+    id: str
+    priority: str
+    description: str
+    criteria: Mapping[str, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchWindow:
+    """Maximum input volume accepted by one analysis request."""
+
+    messages_per_batch: int
+    max_characters: int
+
+
+@dataclass(frozen=True, slots=True)
+class SourceReference:
+    message_id: int
+    link: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateGroup:
+    canonical_message_id: int
+    duplicate_message_ids: tuple[int, ...]
+    source_refs: tuple[SourceReference, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    rule_id: str
+    priority: str
+    summary: str
+    evidence: tuple[str, ...]
+    source_refs: tuple[SourceReference, ...] = ()
+    confidence: float = 0.0
+    matched_rule_ids: tuple[str, ...] = ()
+    uncertainty: tuple[str, ...] = ()
+    recommended_actions: tuple[str, ...] = ()
+    cves: tuple[str, ...] = ()
+    cvss: tuple[str, ...] = ()
+    exploitation_status: str | None = None
+    affected_products: tuple[str, ...] = ()
+    platforms: tuple[str, ...] = ()
+    regions: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    malware_or_actor: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class AnalysisResult:
     """Provider-neutral analysis result consumed by the application layer."""
 
+    findings: tuple[Finding, ...]
     summary: str
+    duplicate_groups: tuple[DuplicateGroup, ...] = ()
+    processed_message_ids: tuple[int, ...] = ()
+    excluded_message_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkResult:
+    """Validated extraction output for one bounded source chunk."""
+
+    chunk_index: int
+    message_ids: tuple[int, ...]
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReportContext:
+    """Trusted metadata used to render one audit report."""
+
+    processed_ids: tuple[int, ...]
+    excluded_ids: tuple[int, ...]
+    local_time: datetime
+    timezone: ZoneInfo
+    rules_hash: str
+    pipeline_version: str
+    run_id: str
+    priority_ranks: Mapping[str, int]
+    telegram_max_length: int = 4_000
+    read_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

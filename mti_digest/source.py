@@ -8,17 +8,18 @@ from typing import Any
 from telethon import TelegramClient
 
 from .errors import SourceError
-from .models import MessageRecord, TelegramConfig
+from .domain.models import Message
+from .configuration.models import TelegramProviderConfig
 
 
-ClientFactory = Callable[[TelegramConfig], Any]
+ClientFactory = Callable[[TelegramProviderConfig], Any]
 
 
 class TelegramSource:
     """Collect Telegram messages without changing their read state."""
 
     def __init__(
-        self, config: TelegramConfig, client_factory: ClientFactory | None = None
+        self, config: TelegramProviderConfig, client_factory: ClientFactory | None = None
     ) -> None:
         self._config = config
         self._client_factory = client_factory or _new_client
@@ -34,9 +35,9 @@ class TelegramSource:
             raise _source_error("failed to fetch MTI messages", exc) from exc
         return 0
 
-    async def fetch_after(self, message_id: int) -> tuple[MessageRecord, ...]:
+    async def fetch_after(self, message_id: int) -> tuple[Message, ...]:
         """Fetch every message after a checkpoint in deterministic ID order."""
-        records: dict[int, MessageRecord] = {}
+        records: dict[int, Message] = {}
         try:
             async with self._client_factory(self._config) as client:
                 entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
@@ -48,11 +49,11 @@ class TelegramSource:
             raise _source_error("failed to fetch MTI messages", exc) from exc
         return tuple(records[key] for key in sorted(records))
 
-    async def fetch_recent(self, limit: int) -> tuple[MessageRecord, ...]:
+    async def fetch_recent(self, limit: int) -> tuple[Message, ...]:
         """Fetch at most ``limit`` newest messages without acknowledging them."""
         if limit < 1:
             raise ValueError("recent message limit must be positive")
-        records: dict[int, MessageRecord] = {}
+        records: dict[int, Message] = {}
         try:
             async with self._client_factory(self._config) as client:
                 entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
@@ -62,9 +63,9 @@ class TelegramSource:
             raise _source_error("failed to fetch recent MTI messages", exc) from exc
         return tuple(records[key] for key in sorted(records))
 
-    async def fetch_unread(self) -> tuple[MessageRecord, ...]:
+    async def fetch_unread(self) -> tuple[Message, ...]:
         """Fetch messages currently marked unread without acknowledging them."""
-        records: dict[int, MessageRecord] = {}
+        records: dict[int, Message] = {}
         try:
             async with self._client_factory(self._config) as client:
                 entity = await client.get_entity(_source_channel_ref(self._config.source_channel))
@@ -76,11 +77,11 @@ class TelegramSource:
         return tuple(records[key] for key in sorted(records))
 
 
-def normalize_message(message: Any, entity: Any) -> MessageRecord:
+def normalize_message(message: Any, entity: Any) -> Message:
     """Convert a Telethon message to the stable digest record shape."""
     reply_to = getattr(message, "reply_to", None)
     forward = getattr(message, "forward", None) or getattr(message, "fwd_from", None)
-    return MessageRecord(
+    return Message(
         id=int(message.id),
         timestamp=message.date,
         text=getattr(message, "message", None) or "",
@@ -121,7 +122,7 @@ async def _unread_checkpoint(client: Any, entity: Any) -> int:
     raise SourceError("Telegram source channel is not present in dialogs")
 
 
-def _new_client(config: TelegramConfig) -> TelegramClient:
+def _new_client(config: TelegramProviderConfig) -> TelegramClient:
     return TelegramClient(str(config.session), config.api_id, config.api_hash)
 
 

@@ -4,20 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mti_digest.application.ports import CheckpointStore, MessageSource
-from mti_digest.application.process_messages import ProcessMessagesUseCase
+from mti_digest.application.run_digest import RunDigest, RunDigestDependencies, RunDigestRequest
+from mti_digest.domain.models import RunOutcome
 
 
 @dataclass(slots=True)
 class TriggeredRuntime:
-    """Fetch once after the durable checkpoint and process only new messages."""
+    """Run one stateless digest operation for the scheduled service."""
 
-    source: MessageSource
-    checkpoint_store: CheckpointStore
-    processor: ProcessMessagesUseCase
+    operation: RunDigest
+    request: RunDigestRequest
+    dependencies: RunDigestDependencies
 
-    async def run(self) -> None:
-        checkpoint = self.checkpoint_store.load_required()
-        messages = await self.source.fetch_after(checkpoint)
-        if messages:
-            await self.processor.execute(messages)
+    async def run(self) -> RunOutcome:
+        return await self.operation.execute(self.request, self.dependencies)

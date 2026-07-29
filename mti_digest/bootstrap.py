@@ -10,18 +10,14 @@ import os
 
 import aiohttp
 
-from mti_digest.application.run_coordinator import DigestRunCoordinator
+from mti_digest.application.run_digest import RunDigest
 from mti_digest.composition.factory import ApplicationComponents, ApplicationFactory, create_builtin_registry
-from mti_digest.config import load_config
-from mti_digest.configuration.loader import load_settings
-from mti_digest.configuration.models import ApplicationSettings
-from mti_digest.models import AppConfig
-from mti_digest.pipeline import RunOutcome
+from mti_digest.configuration.loader import load_production_config
+from mti_digest.configuration.models import ProductionConfig
 from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
-from mti_digest.report import RenderedReport
+from mti_digest.domain.models import Checkpoint, RenderedReport, RunOutcome
 from mti_digest.runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
 from mti_digest.runtime.realtime import RealtimeRuntime
-from mti_digest.state import PipelineState, RunLock, StateStore
 
 
 def _production_config_path() -> Path:
@@ -34,8 +30,8 @@ def _production_config_path() -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Application:
-    settings: ApplicationSettings
-    config: AppConfig
+    settings: ProductionConfig
+    config: ProductionConfig
     components: ApplicationComponents
 
 
@@ -46,46 +42,37 @@ def build_application(
     state_dir: Path,
 ) -> Application:
     """Validate config once and construct the only concrete object graph."""
-    settings = load_settings(config_path)
-    config = load_config(config_path, environ)
-    components = ApplicationFactory(create_builtin_registry(), state_dir).create(settings, config)
-    return Application(settings, config, components)
+    settings = load_production_config(config_path, environ)
+    components = ApplicationFactory(create_builtin_registry(), state_dir).create(settings)
+    return Application(settings, settings, components)
 
 
-async def bootstrap_triggered(config: AppConfig, *, state_dir: Path, report_dir: Path) -> PipelineState:
+async def bootstrap_triggered(config: ProductionConfig, *, state_dir: Path, report_dir: Path) -> Checkpoint:
     application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
-    pipeline = ApplicationFactory(create_builtin_registry(), state_dir).create_bootstrap_pipeline(
-        application.components, config, report_dir=report_dir,
-    )
-    return await pipeline.bootstrap()
+    store = application.components.checkpoint_store
+    existing = store.load()
+    if existing is not None:
+        return existing
+    return store.bootstrap(await application.components.source.latest_message_id())
 
 
 async def run_triggered(
-    config: AppConfig, *, state_dir: Path, report_dir: Path, dry_run: bool
+    config: ProductionConfig, *, state_dir: Path, report_dir: Path, dry_run: bool
 ) -> RunOutcome:
     application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as http:
         factory = ApplicationFactory(create_builtin_registry(), state_dir)
-        processor = factory.create_digest_processor(
-            application.components, config, report_dir=report_dir, http=http,
+        configured = factory.create_run(
+            application.components, config, report_dir=report_dir, http=http, dry_run=dry_run,
         )
-        result = await DigestRunCoordinator(
-            application.components.source,
-            application.components.checkpoint_store,
-            application.components.checkpoint_store,
-            processor,
-            lock_factory=RunLock,
-            lock_path=state_dir / "run.lock",
-            rules_hash=config.rules_hash,
-        ).run(dry_run=dry_run)
-        return RunOutcome(result.status, result.run_id, result.report_path, result.checkpoint)
+        return await RunDigest().execute(configured.request, configured.dependencies)
 
 
 async def run_realtime(
-    config: AppConfig, config_path: Path, *, state_dir: Path, report_dir: Path
+    config: ProductionConfig, config_path: Path, *, state_dir: Path, report_dir: Path
 ) -> None:
-    settings = load_settings(config_path)
+    settings = load_production_config(config_path, os.environ)
     application = build_application(config_path, os.environ, state_dir=state_dir)
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as http:
@@ -94,13 +81,13 @@ async def run_realtime(
             if settings.service.realtime.dispatch_policy == "immediate"
             else MicroBatchDispatchPolicy(timedelta(minutes=settings.service.realtime.micro_batch_interval_minutes))
         )
-        processor = ApplicationFactory(create_builtin_registry(), state_dir).create_digest_processor(
+        configured = ApplicationFactory(create_builtin_registry(), state_dir).create_run(
             application.components, config, report_dir=report_dir, http=http,
         )
-        await RealtimeRuntime(application.components.source, application.components.checkpoint_store, processor, policy).run()
+        await RealtimeRuntime(application.components.source, RunDigest(), configured.request, configured.dependencies, policy).run()
 
 
-async def probe_delivery(config: AppConfig, *, state_dir: Path) -> None:
+async def probe_delivery(config: ProductionConfig, *, state_dir: Path) -> None:
     application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
     report = RenderedReport(
         summary="MTI delivery probe: summary and attachment transport check.",

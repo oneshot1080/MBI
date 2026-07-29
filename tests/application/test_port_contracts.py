@@ -4,18 +4,20 @@ from collections.abc import AsyncIterator, Sequence
 
 from mti_digest.application.ports import MessageSource, RealtimeMessageSource
 from mti_digest.domain.models import Checkpoint, Message
-from mti_digest.models import MessageRecord
 
 
 class FakeBatchSource:
     async def fetch_after(self, checkpoint: Checkpoint) -> Sequence[Message]:
         return ()
 
+    async def latest_message_id(self) -> int:
+        return 0
+
 
 class FakeRealtimeSource(FakeBatchSource):
     async def listen(self) -> AsyncIterator[Message]:
         if False:
-            yield MessageRecord(1, None, "", None, None, None, None)  # pragma: no cover
+            yield Message(1, None, "", None, None, None, None)  # pragma: no cover
 
 
 def test_batch_source_satisfies_message_source_without_realtime_listener() -> None:

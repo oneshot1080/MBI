@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from mti_digest.models import ChunkResult, DuplicateGroup, Finding, SourceReference, SynthesisResult
+from mti_digest.domain.models import AnalysisResult, ChunkResult, DuplicateGroup, Finding, SourceReference
 
 
 def _validate_schema(payload: Mapping[str, Any], schema_name: str, schema_dir: Path) -> None:
@@ -105,7 +105,7 @@ def validate_synthesis(
     schema_dir: Path,
     source_links: Mapping[int, str | None] | None = None,
     allowed_priorities: set[str] | None = None,
-) -> SynthesisResult:
+) -> AnalysisResult:
     """Validate complete cross-chunk accounting and rule references."""
     _validate_schema(payload, "synthesis.schema.json", schema_dir)
     accounted = [*payload["processed_message_ids"], *payload["excluded_message_ids"]]
@@ -143,7 +143,7 @@ def validate_synthesis(
         )
         for finding in payload["findings"]
     )
-    return SynthesisResult(
+    return AnalysisResult(
         findings=findings,
         summary=payload["overview"],
         duplicate_groups=duplicate_groups,

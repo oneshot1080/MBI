@@ -3,25 +3,25 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC
-from typing import Iterable
 
-from mti_digest.models import MessageRecord
+from mti_digest.domain.models import Message
 
 
 @dataclass(frozen=True, slots=True)
 class MessageChunk:
     """One ordered, lossless group of input messages."""
 
-    messages: tuple[MessageRecord, ...]
+    messages: tuple[Message, ...]
 
     @classmethod
-    def from_messages(cls, messages: Iterable[MessageRecord]) -> "MessageChunk":
+    def from_messages(cls, messages: Iterable[Message]) -> "MessageChunk":
         return cls(tuple(messages))
 
 
-def canonical_message_json(message: MessageRecord) -> str:
+def canonical_message_json(message: Message) -> str:
     """Serialize a record exactly as it will be supplied to an analyzer."""
     timestamp = message.timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
     return json.dumps(
@@ -41,14 +41,14 @@ def canonical_message_json(message: MessageRecord) -> str:
 
 
 def chunk_messages(
-    messages: Iterable[MessageRecord], max_messages: int, max_characters: int
+    messages: Iterable[Message], max_messages: int, max_characters: int
 ) -> tuple[MessageChunk, ...]:
     """Return ordered chunks without dropping or truncating any message."""
     if max_messages <= 0 or max_characters <= 0:
         raise ValueError("max_messages and max_characters must be positive")
 
     chunks: list[MessageChunk] = []
-    current: list[MessageRecord] = []
+    current: list[Message] = []
     current_size = 0
     for message in messages:
         size = len(canonical_message_json(message).encode("utf-8"))

@@ -8,10 +8,10 @@ from typing import Any, Awaitable, BinaryIO, Callable, Mapping
 
 import aiohttp
 
+from .configuration.models import TelegramProviderConfig
 from .domain.models import DeliveryReceipt as DomainDeliveryReceipt
 from .domain.models import RenderedReport
 from .errors import DeliveryError
-from .models import DeliveryConfig, TelegramConfig
 
 _SAFE_DESCRIPTION_LIMIT = 240
 
@@ -25,15 +25,17 @@ class TelegramPublisher:
 
     def __init__(
         self,
-        config: TelegramConfig,
+        config: TelegramProviderConfig,
         *,
         http: aiohttp.ClientSession,
-        delivery: DeliveryConfig = DeliveryConfig(3, 2.0),
+        max_attempts: int = 3,
+        retry_delay_seconds: float = 2.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._config = config
         self._http = http
-        self._delivery = delivery
+        self._max_attempts = max_attempts
+        self._retry_delay_seconds = retry_delay_seconds
         self._sleep = sleep
 
     async def publish(self, report: RenderedReport, markdown_path: Path) -> DeliveryReceipt:
@@ -82,7 +84,7 @@ class TelegramPublisher:
         method: str,
         payload: Mapping[str, object] | Callable[[], tuple[object, BinaryIO]],
     ) -> int:
-        for attempt in range(self._delivery.max_attempts):
+        for attempt in range(self._max_attempts):
             document: BinaryIO | None = None
             try:
                 if callable(payload):
@@ -100,17 +102,17 @@ class TelegramPublisher:
                     retry_after = _retry_after(body)
                     if (
                         self._retryable(response.status)
-                        and attempt + 1 < self._delivery.max_attempts
+                        and attempt + 1 < self._max_attempts
                     ):
-                        await self._sleep(retry_after or self._delivery.retry_delay_seconds)
+                        await self._sleep(retry_after or self._retry_delay_seconds)
                         continue
                     raise self._delivery_error(method, response.status, body)
             except (aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
-                if attempt + 1 < self._delivery.max_attempts:
-                    await self._sleep(self._delivery.retry_delay_seconds)
+                if attempt + 1 < self._max_attempts:
+                    await self._sleep(self._retry_delay_seconds)
                     continue
                 raise DeliveryError(
-                    f"{method} failed after {self._delivery.max_attempts} attempts due to transport error"
+                    f"{method} failed after {self._max_attempts} attempts due to transport error"
                 ) from None
             finally:
                 if document is not None:

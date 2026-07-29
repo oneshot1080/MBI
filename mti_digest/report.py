@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from html import escape as html_escape
 import json
@@ -10,35 +9,21 @@ from typing import Mapping
 from unicodedata import normalize
 from zoneinfo import ZoneInfo
 
-from .domain.models import RenderedReport as DomainRenderedReport
-from .models import DuplicateGroup, Finding, SourceReference, SynthesisResult
-
-
-# Compatibility re-export for legacy callers. The implementation lives in domain.
-RenderedReport = DomainRenderedReport
+from .domain.models import (
+    AnalysisResult,
+    DuplicateGroup,
+    Finding,
+    RenderedReport,
+    ReportContext,
+    SourceReference,
+)
 
 _DEFAULT_TELEGRAM_MAX_LENGTH = 4_000
 _TITLE_LIMIT = 160
 _SUMMARY_OVERVIEW_LIMIT = 280
 
 
-@dataclass(frozen=True, slots=True)
-class ReportContext:
-    """Trusted run metadata needed to render an audit-friendly report."""
-
-    processed_ids: tuple[int, ...]
-    excluded_ids: tuple[int, ...]
-    local_time: datetime
-    timezone: ZoneInfo
-    rules_hash: str
-    pipeline_version: str
-    run_id: str
-    priority_ranks: Mapping[str, int]
-    telegram_max_length: int = _DEFAULT_TELEGRAM_MAX_LENGTH
-    read_ids: tuple[int, ...] = ()
-
-
-def render_report(result: SynthesisResult, context: ReportContext) -> RenderedReport:
+def render_report(result: AnalysisResult, context: ReportContext) -> RenderedReport:
     """Render a stable Markdown audit record and an HTML-safe Telegram summary."""
     local_time = _as_local_time(context.local_time, context.timezone)
     findings = sorted(result.findings, key=lambda item: _finding_key(item, context.priority_ranks))
@@ -59,7 +44,7 @@ def _as_local_time(value: datetime, timezone: ZoneInfo) -> datetime:
     )
 
 
-def _counts(result: SynthesisResult, context: ReportContext) -> dict[str, int]:
+def _counts(result: AnalysisResult, context: ReportContext) -> dict[str, int]:
     duplicates = sum(len(group.duplicate_message_ids) for group in result.duplicate_groups)
     return {
         "read": len(context.read_ids or context.processed_ids),
@@ -104,7 +89,7 @@ def _source_key(reference: SourceReference) -> tuple[int, str]:
 
 
 def _render_summary(
-    result: SynthesisResult, local_time: datetime, counts: Mapping[str, int], maximum: int
+    result: AnalysisResult, local_time: datetime, counts: Mapping[str, int], maximum: int
 ) -> str:
     limit = min(maximum, _DEFAULT_TELEGRAM_MAX_LENGTH)
     if limit < 1:
@@ -130,7 +115,7 @@ def _render_summary(
 
 
 def _render_markdown(
-    result: SynthesisResult,
+    result: AnalysisResult,
     context: ReportContext,
     local_time: datetime,
     findings: list[Finding],

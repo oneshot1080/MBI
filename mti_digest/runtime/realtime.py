@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from mti_digest.application.ports import CheckpointStore, RealtimeMessageSource
-from mti_digest.application.process_messages import ProcessMessagesUseCase
+from mti_digest.application.ports import RealtimeMessageSource
+from mti_digest.application.run_digest import RunDigest, RunDigestDependencies, RunDigestRequest
 from mti_digest.domain.models import Message
 from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState
@@ -17,8 +17,9 @@ from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState
 @dataclass(slots=True)
 class RealtimeRuntime:
     source: RealtimeMessageSource
-    checkpoint_store: CheckpointStore
-    processor: ProcessMessagesUseCase
+    operation: RunDigest
+    request: RunDigestRequest
+    dependencies: RunDigestDependencies
     dispatch_policy: DispatchPolicy
     state_machine: RealtimeStateMachine = field(default_factory=RealtimeStateMachine)
     _listener: AsyncIterator[Message] | None = field(default=None, init=False)
@@ -41,10 +42,7 @@ class RealtimeRuntime:
                 await self.shutdown()
 
     async def run_overnight_batch(self) -> None:
-        checkpoint = self.checkpoint_store.load_required()
-        messages = await self.source.fetch_after(checkpoint)
-        if messages:
-            await self.processor.execute(messages)
+        await self.operation.execute(self.request, self.dependencies)
 
     async def start(self) -> None:
         self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
@@ -56,14 +54,14 @@ class RealtimeRuntime:
         async with self._operation_lock:
             released = await self.dispatch_policy.accept(message)
             if released:
-                await self.processor.execute(released)
+                await self._run_messages(released)
 
     async def flush(self) -> None:
         async with self._operation_lock:
             self.state_machine.transition(RuntimeState.FLUSHING)
             messages = await self.dispatch_policy.flush()
             if messages:
-                await self.processor.execute(messages)
+                await self._run_messages(messages)
             self.state_machine.transition(RuntimeState.MONITORING)
 
     async def shutdown(self) -> None:
@@ -87,3 +85,6 @@ class RealtimeRuntime:
             await asyncio.sleep(seconds)
             if self.state_machine.state is RuntimeState.MONITORING:
                 await self.flush()
+
+    async def _run_messages(self, messages: tuple[Message, ...]) -> None:
+        await self.operation.execute(replace(self.request, messages=messages), self.dependencies)

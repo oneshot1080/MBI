@@ -15,7 +15,8 @@ from typing import Any
 
 from .chunking import MessageChunk, canonical_message_json
 from .errors import AnalysisError
-from .models import AppConfig, ChunkResult, SynthesisResult
+from .domain.models import AnalysisResult, ChunkResult
+from .configuration.models import ProductionConfig
 from .validation import validate_extraction, validate_synthesis
 
 _ENV_ALLOWLIST = ("PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE")
@@ -32,7 +33,7 @@ class CodexRunner:
 
     def __init__(
         self,
-        config: AppConfig,
+        config: ProductionConfig,
         *,
         subprocess_factory: Callable[..., Awaitable[Any]] = asyncio.create_subprocess_exec,
         platform: str | None = None,
@@ -81,7 +82,7 @@ class CodexRunner:
         run_dir: Path,
         *,
         source_links: Mapping[int, str | None],
-    ) -> SynthesisResult:
+    ) -> AnalysisResult:
         """Synthesize only validated chunk outputs and the safe rule projection."""
         prepared = self._prepare_run(
             run_dir,
@@ -104,10 +105,10 @@ class CodexRunner:
         )
         self._restrict_file(prepared["input"])
 
-        def validate(result_path: Path) -> SynthesisResult:
+        def validate(result_path: Path) -> AnalysisResult:
             return validate_synthesis(
                 self._normalize_synthesis_payload(self._read_result(result_path)), expected_ids, self._enabled_rule_ids(), self._schema_dir, source_links,
-                set(self.config.priorities) or None,
+                set(self.config.rules.priorities) or None,
             )
 
         return await self._invoke(
@@ -128,21 +129,21 @@ class CodexRunner:
         result_path = run_dir / f"{stage}.result.json"
         prompt_text = self._prompt_text(stage, input_path)
         command = (
-            self.config.codex.binary.as_posix(),
+            self.config.providers.codex.binary.as_posix(),
             "exec",
             "--ephemeral",
             "--skip-git-repo-check",
             "--ignore-user-config",
             "--ignore-rules",
             "--sandbox", "read-only",
-            "--model", self.config.codex.model,
+            "--model", self.config.providers.codex.model,
             "--output-schema", str(schema_path),
             "--output-last-message", str(result_path),
             "--cd", str(run_dir),
             prompt_text,
         )
         failures: list[str] = []
-        for _ in range(min(2, max(1, self.config.codex.max_attempts))):
+        for _ in range(min(2, max(1, self.config.resilience.codex_max_attempts))):
             try:
                 if result_path.exists():
                     result_path.unlink()
@@ -155,7 +156,7 @@ class CodexRunner:
                     stderr=asyncio.subprocess.PIPE,
                 )
                 try:
-                    async with asyncio.timeout(self.config.codex.timeout_seconds):
+                    async with asyncio.timeout(self.config.resilience.codex_timeout_seconds):
                         _, stderr = await process.communicate()
                 except TimeoutError as error:
                     await self._terminate_process(process)
@@ -297,7 +298,7 @@ class CodexRunner:
         return f"{prompt}\n\nRead input JSON from {input_path.name} and rules from rules.json."
 
     def _enabled_rule_ids(self) -> set[str]:
-        return {rule.id for rule in self.config.rules if rule.enabled}
+        return {rule.id for rule in self.config.rules.rules if rule.enabled}
 
     def _child_environment(self) -> dict[str, str]:
         environment = {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}
@@ -345,7 +346,7 @@ class CodexRunner:
         return self._redact(stderr.decode("utf-8", errors="replace"))[:_STDERR_LIMIT]
 
     def _redact(self, value: str) -> str:
-        for secret in (self.config.telegram.api_hash, self.config.telegram.bot_token):
+        for secret in (self.config.providers.telegram.api_hash, self.config.providers.telegram.bot_token):
             if secret:
                 value = value.replace(secret, "[REDACTED]")
         return _SECRET_NAME.sub("[REDACTED]", value)

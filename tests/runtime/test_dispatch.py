@@ -4,12 +4,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mti_digest.models import MessageRecord
+from mti_digest.domain.models import Message
 from mti_digest.runtime.dispatch import ImmediateDispatchPolicy, MicroBatchDispatchPolicy
 
 
-def _message(message_id: int) -> MessageRecord:
-    return MessageRecord(message_id, datetime(2026, 7, 20, tzinfo=UTC), "", None, None, None, None)
+def _message(message_id: int) -> Message:
+    return Message(message_id, datetime(2026, 7, 20, tzinfo=UTC), "", None, None, None, None)
 
 
 @pytest.mark.asyncio

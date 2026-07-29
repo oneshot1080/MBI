@@ -11,9 +11,8 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from mti_digest.domain.models import Checkpoint
+from mti_digest.domain.models import Checkpoint, RunManifest
 from mti_digest.errors import StateError
-from mti_digest.models import RunManifest
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,3 +159,20 @@ class FilesystemCheckpointStore:
             {"last_processed_message_id": state.last_processed_message_id, "updated_at": _timestamp(state.updated_at)},
             "atomic state commit failed",
         )
+
+
+class FilesystemRunLock:
+    """Exclusive run lock for one durable state directory."""
+
+    def __init__(self, path: Path) -> None:
+        self._lock = FileLock(path, timeout=0)
+
+    def __enter__(self) -> None:
+        try:
+            self._lock.acquire()
+        except Timeout as error:
+            raise StateError("pipeline is already running") from error
+        return None
+
+    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
+        self._lock.release()
