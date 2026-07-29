@@ -12,10 +12,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from mti_digest.adapters.state import FilesystemCheckpointRepository, FilesystemRunLock
 from mti_digest.config import load_config
+from mti_digest.domain.models import Checkpoint
 from mti_digest.errors import StateError
 from mti_digest.source import TelegramSource
-from mti_digest.state import RunLock, StateStore
 from scripts.export_unread_mti import load_environment
 
 
@@ -25,8 +26,8 @@ async def rebase(config_path: Path, limit: int, env_file: Path) -> int:
     environment = load_environment(env_file, os.environ)
     config = load_config(config_path, environment)
     state_dir = Path(os.environ.get("MTI_STATE_DIR", "/var/lib/mti-digest"))
-    store = StateStore(state_dir)
-    with RunLock(state_dir / "run.lock"):
+    store = FilesystemCheckpointRepository(state_dir)
+    with FilesystemRunLock(state_dir / "run.lock"):
         records = await TelegramSource(config.telegram).fetch_recent(limit)
         if not records:
             raise StateError("cannot rebase from an empty source channel")
@@ -34,7 +35,7 @@ async def rebase(config_path: Path, limit: int, env_file: Path) -> int:
         previous = store.load_required().last_processed_message_id
         if checkpoint >= previous:
             raise StateError("recent source window does not require a backward rebase")
-        store.rebase(checkpoint)
+        store.rebase(Checkpoint(checkpoint))
     print(f"rebased checkpoint: {previous} -> {checkpoint}; replay_count={len(records)}")
     return checkpoint
 

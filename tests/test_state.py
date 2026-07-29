@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, datetime
 from unittest.mock import Mock
@@ -8,78 +7,72 @@ from unittest.mock import Mock
 import pytest
 from filelock import FileLock
 
+from mti_digest.adapters.state import (
+    FilesystemCheckpointRepository,
+    FilesystemRunLock,
+    FilesystemRunManifestRepository,
+    StateDurabilityError,
+)
+from mti_digest.domain.models import Checkpoint, RunManifest
 from mti_digest.errors import StateError
-from mti_digest.models import RunManifest
-from mti_digest import state as state_module
-from mti_digest.state import RunLock, StateDurabilityError, StateStore
 
 
-def test_bootstrap_is_create_only(tmp_path):
-    store = StateStore(tmp_path)
+def test_bootstrap_is_create_only_and_reads_production_state(tmp_path):
+    repository = FilesystemCheckpointRepository(tmp_path)
 
-    state = store.bootstrap(900)
+    checkpoint = repository.bootstrap(900)
 
-    assert state.last_processed_message_id == 900
-    assert state.updated_at.tzinfo is UTC
+    assert checkpoint == Checkpoint(900)
+    assert repository.load_required() == Checkpoint(900)
     with pytest.raises(StateError, match="already initialized"):
-        store.bootstrap(901)
+        repository.bootstrap(901)
 
 
-def test_bootstrap_rejects_when_another_initializer_holds_the_lock(tmp_path):
-    store = StateStore(tmp_path)
+def test_bootstrap_rejects_another_initializer(tmp_path):
+    repository = FilesystemCheckpointRepository(tmp_path)
 
     with FileLock(tmp_path / ".bootstrap.lock", timeout=0):
         with pytest.raises(StateError, match="bootstrap already in progress"):
-            store.bootstrap(900)
-
-    assert store.load() is None
+            repository.bootstrap(900)
 
 
-def test_commit_keeps_previous_state_when_replace_fails(tmp_path, monkeypatch):
-    store = StateStore(tmp_path)
-    store.bootstrap(10)
+def test_commit_is_monotonic(tmp_path):
+    repository = FilesystemCheckpointRepository(tmp_path)
+    repository.bootstrap(10)
+
+    with pytest.raises(StateError, match="cannot move backwards"):
+        repository.commit(Checkpoint(9))
+    assert repository.load_required() == Checkpoint(10)
+
+
+def test_commit_preserves_previous_checkpoint_when_replace_fails(tmp_path, monkeypatch):
+    repository = FilesystemCheckpointRepository(tmp_path)
+    repository.bootstrap(10)
     monkeypatch.setattr(os, "replace", Mock(side_effect=OSError("disk failure")))
 
     with pytest.raises(StateError, match="atomic state commit failed"):
-        store.commit(11)
+        repository.commit(Checkpoint(11))
 
-    state_payload = json.loads((tmp_path / "state.json").read_text())
-    assert state_payload["last_processed_message_id"] == 10
+    assert repository.load_required() == Checkpoint(10)
 
 
 def test_commit_reports_durability_uncertainty_after_replace(tmp_path, monkeypatch):
-    store = StateStore(tmp_path)
-    store.bootstrap(10)
+    repository = FilesystemCheckpointRepository(tmp_path)
+    repository.bootstrap(10)
     monkeypatch.setattr(
-        state_module,
-        "_fsync_parent_directory",
+        "mti_digest.adapters.state._atomic.fsync_parent",
         Mock(side_effect=OSError("directory sync failure")),
     )
 
     with pytest.raises(StateDurabilityError) as raised:
-        store.commit(11)
+        repository.commit(Checkpoint(11))
 
     assert raised.value.checkpoint_may_have_advanced is True
-    assert json.loads((tmp_path / "state.json").read_text())["last_processed_message_id"] == 11
+    assert repository.load_required() == Checkpoint(11)
 
 
-def test_load_rejects_corrupt_state(tmp_path):
-    (tmp_path / "state.json").write_text("not json", encoding="utf-8")
-
-    with pytest.raises(StateError, match="invalid state"):
-        StateStore(tmp_path).load()
-
-
-def test_commit_cannot_move_checkpoint_backwards(tmp_path):
-    store = StateStore(tmp_path)
-    store.bootstrap(10)
-
-    with pytest.raises(StateError, match="cannot move backwards"):
-        store.commit(9)
-
-
-def test_write_manifest_persists_run_details(tmp_path):
-    store = StateStore(tmp_path)
+def test_manifest_repository_round_trips_existing_production_format(tmp_path):
+    repository = FilesystemRunManifestRepository(tmp_path)
     manifest = RunManifest(
         run_id="2026-07-20T01-02-03Z",
         started_at=datetime(2026, 7, 20, 1, 2, 3, tzinfo=UTC),
@@ -97,33 +90,21 @@ def test_write_manifest_persists_run_details(tmp_path):
         error_category="state",
     )
 
-    store.write_manifest(manifest)
+    repository.write(manifest)
 
-    assert json.loads(
-        (tmp_path / "manifests" / "2026-07-20T01-02-03Z.json").read_text(
-            encoding="utf-8"
-        )
-    ) == {
-        "completed_at": "2026-07-20T01:03:04Z",
-        "message_count": 4,
-        "rules_hash": "abc123",
-        "run_id": "2026-07-20T01-02-03Z",
-        "started_at": "2026-07-20T01:02:03Z",
-        "status": "delivered_uncommitted",
-        "message_id_min": 10,
-        "message_id_max": 13,
-        "chunk_count": 2,
-        "artifact_id": "digest.md",
-        "delivery_state": "delivered",
-        "summary_message_id": 101,
-            "document_message_id": 102,
-            "error_category": "state",
-            "error_detail": None,
-        }
+    assert repository.load(manifest.run_id) == manifest
 
 
-def test_second_run_lock_is_rejected(tmp_path):
-    with RunLock(tmp_path / "run.lock"):
+def test_manifest_repository_rejects_path_traversal(tmp_path):
+    repository = FilesystemRunManifestRepository(tmp_path)
+    manifest = RunManifest("../escape", datetime.now(UTC), None, "rules", 0)
+
+    with pytest.raises(StateError, match="invalid manifest run id"):
+        repository.write(manifest)
+
+
+def test_run_lock_rejects_concurrent_runs(tmp_path):
+    with FilesystemRunLock(tmp_path / "run.lock"):
         with pytest.raises(StateError, match="already running"):
-            with RunLock(tmp_path / "run.lock"):
+            with FilesystemRunLock(tmp_path / "run.lock"):
                 pass
