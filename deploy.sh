@@ -198,7 +198,7 @@ check() {
     require_command systemd-analyze
     require_service_runner
     load_environment
-    run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/production.toml"
+    run_as_service_user "$PYTHON" -m mti_digest status
     systemctl status mti-digest.timer --no-pager || true
     systemctl status mti-digest.service --no-pager || true
     systemctl list-timers mti-digest.timer --all --no-pager
