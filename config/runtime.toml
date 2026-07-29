@@ -1,0 +1,4 @@
+[runtime]
+state_directory = "/var/lib/mti-digest/state"
+work_directory = "/var/lib/mti-digest/work"
+report_directory = "/var/lib/mti-digest/reports"

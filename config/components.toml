@@ -1,0 +1,5 @@
+[components]
+source = "telegram"
+analyzer = "codex"
+publisher = "telegram"
+state_store = "filesystem"

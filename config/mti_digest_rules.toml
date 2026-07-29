@@ -1,45 +1,18 @@
-[profile]
-id = "mti"
-timezone = "Asia/Ho_Chi_Minh"
+[rules]
 
-[telegram]
-api_id = "${MTI_API_ID}"
-api_hash = "${MTI_API_HASH}"
-session = "${MTI_SOURCE_SESSION}"
-source_channel = "${MTI_SOURCE_CHANNEL}"
-bot_token = "${MTI_BOT_TOKEN}"
-destination_chat = "${MTI_DESTINATION_CHAT}"
-
-[batch]
-messages_per_batch = 4
-max_characters = 30000
-
-[codex]
-binary = "${MTI_CODEX_BIN}"
-model = "gpt-5.6-luna"
-timeout_seconds = 600
-max_attempts = 1
-
-[report]
-retention_days = 30
-
-[delivery]
-max_attempts = 3
-retry_delay_seconds = 2.0
-
-[priorities]
+[rules.priorities]
 critical = 100
 high = 80
 medium = 50
 low = 20
 
-[evidence_policy]
+[rules.evidence_policy]
 malware_novelty = "require-source-and-behavior"
 
-[validation.criteria_numeric_ranges]
+[rules.numeric_ranges]
 cvss_min = [0.0, 10.0]
 
-[catalogs]
+[rules.catalogs]
 popular_products = ["Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Keycloak", "CyberArk", "Citrix"]
 enterprise_platforms = ["Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Windows Server", "Active Directory", "Microsoft Entra ID", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "OpenSSL", "OpenSSH", "Apache HTTP Server", "Apache Tomcat", "nginx", "Microsoft IIS", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Ping Identity", "Keycloak", "CyberArk", "Citrix", "F5 BIG-IP", "Cloudflare"]
 technology_vendors = ["Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm"]
@@ -51,80 +24,80 @@ e_wallet_targets = ["e-wallets", "mobile wallets"]
 e_id_targets = ["e-ID", "digital identity"]
 public_service_targets = ["government portals", "public services"]
 
-[[rules]]
+[[rules.entries]]
 id = "vulnerability-high"
 enabled = true
 priority = "high"
 description = "High-severity vulnerabilities affecting tracked products."
-[rules.criteria]
+[rules.entries.criteria]
 cvss_min = 7.0
 exploitation_signals = ["exploited in the wild", "proof of concept", "active exploitation"]
 product_catalog = "popular_products"
 
-[[rules]]
+[[rules.entries]]
 id = "vulnerability-critical"
 enabled = true
 priority = "critical"
 description = "Critical vulnerabilities requiring immediate attention."
-[rules.criteria]
+[rules.entries.criteria]
 cvss_min = 9.0
 exploitation_signals = ["exploited in the wild", "zero-day", "active exploitation"]
 product_catalog = "popular_products"
 
-[[rules]]
+[[rules.entries]]
 id = "popular-products"
 enabled = true
 priority = "high"
 description = "Security events affecting popular products in the tracked catalog."
-[rules.criteria]
+[rules.entries.criteria]
 product_catalog = "popular_products"
 
-[[rules]]
+[[rules.entries]]
 id = "asia-malware"
 enabled = true
 priority = "high"
 description = "Novel malware campaigns targeting Asia and Southeast Asia."
-[rules.criteria]
+[rules.entries.criteria]
 country_catalog = "asia_sea_countries"
 malware_novelty_evidence = "require-source-and-behavior"
 
-[[rules]]
+[[rules.entries]]
 id = "banking-public-service-malware"
 enabled = true
 priority = "critical"
 description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
-[rules.criteria]
+[rules.entries.criteria]
 target_catalogs = ["banking_targets", "e_wallet_targets", "e_id_targets", "public_service_targets"]
 platform_catalogs = ["android_platforms"]
 malware_novelty_evidence = "require-source-and-behavior"
 
-[[rules]]
+[[rules.entries]]
 id = "rce-lpe-vulnerability"
 enabled = true
 priority = "critical"
 description = "High-sensitivity alert for explicitly reported remote code execution, arbitrary code execution, local privilege escalation, root access, privilege escalation, or authentication bypass. A numeric CVSS, public exploit, or active exploitation is not required when the source explicitly states one of these impacts."
-[rules.criteria]
+[rules.entries.criteria]
 impact_terms = ["remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access"]
 severity_terms = ["critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền"]
 requires_explicit_source_evidence = true
 
-[[rules]]
+[[rules.entries]]
 id = "technology-vendor-exposure"
 enabled = true
 priority = "high"
 description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor, enterprise platform, developer framework, infrastructure product, cloud, identity, database, network, or security product. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
-[rules.criteria]
+[rules.entries.criteria]
 vendor_catalog = "technology_vendors"
 product_catalogs = ["popular_products", "enterprise_platforms"]
 security_event_terms = ["vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware"]
 requires_explicit_source_evidence = true
 
-[[rules]]
+[[rules.entries]]
 id = "banking-technology-exposure"
 enabled = true
 priority = "critical"
 description = "Immediate alert for an explicitly reported vulnerability or security incident affecting banking, payment, card, ATM, POS, SWIFT, core-banking, digital-banking, open-banking, API, HSM, PKI, fraud, or listed banking-technology products. Treat indirect infrastructure exposure as relevant when the source links it to a banking product, payment system, or financial institution."
-[rules.criteria]
+[rules.entries.criteria]
 product_catalog = "banking_technology"
 technology_product_catalogs = ["enterprise_platforms", "popular_products"]
 banking_relevance_terms = ["bank", "banking", "financial institution", "payment", "payments", "card", "ATM", "POS", "SWIFT", "core banking", "digital banking", "mobile banking", "open banking", "HSM", "PKI", "fraud"]
