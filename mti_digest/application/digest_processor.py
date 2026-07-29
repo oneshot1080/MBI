@@ -65,13 +65,17 @@ class DigestProcessor:
         projection = self._rules_projection()
         chunks = chunk_messages(messages, self.config.batch.messages_per_batch, self.config.batch.max_characters)
         extracted: list[ChunkResult] = []
-        for chunk in chunks:
-            extracted.append(await self.analyzer.extract(chunk, projection, run_dir))
+        for index, chunk in enumerate(chunks):
+            extracted.append(
+                await self.analyzer.extract(
+                    chunk, projection, run_dir / f"extract-{index:04d}"
+                )
+            )
         return await self.analyzer.synthesize(
             extracted,
             projection,
             {message.id for message in messages},
-            run_dir,
+            run_dir / "synthesize",
             source_links={message.id: message.url for message in messages},
         )
 
