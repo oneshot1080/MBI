@@ -28,7 +28,7 @@ sudo ./deploy.sh sync   # các lần sau: stage → validate → compile/verify 
 sudo ./deploy.sh check
 ```
 
-`sync` copy code/config vào `/var/lib/mti-digest/runtime.next`, chạy `validate`, compile unit vào staging, `systemd-analyze verify`, rồi mới dừng timer/service ngắn hạn và activate `/var/lib/mti-digest/runtime`. Unit production lấy từ compiler, `CODEX_HOME=/var/lib/mti-digest/codex-runtime`, `PYTHONPATH=/var/lib/mti-digest/runtime`. Không sửa systemd unit trực tiếp.
+`sync` copy code/config vào `/var/lib/mti-digest/runtime.next`, chạy `validate`, compile unit vào staging và `systemd-analyze verify`. Sau khi staging đã hợp lệ, script tạo backup state tại `/var/backups/mti-digest/state-before-deploy-<UTC>.tgz`, rồi mới dừng timer/service ngắn hạn và activate `/var/lib/mti-digest/runtime`. Unit production lấy từ compiler, `CODEX_HOME=/var/lib/mti-digest/codex-runtime`, `PYTHONPATH=/var/lib/mti-digest/runtime`. Không sửa systemd unit trực tiếp.
 
 ## Trigger thủ công và probe
 

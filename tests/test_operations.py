@@ -30,3 +30,16 @@ def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     ):
         assert path in runbook
     assert "Không sửa systemd unit trực tiếp" in runbook
+
+
+def test_deploy_sync_backs_up_state_before_stopping_or_activating() -> None:
+    deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    sync_body = deploy.split("sync() {", 1)[1].split("\n}", 1)[0]
+
+    assert "backup_state" in deploy
+    assert "/var/backups/mti-digest" in deploy
+    assert "state-before-deploy-" in deploy
+    assert sync_body.index("backup_state") < sync_body.index("systemctl stop mti-digest.timer")
+    assert sync_body.index("backup_state") < sync_body.index(
+        'activate_staged_runtime "$STAGED_RUNTIME_DIR"'
+    )

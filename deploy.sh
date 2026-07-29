@@ -114,6 +114,18 @@ compile_and_verify_units() {
     systemd-analyze verify "$STAGED_UNITS_DIR"/*
 }
 
+backup_state() {
+    state_path=$STATE_DIR/state
+    [ -d "$state_path" ] || return 0
+    backup_dir=/var/backups/mti-digest
+    backup_stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    backup_path=$backup_dir/state-before-deploy-$backup_stamp.tgz
+    install -d -o root -g root -m 0700 "$backup_dir"
+    tar -C "$STATE_DIR" -czf "$backup_path" state
+    chmod 0600 "$backup_path"
+    echo "State backup created: $backup_path"
+}
+
 activate_staged_runtime() {
     runtime_dir=$1
     rm -rf "$PREVIOUS_RUNTIME_DIR"
@@ -164,10 +176,12 @@ init() {
 sync() {
     require_root_and_checkout
     require_command systemctl
+    require_command tar
     require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
     compile_and_verify_units "$STAGED_RUNTIME_DIR"
+    backup_state
     # Stage failures leave the active runtime and timer untouched. Only after a
     # validated replacement exists do we freeze scheduling and switch it.
     systemctl stop mti-digest.timer
