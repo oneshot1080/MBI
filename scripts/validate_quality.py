@@ -193,30 +193,57 @@ def _relative(path: str) -> str:
     return Path(path).resolve().relative_to(ROOT.resolve()).as_posix()
 
 
+def _tool_failure(
+    label: str, result: subprocess.CompletedProcess[str], expected: set[int]
+) -> list[str]:
+    if result.returncode not in expected:
+        return [f"{label} failed with return code {result.returncode}: {result.stderr.strip()}"]
+    return []
+
+
 def _check_ruff() -> list[str]:
     result = _run(
         "uv run ruff check . --isolated --select E4,E7,E9,F,I,ASYNC,C901 --output-format=json"
     )
-    findings = json.loads(result.stdout or "[]")
-    actual = {
-        (
-            _relative(item["filename"]),
-            item["code"],
-            item["location"]["row"],
-            item["location"]["column"],
-        )
-        for item in findings
-    }
+    failures = _tool_failure("Ruff", result, {0, 1})
+    if failures:
+        return failures
+    try:
+        findings = json.loads(result.stdout or "[]")
+        if not isinstance(findings, list):
+            raise ValueError("expected a JSON list")
+        actual = {
+            (
+                _relative(item["filename"]),
+                item["code"],
+                item["location"]["row"],
+                item["location"]["column"],
+            )
+            for item in findings
+        }
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        return [f"Ruff returned malformed JSON: {error}"]
+    if result.returncode == 0 and actual:
+        return ["Ruff returned findings with an unexpected success code"]
+    if result.returncode == 1 and not actual:
+        return ["Ruff returned failure without parseable findings"]
     return [f"unexpected Ruff finding: {item}" for item in sorted(actual - RUFF_BASELINE)]
 
 
 def _check_format() -> list[str]:
     result = _run("uv run ruff format --check . --isolated --line-length 100")
+    failures = _tool_failure("Ruff format", result, {0, 1})
+    if failures:
+        return failures
     actual = {
         line.split("Would reformat: ", 1)[1].replace("\\", "/")
-        for line in result.stdout.splitlines()
+        for line in (result.stdout + result.stderr).splitlines()
         if "Would reformat: " in line
     }
+    if result.returncode == 0 and actual:
+        return ["Ruff format returned findings with an unexpected success code"]
+    if result.returncode == 1 and not actual:
+        return ["Ruff format returned failure without parseable findings"]
     return [f"unexpected format finding: {item}" for item in sorted(actual - FORMAT_BASELINE)]
 
 
@@ -235,11 +262,24 @@ def _check_mypy() -> list[str]:
         )
     finally:
         Path(config_path).unlink(missing_ok=True)
+    failures = _tool_failure("mypy", result, {0, 1})
+    if failures:
+        return failures
     actual: set[tuple[str, int, str]] = set()
-    for line in (result.stdout + result.stderr).splitlines():
+    output_lines = (result.stdout + result.stderr).splitlines()
+    malformed_error_lines: list[str] = []
+    for line in output_lines:
         match = re.match(r"(.+?):(\d+): error: (.+) \[([^]]+)\]$", line)
         if match:
             actual.add((_relative(match.group(1)), int(match.group(2)), match.group(4)))
+        elif " error:" in line:
+            malformed_error_lines.append(line)
+    if malformed_error_lines:
+        return [f"mypy returned malformed diagnostic: {malformed_error_lines[0]}"]
+    if result.returncode == 0 and actual:
+        return ["mypy returned findings with an unexpected success code"]
+    if result.returncode == 1 and not actual:
+        return ["mypy returned failure without parseable findings"]
     return [f"unexpected mypy finding: {item}" for item in sorted(actual - MYPY_BASELINE)]
 
 

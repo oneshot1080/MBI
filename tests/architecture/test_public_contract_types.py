@@ -20,12 +20,17 @@ from mti_digest.composition.registry import ComponentRegistry
 from mti_digest.pipeline import DigestPipeline
 
 ROOT = Path(__file__).parents[2]
-PRODUCTION_PACKAGES = ("domain", "application", "configuration", "composition")
-# No current exception is needed. Future exceptions must name the owning task
-# and reason here instead of relaxing the module budget globally.
+PRODUCTION_PACKAGES = ("mti_digest",)
+# The only current exceptions are the two named legacy modules. Future
+# exceptions must name the owning task and reason here.
 MODULE_LINE_EXCEPTIONS: dict[str, tuple[str, str]] = {
-    "mti_digest/cli.py": ("Task 3", "CLI orchestration is split in the next task."),
-    "mti_digest/codex.py": ("Task 3", "Codex adapter is split in the next task."),
+    "mti_digest/cli.py": ("Task 8", "CLI orchestration is split in the next task."),
+    "mti_digest/codex.py": ("Task 10", "Codex adapter is split in the next task."),
+}
+
+EXPECTED_MODULE_LINE_EXCEPTIONS = {
+    "mti_digest/cli.py": ("Task 8", "CLI orchestration is split in the next task."),
+    "mti_digest/codex.py": ("Task 10", "Codex adapter is split in the next task."),
 }
 
 
@@ -226,12 +231,13 @@ def test_allowlist_entries_identify_a_removal_owner_and_reason() -> None:
         assert path.startswith("mti_digest/")
         assert owner_task.startswith("Task ")
         assert reason
+    assert MODULE_LINE_EXCEPTIONS == EXPECTED_MODULE_LINE_EXCEPTIONS
 
 
 def test_production_modules_stay_within_the_three_hundred_line_budget() -> None:
     violations: list[str] = []
     for package in PRODUCTION_PACKAGES:
-        for path in (ROOT / "mti_digest" / package).rglob("*.py"):
+        for path in (ROOT / package).rglob("*.py"):
             relative = path.relative_to(ROOT).as_posix()
             line_count = len(path.read_text(encoding="utf-8").splitlines())
             if line_count > 300 and relative not in MODULE_LINE_EXCEPTIONS:
