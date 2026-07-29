@@ -24,6 +24,14 @@ from mti_digest.runtime.realtime import RealtimeRuntime
 from mti_digest.state import PipelineState, RunLock, StateStore
 
 
+def _production_config_path() -> Path:
+    configured = os.environ.get("MTI_CONFIG_PATH")
+    if configured:
+        return Path(configured)
+    runtime = Path("/var/lib/mti-digest/runtime/config/production.toml")
+    return runtime if runtime.exists() else Path("config/production.toml")
+
+
 @dataclass(frozen=True, slots=True)
 class Application:
     settings: ApplicationSettings
@@ -45,7 +53,7 @@ def build_application(
 
 
 async def bootstrap_triggered(config: AppConfig, *, state_dir: Path, report_dir: Path) -> PipelineState:
-    application = build_application(Path("config/production.toml"), os.environ, state_dir=state_dir)
+    application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
     pipeline = ApplicationFactory(create_builtin_registry(), state_dir).create_bootstrap_pipeline(
         application.components, config, report_dir=report_dir,
     )
@@ -55,7 +63,7 @@ async def bootstrap_triggered(config: AppConfig, *, state_dir: Path, report_dir:
 async def run_triggered(
     config: AppConfig, *, state_dir: Path, report_dir: Path, dry_run: bool
 ) -> RunOutcome:
-    application = build_application(Path("config/production.toml"), os.environ, state_dir=state_dir)
+    application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as http:
         factory = ApplicationFactory(create_builtin_registry(), state_dir)
@@ -93,7 +101,7 @@ async def run_realtime(
 
 
 async def probe_delivery(config: AppConfig, *, state_dir: Path) -> None:
-    application = build_application(Path("config/production.toml"), os.environ, state_dir=state_dir)
+    application = build_application(_production_config_path(), os.environ, state_dir=state_dir)
     report = RenderedReport(
         summary="MTI delivery probe: summary and attachment transport check.",
         markdown="# MTI Delivery Probe\n\nThis message does not process source content.\n",
