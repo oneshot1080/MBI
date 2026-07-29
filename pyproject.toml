@@ -30,11 +30,9 @@ target-version = "py312"
 line-length = 100
 exclude = [".git", ".venv", ".uv-cache", ".uv-cache-task2"]
 include = [
-    "mti_digest/domain/**/*.py",
-    "mti_digest/application/**/*.py",
-    "mti_digest/configuration/**/*.py",
-    "mti_digest/composition/**/*.py",
-    "tests/architecture/**/*.py",
+    "mti_digest/**/*.py",
+    "scripts/**/*.py",
+    "tests/**/*.py",
 ]
 
 [tool.ruff.lint]
@@ -44,7 +42,7 @@ ignore = ["E501"]
 # Tests may intentionally exercise async protocols without awaiting every
 # callback; production async correctness remains enforced by ASYNC.
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["ASYNC"]
+"tests/**/*.py" = ["ASYNC", "I001"]
 "tests/architecture/test_dependency_rules.py" = ["I001"]
 "tests/architecture/test_no_legacy_production_path.py" = ["I001"]
 # Existing debt is recorded per file/rule for Tasks 3–7; new files and all
@@ -56,6 +54,24 @@ ignore = ["E501"]
 "mti_digest/composition/factory.py" = ["I001"]
 "mti_digest/configuration/loader.py" = ["I001", "F401", "F541"]
 "mti_digest/configuration/models.py" = ["I001"]
+"mti_digest/__main__.py" = ["I001"]
+"mti_digest/adapters/report/markdown.py" = ["I001"]
+"mti_digest/adapters/source/telegram.py" = ["I001"]
+"mti_digest/bootstrap.py" = ["I001", "F401"]
+"mti_digest/cli.py" = ["I001", "C901"]
+"mti_digest/codex.py" = ["I001"]
+"mti_digest/config.py" = ["I001"]
+"mti_digest/pipeline.py" = ["I001"]
+"mti_digest/report.py" = ["I001"]
+"mti_digest/runtime/contracts.py" = ["F401"]
+"mti_digest/runtime/dispatch.py" = ["F401"]
+"mti_digest/source.py" = ["I001"]
+"mti_digest/validation.py" = ["I001"]
+"scripts/analyze_recent_mti.py" = ["E402", "I001"]
+"scripts/check_production_readiness.py" = ["E402", "I001"]
+"scripts/export_unread_mti.py" = ["E402", "I001", "F401"]
+"scripts/rebase_recent_mti.py" = ["E402"]
+"scripts/setup_telegram_session.py" = ["I001"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -64,12 +80,33 @@ max-complexity = 15
 # Task 2 records pre-existing formatting debt by file; Tasks 3–7 own cleanup.
 # The new architecture guard remains included and must stay formatted.
 exclude = [
+    "mti_digest/adapters/source/telegram.py",
     "mti_digest/application/digest_processor.py",
     "mti_digest/application/ports.py",
     "mti_digest/application/process_messages.py",
     "mti_digest/application/run_coordinator.py",
+    "mti_digest/bootstrap.py",
+    "mti_digest/cli.py",
+    "mti_digest/codex.py",
+    "mti_digest/chunking.py",
     "mti_digest/composition/factory.py",
+    "mti_digest/composition/registry.py",
+    "mti_digest/config.py",
     "mti_digest/configuration/loader.py",
+    "mti_digest/deployment/systemd_compiler.py",
+    "mti_digest/pipeline.py",
+    "mti_digest/publisher.py",
+    "mti_digest/report.py",
+    "mti_digest/runtime/state_machine.py",
+    "mti_digest/source.py",
+    "mti_digest/state.py",
+    "mti_digest/validation.py",
+    "scripts/analyze_recent_mti.py",
+    "scripts/check_production_readiness.py",
+    "scripts/export_unread_mti.py",
+    "scripts/rebase_recent_mti.py",
+    "scripts/setup_telegram_session.py",
+    "tests/**/*.py",
     "tests/architecture/test_dependency_rules.py",
 ]
 
@@ -79,7 +116,7 @@ strict = true
 ignore_missing_imports = true
 explicit_package_bases = true
 check_untyped_defs = true
-follow_imports = "skip"
+follow_imports = "normal"
 
 [[tool.mypy.overrides]]
 module = ["mti_digest.domain.*", "mti_digest.application.*", "mti_digest.configuration.*", "mti_digest.composition.*"]
@@ -103,3 +140,23 @@ disable_error_code = ["operator", "attr-defined", "arg-type"]
 [[tool.mypy.overrides]]
 module = ["mti_digest.configuration.validation"]
 disable_error_code = ["misc"]
+
+[[tool.mypy.overrides]]
+module = ["mti_digest.adapters.report.filesystem"]
+disable_error_code = ["no-untyped-def", "no-any-return"]
+
+[[tool.mypy.overrides]]
+module = ["mti_digest.adapters.report.markdown"]
+disable_error_code = ["no-untyped-def"]
+
+[[tool.mypy.overrides]]
+module = ["mti_digest.adapters.source.telegram"]
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = ["mti_digest.codex"]
+disable_error_code = ["no-any-return", "attr-defined"]
+
+[[tool.mypy.overrides]]
+module = ["mti_digest.pipeline"]
+disable_error_code = ["arg-type", "return-value", "no-any-return"]
