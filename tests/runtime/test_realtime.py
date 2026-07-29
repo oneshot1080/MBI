@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from mti_digest.application.run_digest import RunDigestRequest
-from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Message
+from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Message, RunOutcome
 from mti_digest.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
@@ -33,12 +34,16 @@ def _message(message_id: int) -> Message:
     return Message(message_id, datetime(2026, 7, 20, tzinfo=UTC), "body", None, None, None, None)
 
 
+def _outcome(checkpoint: int | None = 100) -> RunOutcome:
+    return RunOutcome("delivered", "test-run", checkpoint=checkpoint)
+
+
 @pytest.mark.asyncio
 async def test_realtime_catches_up_before_opening_the_listener() -> None:
     events: list[str] = []
     source, operation = Mock(), Mock()
     source.listen.side_effect = lambda: events.append("listen") or _empty_listener()
-    operation.execute = AsyncMock(side_effect=lambda *_: events.append("run"))
+    operation.execute = AsyncMock(side_effect=lambda *_: events.append("run") or _outcome())
     runtime = RealtimeRuntime(source, operation, _request(), Mock(), ImmediateDispatchPolicy())
     await runtime.start()
     assert events == ["run", "listen"]
@@ -48,7 +53,7 @@ async def test_realtime_catches_up_before_opening_the_listener() -> None:
 async def test_realtime_dispatches_messages_and_flushes_before_stopping() -> None:
     source, operation = Mock(), Mock()
     source.listen.return_value = _closeable_listener()
-    operation.execute = AsyncMock()
+    operation.execute = AsyncMock(return_value=_outcome())
     runtime = RealtimeRuntime(
         source, operation, _request(), Mock(), MicroBatchDispatchPolicy(timedelta(minutes=1))
     )
@@ -56,6 +61,86 @@ async def test_realtime_dispatches_messages_and_flushes_before_stopping() -> Non
     await runtime.receive(_message(11))
     await runtime.shutdown()
     assert operation.execute.await_count == 2
+    assert runtime.state_machine.state is RuntimeState.STOPPED
+
+
+@pytest.mark.asyncio
+async def test_realtime_reconnects_after_listener_failure_and_catches_up_before_listening() -> None:
+    events: list[str] = []
+    source, operation = Mock(), Mock()
+    source.listen.side_effect = [
+        _failing_listener(OSError("network disconnected")),
+        _empty_listener(),
+    ]
+    operation.execute = AsyncMock(
+        side_effect=lambda *_: events.append("catch-up") or _outcome()
+    )
+    runtime = RealtimeRuntime(source, operation, _request(), Mock(), ImmediateDispatchPolicy())
+
+    await runtime.run()
+
+    assert events == ["catch-up", "catch-up"]
+    assert source.listen.call_count == 2
+    assert runtime.state_machine.state is RuntimeState.STOPPED
+
+
+@pytest.mark.asyncio
+async def test_realtime_shutdown_stops_and_closes_listener_when_flush_fails() -> None:
+    source, operation = Mock(), Mock()
+    listener = _closeable_listener()
+    source.listen.return_value = listener
+    operation.execute = AsyncMock(
+        side_effect=[_outcome(), RuntimeError("publisher unavailable")]
+    )
+    runtime = RealtimeRuntime(
+        source, operation, _request(), Mock(), MicroBatchDispatchPolicy(timedelta(minutes=1))
+    )
+    await runtime.start()
+    await runtime.receive(_message(11))
+
+    with pytest.raises(RuntimeError, match="publisher unavailable"):
+        await runtime.shutdown()
+
+    assert listener.closed
+    assert runtime.state_machine.state is RuntimeState.STOPPED
+
+
+@pytest.mark.asyncio
+async def test_reconnect_discards_buffered_messages_already_in_catch_up_checkpoint() -> None:
+    source, operation = Mock(), Mock()
+    source.listen.return_value = _closeable_listener()
+    operation.execute = AsyncMock(side_effect=[_outcome(10), _outcome(11)])
+    runtime = RealtimeRuntime(
+        source, operation, _request(), Mock(), MicroBatchDispatchPolicy(timedelta(minutes=1))
+    )
+    await runtime.start()
+    await runtime.receive(_message(11))
+
+    await runtime._reconnect()
+    await runtime.shutdown()
+
+    assert operation.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_realtime_cancellation_flushes_pending_messages_before_stopping() -> None:
+    source, operation = Mock(), Mock()
+    listener = _blocking_listener()
+    source.listen.return_value = listener
+    operation.execute = AsyncMock(return_value=_outcome())
+    runtime = RealtimeRuntime(
+        source, operation, _request(), Mock(), MicroBatchDispatchPolicy(timedelta(minutes=1))
+    )
+    task = asyncio.create_task(runtime.run())
+    await listener.started.wait()
+    await runtime.receive(_message(11))
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert operation.execute.await_count == 2
+    assert listener.closed
     assert runtime.state_machine.state is RuntimeState.STOPPED
 
 
@@ -72,6 +157,28 @@ class _closeable_listener:
         return self
 
     async def __anext__(self):
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+async def _failing_listener(error: Exception):
+    raise error
+    yield _message(0)
+
+
+class _blocking_listener:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> Message:
+        self.started.set()
+        await asyncio.Future()
         raise StopAsyncIteration
 
     async def aclose(self) -> None:

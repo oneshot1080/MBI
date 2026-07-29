@@ -26,7 +26,11 @@ class RealtimeStateMachine:
         allowed = {
             RuntimeState.OFF_HOURS: {RuntimeState.STARTUP_CATCH_UP, RuntimeState.STOPPED},
             RuntimeState.STARTUP_CATCH_UP: {RuntimeState.MONITORING, RuntimeState.STOPPED},
-            RuntimeState.MONITORING: {RuntimeState.FLUSHING, RuntimeState.SHUTTING_DOWN},
+            RuntimeState.MONITORING: {
+                RuntimeState.STARTUP_CATCH_UP,
+                RuntimeState.FLUSHING,
+                RuntimeState.SHUTTING_DOWN,
+            },
             RuntimeState.FLUSHING: {RuntimeState.MONITORING, RuntimeState.SHUTTING_DOWN},
             RuntimeState.SHUTTING_DOWN: {RuntimeState.STOPPED},
             RuntimeState.STOPPED: set(),

@@ -27,9 +27,15 @@ class MessageSource(Protocol):
     async def latest_message_id(self) -> int: ...
 
 
+class RealtimeListener(AsyncIterator[Message], Protocol):
+    """A live source stream which can be deterministically closed by the runtime."""
+
+    async def aclose(self) -> None: ...
+
+
 @runtime_checkable
 class RealtimeMessageSource(MessageSource, Protocol):
-    def listen(self) -> AsyncIterator[Message]: ...
+    def listen(self) -> RealtimeListener: ...
 
 
 class CheckpointStore(Protocol):

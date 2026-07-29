@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
-from mti_digest.application.ports import RealtimeMessageSource
+from mti_digest.application.ports import RealtimeListener, RealtimeMessageSource
 from mti_digest.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
 from mti_digest.domain.models import Message
+from mti_digest.errors import SourceError
 from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState
 
@@ -26,17 +26,22 @@ class RealtimeRuntime:
     dependencies: RunDigestDependencies
     dispatch_policy: DispatchPolicy
     state_machine: RealtimeStateMachine = field(default_factory=RealtimeStateMachine)
-    _listener: AsyncIterator[Message] | None = field(default=None, init=False)
+    _listener: RealtimeListener | None = field(default=None, init=False)
     _operation_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     async def run(self) -> None:
-        """Catch up, consume the live stream, and flush on normal cancellation."""
+        """Catch up, monitor, reconnect on stream failure, and flush on shutdown."""
         await self.start()
         periodic_flush = self._start_periodic_flush()
         try:
-            assert self._listener is not None
-            async for message in self._listener:
-                await self.receive(message)
+            while True:
+                try:
+                    await self._consume_listener()
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except (OSError, SourceError, TimeoutError):
+                    await self._reconnect()
         finally:
             if periodic_flush is not None:
                 periodic_flush.cancel()
@@ -45,12 +50,9 @@ class RealtimeRuntime:
             if self.state_machine.state is not RuntimeState.STOPPED:
                 await self.shutdown()
 
-    async def run_overnight_batch(self) -> None:
-        await self.operation.execute(self.request, self.dependencies)
-
     async def start(self) -> None:
         self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
-        await self.run_overnight_batch()
+        await self._catch_up()
         self.state_machine.transition(RuntimeState.MONITORING)
         self._listener = self.source.listen()
 
@@ -69,17 +71,18 @@ class RealtimeRuntime:
             self.state_machine.transition(RuntimeState.MONITORING)
 
     async def shutdown(self) -> None:
-        if self.state_machine.state is RuntimeState.MONITORING:
-            await self.flush()
-        self.state_machine.transition(RuntimeState.SHUTTING_DOWN)
-        if self._listener is not None:
-            close = getattr(self._listener, "aclose", None)
-            if close is not None:
-                await close()
-        self.state_machine.transition(RuntimeState.STOPPED)
+        try:
+            if self.state_machine.state is RuntimeState.MONITORING:
+                await self.flush()
+        finally:
+            if self.state_machine.state is not RuntimeState.STOPPED:
+                self.state_machine.transition(RuntimeState.SHUTTING_DOWN)
+                if self._listener is not None:
+                    await self._listener.aclose()
+                self.state_machine.transition(RuntimeState.STOPPED)
 
     def _start_periodic_flush(self) -> asyncio.Task[None] | None:
-        interval = getattr(self.dispatch_policy, "interval", None)
+        interval = self.dispatch_policy.flush_interval
         if interval is None:
             return None
         return asyncio.create_task(self._flush_periodically(interval.total_seconds()))
@@ -92,3 +95,21 @@ class RealtimeRuntime:
 
     async def _run_messages(self, messages: tuple[Message, ...]) -> None:
         await self.operation.execute(replace(self.request, messages=messages), self.dependencies)
+
+    async def _consume_listener(self) -> None:
+        if self._listener is None:
+            raise RuntimeError("realtime listener is not initialized")
+        async for message in self._listener:
+            await self.receive(message)
+
+    async def _reconnect(self) -> None:
+        async with self._operation_lock:
+            self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
+            await self._catch_up()
+            self.state_machine.transition(RuntimeState.MONITORING)
+            self._listener = self.source.listen()
+
+    async def _catch_up(self) -> None:
+        outcome = await self.operation.execute(self.request, self.dependencies)
+        if outcome.checkpoint is not None:
+            await self.dispatch_policy.discard_through(outcome.checkpoint)
