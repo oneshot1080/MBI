@@ -21,12 +21,12 @@ def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
         assert directive in service
 
 
-def test_runbook_paths_are_generated_artifact_paths() -> None:
-    runbook = (ROOT / "docs" / "RUNBOOK.md").read_text(encoding="utf-8")
+def test_active_runbook_paths_are_generated_artifact_paths() -> None:
+    runbook = (ROOT / "docs" / "operations" / "runbook.md").read_text(encoding="utf-8")
     for path in (
         "/var/lib/mti-digest/codex-runtime",
         "/var/lib/mti-digest/runtime/config/production.toml",
         "/etc/mti-digest/mti-digest.env",
     ):
         assert path in runbook
-    assert "Never edit\n`/etc/systemd/system/mti-digest*.{service,timer}`" in runbook
+    assert "Không sửa systemd unit trực tiếp" in runbook

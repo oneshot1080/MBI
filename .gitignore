@@ -28,7 +28,9 @@ Modelfile
 .pytest_cache/
 .pytest-tmp/
 .uv-cache/
+.uv-cache-docs/
 .python-version
+CLAUDE.md
 
 # Logs/Data
 *.jsonl

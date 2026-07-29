@@ -1,120 +1,85 @@
 # MTI Security Digest
 
-MTI Security Digest là dịch vụ MTI-only, cấu hình tập trung, dùng để đọc một
-kênh Telegram nguồn ở chế độ chỉ đọc, đánh giá nội dung theo rule bundle được
-quản lý bằng Git qua Codex, rồi gửi Telegram summary kèm Markdown report.
+MTI Security Digest đọc một kênh Telegram nguồn ở chế độ chỉ đọc, lọc và tổng hợp tin an ninh bằng Codex theo bộ rule đã version hoá, sau đó gửi một summary cùng báo cáo Markdown tới Telegram đích. Toàn bộ cách chạy được quyết định từ một bundle cấu hình production; mã nghiệp vụ không chọn provider, mode hay lịch chạy.
 
-README này là điểm vào cho quản trị viên mới: đọc nhanh để hiểu hệ thống đang
-làm gì, lịch chạy ra sao, điều gì không được phá vỡ và cần mở tài liệu nào để
-thao tác chi tiết.
+## Mục đích và trạng thái
 
-## Mô hình vận hành trong 5 phút
+Mục tiêu của dịch vụ là tạo bản tin MTI có thể kiểm tra lại: mỗi finding phải gắn evidence nguồn, mỗi message đầu vào phải được account đúng một lần, và mỗi lần gửi phải có manifest. Đây là dịch vụ production, nhưng **tài liệu không thay thế bằng chứng vận hành**. Chỉ coi một thay đổi là đã vận hành khi có đủ ba dấu vết sau:
+
+1. commit đã qua `uv run pytest` và `uv run python scripts/validate_quality.py`;
+2. `./deploy.sh sync` trên server đã validate config, Codex readiness và systemd unit trước khi đổi runtime;
+3. `systemctl status`, `mti-digest status` và manifest production xác nhận một run đã hoàn tất.
+
+Trạng thái cấu hình mẫu hiện tại là `triggered`, thứ Hai–thứ Sáu, mỗi 60 phút từ 07:00 đến 18:00 theo `Asia/Ho_Chi_Minh`. Giá trị thật trên server luôn là bundle runtime tại `/var/lib/mti-digest/runtime/config/production.toml`, không phải suy đoán từ README.
+
+## Luồng vận hành chính
 
 ```text
-config/production.toml
-  -> lấy các message ID mới sau checkpoint bền vững
-  -> Codex trích xuất bằng chứng và tổng hợp theo rule bundle
-  -> gửi Telegram summary + Markdown report
-  -> chỉ commit checkpoint sau khi cả hai đầu ra được gửi thành công
+config/production.toml + biến môi trường bí mật
+        │ load + validate
+        ▼
+Composition Root (ApplicationFactory / registry)
+        │ chọn source, analyzer, publisher, state store, dispatch policy
+        ▼
+RunDigest: lock → fetch-after-checkpoint → chunk/extract/synthesize
+        │ → render/write report → publish summary + document
+        ▼
+write manifest "delivered" → commit checkpoint → write manifest "committed"
 ```
 
-[`config/production.toml`](config/production.toml) là nguồn chân lý production
-duy nhất. Nó chọn chế độ chạy, ngày hoạt động, timezone, provider, rule bundle,
-lịch chạy và interval. Thay đổi được quản lý qua Git và chỉ có hiệu lực ở batch
-tiếp theo hoặc sau khi service được triển khai lại.
+Hai bất biến quan trọng nhất là:
 
-Nếu delivery thành công nhưng việc lưu checkpoint thất bại, batch sau có thể
-gửi trùng report. Đây là chủ ý: hệ thống ưu tiên trùng lặp có thể kiểm tra hơn
-là làm mất message.
+- Nguồn Telegram không bị sửa đổi, bao gồm unread flag.
+- Checkpoint chỉ tiến **sau** khi summary và document đều gửi thành công, đồng thời manifest `delivered` đã được ghi bền. Nếu commit checkpoint lỗi sau delivery, batch có thể được gửi lại; đây là lựa chọn chống mất tin.
 
-## Chế độ chạy và lịch hoạt động
+Chi tiết thứ tự, state và lỗi nằm ở [kiến trúc](docs/architecture/overview.md) và [cấu hình/trạng thái](docs/architecture/configuration-and-state.md).
 
-`triggered` dùng systemd timer đã được biên dịch. Mỗi lần chạy, service lấy mọi
-message có ID lớn hơn checkpoint rồi kết thúc sau khi xử lý thành công.
+## Cây thư mục cấp cao
 
-Khi `realtime` được chọn, service được giới hạn theo ngày hoạt động và timezone
-cấu hình, với lịch như sau:
+```text
+mti_digest/
+  domain/          giá trị nghiệp vụ bất biến
+  application/     ports, RunDigest, pipeline/stage
+  configuration/   parse/validate bundle TOML v2
+  composition/     registry + composition root
+  adapters/        Telegram, Codex, filesystem, Markdown
+  runtime/         triggered/realtime/state machine/dispatch
+  deployment/      compiler systemd thuần, quyết định được
+config/             bundle production và các include
+systemd/            artefact generated đã kiểm thử drift
+scripts/            thao tác bảo trì không nằm trong CLI chính
+docs/               handbook này
+tests/              contract, architecture, runtime, acceptance, docs
+```
 
-| Thời điểm (Asia/Ho_Chi_Minh, ngày hoạt động) | Hành động realtime |
-| --- | --- |
-| 07:00 | Tổng hợp một batch lớn từ toàn bộ backlog sau checkpoint. |
-| 08:00 | Tổng hợp phần 07:00–08:00, sau đó mới khởi động realtime listener. |
-| 08:00–19:00 | Dispatch ngay hoặc theo microbatch, dùng `micro_batch_interval_minutes`. |
-| 19:00 | Flush phần còn lại và dừng monitoring. |
+Danh mục từng package, file, public symbol, input/output, lỗi, config, test và ảnh hưởng mở rộng có tại [bản đồ codebase](docs/reference/codebase-map.md).
 
-Message xuất hiện ngoài giờ không bị checkpoint; chúng được thu hồi an toàn ở
-lần catch-up kế tiếp. Giá trị đang áp dụng cho mode, ngày chạy, timezone và
-microbatch nằm trong [`config/production.toml`](config/production.toml).
+## Bắt đầu nhanh
 
-## Những nguyên tắc không được phá vỡ
-
-1. Kênh Telegram nguồn luôn chỉ đọc; hệ thống không thay đổi unread flag.
-2. Checkpoint chỉ được tiến sau khi Telegram summary **và** Markdown report đã
-   được gửi thành công.
-3. Config không hợp lệ hoặc systemd unit sinh ra không hợp lệ không được thay
-   thế runtime đang hoạt động.
-
-Chi tiết lý do và giới hạn khôi phục nằm trong [Operations Runbook](docs/RUNBOOK.md).
-
-## Bản đồ kiến trúc
-
-| Khu vực | Trách nhiệm |
-| --- | --- |
-| [`config/production.toml`](config/production.toml) | Mode, schedule, timezone, provider, rule và interval. |
-| `mti_digest/configuration/` | Parse, validate và freeze configuration. |
-| `mti_digest/composition/` | Chọn, đăng ký và wire concrete component theo config. |
-| `mti_digest/application/` và `mti_digest/domain/` | Use case độc lập provider và business invariant. |
-| `mti_digest/adapters/` | Tích hợp Telegram, Codex và filesystem. |
-| `mti_digest/runtime/` và `mti_digest/deployment/` | Runtime triggered/realtime và sinh systemd deployment. |
-
-Các layer `domain/` và `application/` không phụ thuộc adapter hay deployment.
-Khi thêm hạ tầng/provider, thêm port implementation rồi đăng ký trong
-composition thay vì làm use case cấp cao phụ thuộc trực tiếp vào hạ tầng. Xem
-[System Overview](docs/architecture/system-overview.md) để biết dependency
-rules và extension points.
-
-## Tôi cần làm gì tiếp theo?
-
-| Nhu cầu | Mở trước |
-| --- | --- |
-| Đổi rule, provider, mode, schedule hoặc microbatch interval | [`config/production.toml`](config/production.toml) |
-| Deploy, kiểm tra health, xoay credential, recovery hoặc rollback | [Operations Runbook](docs/RUNBOOK.md) |
-| Hiểu kiến trúc hoặc thêm adapter/provider | [System Overview](docs/architecture/system-overview.md) |
-| Chỉnh code, bổ sung tính năng/config, test và chuẩn bị review | [Contributing Guide](docs/CONTRIBUTING.md) |
-
-## Bản đồ tài liệu
-
-- **README này:** định hướng hệ thống, lịch chạy, các bất biến và đường dẫn
-  quyết định nhanh.
-- **[System Overview](docs/architecture/system-overview.md):** kiến trúc
-  config-based, ranh giới SOLID, dependency rules và cách mở rộng.
-- **[Operations Runbook](docs/RUNBOOK.md):** bootstrap, deploy, diagnostics,
-  recovery, rollback và quản lý secret trên production.
-- **[`config/production.toml`](config/production.toml):** nguồn chân lý runtime
-  cho cấu hình production.
-- **[Contributing Guide](docs/CONTRIBUTING.md):** quy trình phát triển theo
-  thứ tự, bản đồ “thêm gì ở đâu”, test và review.
-
-## Local development
-
-Python 3.12+ và `uv` là bắt buộc.
+Máy phát triển cần Python 3.12+ và `uv`.
 
 ```bash
 uv sync
-uv run pytest
 uv run python -m mti_digest validate --config config/production.toml
+uv run pytest -q
+uv run python scripts/validate_quality.py
 ```
 
-`validate` cũng kiểm tra Codex executable đã cấu hình và service account có thể
-hoàn tất structured-output probe vô hại. Lệnh không đọc Telegram message.
-
-Sau bootstrap, dùng dry run để kiểm tra mà không gửi report hoặc tiến
-checkpoint:
+`validate` có thể gọi Codex readiness và vì thế cần các biến môi trường provider hợp lệ; không in giá trị bí mật. Để render mà không gửi hoặc tiến checkpoint:
 
 ```bash
 uv run python -m mti_digest run --dry-run --config config/production.toml
 ```
 
-Dry run vẫn có thể liên hệ Telegram và Codex; nó render report nhưng không gửi
-report và không tiến checkpoint. Xem [Operations Runbook](docs/RUNBOOK.md) để
-bootstrap production, quản lý credential, recovery và triển khai.
+Đọc [runbook production](docs/operations/runbook.md) trước khi bootstrap, trigger, rebase, deploy hoặc chạm state.
+
+## Điều hướng tài liệu
+
+| Nếu bạn là… | Đọc theo thứ tự |
+| --- | --- |
+| Intern/dev mới | [Bản đồ tài liệu](docs/README.md) → [Kiến trúc](docs/architecture/overview.md) → [Bản đồ codebase](docs/reference/codebase-map.md) → [Quy trình phát triển](docs/development/workflow.md) |
+| Dev thêm/chỉnh tính năng | [Công thức mở rộng](docs/development/extension-recipes.md) → [Cấu hình và state](docs/architecture/configuration-and-state.md) → test tương ứng |
+| Operator on-call | [Runbook](docs/operations/runbook.md) → `mti-digest status` → manifest/log theo hướng dẫn |
+| Reviewer | [Kiến trúc](docs/architecture/overview.md) → [Cổng chất lượng](docs/development/workflow.md) → `tests/docs/test_traceability.py` |
+
+Tài liệu kế hoạch/spec cũ là lịch sử thiết kế, không phải hướng dẫn runtime. Xem trạng thái cụ thể tại [tài liệu lịch sử](docs/reference/historical-material.md).
