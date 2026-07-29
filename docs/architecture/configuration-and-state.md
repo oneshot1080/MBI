@@ -35,7 +35,7 @@ Không đưa secret literal vào Git. Production lấy `/etc/mti-digest/mti-dige
 State filesystem mặc định:
 
 ```text
-/var/lib/mti-digest/state/
+/var/lib/mti-digest/
   state.json                 checkpoint bền: last_processed_message_id, updated_at
   .checkpoint.lock           lock commit/rebase checkpoint
   run.lock                   lock toàn bộ RunDigest

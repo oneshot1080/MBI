@@ -39,6 +39,9 @@ def test_deploy_sync_backs_up_state_before_stopping_or_activating() -> None:
     assert "backup_state" in deploy
     assert "/var/backups/mti-digest" in deploy
     assert "state-before-deploy-" in deploy
+    assert 'if [ -f "$STATE_DIR/state.json" ]' in deploy
+    assert "set -- state.json" in deploy
+    assert 'set -- "$@" manifests' in deploy
     assert sync_body.index("backup_state") < sync_body.index("systemctl stop mti-digest.timer")
     assert sync_body.index("backup_state") < sync_body.index(
         'activate_staged_runtime "$STAGED_RUNTIME_DIR"'
@@ -51,3 +54,10 @@ def test_deploy_check_uses_status_command_without_config_argument() -> None:
     status_line = next(line for line in check_body.splitlines() if "-m mti_digest status" in line)
 
     assert "--config" not in status_line
+
+
+def test_production_config_preserves_existing_state_root() -> None:
+    runtime_config = (ROOT / "config" / "runtime.toml").read_text(encoding="utf-8")
+
+    assert 'state_directory = "/var/lib/mti-digest"' in runtime_config
+    assert 'state_directory = "/var/lib/mti-digest/state"' not in runtime_config

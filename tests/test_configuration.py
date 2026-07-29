@@ -47,7 +47,7 @@ micro_batch_interval_minutes = 10
         (
             "runtime.toml",
             """[runtime]
-state_directory = "/var/lib/mti-digest/state"
+state_directory = "/var/lib/mti-digest"
 work_directory = "/var/lib/mti-digest/work"
 report_directory = "/var/lib/mti-digest/reports"
 """,

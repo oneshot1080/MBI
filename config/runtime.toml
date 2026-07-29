@@ -1,4 +1,4 @@
 [runtime]
-state_directory = "/var/lib/mti-digest/state"
+state_directory = "/var/lib/mti-digest"
 work_directory = "/var/lib/mti-digest/work"
 report_directory = "/var/lib/mti-digest/reports"

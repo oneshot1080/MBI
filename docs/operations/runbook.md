@@ -15,7 +15,7 @@ sudo systemctl status mti-digest.timer --no-pager
 sudo systemctl list-timers mti-digest.timer --all --no-pager
 ```
 
-`status` đọc `/var/lib/mti-digest/state/state.json` và manifest mới nhất: checkpoint, last attempt/success, error category/detail. Một status service `inactive (dead)` là bình thường với `Type=oneshot` sau batch; điều cần xem là exit code/manifest.
+`status` đọc `/var/lib/mti-digest/state.json` và manifest mới nhất: checkpoint, last attempt/success, error category/detail. Một status service `inactive (dead)` là bình thường với `Type=oneshot` sau batch; điều cần xem là exit code/manifest.
 
 ## Deploy artefact sinh tự động
 
@@ -28,7 +28,7 @@ sudo ./deploy.sh sync   # các lần sau: stage → validate → compile/verify 
 sudo ./deploy.sh check
 ```
 
-`sync` copy code/config vào `/var/lib/mti-digest/runtime.next`, chạy `validate`, compile unit vào staging và `systemd-analyze verify`. Sau khi staging đã hợp lệ, script tạo backup state tại `/var/backups/mti-digest/state-before-deploy-<UTC>.tgz`, rồi mới dừng timer/service ngắn hạn và activate `/var/lib/mti-digest/runtime`. Unit production lấy từ compiler, `CODEX_HOME=/var/lib/mti-digest/codex-runtime`, `PYTHONPATH=/var/lib/mti-digest/runtime`. Không sửa systemd unit trực tiếp.
+`sync` copy code/config vào `/var/lib/mti-digest/runtime.next`, chạy `validate`, compile unit vào staging và `systemd-analyze verify`. Sau khi staging đã hợp lệ, script tạo backup gồm `/var/lib/mti-digest/state.json` và `manifests/` tại `/var/backups/mti-digest/state-before-deploy-<UTC>.tgz`, rồi mới dừng timer/service ngắn hạn và activate `/var/lib/mti-digest/runtime`. Unit production lấy từ compiler, `CODEX_HOME=/var/lib/mti-digest/codex-runtime`, `PYTHONPATH=/var/lib/mti-digest/runtime`. Không sửa systemd unit trực tiếp.
 
 ## Trigger thủ công và probe
 
@@ -69,7 +69,7 @@ Tìm manifest có `status=delivered_uncommitted`. Đây không phải mất tin:
 ```bash
 sudo systemctl stop mti-digest.timer
 sudo systemctl stop mti-digest.service
-sudo find /var/lib/mti-digest/state/manifests -maxdepth 1 -type f -name '*.json' -printf '%f\n' | tail -n 20
+sudo find /var/lib/mti-digest/manifests -maxdepth 1 -type f -name '*.json' -printf '%f\n' | tail -n 20
 sudo systemctl start mti-digest.timer
 ```
 

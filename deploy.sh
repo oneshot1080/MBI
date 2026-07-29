@@ -115,13 +115,19 @@ compile_and_verify_units() {
 }
 
 backup_state() {
-    state_path=$STATE_DIR/state
-    [ -d "$state_path" ] || return 0
     backup_dir=/var/backups/mti-digest
     backup_stamp=$(date -u +%Y%m%dT%H%M%SZ)
     backup_path=$backup_dir/state-before-deploy-$backup_stamp.tgz
+    if [ -f "$STATE_DIR/state.json" ]; then
+        set -- state.json
+        [ ! -d "$STATE_DIR/manifests" ] || set -- "$@" manifests
+    elif [ -d "$STATE_DIR/state" ]; then
+        set -- state
+    else
+        return 0
+    fi
     install -d -o root -g root -m 0700 "$backup_dir"
-    tar -C "$STATE_DIR" -czf "$backup_path" state
+    tar -C "$STATE_DIR" -czf "$backup_path" "$@"
     chmod 0600 "$backup_path"
     echo "State backup created: $backup_path"
 }
