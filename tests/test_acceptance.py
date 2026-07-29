@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.errors import DeliveryError, StateError, ValidationError
+from mti_digest.errors import AnalysisError, DeliveryError, StateError, ValidationError
 from mti_digest.models import (
     AppConfig,
     BatchConfig,
@@ -273,3 +273,50 @@ async def test_delivered_uncommitted_run_retries_identical_batch_before_eventual
     assert publisher.send_summary.await_count == publisher.send_document.await_count == 2
     manifest = next((tmp_path / "state" / "manifests").glob("*.json"))
     assert json.loads(manifest.read_text(encoding="utf-8"))["status"] == "committed"
+
+
+@pytest.mark.asyncio
+async def test_empty_batch_is_a_noop_and_records_no_new_messages(tmp_path):
+    pipeline, _source, state, _codex, publisher = build_pipeline(tmp_path, ())
+
+    outcome = await pipeline.run()
+
+    assert outcome.status == "no_new_messages"
+    assert state.load_required().last_processed_message_id == 1000
+    publisher.send_summary.assert_not_awaited()
+    manifest = next((tmp_path / "state" / "manifests").glob("*.json"))
+    assert json.loads(manifest.read_text(encoding="utf-8"))["status"] == "no_new_messages"
+
+
+@pytest.mark.asyncio
+async def test_analyzer_failure_preserves_checkpoint_and_records_codex_failure(tmp_path):
+    messages = load_fixture_messages("messages_201.json")[:2]
+    pipeline, _source, state, codex, publisher = build_pipeline(tmp_path, messages)
+    codex.synthesize.side_effect = AnalysisError("analyzer unavailable")
+
+    with pytest.raises(AnalysisError, match="analyzer unavailable"):
+        await pipeline.run()
+
+    assert state.load_required().last_processed_message_id == 1000
+    publisher.send_summary.assert_not_awaited()
+    manifest = next((tmp_path / "state" / "manifests").glob("*.json"))
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    assert payload["status"] == "failed"
+    assert payload["error_category"] == "codex"
+
+
+@pytest.mark.asyncio
+async def test_invalid_llm_accounting_preserves_checkpoint_and_records_validation_failure(tmp_path):
+    messages = load_fixture_messages("messages_201.json")[:2]
+    pipeline, _source, state, codex, publisher = build_pipeline(tmp_path, messages)
+    codex.synthesize.side_effect = ValidationError("missing message ids: 1002")
+
+    with pytest.raises(ValidationError, match="missing message ids: 1002"):
+        await pipeline.run()
+
+    assert state.load_required().last_processed_message_id == 1000
+    publisher.send_summary.assert_not_awaited()
+    manifest = next((tmp_path / "state" / "manifests").glob("*.json"))
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    assert payload["status"] == "failed"
+    assert payload["error_category"] == "validation"

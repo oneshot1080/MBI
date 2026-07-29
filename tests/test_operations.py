@@ -181,3 +181,12 @@ def test_session_setup_uses_configured_non_secret_environment_and_source_channel
     assert "get_entity(config.telegram.source_channel)" in text
     assert "/var/lib/mti-digest" in text
     assert "api_hash" not in text.split("print(", 1)[-1]
+
+
+def test_cli_entrypoints_and_installed_service_entrypoint_are_stable() -> None:
+    cli = _text("mti_digest/cli.py")
+    for command in ("validate", "bootstrap", "run", "probe-delivery", "compile-deployment", "realtime", "status"):
+        assert f'("{command}",' in cli
+
+    service = _text("systemd/mti-digest.service")
+    assert "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/mti_digest_rules.toml" in service
