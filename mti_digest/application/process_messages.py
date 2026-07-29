@@ -11,14 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mti_digest.domain.models import Message
+from mti_digest.domain.models import DeliveryReceipt, Message, Report
 
 
 @dataclass(frozen=True, slots=True)
 class ProcessOutcome:
-    report: object
+    report: Report
     report_path: Path
-    receipt: object
+    receipt: DeliveryReceipt
     checkpoint: int
 
 
@@ -27,12 +27,15 @@ class ProcessMessagesUseCase:
     """Analyze, render, publish, then atomically advance a source checkpoint."""
 
     analyze: Callable[[Sequence[Message]], Awaitable[object]]
-    render: Callable[[object, Sequence[Message]], object]
-    write_report: Callable[[object], Path]
-    publish: Callable[[object, Path], Awaitable[object]]
+    render: Callable[[object, Sequence[Message]], Report]
+    write_report: Callable[[Report], Path]
+    publish: Callable[[Report, Path], Awaitable[DeliveryReceipt]]
     commit_checkpoint: Callable[[int], Any]
+    on_delivered: Callable[[], None] | None = None
 
-    async def execute(self, messages: Sequence[Message]) -> ProcessOutcome:
+    async def execute(self, messages: Sequence[Message], *, dry_run: bool = False) -> ProcessOutcome:
+        if dry_run:
+            raise ValueError("dry_run requires a processor with a non-delivery execution path")
         ordered = tuple(sorted(messages, key=lambda item: item.id))
         if not ordered:
             raise ValueError("cannot process an empty message sequence")
@@ -40,5 +43,7 @@ class ProcessMessagesUseCase:
         report = self.render(analysis, ordered)
         report_path = self.write_report(report)
         receipt = await self.publish(report, report_path)
+        if self.on_delivered is not None:
+            self.on_delivered()
         self.commit_checkpoint(ordered[-1].id)
         return ProcessOutcome(report, report_path, receipt, ordered[-1].id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, Protocol, runtime_checkable
 
 from mti_digest.models import MessageRecord
 
@@ -31,3 +31,18 @@ class AnalysisPolicy:
 
     rules_hash: str
     rules: Mapping[str, object] = MappingProxyType({})
+
+
+@runtime_checkable
+class AnalysisResult(Protocol):
+    """Provider-neutral analysis result consumed by the application layer."""
+
+
+@runtime_checkable
+class Report(Protocol):
+    """Provider-neutral report value passed between rendering and delivery."""
+
+    summary: str
+    markdown: str
+    filename: str
+    run_id: str

@@ -285,14 +285,12 @@ async def _run_realtime_production(config: AppConfig, config_path: Path) -> None
     settings = load_settings(config_path)
     if settings.service.mode != "realtime":
         raise ConfigError("realtime command requires service.mode = 'realtime'")
-    await bootstrap_realtime(
-        config, config_path, state_dir=_state_dir(), report_dir=_report_dir()
-    )
+    await bootstrap_realtime(config, config_path, state_dir=_state_dir(), report_dir=_report_dir())
 
 
 async def _probe_delivery(config: AppConfig) -> None:
     """Confirm Telegram summary and document transport without pipeline state."""
-    await bootstrap_probe_delivery(config)
+    await bootstrap_probe_delivery(config, state_dir=_state_dir())
 
 
 def _compile_deployment(config_path: Path, output_dir: Path) -> None:
