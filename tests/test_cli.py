@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -93,6 +94,21 @@ def test_status_does_not_require_configuration(cli, tmp_path: Path) -> None:
     load_application.assert_not_called()
     load_config.assert_not_called()
     assert "checkpoint: uninitialized" in stdout.getvalue()
+
+
+def test_status_uses_state_directory_from_optional_configuration(cli, tmp_path: Path) -> None:
+    deps, application, load_application, load_config, stdout, _stderr = cli
+    (tmp_path / "state.json").write_text(
+        '{"last_processed_message_id":63792,"updated_at":"2026-07-29T09:00:00Z"}',
+        encoding="utf-8",
+    )
+    load_config.return_value = SimpleNamespace(runtime=SimpleNamespace(state_directory=tmp_path))
+
+    assert main(["status", "--config", "config/production.toml"], deps) == 0
+
+    load_application.assert_not_called()
+    load_config.assert_called_once()
+    assert "checkpoint: 63792" in stdout.getvalue()
 
 
 def test_compile_deployment_loads_config_once(cli, tmp_path: Path) -> None:

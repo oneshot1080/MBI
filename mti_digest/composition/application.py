@@ -232,13 +232,15 @@ def build_application(
     config_path: Path,
     environ: Mapping[str, str],
     *,
-    state_dir: Path,
+    state_dir: Path | None = None,
     registry: ComponentRegistry | None = None,
 ) -> Application:
     """Load one bundle and assemble its graph through an explicitly-owned registry."""
-    return ApplicationFactory(registry or create_builtin_registry(), state_dir).create(
-        load_production_config(config_path, environ)
-    )
+    config = load_production_config(config_path, environ)
+    return ApplicationFactory(
+        registry or create_builtin_registry(),
+        state_dir if state_dir is not None else config.runtime.state_directory,
+    ).create(config)
 
 
 def _analysis_policy(config: ProductionConfig) -> AnalysisPolicy:

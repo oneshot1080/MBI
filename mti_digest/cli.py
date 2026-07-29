@@ -70,9 +70,7 @@ class CliDependencies:
 
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     load_config: Callable[[Path, Mapping[str, str]], ProductionConfig] = load_production_config
-    load_application: Callable[[Path, Mapping[str, str], Path], ApplicationOperations] = (
-        lambda path, environ, state_dir: build_application(path, environ, state_dir=state_dir)
-    )
+    load_application: Callable[[Path, Mapping[str, str]], ApplicationOperations] = build_application
     validate_runtime: Callable[[ProductionConfig], None] | None = None
     compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
@@ -86,7 +84,11 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         arguments = parser.parse_args(argv)
         command = arguments.command
         if command == "status":
-            _print_status(dependencies, _state_dir(dependencies.environ))
+            state_dir = _state_dir(dependencies.environ)
+            if arguments.config is not None:
+                config = dependencies.load_config(Path(arguments.config), dependencies.environ)
+                state_dir = config.runtime.state_directory
+            _print_status(dependencies, state_dir)
             return EXIT_OK
         config_path = Path(arguments.config)
         if command == "compile-deployment":
@@ -95,8 +97,7 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             _write(dependencies.stdout, "deployment plan compiled")
             return EXIT_OK
 
-        state_dir = _state_dir(dependencies.environ)
-        application = dependencies.load_application(config_path, dependencies.environ, state_dir)
+        application = dependencies.load_application(config_path, dependencies.environ)
         if command == "validate":
             (dependencies.validate_runtime or _validate_runtime)(application.config)
             _write(dependencies.stdout, "configuration valid")
@@ -143,6 +144,13 @@ def _parser() -> argparse.ArgumentParser:
         if name != "status":
             command.add_argument(
                 "--config", type=Path, required=True, help="production config entrypoint"
+            )
+        else:
+            command.add_argument(
+                "--config",
+                type=Path,
+                required=False,
+                help="optional production config used to locate state",
             )
         if name == "compile-deployment":
             command.add_argument(
@@ -314,7 +322,7 @@ def _codex_environment() -> dict[str, str]:
 
 
 def _state_dir(environ: Mapping[str, str]) -> Path:
-    return Path(environ.get(_STATE_DIR_ENV, "/var/lib/mti-digest/state"))
+    return Path(environ.get(_STATE_DIR_ENV, str(_SERVICE_STATE_ROOT)))
 
 
 def _is_within_service_state(path: Path) -> bool:

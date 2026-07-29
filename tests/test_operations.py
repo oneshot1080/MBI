@@ -48,12 +48,12 @@ def test_deploy_sync_backs_up_state_before_stopping_or_activating() -> None:
     )
 
 
-def test_deploy_check_uses_status_command_without_config_argument() -> None:
+def test_deploy_check_uses_configured_status_contract() -> None:
     deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
     check_body = deploy.split("check() {", 1)[1].split("\n}", 1)[0]
     status_line = next(line for line in check_body.splitlines() if "-m mti_digest status" in line)
 
-    assert "--config" not in status_line
+    assert '--config "$RUNTIME_DIR/config/production.toml"' in status_line
 
 
 def test_production_config_preserves_existing_state_root() -> None:
