@@ -17,8 +17,9 @@ from .errors import (
     AnalysisError, DeliveryError, DigestError, SourceError, StateError,
     ValidationError,
 )
-from .models import AppConfig, MessageRecord, RunManifest, SynthesisResult
-from .report import ReportContext, RenderedReport, render_report
+from .domain.models import Message, RenderedReport, RunManifest, RunOutcome
+from .models import AppConfig, SynthesisResult
+from .report import ReportContext, render_report
 from .state import PipelineState, RunLock, StateStore
 
 
@@ -28,19 +29,11 @@ RUN_STATUSES = frozenset({
 })
 
 
-@dataclass(frozen=True, slots=True)
-class RunOutcome:
-    status: str
-    run_id: str
-    report_path: Path | None = None
-    checkpoint: int | None = None
-
-
 @dataclass(slots=True)
 class _Lifecycle:
     run_id: str
     started_at: datetime
-    messages: tuple[MessageRecord, ...]
+    messages: tuple[Message, ...]
     chunk_count: int = 0
     artifact_id: str | None = None
     delivery_state: str = "none"
@@ -152,7 +145,7 @@ class DigestPipeline:
             pass
 
     async def _analyze(
-        self, messages: tuple[MessageRecord, ...], lifecycle: _Lifecycle
+        self, messages: tuple[Message, ...], lifecycle: _Lifecycle
     ) -> SynthesisResult:
         run_dir = self.report_dir / ".runs" / lifecycle.run_id
         chunks = chunk_messages(
@@ -166,14 +159,17 @@ class DigestPipeline:
         ]
         expected_ids = {message.id for message in messages}
         synthesis = await self.codex.synthesize(
-            extracted, projection, expected_ids, run_dir / "synthesize",
+            extracted,
+            projection,
+            expected_ids,
+            run_dir / "synthesize",
             source_links={message.id: message.url for message in messages},
         )
         self._record(lifecycle, "analyzed")
         return synthesis
 
     def _render(
-        self, synthesis: SynthesisResult, messages: tuple[MessageRecord, ...],
+        self, synthesis: SynthesisResult, messages: tuple[Message, ...],
         lifecycle: _Lifecycle, started_at: datetime,
     ) -> RenderedReport:
         return self.report_renderer(synthesis, ReportContext(
@@ -247,7 +243,7 @@ def _aware(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _run_id(messages: tuple[MessageRecord, ...], rules_hash: str) -> str:
+def _run_id(messages: tuple[Message, ...], rules_hash: str) -> str:
     payload = "\n".join([rules_hash, *(canonical_message_json(message) for message in messages)])
     return f"mti-{sha256(payload.encode('utf-8')).hexdigest()[:24]}"
 

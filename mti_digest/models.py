@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 from zoneinfo import ZoneInfo
+
+from mti_digest.domain.models import Message
+from mti_digest.domain.models import RunManifest as DomainRunManifest
+
+# Compatibility re-exports for legacy callers. The implementations live in domain.
+MessageRecord = Message
+RunManifest = DomainRunManifest
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,17 +49,6 @@ class ReportConfig:
 class DeliveryConfig:
     max_attempts: int
     retry_delay_seconds: float
-
-
-@dataclass(frozen=True, slots=True)
-class MessageRecord:
-    id: int
-    timestamp: datetime
-    text: str
-    url: str | None
-    media_type: str | None
-    reply_to_id: int | None
-    forwarded_from: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,22 +124,3 @@ class SynthesisResult:
     duplicate_groups: tuple[DuplicateGroup, ...] = ()
     processed_message_ids: tuple[int, ...] = ()
     excluded_message_ids: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class RunManifest:
-    run_id: str
-    started_at: datetime
-    completed_at: datetime | None
-    rules_hash: str
-    message_count: int
-    status: str = "started"
-    message_id_min: int | None = None
-    message_id_max: int | None = None
-    chunk_count: int = 0
-    artifact_id: str | None = None
-    delivery_state: str = "none"
-    summary_message_id: int | None = None
-    document_message_id: int | None = None
-    error_category: str | None = None
-    error_detail: str | None = None

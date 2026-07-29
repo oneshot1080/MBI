@@ -9,10 +9,14 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from mti_digest.application.process_messages import ProcessMessagesUseCase
-from mti_digest.application.run_ports import RunCheckpointStore, RunLockFactory, RunManifestStore, RunMessageSource
-from mti_digest.domain.models import Checkpoint, Message
+from mti_digest.application.run_ports import (
+    RunCheckpointStore,
+    RunLockFactory,
+    RunManifestStore,
+    RunMessageSource,
+)
+from mti_digest.domain.models import Checkpoint, Message, RunManifest
 from mti_digest.errors import DigestError
-from mti_digest.models import RunManifest
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,30 +68,46 @@ class DigestRunCoordinator:
     async def run(self, *, dry_run: bool = False) -> CoordinatedRun:
         with self.lock_factory(self.lock_path):
             checkpoint = self.checkpoint_store.load_required()
-            lifecycle = RunLifecycle(self._pending_run_id(checkpoint.last_processed_message_id), self._aware(self.clock()))
+            lifecycle = RunLifecycle(
+                self._pending_run_id(checkpoint.last_processed_message_id),
+                self._aware(self.clock()),
+            )
             self._record(lifecycle)
             try:
                 messages = tuple(await self.source.fetch_after(checkpoint))
                 if not messages:
                     lifecycle.status = "no_new_messages"
                     self._record(lifecycle)
-                    return CoordinatedRun("no_new_messages", lifecycle.run_id, checkpoint.last_processed_message_id)
+                    return CoordinatedRun(
+                        "no_new_messages", lifecycle.run_id, checkpoint.last_processed_message_id
+                    )
                 lifecycle.run_id = self._run_id(messages)
                 lifecycle.messages = messages
                 self._record(lifecycle)
-                self.processor.on_delivered = lambda: setattr(lifecycle, "delivery_state", "delivered")
+                self.processor.on_delivered = lambda: setattr(
+                    lifecycle, "delivery_state", "delivered"
+                )
                 outcome = await self.processor.execute(messages, dry_run=dry_run)
                 if dry_run:
                     lifecycle.status = "dry_run"
                     self._record(lifecycle)
-                    return CoordinatedRun("dry_run", lifecycle.run_id, checkpoint.last_processed_message_id, outcome.report_path)
+                    return CoordinatedRun(
+                        "dry_run",
+                        lifecycle.run_id,
+                        checkpoint.last_processed_message_id,
+                        outcome.report_path,
+                    )
                 lifecycle.status = "committed"
                 self._record(lifecycle)
-                return CoordinatedRun("delivered", lifecycle.run_id, outcome.checkpoint, outcome.report_path)
+                return CoordinatedRun(
+                    "delivered", lifecycle.run_id, outcome.checkpoint, outcome.report_path
+                )
             except Exception as error:
                 lifecycle.error_detail = str(error)
                 lifecycle.error_category = type(error).__name__
-                lifecycle.status = "delivered_uncommitted" if lifecycle.delivery_state == "delivered" else "failed"
+                lifecycle.status = (
+                    "delivered_uncommitted" if lifecycle.delivery_state == "delivered" else "failed"
+                )
                 self._record_safely(lifecycle)
                 if isinstance(error, DigestError):
                     raise
@@ -95,22 +115,24 @@ class DigestRunCoordinator:
 
     def _record(self, lifecycle: RunLifecycle) -> None:
         ids = tuple(message.id for message in lifecycle.messages)
-        self.manifest_store.write_manifest(RunManifest(
-            run_id=lifecycle.run_id,
-            started_at=lifecycle.started_at,
-            completed_at=self._aware(self.clock()),
-            rules_hash=self.rules_hash,
-            message_count=len(ids),
-            status=lifecycle.status,
-            message_id_min=min(ids) if ids else None,
-            message_id_max=max(ids) if ids else None,
-            delivery_state=lifecycle.delivery_state,
-            artifact_id=lifecycle.artifact_id,
-            summary_message_id=lifecycle.summary_message_id,
-            document_message_id=lifecycle.document_message_id,
-            error_category=lifecycle.error_category,
-            error_detail=lifecycle.error_detail,
-        ))
+        self.manifest_store.write_manifest(
+            RunManifest(
+                run_id=lifecycle.run_id,
+                started_at=lifecycle.started_at,
+                completed_at=self._aware(self.clock()),
+                rules_hash=self.rules_hash,
+                message_count=len(ids),
+                status=lifecycle.status,
+                message_id_min=min(ids) if ids else None,
+                message_id_max=max(ids) if ids else None,
+                delivery_state=lifecycle.delivery_state,
+                artifact_id=lifecycle.artifact_id,
+                summary_message_id=lifecycle.summary_message_id,
+                document_message_id=lifecycle.document_message_id,
+                error_category=lifecycle.error_category,
+                error_detail=lifecycle.error_detail,
+            )
+        )
 
     def _record_safely(self, lifecycle: RunLifecycle) -> None:
         try:

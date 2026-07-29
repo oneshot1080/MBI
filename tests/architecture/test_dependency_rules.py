@@ -16,8 +16,6 @@ def _resolve_import(module_name: str, level: int, imported_module: str | None) -
 
 def _module_name(relative_path: Path) -> str:
     parts = relative_path.relative_to(ROOT).with_suffix("").parts
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
     return ".".join(parts)
 
 
@@ -29,7 +27,9 @@ def _imports(relative_path: Path) -> set[str]:
         if isinstance(node, ast.Import):
             imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
-            imports.add(_resolve_import(module_name, node.level, node.module) if node.level else node.module)
+            imports.add(
+                _resolve_import(module_name, node.level, node.module) if node.level else node.module
+            )
         elif isinstance(node, ast.ImportFrom) and node.level:
             base = _resolve_import(module_name, node.level, None)
             imports.update(f"{base}.{alias.name}" for alias in node.names)
@@ -44,6 +44,13 @@ def test_domain_and_application_do_not_depend_on_adapters_or_deployment() -> Non
             assert not any(name.startswith("mti_digest.deployment") for name in imports), path
 
 
+def test_domain_and_application_do_not_depend_on_legacy_models() -> None:
+    for package in (ROOT / "mti_digest" / "domain", ROOT / "mti_digest" / "application"):
+        for path in package.rglob("*.py"):
+            imports = _imports(path)
+            assert "mti_digest.models" not in imports, path
+
+
 def test_adapters_do_not_depend_on_application_or_deployment() -> None:
     for path in (ROOT / "mti_digest" / "adapters").rglob("*.py"):
         imports = _imports(path)
@@ -52,7 +59,10 @@ def test_adapters_do_not_depend_on_application_or_deployment() -> None:
 
 
 def test_relative_imports_are_normalized_before_layer_checks() -> None:
-    assert _resolve_import("mti_digest.application.process_messages", 2, "adapters") == "mti_digest.adapters"
+    assert (
+        _resolve_import("mti_digest.application.process_messages", 2, "adapters")
+        == "mti_digest.adapters"
+    )
 
 
 def test_triggered_and_realtime_share_the_application_processor_core() -> None:
@@ -64,7 +74,9 @@ def test_triggered_and_realtime_share_the_application_processor_core() -> None:
     assert get_type_hints(RealtimeRuntime)["processor"] is ProcessMessagesUseCase
 
 
-def test_composition_root_loads_settings_and_runtime_config_from_one_path(monkeypatch, tmp_path) -> None:
+def test_composition_root_loads_settings_and_runtime_config_from_one_path(
+    monkeypatch, tmp_path
+) -> None:
     from mti_digest import bootstrap
 
     config_path = tmp_path / "production.toml"
@@ -80,7 +92,9 @@ def test_composition_root_loads_settings_and_runtime_config_from_one_path(monkey
             return "components"
 
     monkeypatch.setattr(bootstrap, "load_settings", lambda path: calls.append(path) or settings)
-    monkeypatch.setattr(bootstrap, "load_config", lambda path, _environ: calls.append(path) or config)
+    monkeypatch.setattr(
+        bootstrap, "load_config", lambda path, _environ: calls.append(path) or config
+    )
     monkeypatch.setattr(bootstrap, "ApplicationFactory", FakeFactory)
 
     application = bootstrap.build_application(config_path, {}, state_dir=tmp_path / "state")

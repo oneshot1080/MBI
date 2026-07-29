@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol, runtime_checkable
 
-from mti_digest.domain.models import AnalysisPolicy, AnalysisResult, Checkpoint, DeliveryReceipt, Message, Report
+from mti_digest.domain.models import (
+    AnalysisPolicy,
+    AnalysisResult,
+    Checkpoint,
+    DeliveryReceipt,
+    Message,
+    RenderedReport,
+)
 
 
 @runtime_checkable
@@ -31,12 +38,12 @@ class Analyzer(Protocol):
 
 
 class ReportRenderer(Protocol):
-    def render(self, analysis: AnalysisResult, messages: Sequence[Message]) -> Report: ...
+    def render(self, analysis: AnalysisResult, messages: Sequence[Message]) -> RenderedReport: ...
 
 
 class ReportStore(Protocol):
-    def write(self, report: Report) -> object: ...
+    def write(self, report: RenderedReport) -> object: ...
 
 
 class ReportPublisher(Protocol):
-    async def publish(self, report: Report, report_path: object) -> DeliveryReceipt: ...
+    async def publish(self, report: RenderedReport, report_path: object) -> DeliveryReceipt: ...

@@ -34,7 +34,7 @@ RUFF_BASELINE = {
     ("mti_digest/application/digest_processor.py", "I001", 3, 1),
     ("mti_digest/application/ports.py", "I001", 3, 1),
     ("mti_digest/application/run_coordinator.py", "I001", 3, 1),
-    ("mti_digest/application/run_coordinator.py", "F401", 13, 38),
+    ("mti_digest/application/run_coordinator.py", "F401", 18, 38),
     ("mti_digest/application/run_ports.py", "I001", 3, 1),
     ("mti_digest/bootstrap.py", "I001", 3, 1),
     ("mti_digest/bootstrap.py", "F401", 20, 53),
@@ -175,13 +175,11 @@ MYPY_BASELINE: set[tuple[str, int, str]] = {
     ("mti_digest/configuration/loader.py", 99, "arg-type"),
     ("mti_digest/configuration/loader.py", 114, "arg-type"),
     ("mti_digest/configuration/loader.py", 132, "arg-type"),
-    ("mti_digest/pipeline.py", 104, "arg-type"),
-    ("mti_digest/pipeline.py", 105, "arg-type"),
-    ("mti_digest/pipeline.py", 105, "return-value"),
-    ("mti_digest/pipeline.py", 106, "arg-type"),
-    ("mti_digest/pipeline.py", 107, "arg-type"),
-    ("mti_digest/pipeline.py", 107, "return-value"),
-    ("mti_digest/pipeline.py", 173, "no-any-return"),
+    ("mti_digest/pipeline.py", 97, "arg-type"),
+    ("mti_digest/pipeline.py", 98, "arg-type"),
+    ("mti_digest/pipeline.py", 100, "arg-type"),
+    ("mti_digest/pipeline.py", 100, "return-value"),
+    ("mti_digest/pipeline.py", 169, "no-any-return"),
 }
 
 

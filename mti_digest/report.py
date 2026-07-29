@@ -10,7 +10,12 @@ from typing import Mapping
 from unicodedata import normalize
 from zoneinfo import ZoneInfo
 
+from .domain.models import RenderedReport as DomainRenderedReport
 from .models import DuplicateGroup, Finding, SourceReference, SynthesisResult
+
+
+# Compatibility re-export for legacy callers. The implementation lives in domain.
+RenderedReport = DomainRenderedReport
 
 _DEFAULT_TELEGRAM_MAX_LENGTH = 4_000
 _TITLE_LIMIT = 160
@@ -33,14 +38,6 @@ class ReportContext:
     read_ids: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class RenderedReport:
-    summary: str
-    markdown: str
-    filename: str
-    run_id: str
-
-
 def render_report(result: SynthesisResult, context: ReportContext) -> RenderedReport:
     """Render a stable Markdown audit record and an HTML-safe Telegram summary."""
     local_time = _as_local_time(context.local_time, context.timezone)
@@ -57,7 +54,9 @@ def render_report(result: SynthesisResult, context: ReportContext) -> RenderedRe
 
 
 def _as_local_time(value: datetime, timezone: ZoneInfo) -> datetime:
-    return value.astimezone(timezone) if value.tzinfo is not None else value.replace(tzinfo=timezone)
+    return (
+        value.astimezone(timezone) if value.tzinfo is not None else value.replace(tzinfo=timezone)
+    )
 
 
 def _counts(result: SynthesisResult, context: ReportContext) -> dict[str, int]:
@@ -104,19 +103,24 @@ def _source_key(reference: SourceReference) -> tuple[int, str]:
     return (reference.message_id, reference.link or "")
 
 
-def _render_summary(result: SynthesisResult, local_time: datetime, counts: Mapping[str, int], maximum: int) -> str:
+def _render_summary(
+    result: SynthesisResult, local_time: datetime, counts: Mapping[str, int], maximum: int
+) -> str:
     limit = min(maximum, _DEFAULT_TELEGRAM_MAX_LENGTH)
     if limit < 1:
         raise ValueError("telegram_max_length must be positive")
     overview = html_escape(_truncate(result.summary, _SUMMARY_OVERVIEW_LIMIT))
     status = (
-        f"không phát hiện nội dung phù hợp · {overview}"
-        if not counts["findings"]
-        else overview
+        f"không phát hiện nội dung phù hợp · {overview}" if not counts["findings"] else overview
     )
     priority_counts, rule_counts = _aggregate_findings(result.findings)
-    aggregate_priorities = " · ".join(f"{name}: {count}" for name, count in sorted(priority_counts.items())) or "không có"
-    aggregate_rules = " · ".join(f"{name}: {count}" for name, count in sorted(rule_counts.items())) or "không có"
+    aggregate_priorities = (
+        " · ".join(f"{name}: {count}" for name, count in sorted(priority_counts.items()))
+        or "không có"
+    )
+    aggregate_rules = (
+        " · ".join(f"{name}: {count}" for name, count in sorted(rule_counts.items())) or "không có"
+    )
     text = (
         f"MTI Digest · {local_time:%H:%M %d/%m/%Y}\n"
         f"Đã đọc: {counts['read']} tin · Findings: {counts['findings']}\n"
@@ -125,7 +129,13 @@ def _render_summary(result: SynthesisResult, local_time: datetime, counts: Mappi
     return _truncate(text, limit)
 
 
-def _render_markdown(result: SynthesisResult, context: ReportContext, local_time: datetime, findings: list[Finding], counts: Mapping[str, int]) -> str:
+def _render_markdown(
+    result: SynthesisResult,
+    context: ReportContext,
+    local_time: datetime,
+    findings: list[Finding],
+    counts: Mapping[str, int],
+) -> str:
     lines = [
         "# MTI Digest",
         "",
@@ -142,11 +152,26 @@ def _render_markdown(result: SynthesisResult, context: ReportContext, local_time
         f"- Loại trừ: {counts['excluded']}",
         f"- Tin trùng: {counts['duplicates']}",
         f"- Findings: {counts['findings']}",
-        "- Message IDs đã xử lý: " + (", ".join(map(str, sorted(context.processed_ids))) or "Không có"),
+        "- Message IDs đã xử lý: "
+        + (", ".join(map(str, sorted(context.processed_ids))) or "Không có"),
         "",
         "## Thống kê phát hiện",
-        "- Theo ưu tiên: " + (", ".join(f"{key}={value}" for key, value in sorted(_aggregate_findings(result.findings)[0].items())) or "Không có"),
-        "- Theo quy tắc: " + (", ".join(f"{key}={value}" for key, value in sorted(_aggregate_findings(result.findings)[1].items())) or "Không có"),
+        "- Theo ưu tiên: "
+        + (
+            ", ".join(
+                f"{key}={value}"
+                for key, value in sorted(_aggregate_findings(result.findings)[0].items())
+            )
+            or "Không có"
+        ),
+        "- Theo quy tắc: "
+        + (
+            ", ".join(
+                f"{key}={value}"
+                for key, value in sorted(_aggregate_findings(result.findings)[1].items())
+            )
+            or "Không có"
+        ),
         "",
         "## Phát hiện",
     ]
@@ -156,12 +181,14 @@ def _render_markdown(result: SynthesisResult, context: ReportContext, local_time
         lines.extend(_render_finding(index, finding))
     lines.extend(_render_exclusions(context.excluded_ids))
     lines.extend(_render_duplicates(result.duplicate_groups))
-    lines.extend([
-        "## Tính toàn vẹn",
-        f"- Rules hash: `{_markdown_escape(context.rules_hash)}`",
-        f"- Pipeline version: `{_markdown_escape(context.pipeline_version)}`",
-        f"- Run ID: `{_markdown_escape(context.run_id)}`",
-    ])
+    lines.extend(
+        [
+            "## Tính toàn vẹn",
+            f"- Rules hash: `{_markdown_escape(context.rules_hash)}`",
+            f"- Pipeline version: `{_markdown_escape(context.pipeline_version)}`",
+            f"- Run ID: `{_markdown_escape(context.run_id)}`",
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -170,17 +197,36 @@ def _render_finding(index: int, finding: Finding) -> list[str]:
         "",
         f"### {index}. [{_markdown_escape(finding.priority)}] {_markdown_escape(_truncate(finding.summary, _TITLE_LIMIT))}",
         f"- Độ tin cậy: {finding.confidence:.2f}",
-        "- Quy tắc: " + ", ".join(f"`{_markdown_escape(rule)}`" for rule in sorted(finding.matched_rule_ids or (finding.rule_id,))),
+        "- Quy tắc: "
+        + ", ".join(
+            f"`{_markdown_escape(rule)}`"
+            for rule in sorted(finding.matched_rule_ids or (finding.rule_id,))
+        ),
         "- Bằng chứng:",
     ]
     lines.extend(f"  - {_markdown_escape(evidence)}" for evidence in sorted(finding.evidence))
     lines.append("- Nguồn:")
-    lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(finding.source_refs, key=_source_key))
+    lines.extend(
+        f"  - {_source_markdown(reference)}"
+        for reference in sorted(finding.source_refs, key=_source_key)
+    )
     if finding.exploitation_status:
         lines.append(f"- Khai thác: {_markdown_escape(finding.exploitation_status)}")
-    for label, values in (("CVE", finding.cves), ("CVSS", finding.cvss), ("Sản phẩm", finding.affected_products), ("Nền tảng", finding.platforms), ("Khu vực", finding.regions), ("Mục tiêu", finding.targets), ("Mã độc/tác nhân", finding.malware_or_actor), ("Bất định", finding.uncertainty), ("Khuyến nghị", finding.recommended_actions)):
+    for label, values in (
+        ("CVE", finding.cves),
+        ("CVSS", finding.cvss),
+        ("Sản phẩm", finding.affected_products),
+        ("Nền tảng", finding.platforms),
+        ("Khu vực", finding.regions),
+        ("Mục tiêu", finding.targets),
+        ("Mã độc/tác nhân", finding.malware_or_actor),
+        ("Bất định", finding.uncertainty),
+        ("Khuyến nghị", finding.recommended_actions),
+    ):
         if values:
-            lines.append(f"- {label}: " + "; ".join(_markdown_escape(value) for value in sorted(values)))
+            lines.append(
+                f"- {label}: " + "; ".join(_markdown_escape(value) for value in sorted(values))
+            )
     return lines
 
 
@@ -196,7 +242,10 @@ def _render_duplicates(groups: tuple[DuplicateGroup, ...]) -> list[str]:
     for group in sorted(groups, key=lambda item: item.canonical_message_id):
         duplicate_ids = ", ".join(str(item) for item in sorted(group.duplicate_message_ids))
         lines.append(f"- Canonical {group.canonical_message_id}; trùng: {duplicate_ids}")
-        lines.extend(f"  - {_source_markdown(reference)}" for reference in sorted(group.source_refs, key=_source_key))
+        lines.extend(
+            f"  - {_source_markdown(reference)}"
+            for reference in sorted(group.source_refs, key=_source_key)
+        )
     return lines
 
 
@@ -208,7 +257,9 @@ def _source_markdown(reference: SourceReference) -> str:
 
 
 def _markdown_escape(value: str) -> str:
-    return "".join(f"\\{character}" if character in r"\\`*_{}[]<>()#+!|" else character for character in value)
+    return "".join(
+        f"\\{character}" if character in r"\\`*_{}[]<>()#+!|" else character for character in value
+    )
 
 
 def _markdown_escape_url(value: str) -> str:

@@ -3,25 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable, Mapping
 
 import aiohttp
 
+from .domain.models import DeliveryReceipt as DomainDeliveryReceipt
+from .domain.models import RenderedReport
 from .errors import DeliveryError
 from .models import DeliveryConfig, TelegramConfig
-from .report import RenderedReport
 
 _SAFE_DESCRIPTION_LIMIT = 240
 
 
-@dataclass(frozen=True, slots=True)
-class DeliveryReceipt:
-    """Message identifiers emitted by a successful two-part delivery."""
-
-    summary_message_id: int
-    document_message_id: int
+# Compatibility re-export for legacy callers. The implementation lives in domain.
+DeliveryReceipt = DomainDeliveryReceipt
 
 
 class TelegramPublisher:
@@ -72,7 +68,9 @@ class TelegramPublisher:
             form.add_field("chat_id", str(self._config.destination_chat))
             form.add_field("caption", f"MTI Digest run: {report.run_id}")
             form.add_field(
-                "document", document, filename=markdown_path.name,
+                "document",
+                document,
+                filename=markdown_path.name,
                 content_type="text/markdown",
             )
             return form, document
@@ -100,7 +98,10 @@ class TelegramPublisher:
                     if response.status < 400 and body.get("ok") is True and message_id is not None:
                         return message_id
                     retry_after = _retry_after(body)
-                    if self._retryable(response.status) and attempt + 1 < self._delivery.max_attempts:
+                    if (
+                        self._retryable(response.status)
+                        and attempt + 1 < self._delivery.max_attempts
+                    ):
                         await self._sleep(retry_after or self._delivery.retry_delay_seconds)
                         continue
                     raise self._delivery_error(method, response.status, body)
@@ -108,7 +109,9 @@ class TelegramPublisher:
                 if attempt + 1 < self._delivery.max_attempts:
                     await self._sleep(self._delivery.retry_delay_seconds)
                     continue
-                raise DeliveryError(f"{method} failed after {self._delivery.max_attempts} attempts due to transport error") from None
+                raise DeliveryError(
+                    f"{method} failed after {self._delivery.max_attempts} attempts due to transport error"
+                ) from None
             finally:
                 if document is not None:
                     document.close()
@@ -128,9 +131,15 @@ class TelegramPublisher:
     def _retryable(status: int) -> bool:
         return status == 429 or 500 <= status < 600
 
-    def _delivery_error(self, method: str, status: int, body: Mapping[str, object]) -> DeliveryError:
+    def _delivery_error(
+        self, method: str, status: int, body: Mapping[str, object]
+    ) -> DeliveryError:
         description = body.get("description")
-        safe = self._redact(description) if isinstance(description, str) else "Telegram Bot API rejected the request"
+        safe = (
+            self._redact(description)
+            if isinstance(description, str)
+            else "Telegram Bot API rejected the request"
+        )
         return DeliveryError(f"{method} failed: HTTP {status}: {safe}")
 
     def _redact(self, value: str) -> str:

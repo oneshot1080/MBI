@@ -7,8 +7,7 @@ from typing import ContextManager
 from pathlib import Path
 from typing import Protocol
 
-from mti_digest.domain.models import Checkpoint, Message
-from mti_digest.models import RunManifest
+from mti_digest.domain.models import Checkpoint, Message, RunManifest
 
 
 class RunMessageSource(Protocol):

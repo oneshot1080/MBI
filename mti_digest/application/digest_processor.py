@@ -6,13 +6,61 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
+from zoneinfo import ZoneInfo
 
 from mti_digest.application.process_messages import ProcessMessagesUseCase, ProcessOutcome
-from mti_digest.domain.models import DeliveryReceipt, Message
-from mti_digest.models import AppConfig, ChunkResult
+from mti_digest.domain.models import DeliveryReceipt, Message, RenderedReport
 from mti_digest.chunking import chunk_messages
 from mti_digest.report import ReportContext
+
+
+class BatchPolicy(Protocol):
+    @property
+    def messages_per_batch(self) -> int: ...
+
+    @property
+    def max_characters(self) -> int: ...
+
+
+class RulePolicy(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def enabled(self) -> bool: ...
+
+    @property
+    def priority(self) -> str: ...
+
+    @property
+    def description(self) -> str: ...
+
+    @property
+    def criteria(self) -> Mapping[str, object]: ...
+
+
+class DigestConfiguration(Protocol):
+    @property
+    def timezone(self) -> ZoneInfo: ...
+
+    @property
+    def batch(self) -> BatchPolicy: ...
+
+    @property
+    def rules(self) -> Sequence[RulePolicy]: ...
+
+    @property
+    def rules_hash(self) -> str: ...
+
+    @property
+    def catalogs(self) -> Mapping[str, object]: ...
+
+    @property
+    def priorities(self) -> Mapping[str, int]: ...
+
+    @property
+    def evidence_policy(self) -> Mapping[str, object]: ...
 
 
 class DigestProcessor:
@@ -20,7 +68,7 @@ class DigestProcessor:
 
     def __init__(
         self,
-        config: AppConfig,
+        config: DigestConfiguration,
         analyzer: Any,
         renderer: Any,
         report_store: Any,
@@ -42,14 +90,18 @@ class DigestProcessor:
         self._messages: tuple[Message, ...] = ()
         self._run_id = ""
 
-    async def execute(self, messages: Sequence[Message], *, dry_run: bool = False) -> ProcessOutcome:
+    async def execute(
+        self, messages: Sequence[Message], *, dry_run: bool = False
+    ) -> ProcessOutcome:
         self._messages = tuple(sorted(messages, key=lambda item: item.id))
         self._run_id = self._make_run_id(self._messages)
         if dry_run:
             analysis = await self._analyze(self._messages)
             report = self._render(analysis, self._messages)
             report_path = self.report_store.write(report)
-            return ProcessOutcome(report, report_path, DeliveryReceipt("dry-run"), self._messages[-1].id)
+            return ProcessOutcome(
+                report, report_path, DeliveryReceipt(external_id="dry-run"), self._messages[-1].id
+            )
         processor = ProcessMessagesUseCase(
             analyze=self._analyze,
             render=self._render,
@@ -63,13 +115,13 @@ class DigestProcessor:
     async def _analyze(self, messages: Sequence[Message]) -> object:
         run_dir = self.report_dir / ".runs" / self._run_id
         projection = self._rules_projection()
-        chunks = chunk_messages(messages, self.config.batch.messages_per_batch, self.config.batch.max_characters)
-        extracted: list[ChunkResult] = []
+        chunks = chunk_messages(
+            messages, self.config.batch.messages_per_batch, self.config.batch.max_characters
+        )
+        extracted: list[object] = []
         for index, chunk in enumerate(chunks):
             extracted.append(
-                await self.analyzer.extract(
-                    chunk, projection, run_dir / f"extract-{index:04d}"
-                )
+                await self.analyzer.extract(chunk, projection, run_dir / f"extract-{index:04d}")
             )
         return await self.analyzer.synthesize(
             extracted,
@@ -79,19 +131,22 @@ class DigestProcessor:
             source_links={message.id: message.url for message in messages},
         )
 
-    def _render(self, analysis: object, messages: Sequence[Message]):
-        return self.renderer.render(
-            analysis,
-            ReportContext(
-                processed_ids=tuple(message.id for message in messages),
-                excluded_ids=tuple(getattr(analysis, "excluded_message_ids", ())),
-                local_time=self.clock(),
-                timezone=self.config.timezone,
-                rules_hash=self.config.rules_hash,
-                pipeline_version="0.1.0",
-                run_id=self._run_id,
-                priority_ranks=self.config.priorities,
-                read_ids=tuple(message.id for message in messages),
+    def _render(self, analysis: object, messages: Sequence[Message]) -> RenderedReport:
+        return cast(
+            RenderedReport,
+            self.renderer.render(
+                analysis,
+                ReportContext(
+                    processed_ids=tuple(message.id for message in messages),
+                    excluded_ids=tuple(getattr(analysis, "excluded_message_ids", ())),
+                    local_time=self.clock(),
+                    timezone=self.config.timezone,
+                    rules_hash=self.config.rules_hash,
+                    pipeline_version="0.1.0",
+                    run_id=self._run_id,
+                    priority_ranks=self.config.priorities,
+                    read_ids=tuple(message.id for message in messages),
+                ),
             ),
         )
 
@@ -103,8 +158,14 @@ class DigestProcessor:
         return {
             "rules_hash": self.config.rules_hash,
             "rules": [
-                {"id": rule.id, "priority": rule.priority, "description": rule.description, "criteria": dict(rule.criteria)}
-                for rule in self.config.rules if rule.enabled
+                {
+                    "id": rule.id,
+                    "priority": rule.priority,
+                    "description": rule.description,
+                    "criteria": dict(rule.criteria),
+                }
+                for rule in self.config.rules
+                if rule.enabled
             ],
             "catalogs": dict(self.config.catalogs),
             "priorities": dict(self.config.priorities),
