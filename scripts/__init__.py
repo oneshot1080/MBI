@@ -1,1 +1,1 @@
-"""Development-only validation helpers."""
+"""Operational clients for the configured MTI production application."""
