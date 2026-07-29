@@ -16,11 +16,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from mti_digest.config import load_config
-from mti_digest.models import AppConfig, MessageRecord, TelegramConfig
-from mti_digest.source import TelegramSource
+from mti_digest.configuration.models import TelegramProviderConfig
+from mti_digest.domain.models import Message
+from mti_digest.models import AppConfig
+from mti_digest.adapters.source.telegram import TelegramMessageSource
 
 
-SourceFactory = Callable[[TelegramConfig], TelegramSource]
+SourceFactory = Callable[[TelegramProviderConfig], TelegramMessageSource]
 Clock = Callable[[], datetime]
 _DOTENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
@@ -47,7 +49,7 @@ def load_environment(dotenv_path: Path, environ: Mapping[str, str]) -> dict[str,
     return merged
 
 
-def render_markdown(records: tuple[MessageRecord, ...], generated_at: datetime) -> str:
+def render_markdown(records: tuple[Message, ...], generated_at: datetime) -> str:
     """Render a deterministic, human-readable snapshot of unread messages."""
     lines = [
         "# Unread MTI Messages",
@@ -85,7 +87,7 @@ async def export(
     config_path: Path,
     output_path: Path,
     environ: Mapping[str, str],
-    source_factory: SourceFactory = TelegramSource,
+    source_factory: SourceFactory = TelegramMessageSource,
     clock: Clock = lambda: datetime.now(UTC),
     dotenv_path: Path | None = None,
 ) -> int:

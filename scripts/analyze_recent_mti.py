@@ -17,13 +17,14 @@ if str(PROJECT_ROOT) not in sys.path:
 from mti_digest.chunking import chunk_messages
 from mti_digest.codex import CodexRunner
 from mti_digest.config import load_config
-from mti_digest.models import AppConfig, TelegramConfig
+from mti_digest.configuration.models import TelegramProviderConfig
+from mti_digest.models import AppConfig
 from mti_digest.report import ReportContext, render_report
-from mti_digest.source import TelegramSource
+from mti_digest.adapters.source.telegram import TelegramMessageSource
 from scripts.export_unread_mti import load_environment
 
 
-SourceFactory = Callable[[TelegramConfig], TelegramSource]
+SourceFactory = Callable[[TelegramProviderConfig], TelegramMessageSource]
 RunnerFactory = Callable[[AppConfig], CodexRunner]
 
 
@@ -45,7 +46,7 @@ async def analyze(
     output_path: Path,
     limit: int,
     environ: Mapping[str, str],
-    source_factory: SourceFactory = TelegramSource,
+    source_factory: SourceFactory = TelegramMessageSource,
     runner_factory: RunnerFactory = CodexRunner,
     dotenv_path: Path | None = None,
 ) -> int:

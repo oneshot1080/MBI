@@ -1,4 +1,8 @@
-"""Telegram adapters that translate provider calls into application ports."""
+"""Standalone Telegram source adapter.
+
+Telethon is deliberately confined to this module.  The application receives
+only immutable domain messages and checkpoints at this boundary.
+"""
 
 from __future__ import annotations
 
@@ -7,45 +11,212 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from telethon import events
+from telethon import TelegramClient, events
 
-from mti_digest.domain.models import Checkpoint, Message
 from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.source import TelegramSource, _new_client, _source_channel_ref, normalize_message
+from mti_digest.domain.models import Checkpoint, Message
+from mti_digest.errors import SourceError
+
+ClientFactory = Callable[[TelegramProviderConfig], Any]
 
 
 @dataclass(slots=True)
 class TelegramMessageSource:
-    """Batch and realtime source adapter over Telegram's read-only client."""
+    """Read Telegram messages and stream new messages in checkpoint order."""
 
     config: TelegramProviderConfig
-    source: Any | None = None
-    listener_client_factory: Callable[[TelegramProviderConfig], Any] = _new_client
+    client_factory: ClientFactory | None = None
+    reconnect_attempts: int = 3
+    reconnect_delay_seconds: float = 1.0
 
     def __post_init__(self) -> None:
-        if self.source is None:
-            self.source = TelegramSource(self.config)
+        if self.reconnect_attempts < 1:
+            raise ValueError("reconnect_attempts must be positive")
+        if self.reconnect_delay_seconds < 0:
+            raise ValueError("reconnect_delay_seconds cannot be negative")
+        if self.client_factory is None:
+            self.client_factory = _new_client
 
     async def fetch_after(self, checkpoint: Checkpoint) -> tuple[Message, ...]:
-        assert self.source is not None
-        return await self.source.fetch_after(checkpoint.last_processed_message_id)
+        """Fetch all messages strictly after ``checkpoint``."""
+        return await self._fetch(min_id=checkpoint.last_processed_message_id, reverse=True)
+
+    async def fetch_recent(self, limit: int) -> tuple[Message, ...]:
+        """Fetch at most ``limit`` newest messages without acknowledging them."""
+        if limit < 1:
+            raise ValueError("recent message limit must be positive")
+        return await self._fetch(limit=limit, reverse=False)
+
+    async def fetch_unread(self) -> tuple[Message, ...]:
+        """Fetch messages after Telegram's inbox read marker."""
+        try:
+            async with self._client() as client:
+                entity = await self._resolve_entity(client)
+                read_id = await _unread_checkpoint(client, entity)
+                return await self._collect(client, entity, min_id=read_id, reverse=True)
+        except Exception as exc:
+            raise _source_error("failed to fetch MTI messages", exc) from exc
 
     async def latest_message_id(self) -> int:
-        assert self.source is not None
-        return await self.source.latest_message_id()
+        """Return the highest message ID currently available."""
+        try:
+            async with self._client() as client:
+                entity = await self._resolve_entity(client)
+                latest = 0
+                async for item in client.iter_messages(entity):
+                    latest = max(latest, int(item.id))
+                return latest
+        except Exception as exc:
+            raise _source_error("failed to fetch MTI messages", exc) from exc
 
-    async def listen(self) -> AsyncIterator[Message]:
-        """Yield new Telegram messages without changing their read state."""
-        queue: asyncio.Queue[Message] = asyncio.Queue()
-        async with self.listener_client_factory(self.config) as client:
-            entity = await client.get_entity(_source_channel_ref(self.config.source_channel))
-
-            async def receive(event: Any) -> None:
-                await queue.put(normalize_message(event.message, entity))
-
-            handler = client.add_event_handler(receive, events.NewMessage(chats=entity))
+    async def listen(self, checkpoint: Checkpoint | None = None) -> AsyncIterator[Message]:
+        """Catch up first, then stream deduplicated events across reconnects."""
+        last_id = checkpoint.last_processed_message_id if checkpoint else 0
+        attempts = 0
+        while True:
             try:
-                while True:
-                    yield await queue.get()
-            finally:
-                client.remove_event_handler(handler)
+                async with self._client() as client:
+                    attempts = 0
+                    entity = await self._resolve_entity(client)
+                    for item in await self._collect(client, entity, min_id=last_id, reverse=True):
+                        last_id = item.id
+                        yield item
+
+                    queue: asyncio.Queue[Message] = asyncio.Queue()
+
+                    async def receive(event: Any) -> None:
+                        item = normalize_message(event.message, entity)
+                        if item.id > last_id:
+                            await queue.put(item)
+
+                    event_filter = events.NewMessage(
+                        chats=_source_channel_ref(self.config.source_channel)
+                    )
+                    client.add_event_handler(receive, event_filter)
+                    try:
+                        while True:
+                            item = await queue.get()
+                            if item.id <= last_id:
+                                continue
+                            last_id = item.id
+                            yield item
+                    finally:
+                        client.remove_event_handler(receive, event_filter)
+            except Exception as exc:
+                attempts += 1
+                if attempts >= self.reconnect_attempts:
+                    raise _source_error("failed to listen to MTI messages", exc) from exc
+                await asyncio.sleep(self.reconnect_delay_seconds)
+
+    def _client(self) -> Any:
+        assert self.client_factory is not None
+        return self.client_factory(self.config)
+
+    async def _resolve_entity(self, client: Any) -> Any:
+        return await client.get_entity(_source_channel_ref(self.config.source_channel))
+
+    async def _fetch(self, *, min_id: int = 0, limit: int = 0, reverse: bool) -> tuple[Message, ...]:
+        try:
+            async with self._client() as client:
+                entity = await self._resolve_entity(client)
+                return await self._collect(client, entity, min_id=min_id, limit=limit, reverse=reverse)
+        except Exception as exc:
+            raise _source_error("failed to fetch MTI messages", exc) from exc
+
+    async def _collect(
+        self, client: Any, entity: Any, *, min_id: int = 0, limit: int = 0, reverse: bool
+    ) -> tuple[Message, ...]:
+        messages: dict[int, Message] = {}
+        kwargs: dict[str, Any] = {"reverse": reverse}
+        if min_id:
+            kwargs["min_id"] = min_id
+        if limit:
+            kwargs["limit"] = limit
+        async for item in client.iter_messages(entity, **kwargs):
+            mapped = normalize_message(item, entity)
+            messages[mapped.id] = mapped
+        return tuple(messages[item_id] for item_id in sorted(messages))
+
+
+def normalize_message(message: Any, entity: Any) -> Message:
+    """Translate one untrusted Telethon object into the domain value object."""
+    reply_to = getattr(message, "reply_to", None)
+    forward = getattr(message, "forward", None) or getattr(message, "fwd_from", None)
+    return Message(
+        id=int(message.id),
+        timestamp=message.date,
+        text=getattr(message, "message", None) or "",
+        url=_message_url(entity, int(message.id)),
+        media_type=_media_type(message),
+        reply_to_id=getattr(reply_to, "reply_to_msg_id", None),
+        forwarded_from=_forwarded_from(forward),
+    )
+
+
+def _source_channel_ref(value: str) -> int | str:
+    try:
+        return int(value)
+    except ValueError:
+        return value
+
+
+def _new_client(config: TelegramProviderConfig) -> TelegramClient:
+    return TelegramClient(str(config.session), config.api_id, config.api_hash)
+
+
+def _source_error(message: str, error: Exception) -> SourceError:
+    detail = type(error).__name__
+    if isinstance(error, AttributeError):
+        detail = f"{detail}: {error}"
+    return SourceError(f"{message} ({detail})")
+
+
+async def _unread_checkpoint(client: Any, entity: Any) -> int:
+    entity_id = getattr(entity, "id", None)
+    async for dialog in client.iter_dialogs():
+        if getattr(getattr(dialog, "entity", None), "id", None) != entity_id:
+            continue
+        marker = getattr(getattr(dialog, "dialog", None), "read_inbox_max_id", None)
+        if isinstance(marker, int):
+            return marker
+        raise SourceError("Telegram dialog has no unread read marker")
+    raise SourceError("Telegram source channel is not present in dialogs")
+
+
+def _message_url(entity: Any, message_id: int) -> str | None:
+    username = getattr(entity, "username", None)
+    if isinstance(username, str) and username:
+        return f"https://t.me/{username}/{message_id}"
+    entity_id = getattr(entity, "id", None)
+    if not isinstance(entity_id, int):
+        return None
+    if entity_id <= -1_000_000_000_000:
+        return f"https://t.me/c/{str(abs(entity_id))[3:]}/{message_id}"
+    if entity_id > 0 and (getattr(entity, "megagroup", False) or getattr(entity, "broadcast", False)):
+        return f"https://t.me/c/{entity_id}/{message_id}"
+    return None
+
+
+def _media_type(message: Any) -> str | None:
+    media = getattr(message, "media", None)
+    if media is None:
+        return None
+    kind = getattr(media, "kind", None)
+    if isinstance(kind, str) and kind:
+        return kind
+    name = type(media).__name__.removeprefix("MessageMedia")
+    return name.lower() or None
+
+
+def _forwarded_from(forward: Any) -> str | None:
+    if forward is None:
+        return None
+    name = getattr(forward, "from_name", None)
+    if isinstance(name, str) and name:
+        return name
+    source = getattr(forward, "from_id", None)
+    for attribute in ("user_id", "channel_id", "chat_id"):
+        value = getattr(source, attribute, None)
+        if isinstance(value, int):
+            return str(value)
+    return None
