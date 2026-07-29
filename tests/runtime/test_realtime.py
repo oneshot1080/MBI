@@ -72,9 +72,7 @@ async def test_realtime_reconnects_after_listener_failure_and_catches_up_before_
         _failing_listener(OSError("network disconnected")),
         _empty_listener(),
     ]
-    operation.execute = AsyncMock(
-        side_effect=lambda *_: events.append("catch-up") or _outcome()
-    )
+    operation.execute = AsyncMock(side_effect=lambda *_: events.append("catch-up") or _outcome())
     runtime = RealtimeRuntime(source, operation, _request(), Mock(), ImmediateDispatchPolicy())
 
     await runtime.run()
@@ -89,9 +87,7 @@ async def test_realtime_shutdown_stops_and_closes_listener_when_flush_fails() ->
     source, operation = Mock(), Mock()
     listener = _closeable_listener()
     source.listen.return_value = listener
-    operation.execute = AsyncMock(
-        side_effect=[_outcome(), RuntimeError("publisher unavailable")]
-    )
+    operation.execute = AsyncMock(side_effect=[_outcome(), RuntimeError("publisher unavailable")])
     runtime = RealtimeRuntime(
         source, operation, _request(), Mock(), MicroBatchDispatchPolicy(timedelta(minutes=1))
     )

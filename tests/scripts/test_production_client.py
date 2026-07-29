@@ -15,9 +15,8 @@ def test_load_application_composes_from_the_typed_production_bundle(monkeypatch)
     monkeypatch.setattr("scripts.production_client.create_builtin_registry", lambda: "registry")
     monkeypatch.setattr(
         "scripts.production_client.ApplicationFactory",
-        lambda registry, state_dir: seen.append((registry, state_dir)) or SimpleNamespace(
-            create=lambda received: application if received is config else None
-        ),
+        lambda registry, state_dir: seen.append((registry, state_dir))
+        or SimpleNamespace(create=lambda received: application if received is config else None),
     )
 
     assert load_application(Path("production.toml"), {"MTI_API_ID": "1"}) is application

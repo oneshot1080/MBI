@@ -7,18 +7,18 @@ import json
 import math
 import os
 import re
+import tomllib
 from collections.abc import Mapping
 from datetime import time
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-import tomllib
 
 from .models import (
     CodexProviderConfig,
     ComponentConfig,
+    DispatchPolicy,
     PipelineConfig,
     ProductionConfig,
     ProvidersConfig,
@@ -28,6 +28,8 @@ from .models import (
     RuleDefinition,
     RulesConfig,
     RuntimeConfig,
+    RuntimeMode,
+    ScheduleType,
     ServiceConfig,
     TelegramProviderConfig,
     TriggerSchedule,
@@ -171,7 +173,7 @@ def _service(raw: Mapping[str, Any]) -> ServiceConfig:
     trigger = _trigger(_table(raw, "trigger"))
     realtime = _realtime(_table(raw, "realtime"))
     _validate_schedule(trigger, realtime)
-    return ServiceConfig(mode, timezone, days, trigger, realtime)
+    return ServiceConfig(cast(RuntimeMode, mode), timezone, days, trigger, realtime)
 
 
 def _trigger(raw: Mapping[str, Any]) -> TriggerSchedule:
@@ -193,7 +195,7 @@ def _trigger(raw: Mapping[str, Any]) -> TriggerSchedule:
         raise ConfigValueError(
             "service.trigger structured schedules require every_minutes, active_start and active_end"
         )
-    return TriggerSchedule(schedule, every, start, end, calendar)
+    return TriggerSchedule(cast(ScheduleType, schedule), every, start, end, calendar)
 
 
 def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
@@ -217,7 +219,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
         _time(raw, "active_end", "service.realtime.active_end"),
         _time(raw, "overnight_report_at", "service.realtime.overnight_report_at"),
         _time(raw, "morning_report_at", "service.realtime.morning_report_at"),
-        policy,
+        cast(DispatchPolicy, policy),
         _positive_int(
             raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
         ),

@@ -7,7 +7,7 @@ only immutable domain messages and checkpoints at this boundary.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -69,7 +69,7 @@ class TelegramMessageSource:
         except Exception as exc:
             raise _source_error("failed to fetch MTI messages", exc) from exc
 
-    async def listen(self, checkpoint: Checkpoint | None = None) -> AsyncIterator[Message]:
+    async def listen(self, checkpoint: Checkpoint | None = None) -> AsyncGenerator[Message, None]:
         """Catch up first, then stream deduplicated events across reconnects."""
         last_id = checkpoint.last_processed_message_id if checkpoint else 0
         attempts = 0

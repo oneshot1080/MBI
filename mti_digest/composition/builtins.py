@@ -45,9 +45,7 @@ class FilesystemRepositories:
 def create_builtin_registry() -> ComponentRegistry:
     """Create a fresh registry; it is safe to customize per application instance."""
     registry = ComponentRegistry()
-    registry.sources.register(
-        "telegram", lambda config: TelegramMessageSource(config.providers.telegram)
-    )
+    registry.sources.register("telegram", _telegram_source)
     registry.analyzers.register("codex", _codex_analyzer)
     registry.renderers.register("markdown", lambda _config: MarkdownReportAdapter())
     registry.publishers.register("telegram", _telegram_publisher)
@@ -66,6 +64,10 @@ def _telegram_publisher(config: ProductionConfig, http: aiohttp.ClientSession) -
         max_attempts=resilience.delivery_max_attempts,
         retry_delay_seconds=resilience.delivery_retry_delay_seconds,
     )
+
+
+def _telegram_source(config: ProductionConfig) -> TelegramMessageSource:
+    return TelegramMessageSource(config.providers.telegram)
 
 
 def _codex_analyzer(config: ProductionConfig) -> Analyzer:

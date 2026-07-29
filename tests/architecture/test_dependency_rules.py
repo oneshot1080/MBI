@@ -6,18 +6,21 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
-LEGACY_MODULES = {
-    "models.py",
-    "source.py",
-    "codex.py",
-    "chunking.py",
-    "validation.py",
-    "report.py",
-    "publisher.py",
-    "state.py",
-    "pipeline.py",
-    "config.py",
-}
+LEGACY_MODULES = frozenset(
+    {
+        "models.py",
+        "source.py",
+        "codex.py",
+        "chunking.py",
+        "validation.py",
+        "report.py",
+        "publisher.py",
+        "state.py",
+        "pipeline.py",
+        "config.py",
+    }
+)
+LEGACY_IMPORTS = frozenset(f"mti_digest.{module.removesuffix('.py')}" for module in LEGACY_MODULES)
 
 
 def _imports(path: Path) -> set[str]:
@@ -29,8 +32,38 @@ def _imports(path: Path) -> set[str]:
     }
 
 
+def _literal_dynamic_imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "import_module"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    }
+
+
 def test_legacy_modules_are_absent_from_the_production_package() -> None:
     assert not {path.name for path in (ROOT / "mti_digest").glob("*.py")} & LEGACY_MODULES
+    assert not (ROOT / "mti_digest" / "adapters" / "processing").exists()
+
+
+def test_package_and_operational_scripts_do_not_import_legacy_modules() -> None:
+    production_paths = [
+        *(ROOT / "mti_digest").rglob("*.py"),
+        *(ROOT / "scripts").glob("*.py"),
+    ]
+    violations = {
+        str(path.relative_to(ROOT)): sorted(
+            (_imports(path) | _literal_dynamic_imports(path)) & LEGACY_IMPORTS
+        )
+        for path in production_paths
+        if (_imports(path) | _literal_dynamic_imports(path)) & LEGACY_IMPORTS
+    }
+    assert violations == {}
 
 
 def test_domain_and_application_do_not_depend_on_adapters() -> None:

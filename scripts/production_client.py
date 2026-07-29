@@ -13,4 +13,6 @@ from mti_digest.configuration import load_production_config
 def load_application(config_path: Path, environ: Mapping[str, str]) -> Application:
     """Load the one production bundle and assemble its configured application."""
     config = load_production_config(config_path, environ)
-    return ApplicationFactory(create_builtin_registry(), config.runtime.state_directory).create(config)
+    return ApplicationFactory(create_builtin_registry(), config.runtime.state_directory).create(
+        config
+    )

@@ -20,6 +20,7 @@ from mti_digest.configuration import TelegramProviderConfig, load_production_con
 from mti_digest.domain.models import Message  # noqa: E402, I001
 from scripts.production_client import load_application  # noqa: E402, I001
 
+
 class UnreadSource(Protocol):
     async def fetch_unread(self) -> tuple[Message, ...]: ...
 

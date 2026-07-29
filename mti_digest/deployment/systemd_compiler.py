@@ -30,17 +30,36 @@ class SystemdCompiler:
         else:
             raise ValueError("structured trigger requires active bounds")
         timer = self._timer("mti-digest.timer", "mti-digest.service", calendars)
-        return DeploymentPlan((self._service("mti-digest.service", "run"), timer), (timer.name,), (timer.name,))
+        return DeploymentPlan(
+            (self._service("mti-digest.service", "run"), timer), (timer.name,), (timer.name,)
+        )
 
     def _realtime(self, config: ProductionConfig) -> DeploymentPlan:
         realtime = config.service.realtime
         units = (
             self._service("mti-digest-realtime.service", "realtime"),
             self._service("mti-digest-overnight.service", "run"),
-            self._timer("mti-digest-overnight.timer", "mti-digest-overnight.service", self._calendars(config, realtime.overnight_report_at, realtime.overnight_report_at, 60)),
-            self._timer("mti-digest-realtime-start.timer", "mti-digest-realtime.service", self._calendars(config, realtime.morning_report_at, realtime.morning_report_at, 60)),
-            SystemdUnit("mti-digest-realtime-stop.service", "[Unit]\nDescription=Stop MTI realtime monitoring\n\n[Service]\nType=oneshot\nExecStart=/bin/systemctl stop mti-digest-realtime.service\n"),
-            self._timer("mti-digest-realtime-stop.timer", "mti-digest-realtime-stop.service", self._calendars(config, realtime.active_end, realtime.active_end, 60)),
+            self._timer(
+                "mti-digest-overnight.timer",
+                "mti-digest-overnight.service",
+                self._calendars(
+                    config, realtime.overnight_report_at, realtime.overnight_report_at, 60
+                ),
+            ),
+            self._timer(
+                "mti-digest-realtime-start.timer",
+                "mti-digest-realtime.service",
+                self._calendars(config, realtime.morning_report_at, realtime.morning_report_at, 60),
+            ),
+            SystemdUnit(
+                "mti-digest-realtime-stop.service",
+                "[Unit]\nDescription=Stop MTI realtime monitoring\n\n[Service]\nType=oneshot\nExecStart=/bin/systemctl stop mti-digest-realtime.service\n",
+            ),
+            self._timer(
+                "mti-digest-realtime-stop.timer",
+                "mti-digest-realtime-stop.service",
+                self._calendars(config, realtime.active_end, realtime.active_end, 60),
+            ),
         )
         timers = tuple(unit.name for unit in units if unit.name.endswith(".timer"))
         return DeploymentPlan(units, timers, timers)
@@ -65,17 +84,31 @@ class SystemdCompiler:
     @staticmethod
     def _timer(name: str, service: str, calendars: tuple[str, ...]) -> SystemdUnit:
         on_calendar = "".join(f"OnCalendar={calendar}\n" for calendar in calendars)
-        return SystemdUnit(name, f"[Unit]\nDescription=MTI digest trigger\n\n[Timer]\n{on_calendar}Persistent=true\nAccuracySec=1s\nRandomizedDelaySec=0\nUnit={service}\n\n[Install]\nWantedBy=timers.target\n")
+        return SystemdUnit(
+            name,
+            f"[Unit]\nDescription=MTI digest trigger\n\n[Timer]\n{on_calendar}Persistent=true\nAccuracySec=1s\nRandomizedDelaySec=0\nUnit={service}\n\n[Install]\nWantedBy=timers.target\n",
+        )
 
     @staticmethod
-    def _calendars(config: ProductionConfig, start: time, end: time, every_minutes: int) -> tuple[str, ...]:
-        days = "Mon..Fri" if config.service.active_days == (0, 1, 2, 3, 4) else ",".join(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[day] for day in config.service.active_days)
+    def _calendars(
+        config: ProductionConfig, start: time, end: time, every_minutes: int
+    ) -> tuple[str, ...]:
+        days = (
+            "Mon..Fri"
+            if config.service.active_days == (0, 1, 2, 3, 4)
+            else ",".join(
+                ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[day]
+                for day in config.service.active_days
+            )
+        )
         current = timedelta(hours=start.hour, minutes=start.minute)
         final = timedelta(hours=end.hour, minutes=end.minute)
         interval = timedelta(minutes=every_minutes)
         values: list[str] = []
         while current <= final:
             total_minutes = int(current.total_seconds() // 60)
-            values.append(f"{days} *-*-* {total_minutes // 60:02d}:{total_minutes % 60:02d}:00 {config.service.timezone.key}")
+            values.append(
+                f"{days} *-*-* {total_minutes // 60:02d}:{total_minutes % 60:02d}:00 {config.service.timezone.key}"
+            )
             current += interval
         return tuple(values)
