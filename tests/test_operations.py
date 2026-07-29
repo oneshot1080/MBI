@@ -5,6 +5,7 @@ attempt to contact Telegram or a systemd host.
 """
 
 from pathlib import Path
+import shlex
 import subprocess
 
 
@@ -199,3 +200,16 @@ def test_cli_entrypoints_and_installed_service_entrypoint_are_stable() -> None:
     assert "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --config /var/lib/mti-digest/runtime/config/production.toml" in service.content
     assert "OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh" in timer.content
     assert "Persistent=true" in timer.content
+
+    installed_unit = {
+        key: value
+        for key, value in (
+            line.split("=", 1)
+            for line in _text("systemd/mti-digest.service").splitlines()
+            if "=" in line and not line.startswith((" ", "\t"))
+        )
+    }
+    compiled_exec = shlex.split(service.content.split("ExecStart=", 1)[1].splitlines()[0])
+    installed_exec = shlex.split(installed_unit["ExecStart"])
+    assert installed_exec[: installed_exec.index("--config")] == compiled_exec[: compiled_exec.index("--config")]
+    assert installed_exec[installed_exec.index("--config") + 1] == "/var/lib/mti-digest/runtime/config/mti_digest_rules.toml"
