@@ -1,8 +1,8 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from mti_digest.models import DuplicateGroup, Finding, SourceReference, SynthesisResult
-from mti_digest.report import ReportContext, render_report
+from mti_digest.adapters.report.markdown import MarkdownReportAdapter
+from mti_digest.domain.models import AnalysisResult, DuplicateGroup, Finding, ReportContext, SourceReference
 
 
 def sample_context(**overrides):
@@ -22,7 +22,7 @@ def sample_context(**overrides):
 
 
 def sample_result():
-    return SynthesisResult(
+    return AnalysisResult(
         summary="Đã xác minh <rủi ro> trong bản tin.",
         findings=(
             Finding("malware", "low", "Zulu *title*", ("Chi tiết <không tin cậy>.",), (SourceReference(12548, "https://t.me/mti/12548"),)),
@@ -35,7 +35,7 @@ def sample_result():
 
 
 def test_render_report_contains_overview_evidence_and_sources():
-    report = render_report(sample_result(), sample_context())
+    report = MarkdownReportAdapter().render(sample_result(), sample_context())
 
     assert report.summary.startswith("MTI Digest · 15:00 20/07/2026")
     assert "Đã đọc: 3 tin · Findings: 2" in report.summary
@@ -49,14 +49,14 @@ def test_render_report_contains_overview_evidence_and_sources():
 
 
 def test_zero_findings_still_produces_summary_and_markdown():
-    report = render_report(SynthesisResult((), "Không có phát hiện."), sample_context(processed_ids=(1, 2), excluded_ids=()))
+    report = MarkdownReportAdapter().render(AnalysisResult((), "Không có phát hiện."), sample_context(processed_ids=(1, 2), excluded_ids=()))
 
     assert "không phát hiện nội dung phù hợp" in report.summary
     assert "Findings: 0" in report.markdown
 
 
 def test_rendering_escapes_markdown_and_sorts_findings_deterministically():
-    report = render_report(sample_result(), sample_context())
+    report = MarkdownReportAdapter().render(sample_result(), sample_context())
 
     assert "Zulu \\*title\\*" in report.markdown
     assert report.markdown.index("Alpha CVE-2026-1234") < report.markdown.index("Zulu \\*title\\*")
@@ -64,8 +64,8 @@ def test_rendering_escapes_markdown_and_sorts_findings_deterministically():
 
 
 def test_long_summary_is_html_escaped_truncated_and_bounded_for_telegram():
-    report = render_report(
-        SynthesisResult((), "<b>" + "x" * 500),
+    report = MarkdownReportAdapter().render(
+        AnalysisResult((), "<b>" + "x" * 500),
         sample_context(telegram_max_length=180),
     )
 
@@ -75,8 +75,8 @@ def test_long_summary_is_html_escaped_truncated_and_bounded_for_telegram():
 
 
 def test_long_finding_title_is_truncated_in_markdown():
-    report = render_report(
-        SynthesisResult((Finding("rule", "high", "A" * 300, ("evidence",), (SourceReference(1, None),)),), "Overview"),
+    report = MarkdownReportAdapter().render(
+        AnalysisResult((Finding("rule", "high", "A" * 300, ("evidence",), (SourceReference(1, None),)),), "Overview"),
         sample_context(processed_ids=(1,), excluded_ids=()),
     )
 
@@ -99,8 +99,8 @@ def test_equal_rank_findings_render_identically_regardless_of_input_order():
     )
     context = sample_context(processed_ids=(6, 7), excluded_ids=())
 
-    forward = render_report(SynthesisResult((first, second), "Overview"), context)
-    reverse = render_report(SynthesisResult((second, first_with_reversed_evidence), "Overview"), context)
+    forward = MarkdownReportAdapter().render(AnalysisResult((first, second), "Overview"), context)
+    reverse = MarkdownReportAdapter().render(AnalysisResult((second, first_with_reversed_evidence), "Overview"), context)
 
     assert forward.markdown == reverse.markdown
     assert forward.markdown.index("bằng chứng A") < forward.markdown.index("bằng chứng B")
@@ -115,7 +115,7 @@ def test_report_renders_structured_evidence_and_aggregate_accounting():
         cvss=("9.8",), exploitation_status="active", affected_products=("nginx",),
         platforms=("Linux",), regions=("Asia",), targets=("bank",), malware_or_actor=("Example",),
     )
-    report = render_report(SynthesisResult((finding,), "Overview"), sample_context(processed_ids=(7,), excluded_ids=()))
+    report = MarkdownReportAdapter().render(AnalysisResult((finding,), "Overview"), sample_context(processed_ids=(7,), excluded_ids=()))
 
     for value in ("Độ tin cậy: 0.90", "CVE-2026-1", "CVSS unverified", "Khuyến nghị: Patch", "Message IDs đã xử lý: 7", "Theo ưu tiên: high=1", "Theo quy tắc: popular-products=1, vulnerability-high=1"):
         assert value in report.markdown
@@ -124,7 +124,7 @@ def test_report_renders_structured_evidence_and_aggregate_accounting():
 
 def test_read_count_remains_complete_when_analyzer_excludes_messages():
     context = sample_context(processed_ids=(7,), excluded_ids=(8,), read_ids=(7, 8))
-    report = render_report(SynthesisResult((), "Overview", processed_message_ids=(7,), excluded_message_ids=(8,)), context)
+    report = MarkdownReportAdapter().render(AnalysisResult((), "Overview", processed_message_ids=(7,), excluded_message_ids=(8,)), context)
 
     assert "Đã đọc: 2 tin" in report.summary
     assert "Đã xử lý: 1" in report.markdown
