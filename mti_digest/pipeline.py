@@ -160,10 +160,13 @@ class DigestPipeline:
         )
         lifecycle.chunk_count = len(chunks)
         projection = self._rules_projection()
-        extracted = [await self.codex.extract(chunk, projection, run_dir) for chunk in chunks]
+        extracted = [
+            await self.codex.extract(chunk, projection, run_dir / f"extract-{index:04d}")
+            for index, chunk in enumerate(chunks)
+        ]
         expected_ids = {message.id for message in messages}
         synthesis = await self.codex.synthesize(
-            extracted, projection, expected_ids, run_dir,
+            extracted, projection, expected_ids, run_dir / "synthesize",
             source_links={message.id: message.url for message in messages},
         )
         self._record(lifecycle, "analyzed")

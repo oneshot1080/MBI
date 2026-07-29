@@ -223,3 +223,17 @@ def test_synthesis_rejects_incorrect_source_link_and_counts(schema_dir: Path):
     payload["counts"]["findings"] = 1
     with pytest.raises(ValidationError, match="source link does not match message 1"):
         validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"})
+
+@pytest.mark.parametrize("evidence", [
+    "No message content was available for classification.",
+    "Input content unavailable for classification.",
+    "The supplied input and rules files could not be read, so no supported matching evidence is available.",
+])
+def test_extraction_rejects_unsupported_evidence_as_analysis_failure(schema_dir: Path, evidence: str):
+    payload = extraction_payload()
+    payload["accounts"][0]["disposition"] = "excluded"
+    payload["accounts"][0]["matched_rule_ids"] = []
+    payload["accounts"][0]["evidence"] = [evidence]
+
+    with pytest.raises(ValidationError, match="unsupported analyzer evidence"):
+        validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)

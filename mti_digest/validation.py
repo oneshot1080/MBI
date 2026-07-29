@@ -42,6 +42,23 @@ def _validate_known_rules(entries: Iterable[Mapping[str, Any]], enabled_rule_ids
             _raise(f"duplicated rule ids: {', '.join(duplicated)}")
 
 
+_UNSUPPORTED_EVIDENCE_MARKERS = (
+    "no message content",
+    "input content unavailable",
+    "input content could not be inspected",
+    "input and rules files could not be read",
+    "no supported matching evidence",
+    "workspace read-only sandbox failed",
+)
+
+
+def _validate_supported_evidence(accounts: Iterable[Mapping[str, Any]]) -> None:
+    for account in accounts:
+        for evidence in account.get("evidence", []):
+            normalized = str(evidence).casefold()
+            if any(marker in normalized for marker in _UNSUPPORTED_EVIDENCE_MARKERS):
+                _raise("unsupported analyzer evidence: analyzer could not inspect input")
+
 def _validate_exact_ids(actual_ids: Iterable[int], expected_ids: set[int]) -> None:
     ids = list(actual_ids)
     duplicated = sorted({message_id for message_id in ids if ids.count(message_id) > 1})
@@ -66,6 +83,7 @@ def validate_extraction(
     accounts = payload["accounts"]
     _validate_exact_ids((account["message_id"] for account in accounts), expected_ids)
     _validate_known_rules(accounts, enabled_rule_ids)
+    _validate_supported_evidence(accounts)
     for account in accounts:
         disposition = account["disposition"]
         rule_ids = account["matched_rule_ids"]
