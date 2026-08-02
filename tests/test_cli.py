@@ -208,16 +208,34 @@ def test_compile_deployment_rejects_unsafe_names_before_output(
     field: str,
     invalid_name: str,
 ) -> None:
+    valid = "valid.service"
     values = {
-        "units": (SystemdUnit("valid.service", "unit\n"),),
-        "managed": ("valid.service",),
-        "enable": ("valid.service",),
-        "start": ("valid.service",),
+        "units": (SystemdUnit(valid, "unit\n"),),
+        "managed": (valid,),
+        "enable": (valid,),
+        "start": (valid,),
     }
     if field == "units":
         values[field] = (SystemdUnit(invalid_name, "unit\n"),)
+        values["managed"] = (invalid_name,)
+        values["enable"] = (invalid_name,)
+        values["start"] = (invalid_name,)
+    elif field == "managed":
+        values[field] = (valid, invalid_name)
+    elif field == "enable":
+        values["units"] = (
+            SystemdUnit(valid, "unit\n"),
+            SystemdUnit(invalid_name, "unit\n"),
+        )
+        values["managed"] = (valid, invalid_name)
+        values[field] = (valid, invalid_name)
     else:
-        values[field] = (invalid_name,)
+        values["units"] = (
+            SystemdUnit(valid, "unit\n"),
+            SystemdUnit(invalid_name, "unit\n"),
+        )
+        values["managed"] = (valid, invalid_name)
+        values[field] = (valid, invalid_name)
     _compile_with_plan(monkeypatch, _plan(**values))
 
     deps = CliDependencies(environ=ENV, load_config=load_production_config)
