@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from mti_digest.application.run_digest import RunDigestRequest
-from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Message, RunOutcome
+from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Checkpoint, Message, RunOutcome
 from mti_digest.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
@@ -39,14 +39,18 @@ def _outcome(checkpoint: int | None = 100) -> RunOutcome:
 
 
 @pytest.mark.asyncio
-async def test_realtime_catches_up_before_opening_the_listener() -> None:
+async def test_realtime_opens_listener_at_committed_catch_up_checkpoint() -> None:
     events: list[str] = []
     source, operation = Mock(), Mock()
-    source.listen.side_effect = lambda: events.append("listen") or _empty_listener()
+    source.listen.side_effect = (
+        lambda checkpoint: events.append(f"listen:{checkpoint.last_processed_message_id}")
+        or _empty_listener()
+    )
     operation.execute = AsyncMock(side_effect=lambda *_: events.append("run") or _outcome())
     runtime = RealtimeRuntime(source, operation, _request(), Mock(), ImmediateDispatchPolicy())
     await runtime.start()
-    assert events == ["run", "listen"]
+    assert events == ["run", "listen:100"]
+    source.listen.assert_called_once_with(Checkpoint(100))
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,7 @@ from mti_digest.application.run_digest import (
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.domain.models import Message
+from mti_digest.domain.models import Checkpoint, Message
 from mti_digest.errors import SourceError
 from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.state_machine import RealtimeStateMachine, RuntimeState
@@ -52,9 +52,9 @@ class RealtimeRuntime:
 
     async def start(self) -> None:
         self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
-        await self._catch_up()
+        checkpoint = await self._catch_up()
         self.state_machine.transition(RuntimeState.MONITORING)
-        self._listener = self.source.listen()
+        self._listener = self.source.listen(checkpoint)
 
     async def receive(self, message: Message) -> None:
         async with self._operation_lock:
@@ -105,11 +105,14 @@ class RealtimeRuntime:
     async def _reconnect(self) -> None:
         async with self._operation_lock:
             self.state_machine.transition(RuntimeState.STARTUP_CATCH_UP)
-            await self._catch_up()
+            checkpoint = await self._catch_up()
             self.state_machine.transition(RuntimeState.MONITORING)
-            self._listener = self.source.listen()
+            self._listener = self.source.listen(checkpoint)
 
-    async def _catch_up(self) -> None:
+    async def _catch_up(self) -> Checkpoint:
         outcome = await self.operation.execute(self.request, self.dependencies)
-        if outcome.checkpoint is not None:
-            await self.dispatch_policy.discard_through(outcome.checkpoint)
+        if outcome.checkpoint is None:
+            raise RuntimeError("realtime catch-up did not return a checkpoint")
+        checkpoint = Checkpoint(outcome.checkpoint)
+        await self.dispatch_policy.discard_through(checkpoint.last_processed_message_id)
+        return checkpoint

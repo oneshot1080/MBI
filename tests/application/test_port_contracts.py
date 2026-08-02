@@ -15,7 +15,7 @@ class FakeBatchSource:
 
 
 class FakeRealtimeSource(FakeBatchSource):
-    async def listen(self) -> AsyncIterator[Message]:
+    async def listen(self, checkpoint: Checkpoint) -> AsyncIterator[Message]:
         if False:
             yield Message(1, None, "", None, None, None, None)  # pragma: no cover
 

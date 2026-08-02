@@ -36,7 +36,7 @@ class RealtimeListener(AsyncIterator[Message], Protocol):
 
 @runtime_checkable
 class RealtimeMessageSource(MessageSource, Protocol):
-    def listen(self) -> RealtimeListener: ...
+    def listen(self, checkpoint: Checkpoint) -> RealtimeListener: ...
 
 
 class RecentMessageSource(RealtimeMessageSource, Protocol):

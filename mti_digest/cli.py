@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -116,7 +117,7 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         elif command == "realtime":
             if application.config.service.mode != "realtime":
                 raise ConfigError("realtime command requires service.mode = 'realtime'")
-            asyncio.run(application.realtime())
+            asyncio.run(_run_realtime(application))
         else:
             outcome = asyncio.run(application.run(dry_run=arguments.dry_run))
             if outcome.status != "no_new_messages":
@@ -127,6 +128,26 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
     except Exception as error:
         _write(dependencies.stderr, _safe_error(error))
         return _exit_code(error)
+
+
+async def _run_realtime(application: ApplicationOperations) -> None:
+    """Convert service stop signals into an orderly realtime shutdown."""
+    task = asyncio.create_task(application.realtime())
+    loop = asyncio.get_running_loop()
+    registered: list[signal.Signals] = []
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(signum, task.cancel)
+        except (NotImplementedError, RuntimeError, ValueError):
+            continue
+        registered.append(signum)
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        for signum in registered:
+            loop.remove_signal_handler(signum)
 
 
 def _parser() -> argparse.ArgumentParser:

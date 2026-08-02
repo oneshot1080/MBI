@@ -69,9 +69,9 @@ class TelegramMessageSource:
         except Exception as exc:
             raise _source_error("failed to fetch MTI messages", exc) from exc
 
-    async def listen(self, checkpoint: Checkpoint | None = None) -> AsyncGenerator[Message, None]:
+    async def listen(self, checkpoint: Checkpoint) -> AsyncGenerator[Message, None]:
         """Catch up first, then stream deduplicated events across reconnects."""
-        last_id = checkpoint.last_processed_message_id if checkpoint else 0
+        last_id = checkpoint.last_processed_message_id
         attempts = 0
         while True:
             try:

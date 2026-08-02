@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import signal
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,6 +89,40 @@ def test_probe_does_not_call_run_or_source(cli) -> None:
     application.probe.assert_awaited_once_with()
     application.run.assert_not_awaited()
     assert "delivery probe complete" in stdout.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_realtime_signal_cancels_runtime_and_waits_for_cleanup(monkeypatch) -> None:
+    callbacks = {}
+    removed = []
+    started = asyncio.Event()
+    cleaned_up = asyncio.Event()
+
+    class SignalLoop:
+        def add_signal_handler(self, signum, callback) -> None:
+            callbacks[signum] = callback
+
+        def remove_signal_handler(self, signum) -> bool:
+            removed.append(signum)
+            return True
+
+    class Application:
+        async def realtime(self) -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaned_up.set()
+
+    monkeypatch.setattr(cli_module.asyncio, "get_running_loop", lambda: SignalLoop())
+
+    task = asyncio.create_task(cli_module._run_realtime(Application()))
+    await started.wait()
+    callbacks[signal.SIGTERM]()
+    await task
+
+    assert cleaned_up.is_set()
+    assert signal.SIGTERM in removed
 
 
 def test_status_does_not_require_configuration(cli, tmp_path: Path) -> None:
