@@ -20,4 +20,12 @@ Tài liệu này chỉ ghi metadata vận hành đã khử nhạy cảm. Không 
 - Ngoài khung realtime hoặc ngày không hoạt động, `mti-digest-realtime.service` ở trạng thái inactive là đúng thiết kế.
 - Deployment không tự kích hoạt thêm batch Telegram ngoài lịch; xác nhận runtime dựa trên `deploy.sh check`, trạng thái timer/unit và checkpoint/manifest.
 
-Kết quả triển khai realtime và SHA production được bổ sung sau khi transaction activation hoàn tất.
+## Kết quả triển khai realtime
+
+- Code migration được triển khai từ commit `bfb5b108a7e1ac1c092ce39fcd62b20f9ae568fa` vào 15:54 ngày 2026-08-02, giờ Việt Nam.
+- Transaction tạo backup `/var/backups/mti-digest/state-before-deploy-20260802T085400Z.tgz`, validate config, compile/verify deployment plan và kết thúc với `TRIỂN KHAI MTI THÀNH CÔNG`.
+- `/etc/systemd/system` chứa đúng sáu unit realtime đã liệt kê ở trên; `mti-digest.service` và `mti-digest.timer` không tồn tại.
+- Cả ba timer đều `enabled` và `active (waiting)`. Lần chạy kế tiếp được systemd tính là thứ Hai 2026-08-03 lúc 07:00, 08:00 và 19:00 `+07`.
+- `deploy.sh check` trả về checkpoint `64026`, last success `2026-07-31T08:00:46.491088Z`, không có error category/detail và deployment plan compile thành công.
+- `mti-digest-realtime.service` inactive trong ngày Chủ nhật, đúng với lịch active days. Không có batch Telegram nào được kích hoạt thủ công trong quá trình migration hoặc xác minh.
+- GitNexus được rebuild sạch sau khi FTS cache cũ bị hỏng; index xác nhận up-to-date tại code commit `bfb5b10` với 2.007 nodes, 3.660 edges và 149 flows.
