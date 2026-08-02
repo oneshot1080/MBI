@@ -65,3 +65,48 @@ def test_realtime_compilation_emits_start_stop_and_overnight_units() -> None:
     )
     assert "Restart=on-failure" in realtime
     assert "CODEX_HOME=/var/lib/mti-digest/codex-runtime" in realtime
+
+
+def test_triggered_plan_exposes_complete_managed_universe_and_controls() -> None:
+    plan = SystemdCompiler().compile(_config())
+
+    assert tuple(unit.name for unit in plan.units) == (
+        "mti-digest.service",
+        "mti-digest.timer",
+    )
+    assert plan.managed == (
+        "mti-digest.service",
+        "mti-digest.timer",
+        "mti-digest-realtime.service",
+        "mti-digest-overnight.service",
+        "mti-digest-overnight.timer",
+        "mti-digest-realtime-start.timer",
+        "mti-digest-realtime-stop.service",
+        "mti-digest-realtime-stop.timer",
+    )
+    assert plan.enable == ("mti-digest.timer",)
+    assert plan.start == ("mti-digest.timer",)
+
+
+def test_realtime_plan_exposes_complete_managed_universe_and_timer_controls() -> None:
+    config = _config()
+    plan = SystemdCompiler().compile(
+        replace(config, service=replace(config.service, mode="realtime"))
+    )
+
+    assert plan.managed == (
+        "mti-digest.service",
+        "mti-digest.timer",
+        "mti-digest-realtime.service",
+        "mti-digest-overnight.service",
+        "mti-digest-overnight.timer",
+        "mti-digest-realtime-start.timer",
+        "mti-digest-realtime-stop.service",
+        "mti-digest-realtime-stop.timer",
+    )
+    assert plan.enable == (
+        "mti-digest-overnight.timer",
+        "mti-digest-realtime-start.timer",
+        "mti-digest-realtime-stop.timer",
+    )
+    assert plan.start == plan.enable

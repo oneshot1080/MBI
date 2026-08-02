@@ -170,10 +170,23 @@ def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     if any(output_dir.iterdir()):
         raise ConfigError("deployment output directory must be empty")
+    desired = tuple(unit.name for unit in plan.units)
+    for names in (desired, plan.managed, plan.enable, plan.start):
+        for name in names:
+            if Path(name).name != name or not name.endswith((".service", ".timer")):
+                raise ConfigError("invalid deployment unit name")
+    if not set(desired) <= set(plan.managed):
+        raise ConfigError("desired deployment unit is not managed")
+    if not set(plan.enable) <= set(desired) or not set(plan.start) <= set(desired):
+        raise ConfigError("deployment control unit is not desired")
     for unit in plan.units:
-        if Path(unit.name).name != unit.name:
-            raise ConfigError("invalid generated unit name")
         (output_dir / unit.name).write_text(unit.content, encoding="utf-8")
+    for filename, names in (
+        (".managed-units", plan.managed),
+        (".enable-units", plan.enable),
+        (".start-units", plan.start),
+    ):
+        (output_dir / filename).write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
 
 
 def _print_status(deps: CliDependencies, state_dir: Path) -> None:

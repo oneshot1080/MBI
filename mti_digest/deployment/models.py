@@ -31,5 +31,6 @@ class SystemdUnit:
 @dataclass(frozen=True, slots=True)
 class DeploymentPlan:
     units: tuple[SystemdUnit, ...]
+    managed: tuple[str, ...]
     enable: tuple[str, ...]
     start: tuple[str, ...]

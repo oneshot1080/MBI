@@ -7,6 +7,17 @@ from datetime import time, timedelta
 from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.models import DeploymentPaths, DeploymentPlan, SystemdUnit
 
+MANAGED_UNITS = (
+    "mti-digest.service",
+    "mti-digest.timer",
+    "mti-digest-realtime.service",
+    "mti-digest-overnight.service",
+    "mti-digest-overnight.timer",
+    "mti-digest-realtime-start.timer",
+    "mti-digest-realtime-stop.service",
+    "mti-digest-realtime-stop.timer",
+)
+
 
 class SystemdCompiler:
     def __init__(self, paths: DeploymentPaths | None = None) -> None:
@@ -31,7 +42,10 @@ class SystemdCompiler:
             raise ValueError("structured trigger requires active bounds")
         timer = self._timer("mti-digest.timer", "mti-digest.service", calendars)
         return DeploymentPlan(
-            (self._service("mti-digest.service", "run"), timer), (timer.name,), (timer.name,)
+            (self._service("mti-digest.service", "run"), timer),
+            MANAGED_UNITS,
+            (timer.name,),
+            (timer.name,),
         )
 
     def _realtime(self, config: ProductionConfig) -> DeploymentPlan:
@@ -62,7 +76,7 @@ class SystemdCompiler:
             ),
         )
         timers = tuple(unit.name for unit in units if unit.name.endswith(".timer"))
-        return DeploymentPlan(units, timers, timers)
+        return DeploymentPlan(units, MANAGED_UNITS, timers, timers)
 
     def _service(self, name: str, command: str) -> SystemdUnit:
         realtime = command == "realtime"

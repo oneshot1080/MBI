@@ -125,6 +125,52 @@ def test_compile_deployment_loads_config_once(cli, tmp_path: Path) -> None:
     assert "deployment plan compiled" in stdout.getvalue()
 
 
+def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -> None:
+    stdout, stderr = StringIO(), StringIO()
+    deps = CliDependencies(
+        environ=ENV,
+        load_config=load_production_config,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+    assert (
+        main(
+            [
+                "compile-deployment",
+                "--config",
+                "config/production.toml",
+                "--output",
+                str(tmp_path),
+            ],
+            deps,
+        )
+        == 0
+    )
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        ".enable-units",
+        ".managed-units",
+        ".start-units",
+        "mti-digest.service",
+        "mti-digest.timer",
+    ]
+    assert (tmp_path / ".managed-units").read_text(encoding="utf-8") == (
+        "mti-digest.service\n"
+        "mti-digest.timer\n"
+        "mti-digest-realtime.service\n"
+        "mti-digest-overnight.service\n"
+        "mti-digest-overnight.timer\n"
+        "mti-digest-realtime-start.timer\n"
+        "mti-digest-realtime-stop.service\n"
+        "mti-digest-realtime-stop.timer\n"
+    )
+    assert (tmp_path / ".enable-units").read_text(encoding="utf-8") == "mti-digest.timer\n"
+    assert (tmp_path / ".start-units").read_text(encoding="utf-8") == "mti-digest.timer\n"
+    assert "[Service]" in (tmp_path / "mti-digest.service").read_text(encoding="utf-8")
+    assert not stderr.getvalue()
+
+
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
