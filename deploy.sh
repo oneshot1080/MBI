@@ -3,19 +3,22 @@
 # the production checkout as root; it deliberately never fetches code itself.
 set -eu
 
-CHECKOUT_DIR=/home/user/SNI
-SERVICE_USER=mti-digest
-STATE_DIR=/var/lib/mti-digest
-ENV_DIR=/etc/mti-digest
-ENV_FILE=$ENV_DIR/mti-digest.env
-CODEX_HOME=$STATE_DIR/codex-runtime
-RUNTIME_DIR=$STATE_DIR/runtime
-STAGED_RUNTIME_DIR=$STATE_DIR/runtime.next
-PREVIOUS_RUNTIME_DIR=$STATE_DIR/runtime.previous
-STAGED_UNITS_DIR=$STATE_DIR/units.next
-PYTHON=$RUNTIME_DIR/.venv/bin/python
-UV_BIN=/home/user/.local/bin/uv
-RUNUSER_BIN=/usr/sbin/runuser
+CHECKOUT_DIR=${MTI_DEPLOY_CHECKOUT_DIR:-/home/user/SNI}
+SERVICE_USER=${MTI_DEPLOY_SERVICE_USER:-mti-digest}
+STATE_DIR=${MTI_DEPLOY_STATE_DIR:-/var/lib/mti-digest}
+ENV_DIR=${MTI_DEPLOY_ENV_DIR:-/etc/mti-digest}
+ENV_FILE=${MTI_DEPLOY_ENV_FILE:-$ENV_DIR/mti-digest.env}
+CODEX_HOME=${MTI_DEPLOY_CODEX_HOME:-$STATE_DIR/codex-runtime}
+RUNTIME_DIR=${MTI_DEPLOY_RUNTIME_DIR:-$STATE_DIR/runtime}
+STAGED_RUNTIME_DIR=${MTI_DEPLOY_STAGED_RUNTIME_DIR:-$STATE_DIR/runtime.next}
+PREVIOUS_RUNTIME_DIR=${MTI_DEPLOY_PREVIOUS_RUNTIME_DIR:-$STATE_DIR/runtime.previous}
+STAGED_UNITS_DIR=${MTI_DEPLOY_STAGED_UNITS_DIR:-$STATE_DIR/units.next}
+SYSTEMD_UNIT_DIR=${MTI_DEPLOY_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+SYSTEMCTL=${MTI_DEPLOY_SYSTEMCTL:-systemctl}
+SYSTEMD_ANALYZE=${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}
+PYTHON=${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}
+UV_BIN=${MTI_DEPLOY_UV_BIN:-/home/user/.local/bin/uv}
+RUNUSER_BIN=${MTI_DEPLOY_RUNUSER_BIN:-/usr/sbin/runuser}
 
 die() {
     printf '%s\n' "$*" >&2
@@ -111,7 +114,7 @@ compile_and_verify_units() {
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STAGED_UNITS_DIR"
     run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest compile-deployment \
         --config "$runtime_dir/config/production.toml" --output "$STAGED_UNITS_DIR"
-    systemd-analyze verify "$STAGED_UNITS_DIR"/*
+    "$SYSTEMD_ANALYZE" verify "$STAGED_UNITS_DIR"/*
 }
 
 backup_state() {
@@ -132,28 +135,232 @@ backup_state() {
     echo "State backup created: $backup_path"
 }
 
-activate_staged_runtime() {
-    runtime_dir=$1
-    rm -rf "$PREVIOUS_RUNTIME_DIR"
-    if [ -e "$RUNTIME_DIR" ]; then
-        mv "$RUNTIME_DIR" "$PREVIOUS_RUNTIME_DIR"
-    fi
-    if ! mv "$runtime_dir" "$RUNTIME_DIR"; then
-        [ ! -e "$PREVIOUS_RUNTIME_DIR" ] || mv "$PREVIOUS_RUNTIME_DIR" "$RUNTIME_DIR"
-        die "Unable to activate staged runtime."
-    fi
-    rm -rf "$PREVIOUS_RUNTIME_DIR"
+plan_has() {
+    grep -Fqx "$2" "$1"
 }
 
-install_units() {
-    for unit in "$STAGED_UNITS_DIR"/*; do
-        install -m 0644 "$unit" "/etc/systemd/system/$(basename "$unit")"
+validate_unit_manifest() {
+    source_file=$1
+    output_file=$2
+
+    [ -f "$source_file" ] && [ ! -L "$source_file" ] || return 1
+    awk '
+        !/^[A-Za-z0-9][A-Za-z0-9_.@:+-]*\.(service|timer)$/ { invalid = 1 }
+        seen[$0]++ { invalid = 1 }
+        END { exit invalid ? 1 : 0 }
+    ' "$source_file" || return 1
+    cp "$source_file" "$output_file"
+}
+
+validate_staged_plan() {
+    TXN_DIR=$STATE_DIR/deploy.transaction
+    [ ! -e "$TXN_DIR" ] || die "Previous deployment transaction requires recovery: $TXN_DIR"
+    [ ! -e "$PREVIOUS_RUNTIME_DIR" ] || die "Previous runtime requires recovery: $PREVIOUS_RUNTIME_DIR"
+    mkdir -p "$TXN_DIR/units"
+
+    for name in managed enable start; do
+        validate_unit_manifest "$STAGED_UNITS_DIR/.$name-units" "$TXN_DIR/$name" || return 1
     done
+
+    [ -s "$TXN_DIR/managed" ] || return 1
+    : > "$TXN_DIR/desired"
+    find "$STAGED_UNITS_DIR" -mindepth 1 -maxdepth 1 -print | sort > "$TXN_DIR/entries"
+    while IFS= read -r entry; do
+        name=${entry##*/}
+        case "$name" in
+            .managed-units|.enable-units|.start-units)
+                ;;
+            *.service|*.timer)
+                [ -f "$entry" ] && [ ! -L "$entry" ] || return 1
+                plan_has "$TXN_DIR/managed" "$name" || return 1
+                printf '%s\n' "$name" >> "$TXN_DIR/desired"
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+    done < "$TXN_DIR/entries"
+    [ -s "$TXN_DIR/desired" ] || return 1
+
+    for list in enable start; do
+        while IFS= read -r unit; do
+            plan_has "$TXN_DIR/desired" "$unit" || return 1
+        done < "$TXN_DIR/$list"
+    done
+}
+
+snapshot_deployment() {
+    : > "$TXN_DIR/was-enabled"
+    : > "$TXN_DIR/was-active"
+    while IFS= read -r unit; do
+        installed=$SYSTEMD_UNIT_DIR/$unit
+        if [ -e "$installed" ]; then
+            [ -f "$installed" ] && [ ! -L "$installed" ] || return 1
+            cp "$installed" "$TXN_DIR/units/$unit" || return 1
+        fi
+        if "$SYSTEMCTL" is-enabled --quiet "$unit"; then
+            printf '%s\n' "$unit" >> "$TXN_DIR/was-enabled"
+        fi
+        if "$SYSTEMCTL" is-active --quiet "$unit"; then
+            printf '%s\n' "$unit" >> "$TXN_DIR/was-active"
+        fi
+    done < "$TXN_DIR/managed"
+}
+
+deactivate_managed_units() {
+    while IFS= read -r unit; do
+        if "$SYSTEMCTL" is-active --quiet "$unit"; then
+            "$SYSTEMCTL" stop "$unit" || return $?
+        fi
+        if "$SYSTEMCTL" is-enabled --quiet "$unit"; then
+            "$SYSTEMCTL" disable "$unit" || return $?
+        fi
+    done < "$TXN_DIR/managed"
+}
+
+remove_managed_unit_files() {
+    while IFS= read -r unit; do
+        rm -f "$SYSTEMD_UNIT_DIR/$unit" || return $?
+    done < "$TXN_DIR/managed"
+}
+
+rollback_transaction() {
+    rollback_failed=0
+
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" stop "$unit" >/dev/null 2>&1 || :
+    done < "$TXN_DIR/start"
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" disable "$unit" >/dev/null 2>&1 || :
+    done < "$TXN_DIR/enable"
+
+    remove_managed_unit_files || rollback_failed=1
+    if [ -e "$PREVIOUS_RUNTIME_DIR" ]; then
+        rm -rf "$RUNTIME_DIR" || rollback_failed=1
+        mv "$PREVIOUS_RUNTIME_DIR" "$RUNTIME_DIR" || rollback_failed=1
+    elif [ -f "$TXN_DIR/runtime-created" ]; then
+        rm -rf "$RUNTIME_DIR" || rollback_failed=1
+    fi
+    for backup in "$TXN_DIR/units"/*; do
+        [ -e "$backup" ] || break
+        install -m 0644 "$backup" "$SYSTEMD_UNIT_DIR/${backup##*/}" || rollback_failed=1
+    done
+    "$SYSTEMCTL" daemon-reload || rollback_failed=1
+
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" enable "$unit" || rollback_failed=1
+    done < "$TXN_DIR/was-enabled"
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" start "$unit" || rollback_failed=1
+    done < "$TXN_DIR/was-active"
+
+    if [ "$rollback_failed" -eq 0 ]; then
+        rm -rf "$TXN_DIR"
+        return 0
+    fi
+    return 1
+}
+
+deployment_failed() {
+    failure_status=$1
+    trap - HUP INT TERM
+    rollback_transaction || printf '%s\n' "Deployment rollback incomplete; inspect $TXN_DIR" >&2
+    return "$failure_status"
+}
+
+deployment_interrupted() {
+    signal_status=$1
+    deployment_failed "$signal_status" || :
+    exit "$signal_status"
+}
+
+apply_staged_plan() {
+    pre_start=${1:-none}
+    if validate_staged_plan; then
+        :
+    else
+        status=$?
+        rm -rf "$TXN_DIR"
+        return "$status"
+    fi
+    snapshot_deployment || return 1
+
+    trap 'deployment_interrupted 129' HUP
+    trap 'deployment_interrupted 130' INT
+    trap 'deployment_interrupted 143' TERM
+
+    deactivate_managed_units || {
+        status=$?
+        deployment_failed "$status"
+        return $?
+    }
+
+    rm -rf "$PREVIOUS_RUNTIME_DIR"
+    if [ -e "$RUNTIME_DIR" ]; then
+        mv "$RUNTIME_DIR" "$PREVIOUS_RUNTIME_DIR" || {
+            status=$?
+            deployment_failed "$status"
+            return $?
+        }
+    else
+        : > "$TXN_DIR/runtime-created"
+    fi
+    mv "$STAGED_RUNTIME_DIR" "$RUNTIME_DIR" || {
+        status=$?
+        deployment_failed "$status"
+        return $?
+    }
+    remove_managed_unit_files || {
+        status=$?
+        deployment_failed "$status"
+        return $?
+    }
+    while IFS= read -r unit; do
+        install -m 0644 "$STAGED_UNITS_DIR/$unit" "$SYSTEMD_UNIT_DIR/$unit" || {
+            status=$?
+            deployment_failed "$status"
+            return $?
+        }
+    done < "$TXN_DIR/desired"
+    "$SYSTEMCTL" daemon-reload || {
+        status=$?
+        deployment_failed "$status"
+        return $?
+    }
+
+    if [ "$pre_start" = bootstrap ]; then
+        bootstrap_if_needed || {
+            status=$?
+            deployment_failed "$status"
+            return $?
+        }
+    elif [ "$pre_start" != none ]; then
+        deployment_failed 2
+        return $?
+    fi
+
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" enable "$unit" || {
+            status=$?
+            deployment_failed "$status"
+            return $?
+        }
+    done < "$TXN_DIR/enable"
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" start "$unit" || {
+            status=$?
+            deployment_failed "$status"
+            return $?
+        }
+    done < "$TXN_DIR/start"
+
+    trap - HUP INT TERM
+    rm -rf "$PREVIOUS_RUNTIME_DIR" "$TXN_DIR"
 }
 
 remove_legacy_service() {
     # A missing legacy unit is harmless; any other failure must stop deployment.
-    systemctl disable --now sni.service || [ "$?" -eq 1 ]
+    "$SYSTEMCTL" disable --now sni.service || [ "$?" -eq 1 ]
     rm -f /etc/systemd/system/sni.service
 }
 
@@ -165,23 +372,19 @@ bootstrap_if_needed() {
 
 init() {
     require_root_and_checkout
-    require_command systemctl
+    require_command "$SYSTEMCTL"
     require_service_runner
     ensure_layout
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
     compile_and_verify_units "$STAGED_RUNTIME_DIR"
-    activate_staged_runtime "$STAGED_RUNTIME_DIR"
-    install_units
+    apply_staged_plan bootstrap
     remove_legacy_service
-    systemctl daemon-reload
-    bootstrap_if_needed
-    systemctl enable --now mti-digest.timer
 }
 
 sync() {
     require_root_and_checkout
-    require_command systemctl
+    require_command "$SYSTEMCTL"
     require_command tar
     require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
@@ -190,25 +393,32 @@ sync() {
     backup_state
     # Stage failures leave the active runtime and timer untouched. Only after a
     # validated replacement exists do we freeze scheduling and switch it.
-    systemctl stop mti-digest.timer
-    systemctl stop mti-digest.service
-    activate_staged_runtime "$STAGED_RUNTIME_DIR"
-    install_units
-    systemctl daemon-reload
-    systemctl start mti-digest.timer
+    apply_staged_plan
 }
 
 check() {
     require_root_and_checkout
-    require_command systemctl
-    require_command systemd-analyze
+    require_command "$SYSTEMCTL"
+    require_command "$SYSTEMD_ANALYZE"
     require_service_runner
     load_environment
     run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/production.toml"
-    systemctl status mti-digest.timer --no-pager || true
-    systemctl status mti-digest.service --no-pager || true
-    systemctl list-timers mti-digest.timer --all --no-pager
-    systemd-analyze calendar 'Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh'
+    check_units=$STATE_DIR/check.units.$$
+    rm -rf "$check_units"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$check_units"
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest compile-deployment \
+        --config "$RUNTIME_DIR/config/production.toml" --output "$check_units"
+    "$SYSTEMD_ANALYZE" verify "$check_units"/*
+    for unit_file in "$check_units"/*; do
+        "$SYSTEMCTL" status "${unit_file##*/}" --no-pager || true
+    done
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" is-enabled "$unit"
+    done < "$check_units/.enable-units"
+    while IFS= read -r unit; do
+        "$SYSTEMCTL" is-active "$unit"
+    done < "$check_units/.start-units"
+    rm -rf "$check_units"
 }
 
 sample() {
@@ -253,6 +463,10 @@ sample() {
         --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE" \
         --limit "$limit" --output "$STATE_DIR/reports/recent-$limit.md"
 }
+
+if [ "${MTI_DEPLOY_SOURCE_ONLY:-0}" = 1 ]; then
+    return 0 2>/dev/null || exit 0
+fi
 
 case "${1:-}" in
     init) init ;;

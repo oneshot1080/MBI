@@ -37,3 +37,13 @@ def test_runtime_readiness_uses_provider_settings_and_redacts_environment(
         "Codex validation",
     }
     assert all("must-not-leak" not in item.detail for item in result)
+
+
+def test_local_readiness_compiles_the_real_production_plan() -> None:
+    result = readiness._check_deployment_plan(
+        Path("config/production.toml"),
+        {},
+    )
+
+    assert result.status == "PASS"
+    assert result.detail == "2 units; 1 timers"

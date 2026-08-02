@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from mti_digest.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
+from mti_digest.deployment.systemd_compiler import SystemdCompiler  # noqa: E402
 
 Status = Literal["PASS", "FAIL", "SKIP"]
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -77,26 +78,28 @@ def run(mode: str, config_path: Path, deps: Dependencies) -> tuple[CheckResult, 
 def _local_checks(config_path: Path, deps: Dependencies) -> list[CheckResult]:
     return [
         _check_placeholder_config(config_path, deps.environ),
-        _check_text_file(
-            "systemd service",
-            deps.root / "systemd" / "mti-digest.service",
-            (
-                "User=mti-digest",
-                "EnvironmentFile=/etc/mti-digest/mti-digest.env",
-                "ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run",
-            ),
-        ),
-        _check_text_file(
-            "systemd timer",
-            deps.root / "systemd" / "mti-digest.timer",
-            ("OnCalendar=Mon..Fri *-*-* 07..18:00:00 Asia/Ho_Chi_Minh", "Unit=mti-digest.service"),
-        ),
+        _check_deployment_plan(config_path, deps.environ),
         _check_text_file(
             "deploy script", deps.root / "deploy.sh", ("sync) sync ;;", "check) check ;;")
         ),
         _check_file("runbook", deps.root / "docs" / "RUNBOOK.md"),
         _check_git_worktree(deps.git_status()),
     ]
+
+
+def _check_deployment_plan(config_path: Path, environ: Mapping[str, str]) -> CheckResult:
+    """Validate the generated, mode-owned unit/control contract without systemd."""
+    try:
+        config = load_production_config(config_path, {**_PLACEHOLDERS, **environ})
+        plan = SystemdCompiler().compile(config)
+    except Exception as error:
+        return CheckResult("deployment plan", "FAIL", _error_detail(error))
+    timers = sum(unit.name.endswith(".timer") for unit in plan.units)
+    if not set(plan.enable) <= {unit.name for unit in plan.units} or not set(plan.start) <= {
+        unit.name for unit in plan.units
+    }:
+        return CheckResult("deployment plan", "FAIL", "invalid generated control set")
+    return CheckResult("deployment plan", "PASS", f"{len(plan.units)} units; {timers} timers")
 
 
 def _runtime_checks(
