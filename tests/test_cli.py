@@ -96,6 +96,7 @@ def test_status_does_not_require_configuration(cli, tmp_path: Path) -> None:
     load_application.assert_not_called()
     load_config.assert_not_called()
     assert "checkpoint: uninitialized" in stdout.getvalue()
+    assert "next_run: managed by systemd deployment plan" in stdout.getvalue()
 
 
 def test_status_uses_state_directory_from_optional_configuration(cli, tmp_path: Path) -> None:
@@ -154,8 +155,12 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
         ".enable-units",
         ".managed-units",
         ".start-units",
-        "mti-digest.service",
-        "mti-digest.timer",
+        "mti-digest-overnight.service",
+        "mti-digest-overnight.timer",
+        "mti-digest-realtime-start.timer",
+        "mti-digest-realtime-stop.service",
+        "mti-digest-realtime-stop.timer",
+        "mti-digest-realtime.service",
     ]
     assert (tmp_path / ".managed-units").read_text(encoding="utf-8") == (
         "mti-digest.service\n"
@@ -167,9 +172,14 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
         "mti-digest-realtime-stop.service\n"
         "mti-digest-realtime-stop.timer\n"
     )
-    assert (tmp_path / ".enable-units").read_text(encoding="utf-8") == "mti-digest.timer\n"
-    assert (tmp_path / ".start-units").read_text(encoding="utf-8") == "mti-digest.timer\n"
-    assert "[Service]" in (tmp_path / "mti-digest.service").read_text(encoding="utf-8")
+    expected_timers = (
+        "mti-digest-overnight.timer\n"
+        "mti-digest-realtime-start.timer\n"
+        "mti-digest-realtime-stop.timer\n"
+    )
+    assert (tmp_path / ".enable-units").read_text(encoding="utf-8") == expected_timers
+    assert (tmp_path / ".start-units").read_text(encoding="utf-8") == expected_timers
+    assert "[Service]" in (tmp_path / "mti-digest-realtime.service").read_text(encoding="utf-8")
     assert not stderr.getvalue()
 
 
@@ -240,10 +250,13 @@ def test_compile_deployment_rejects_unsafe_names_before_output(
 
     deps = CliDependencies(environ=ENV, load_config=load_production_config)
 
-    assert main(
-        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
-        deps,
-    ) == 10
+    assert (
+        main(
+            ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+            deps,
+        )
+        == 10
+    )
     assert not any(tmp_path.iterdir())
 
 
@@ -262,10 +275,13 @@ def test_compile_deployment_rejects_invalid_set_relationships_before_output(
     _compile_with_plan(monkeypatch, plan)
     deps = CliDependencies(environ=ENV, load_config=load_production_config)
 
-    assert main(
-        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
-        deps,
-    ) == 10
+    assert (
+        main(
+            ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+            deps,
+        )
+        == 10
+    )
     assert not any(tmp_path.iterdir())
 
 
@@ -284,10 +300,13 @@ def test_compile_deployment_keeps_final_directory_empty_when_staging_write_fails
     monkeypatch.setattr(Path, "write_text", fail_manifest_write)
     deps = CliDependencies(environ=ENV, load_config=load_production_config)
 
-    assert main(
-        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
-        deps,
-    ) == 1
+    assert (
+        main(
+            ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+            deps,
+        )
+        == 1
+    )
     assert not any(tmp_path.iterdir())
 
 

@@ -224,7 +224,7 @@ def _print_status(deps: CliDependencies, state_dir: Path) -> None:
     )
     _write(deps.stdout, f"last_error_category: {latest.get('error_category') or 'none'}")
     _write(deps.stdout, f"last_error_detail: {latest.get('error_detail') or 'none'}")
-    _write(deps.stdout, "next_run: managed by mti-digest.timer")
+    _write(deps.stdout, "next_run: managed by systemd deployment plan")
 
 
 def _manifests(state_dir: Path) -> list[Mapping[str, object]]:
