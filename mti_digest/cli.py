@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,8 @@ EXIT_CODEX = 40
 EXIT_VALIDATION = 50
 EXIT_DELIVERY = 60
 EXIT_ALREADY_RUNNING = 75
+
+_SYSTEMD_UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]*\.(?:service|timer)")
 
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
@@ -173,20 +176,29 @@ def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
     desired = tuple(unit.name for unit in plan.units)
     for names in (desired, plan.managed, plan.enable, plan.start):
         for name in names:
-            if Path(name).name != name or not name.endswith((".service", ".timer")):
+            if _SYSTEMD_UNIT_NAME.fullmatch(name) is None:
                 raise ConfigError("invalid deployment unit name")
     if not set(desired) <= set(plan.managed):
         raise ConfigError("desired deployment unit is not managed")
     if not set(plan.enable) <= set(desired) or not set(plan.start) <= set(desired):
         raise ConfigError("deployment control unit is not desired")
-    for unit in plan.units:
-        (output_dir / unit.name).write_text(unit.content, encoding="utf-8")
-    for filename, names in (
-        (".managed-units", plan.managed),
-        (".enable-units", plan.enable),
-        (".start-units", plan.start),
-    ):
-        (output_dir / filename).write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
+    staging_dir = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}.", dir=output_dir.parent))
+    try:
+        for unit in plan.units:
+            (staging_dir / unit.name).write_text(unit.content, encoding="utf-8")
+        for filename, names in (
+            (".managed-units", plan.managed),
+            (".enable-units", plan.enable),
+            (".start-units", plan.start),
+        ):
+            (staging_dir / filename).write_text(
+                "".join(f"{name}\n" for name in names), encoding="utf-8"
+            )
+        output_dir.rmdir()
+        staging_dir.replace(output_dir)
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
 
 
 def _print_status(deps: CliDependencies, state_dir: Path) -> None:

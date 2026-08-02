@@ -7,8 +7,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+import mti_digest.cli as cli_module
 from mti_digest.cli import CliDependencies, main
 from mti_digest.configuration.loader import load_production_config
+from mti_digest.deployment.models import DeploymentPlan, SystemdUnit
 from mti_digest.domain.models import Checkpoint, RunOutcome
 from mti_digest.errors import (
     AnalysisError,
@@ -169,6 +171,106 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
     assert (tmp_path / ".start-units").read_text(encoding="utf-8") == "mti-digest.timer\n"
     assert "[Service]" in (tmp_path / "mti-digest.service").read_text(encoding="utf-8")
     assert not stderr.getvalue()
+
+
+def _plan(
+    *,
+    units: tuple[SystemdUnit, ...] = (SystemdUnit("valid.service", "unit\n"),),
+    managed: tuple[str, ...] = ("valid.service",),
+    enable: tuple[str, ...] = ("valid.service",),
+    start: tuple[str, ...] = ("valid.service",),
+) -> DeploymentPlan:
+    return DeploymentPlan(units=units, managed=managed, enable=enable, start=start)
+
+
+def _compile_with_plan(monkeypatch: pytest.MonkeyPatch, plan: DeploymentPlan) -> None:
+    monkeypatch.setattr(cli_module.SystemdCompiler, "compile", lambda self, config: plan)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["units", "managed", "enable", "start"],
+)
+@pytest.mark.parametrize(
+    "invalid_name",
+    [
+        "valid.service\nextra.timer",
+        "valid.service extra.timer",
+        "valid/service",
+        "valid\\service.service",
+        ".valid.service",
+        "valid.service\t",
+    ],
+)
+def test_compile_deployment_rejects_unsafe_names_before_output(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    field: str,
+    invalid_name: str,
+) -> None:
+    values = {
+        "units": (SystemdUnit("valid.service", "unit\n"),),
+        "managed": ("valid.service",),
+        "enable": ("valid.service",),
+        "start": ("valid.service",),
+    }
+    if field == "units":
+        values[field] = (SystemdUnit(invalid_name, "unit\n"),)
+    else:
+        values[field] = (invalid_name,)
+    _compile_with_plan(monkeypatch, _plan(**values))
+
+    deps = CliDependencies(environ=ENV, load_config=load_production_config)
+
+    assert main(
+        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+        deps,
+    ) == 10
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        _plan(units=(SystemdUnit("desired.service", "unit\n"),)),
+        _plan(managed=("other.service",)),
+        _plan(enable=("other.service",)),
+        _plan(start=("other.service",)),
+    ],
+)
+def test_compile_deployment_rejects_invalid_set_relationships_before_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, plan: DeploymentPlan
+) -> None:
+    _compile_with_plan(monkeypatch, plan)
+    deps = CliDependencies(environ=ENV, load_config=load_production_config)
+
+    assert main(
+        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+        deps,
+    ) == 10
+    assert not any(tmp_path.iterdir())
+
+
+def test_compile_deployment_keeps_final_directory_empty_when_staging_write_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    plan = _plan()
+    _compile_with_plan(monkeypatch, plan)
+    write_text = Path.write_text
+
+    def fail_manifest_write(path: Path, data: str, *args: object, **kwargs: object) -> int:
+        if path.name == ".enable-units":
+            raise OSError("injected filesystem failure")
+        return write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_manifest_write)
+    deps = CliDependencies(environ=ENV, load_config=load_production_config)
+
+    assert main(
+        ["compile-deployment", "--config", "config/production.toml", "--output", str(tmp_path)],
+        deps,
+    ) == 1
+    assert not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(
