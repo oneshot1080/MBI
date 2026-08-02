@@ -1,0 +1,6 @@
+[Unit]
+Description=Stop MTI realtime monitoring
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl stop mti-digest-realtime.service

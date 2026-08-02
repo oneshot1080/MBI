@@ -229,17 +229,18 @@ def test_failed_stop_keeps_the_current_runtime(tmp_path: Path) -> None:
 
 
 def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
-    service = (ROOT / "systemd" / "mti-digest.service").read_text(encoding="utf-8")
-    for directive in (
-        "User=mti-digest",
-        "Group=mti-digest",
-        "CODEX_HOME=/var/lib/mti-digest/codex-runtime",
-        "NoNewPrivileges=true",
-        "ProtectSystem=strict",
-        "ProtectHome=tmpfs",
-        "TimeoutStartSec=3300s",
-    ):
-        assert directive in service
+    for name in ("mti-digest-realtime.service", "mti-digest-overnight.service"):
+        service = (ROOT / "systemd" / name).read_text(encoding="utf-8")
+        for directive in (
+            "User=mti-digest",
+            "Group=mti-digest",
+            "CODEX_HOME=/var/lib/mti-digest/codex-runtime",
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ProtectHome=tmpfs",
+            "TimeoutStartSec=3300s",
+        ):
+            assert directive in service
 
 
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:

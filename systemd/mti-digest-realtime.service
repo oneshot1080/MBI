@@ -1,0 +1,30 @@
+[Unit]
+Description=MTI digest
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mti-digest
+Group=mti-digest
+WorkingDirectory=/var/lib/mti-digest/work
+EnvironmentFile=/etc/mti-digest/mti-digest.env
+Environment=HOME=/var/lib/mti-digest
+Environment=CODEX_HOME=/var/lib/mti-digest/codex-runtime
+Environment=PYTHONPATH=/var/lib/mti-digest/runtime
+StateDirectory=mti-digest
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/mti-digest
+TimeoutStartSec=3300s
+Restart=on-failure
+RestartSec=30s
+ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest realtime --config /var/lib/mti-digest/runtime/config/production.toml

@@ -19,7 +19,7 @@ DOCUMENTS = {
         "# Kiến trúc hệ thống",
         "## Hướng phụ thuộc",
         "## Object graph",
-        "## Luồng triggered",
+        "## Luồng batch dùng chung",
         "## Luồng realtime",
         "## SOLID và design pattern",
     ),
@@ -101,8 +101,12 @@ PRODUCTION_PATHS = (
     "config/mti_digest_rules.toml",
     "config/resilience.toml",
     "config/retention.toml",
-    "systemd/mti-digest.service",
-    "systemd/mti-digest.timer",
+    "systemd/mti-digest-overnight.service",
+    "systemd/mti-digest-overnight.timer",
+    "systemd/mti-digest-realtime.service",
+    "systemd/mti-digest-realtime-start.timer",
+    "systemd/mti-digest-realtime-stop.service",
+    "systemd/mti-digest-realtime-stop.timer",
 )
 
 
@@ -121,6 +125,15 @@ def test_codebase_map_covers_every_production_package_script_config_and_unit() -
     catalogue = _text("docs/reference/codebase-map.md")
     for relative in PRODUCTION_PATHS:
         assert relative in catalogue, f"Bản đồ codebase thiếu: {relative}"
+
+
+def test_realtime_production_schedule_is_documented() -> None:
+    architecture = _text("docs/architecture/overview.md")
+    runbook = _text("docs/operations/runbook.md")
+    for expected in ("07:00", "08:00", "19:00", "micro_batch_interval_minutes"):
+        assert expected in architecture
+    for unit in PRODUCTION_PATHS[-6:]:
+        assert unit.removeprefix("systemd/") in runbook
 
 
 def test_extension_recipes_cover_operational_change_scenarios() -> None:

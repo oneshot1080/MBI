@@ -27,21 +27,21 @@ def _config() -> ProductionConfig:
     )
 
 
-def test_checked_in_triggered_units_are_exact_compiler_output() -> None:
+def test_checked_in_units_are_exact_production_compiler_output() -> None:
     plan = SystemdCompiler().compile(_config())
     expected = {unit.name: unit.content for unit in plan.units}
-    assert (ROOT / "systemd" / "mti-digest.service").read_text(encoding="utf-8") == expected[
-        "mti-digest.service"
-    ]
-    assert (ROOT / "systemd" / "mti-digest.timer").read_text(encoding="utf-8") == expected[
-        "mti-digest.timer"
-    ]
+    actual_paths = tuple(sorted((ROOT / "systemd").iterdir()))
+
+    assert {path.name for path in actual_paths} == set(expected)
+    assert {path.name: path.read_text(encoding="utf-8") for path in actual_paths} == expected
 
 
 def test_triggered_calendar_honours_days_timezone_bounds_and_interval() -> None:
+    config = _config()
+    config = replace(config, service=replace(config.service, mode="triggered"))
     timer = next(
         unit.content
-        for unit in SystemdCompiler().compile(_config()).units
+        for unit in SystemdCompiler().compile(config).units
         if unit.name.endswith(".timer")
     )
     assert "OnCalendar=Mon..Fri *-*-* 07:00:00 Asia/Ho_Chi_Minh" in timer
@@ -68,7 +68,10 @@ def test_realtime_compilation_emits_start_stop_and_overnight_units() -> None:
 
 
 def test_triggered_plan_exposes_complete_managed_universe_and_controls() -> None:
-    plan = SystemdCompiler().compile(_config())
+    config = _config()
+    plan = SystemdCompiler().compile(
+        replace(config, service=replace(config.service, mode="triggered"))
+    )
 
     assert tuple(unit.name for unit in plan.units) == (
         "mti-digest.service",

@@ -27,7 +27,9 @@ mti_digest/
   prompts/ extract.md synthesize.md; schemas/ extraction.schema.json synthesis.schema.json
 scripts/ analyze_recent_mti.py check_production_readiness.py export_unread_mti.py
          production_client.py rebase_recent_mti.py setup_telegram_session.py validate_quality.py
-systemd/ mti-digest.service mti-digest.timer
+systemd/ mti-digest-overnight.service mti-digest-overnight.timer
+         mti-digest-realtime.service mti-digest-realtime-start.timer
+         mti-digest-realtime-stop.service mti-digest-realtime-stop.timer
 deploy.sh
 tests/ domain application architecture composition contracts deployment runtime scripts docs
 docs/ architecture development operations reference superpowers
@@ -93,7 +95,11 @@ docs/ architecture development operations reference superpowers
 | `config/resilience.toml` | Retry/timeout policy | limits → Codex/publisher | nonpositive values | config/Codex/publisher tests |
 | `config/retention.toml` | Report retention | days → report store | invalid retention | config/report tests |
 | `config/schema.json` | Reference schema | documented config shape → tooling/reference | không thay loader strict | configuration tests là chuẩn thực thi |
-| `systemd/mti-digest.service` | Generated triggered service | compiler output → production unit | drift/hardening/path mismatch | deployment/operations tests |
-| `systemd/mti-digest.timer` | Generated triggered timer | compiler output → schedule | calendar drift | deployment/operations tests |
+| `systemd/mti-digest-overnight.service` | Generated batch service | compiler output → batch 07:00 | drift/hardening/path mismatch | byte-exact deployment/operations tests |
+| `systemd/mti-digest-overnight.timer` | Generated overnight timer | config schedule → batch service | calendar drift | byte-exact deployment tests |
+| `systemd/mti-digest-realtime.service` | Generated listener service | config/runtime → realtime process | restart/shutdown/permission failure | byte-exact deployment/runtime tests |
+| `systemd/mti-digest-realtime-start.timer` | Generated listener start timer | `active_start` → listener start | calendar drift | byte-exact deployment tests |
+| `systemd/mti-digest-realtime-stop.service` | Generated listener stop service | stop timer → graceful service stop | systemctl/permission failure | byte-exact deployment/operations tests |
+| `systemd/mti-digest-realtime-stop.timer` | Generated listener stop timer | `active_end` → stop service | calendar drift | byte-exact deployment tests |
 | `deploy.sh` | Controlled installer | checkout/config/env → staged runtime/unit activation | shell validation/systemd failure | operations tests; only production install path |
 | `tests` | Executable specification | fixture/fake → assertions | test failure blocks change | update nearest layer; `tests/docs` guards handbook |

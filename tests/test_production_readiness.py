@@ -46,4 +46,4 @@ def test_local_readiness_compiles_the_real_production_plan() -> None:
     )
 
     assert result.status == "PASS"
-    assert result.detail == "2 units; 1 timers"
+    assert result.detail == "6 units; 3 timers"

@@ -1,5 +1,5 @@
 [service]
-mode = "triggered"
+mode = "realtime"
 timezone = "Asia/Ho_Chi_Minh"
 active_days = ["monday", "tuesday", "wednesday", "thursday", "friday"]
 

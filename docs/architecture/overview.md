@@ -41,9 +41,9 @@ Application (chỉ lộ config + operation công khai)
 
 `Application` chỉ lộ `config` cùng các operation có ý nghĩa nghiệp vụ: `bootstrap`, `run`, `realtime`, `probe`, `current_checkpoint`, `rebase`, `rebase_recent`, `unread_messages` và `analyze_recent`. Caller không được new hoặc đọc adapter/repository trực tiếp; composition vẫn là nguồn chọn implementation duy nhất. `report_dir` của một run được dùng đồng thời cho artifact và report store, nên không còn tình trạng ghi hai nơi.
 
-## Luồng triggered
+## Luồng batch dùng chung
 
-`systemd/mti-digest.timer` gọi `mti-digest.service`; service gọi `python -m mti_digest run --config …`.
+`RunDigest` là use case batch dùng chung cho batch qua CLI và batch 07:00 của chế độ realtime. Production hiện không cài timer triggered cũ; `mti-digest-overnight.service` gọi `python -m mti_digest run --config …`.
 
 ```text
 timer → CLI run → Application.run → RunDigest.execute
@@ -57,9 +57,9 @@ timer → CLI run → Application.run → RunDigest.execute
 
 Không có message mới vẫn ghi manifest `no_new_messages`. `--dry-run` vẫn fetch/analyze/render và ghi manifest `dry_run`, nhưng không publish cũng không commit checkpoint.
 
-## Luồng realtime
+## Luồng realtime production
 
-Realtime chỉ có hiệu lực khi `service.mode = "realtime"`. `SystemdCompiler` sinh một service listener cùng ba timer điều phối:
+`config/service.toml` đặt `service.mode = "realtime"`. Đây là cấu hình production duy nhất. `SystemdCompiler` là nguồn duy nhất sinh sáu unit: listener, batch đêm, service dừng và ba timer điều phối. Không sửa hoặc thêm unit trực tiếp trong `/etc/systemd/system`; thay config/compiler, regenerate và deploy.
 
 | Mốc theo `Asia/Ho_Chi_Minh`, ngày trong `active_days` | Unit/hành vi thực tế |
 | --- | --- |
