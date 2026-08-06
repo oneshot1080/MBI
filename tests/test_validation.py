@@ -60,12 +60,6 @@ def synthesis_payload(*, processed_ids: list[int], matched_rule_ids: list[str] |
             }
             for rule_id in (matched_rule_ids or [])
         ],
-        "counts": {
-            "processed": len(processed_ids),
-            "excluded": 0,
-            "duplicates": 0,
-            "findings": len(matched_rule_ids or []),
-        },
     }
 
 
@@ -169,7 +163,6 @@ def test_synthesis_rejects_smuggled_unknown_plural_rule_id(schema_dir: Path):
 def test_synthesis_rejects_ids_accounted_twice(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1])
     payload["excluded_message_ids"] = [1]
-    payload["counts"]["excluded"] = 1
 
     with pytest.raises(ValidationError, match="duplicated message ids: 1"):
         validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
@@ -182,6 +175,15 @@ def test_synthesis_rejects_extra_message_id(schema_dir: Path):
         )
 
 
+def test_synthesis_derives_counts_instead_of_requiring_llm_counts(schema_dir: Path):
+    payload = synthesis_payload(processed_ids=[1])
+
+    result = validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+    assert result.processed_message_ids == (1,)
+    assert result.excluded_message_ids == ()
+
+
 def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2])
     payload["duplicate_groups"] = [
@@ -191,7 +193,6 @@ def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
             "source_refs": [source_ref(1), source_ref(2)],
         }
     ]
-    payload["counts"]["duplicates"] = 1
 
     result = validate_synthesis(
         payload,
@@ -215,7 +216,6 @@ def test_synthesis_accepts_duplicate_group_for_excluded_messages(schema_dir: Pat
             "source_refs": [source_ref(2), source_ref(3)],
         }
     ]
-    payload["counts"].update({"excluded": 2, "duplicates": 1})
 
     result = validate_synthesis(
         payload,
@@ -247,23 +247,14 @@ def test_synthesis_rejects_overlapping_duplicate_groups(schema_dir: Path):
             "source_refs": [source_ref(3), source_ref(2)],
         },
     ]
-    payload["counts"]["duplicates"] = 2
 
     with pytest.raises(ValidationError, match="overlapping duplicate message ids: 2"):
         validate_synthesis(payload, {1, 2, 3}, {"vulnerability-high"}, schema_dir)
 
 
-def test_synthesis_rejects_incorrect_source_link_and_counts(schema_dir: Path):
+def test_synthesis_rejects_incorrect_source_link(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
     payload["findings"][0]["source_refs"][0]["link"] = "https://wrong.example/1"
-    payload["counts"]["findings"] = 99
-
-    with pytest.raises(ValidationError, match="findings count does not match"):
-        validate_synthesis(
-            payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None
-        )
-
-    payload["counts"]["findings"] = 1
     with pytest.raises(ValidationError, match="source link does not match message 1"):
         validate_synthesis(
             payload, {1}, {"vulnerability-high"}, schema_dir, {1: "https://t.me/example/1"}, None

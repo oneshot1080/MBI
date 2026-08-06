@@ -135,7 +135,6 @@ def validate_synthesis(
         )
         if invalid:
             _raise(f"unknown priority: {', '.join(invalid)}")
-    _validate_counts(payload, processed, excluded, findings)
     duplicate_groups = _duplicate_groups(
         _objects(payload, "duplicate_groups"), expected_ids, source_links
     )
@@ -273,27 +272,6 @@ def _source_refs(
             if ref.link != links[ref.message_id]:
                 _raise(f"source link does not match message {ref.message_id}")
     return refs
-
-
-def _validate_counts(
-    payload: JsonObject,
-    processed: tuple[int, ...],
-    excluded: tuple[int, ...],
-    findings: tuple[JsonObject, ...],
-) -> None:
-    counts = _object(payload, "counts")
-    expected = {
-        "processed": len(processed),
-        "excluded": len(excluded),
-        "duplicates": sum(
-            len(_integers(group, "duplicate_message_ids"))
-            for group in _objects(payload, "duplicate_groups")
-        ),
-        "findings": len(findings),
-    }
-    for name, value in expected.items():
-        if _integer(counts, name) != value:
-            _raise(f"{name} count does not match actual contents")
 
 
 def _object(value: JsonObject, key: str) -> JsonObject:

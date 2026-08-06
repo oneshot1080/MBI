@@ -47,12 +47,6 @@ class RecordingBackend:
             "duplicate_groups": [],
             "overview": "No findings.",
             "findings": [],
-            "counts": {
-                "processed": len(call.expected_message_ids),
-                "excluded": 0,
-                "duplicates": 0,
-                "findings": 0,
-            },
         }
 
 
