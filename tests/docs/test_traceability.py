@@ -8,90 +8,71 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCUMENTS = {
     "README.md": (
         "# MTI Security Digest",
-        "## Mục đích và trạng thái",
-        "## Luồng vận hành chính",
+        "## Trạng thái production hiện tại",
+        "## Mô hình tư duy trong hai phút",
+        "## Các bất biến không được phá vỡ",
         "## Cây thư mục cấp cao",
-        "## Bắt đầu nhanh",
-        "## Điều hướng tài liệu",
+        "## Bản đồ tài liệu",
     ),
-    "docs/README.md": ("# Bản đồ tài liệu", "## Lộ trình theo vai trò"),
-    "docs/architecture/overview.md": (
-        "# Kiến trúc hệ thống",
-        "## Hướng phụ thuộc",
-        "## Object graph",
-        "## Luồng batch dùng chung",
-        "## Luồng realtime",
-        "## SOLID và design pattern",
+    "docs/README.md": (
+        "# Bản đồ handbook MTI",
+        "## Bộ tài liệu chuẩn",
+        "## Lộ trình cho từng vai trò",
+        "## Nguồn chân lý theo loại thông tin",
     ),
-    "docs/architecture/configuration-and-state.md": (
-        "# Cấu hình, trạng thái và các bất biến",
-        "## Vòng đời cấu hình",
-        "## Checkpoint và manifest",
-        "## Ngữ nghĩa lỗi",
+    "docs/architecture.md": (
+        "# Kiến trúc hệ thống MTI Security Digest",
+        "## 2. Phong cách kiến trúc",
+        "## 3. Cây thư mục và quyền sở hữu",
+        "## 6. Composition root và object graph",
+        "## 8. Luồng batch `triggered` đang active",
+        "## 9. Pipeline phân tích",
+        "## 12. Deployment architecture",
+        "## 13. Security và trust boundary",
     ),
-    "docs/development/workflow.md": (
-        "# Quy trình phát triển",
-        "## Cổng chất lượng",
-        "## Quy tắc commit và rollback",
+    "docs/design-principles.md": (
+        "# Nguyên lý và tư duy thiết kế",
+        "## 1. Ý định của người thiết kế",
+        "## 4. SOLID trong codebase",
+        "## 5. Các design pattern đang dùng",
+        "## 11. Anti-pattern bị cấm",
+        "## 12. Tiêu chuẩn review thiết kế",
     ),
-    "docs/development/extension-recipes.md": (
-        "# Công thức mở rộng hệ thống",
-        "## Thêm LLM",
-        "## Thêm nguồn dữ liệu",
-        "## Thêm publisher",
-        "## Thêm rule",
-        "## Thêm pipeline stage",
-        "## Thêm chế độ runtime",
-        "## Thay đổi lịch hoặc interval",
-        "## Di trú schema state",
+    "docs/control-and-activation.md": (
+        "# Cơ chế kiểm soát và kích hoạt",
+        "## 1. Trạng thái production chuẩn",
+        "## 2. Sáu mặt phẳng kiểm soát",
+        "## 3. Vòng đời config",
+        "## 4. Cơ chế kích hoạt tự động",
+        "## 5. Ma trận command và side effect",
+        "## 13. Bằng chứng xác nhận",
     ),
-    "docs/operations/runbook.md": (
+    "docs/operations-runbook.md": (
         "# Runbook vận hành production",
-        "## Khởi động và kiểm tra",
-        "## Deploy artefact sinh tự động",
-        "## Chẩn đoán lỗi Codex",
-        "## Khôi phục checkpoint và manifest",
-        "## Rollback",
+        "## 3. Kiểm tra sức khoẻ hằng ngày",
+        "## 4. Deploy thay đổi",
+        "## 5. Delivery probe",
+        "## 9. Exit code và hướng chẩn đoán",
+        "## 12. Lỗi Codex",
+        "## 14. Lỗi state/checkpoint/manifest",
+        "## 19. Rollback code/config",
+        "## 20. Restore state từ backup",
     ),
-    "docs/reference/codebase-map.md": (
-        "# Bản đồ codebase",
-        "## Cây thư mục đầy đủ",
-        "## Danh mục thành phần",
+    "docs/software-design-learning.md": (
+        "# Học tập và mở rộng hệ thống",
+        "## 2. Lộ trình đọc code cho người mới",
+        "## 5. Học SOLID qua tình huống",
+        "## 7. Quy trình thay đổi chuẩn",
+        "## 8. Recipe: thêm hoặc sửa rule",
+        "## 11. Recipe: thêm một LLM/analyzer provider",
+        "## 18. Recipe: thêm pipeline stage",
+        "## 22. Recipe: thêm runtime mode",
+        "## 31. Ma trận test vừa đủ",
+        "## 32. Checklist Definition of Done",
     ),
-    "docs/reference/historical-material.md": ("# Tài liệu lịch sử", "## Trạng thái thay thế"),
-    "docs/CONTRIBUTING.md": ("# Đã thay thế: hướng dẫn phát triển",),
-    "docs/RUNBOOK.md": ("# Đã thay thế: runbook production",),
-    "docs/architecture/system-overview.md": ("# Đã thay thế: kiến trúc hệ thống",),
-    "docs/superpowers/README.md": ("# Tài liệu plan/spec lịch sử",),
 }
 
-PRODUCTION_PATHS = (
-    "mti_digest/domain",
-    "mti_digest/application",
-    "mti_digest/configuration",
-    "mti_digest/composition",
-    "mti_digest/adapters/analysis",
-    "mti_digest/adapters/source",
-    "mti_digest/adapters/publishing",
-    "mti_digest/adapters/report",
-    "mti_digest/adapters/state",
-    "mti_digest/runtime",
-    "mti_digest/deployment",
-    "mti_digest/prompts",
-    "mti_digest/schemas",
-    "mti_digest/cli.py",
-    "mti_digest/errors.py",
-    "mti_digest/__main__.py",
-    "mti_digest/configuration/validation.py",
-    "mti_digest/deployment/models.py",
-    "scripts/analyze_recent_mti.py",
-    "scripts/check_production_readiness.py",
-    "scripts/export_unread_mti.py",
-    "scripts/rebase_recent_mti.py",
-    "scripts/setup_telegram_session.py",
-    "scripts/validate_quality.py",
-    "scripts/production_client.py",
-    "deploy.sh",
+ARCHITECTURE_PATHS = (
     "config/production.toml",
     "config/service.toml",
     "config/runtime.toml",
@@ -101,12 +82,21 @@ PRODUCTION_PATHS = (
     "config/mti_digest_rules.toml",
     "config/resilience.toml",
     "config/retention.toml",
-    "systemd/mti-digest-overnight.service",
-    "systemd/mti-digest-overnight.timer",
-    "systemd/mti-digest-realtime.service",
-    "systemd/mti-digest-realtime-start.timer",
-    "systemd/mti-digest-realtime-stop.service",
-    "systemd/mti-digest-realtime-stop.timer",
+    "mti_digest/domain/",
+    "mti_digest/application/",
+    "mti_digest/configuration/",
+    "mti_digest/composition/",
+    "mti_digest/adapters/",
+    "mti_digest/runtime/",
+    "mti_digest/deployment/",
+    "mti_digest/prompts/",
+    "mti_digest/schemas/",
+    "mti_digest/cli.py",
+    "mti_digest/errors.py",
+    "scripts/",
+    "systemd/",
+    "tests/",
+    "deploy.sh",
 )
 
 
@@ -114,46 +104,131 @@ def _text(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
-def test_handbook_has_required_documents_and_sections() -> None:
+def test_handbook_contains_only_the_active_document_set() -> None:
+    actual = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "docs").rglob("*.md")
+        if path.is_file()
+    }
+    assert actual == set(DOCUMENTS) - {"README.md"}
+
+
+def test_handbook_has_required_documents_sections_and_depth() -> None:
+    minimum_lines = {
+        "README.md": 120,
+        "docs/README.md": 70,
+        "docs/architecture.md": 300,
+        "docs/design-principles.md": 250,
+        "docs/control-and-activation.md": 250,
+        "docs/operations-runbook.md": 450,
+        "docs/software-design-learning.md": 500,
+    }
     for relative, sections in DOCUMENTS.items():
         text = _text(relative)
+        assert len(text.splitlines()) >= minimum_lines[relative], f"{relative} quá sơ lược"
         for section in sections:
             assert section in text, f"{relative} thiếu section: {section}"
 
 
-def test_codebase_map_covers_every_production_package_script_config_and_unit() -> None:
-    catalogue = _text("docs/reference/codebase-map.md")
-    for relative in PRODUCTION_PATHS:
-        assert relative in catalogue, f"Bản đồ codebase thiếu: {relative}"
+def test_architecture_explains_every_major_production_area() -> None:
+    architecture = _text("docs/architecture.md")
+    for relative in ARCHITECTURE_PATHS:
+        assert relative in architecture, f"Tài liệu kiến trúc thiếu owner/path: {relative}"
 
 
-def test_realtime_production_schedule_is_documented() -> None:
-    architecture = _text("docs/architecture/overview.md")
-    runbook = _text("docs/operations/runbook.md")
-    for expected in ("07:00", "08:00", "19:00", "micro_batch_interval_minutes"):
-        assert expected in architecture
-    for unit in PRODUCTION_PATHS[-6:]:
-        assert unit.removeprefix("systemd/") in runbook
+def test_active_production_mode_and_schedule_are_consistent() -> None:
+    readme = _text("README.md")
+    architecture = _text("docs/architecture.md")
+    control = _text("docs/control-and-activation.md")
+    runbook = _text("docs/operations-runbook.md")
+    for text in (readme, architecture, control, runbook):
+        assert "triggered" in text
+        assert "mti-digest.timer" in text
+        assert "mti-digest.service" in text
+    for expected in ("07:00", "18:00", "60 phút", "Asia/Ho_Chi_Minh"):
+        assert expected in readme
+        assert expected in control
+    assert 'mode = "triggered"' in readme
+    assert 'mode = "triggered"' in control
+    assert "Production hiện không chạy code path này" in architecture
 
 
-def test_extension_recipes_cover_operational_change_scenarios() -> None:
-    recipes = _text("docs/development/extension-recipes.md")
+def test_design_document_maps_solid_and_required_patterns() -> None:
+    design = _text("docs/design-principles.md")
+    for principle in (
+        "Single Responsibility Principle",
+        "Open/Closed Principle",
+        "Liskov Substitution Principle",
+        "Interface Segregation Principle",
+        "Dependency Inversion Principle",
+    ):
+        assert principle in design
+    for pattern in (
+        "Ports and Adapters",
+        "Strategy",
+        "Factory + Registry",
+        "Repository",
+        "Decorator",
+        "State Machine",
+        "Policy Object và Value Object",
+        "Composition Root",
+    ):
+        assert pattern in design
+
+
+def test_learning_document_covers_common_extension_scenarios() -> None:
+    learning = _text("docs/software-design-learning.md")
     scenarios = (
-        "LLM JSON schema/contract",
-        "CLI command",
-        "systemd unit",
-        "retry/logging/metrics decorator",
-        "artifact mới",
-        "dispatch policy",
-        "provider secret",
-        "retention",
-        "Telegram destination",
-        "config field/include",
-        "renderer/report format",
-        "state store",
+        "thêm hoặc sửa rule",
+        "thêm một LLM/analyzer provider",
+        "thêm source provider",
+        "thêm publisher",
+        "thêm renderer hoặc report format",
+        "thêm report store",
+        "thêm state store",
+        "thêm pipeline stage",
+        "thêm config field hoặc responsibility include",
+        "đổi lịch hoặc interval",
+        "thêm dispatch policy",
+        "thêm runtime mode",
+        "thêm CLI command",
+        "thay đổi systemd/deployment",
+        "thêm retry, logging hoặc metrics",
+        "thay đổi state schema",
+        "thêm provider secret",
+        "đổi retention",
+        "đổi Telegram destination",
+        "thêm artifact stage",
     )
     for scenario in scenarios:
-        assert scenario in recipes, f"Thiếu công thức: {scenario}"
+        assert scenario in learning, f"Thiếu recipe: {scenario}"
+
+
+def test_runbook_contains_production_paths_controls_and_failure_categories() -> None:
+    runbook = _text("docs/operations-runbook.md")
+    for value in (
+        "/home/user/SNI",
+        "/var/lib/mti-digest/runtime/config/production.toml",
+        "/var/lib/mti-digest/codex-runtime",
+        "/etc/mti-digest/mti-digest.env",
+        "/var/backups/mti-digest",
+        "sudo ./deploy.sh check",
+        "probe-delivery",
+        "Không sửa systemd unit trực tiếp",
+        "missing message ids",
+        "delivered_uncommitted",
+    ):
+        assert value in runbook
+    for exit_code in (
+        "| 10 |",
+        "| 20 |",
+        "| 30 |",
+        "| 40 |",
+        "| 50 |",
+        "| 60 |",
+        "| 75 |",
+    ):
+        assert exit_code in runbook
 
 
 def test_internal_markdown_links_resolve_to_existing_files() -> None:
@@ -164,3 +239,16 @@ def test_internal_markdown_links_resolve_to_existing_files() -> None:
                 continue
             resolved = (source.parent / target).resolve()
             assert resolved.exists(), f"{relative} có link hỏng: {target}"
+
+
+def test_active_handbook_has_no_historical_plan_or_realtime_production_claim() -> None:
+    combined = "\n".join(_text(relative) for relative in DOCUMENTS)
+    forbidden = (
+        "docs/superpowers",
+        "production hiện có ba timer",
+        "Production hiện không cài timer triggered",
+        'service.mode = "realtime". Đây là cấu hình production',
+        "Đã thay thế:",
+    )
+    for value in forbidden:
+        assert value not in combined, f"Handbook còn nội dung stale: {value}"

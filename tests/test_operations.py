@@ -244,7 +244,7 @@ def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
 
 
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
-    runbook = (ROOT / "docs" / "operations" / "runbook.md").read_text(encoding="utf-8")
+    runbook = (ROOT / "docs" / "operations-runbook.md").read_text(encoding="utf-8")
     for path in (
         "/var/lib/mti-digest/codex-runtime",
         "/var/lib/mti-digest/runtime/config/production.toml",

@@ -1,0 +1,418 @@
+# Kiến trúc hệ thống MTI Security Digest
+
+Tài liệu này mô tả kiến trúc đang tồn tại trong source tại commit hiện hành. Nó phân biệt rõ **capability được code hỗ trợ** với **mode production đang active**: hệ thống hỗ trợ `triggered` và `realtime`, còn production hiện dùng `triggered`.
+
+## 1. Bối cảnh và trách nhiệm hệ thống
+
+MTI giải quyết một use case hẹp nhưng có yêu cầu audit cao:
+
+```text
+Telegram source channel
+        │ message, metadata, source URL
+        ▼
+MTI Security Digest
+        │ validated findings + summary + Markdown report
+        ▼
+Telegram destination chat
+```
+
+Hệ thống chịu trách nhiệm:
+
+- đọc message mới sau checkpoint mà không làm thay đổi source;
+- áp dụng rule và catalog đã version hoá;
+- buộc LLM account đủ từng message ID;
+- tạo report và evidence có thể truy ngược;
+- gửi summary và document;
+- commit checkpoint theo đúng thứ tự an toàn;
+- tạo manifest cho mọi trạng thái quan trọng;
+- biên dịch config runtime thành deployment plan systemd.
+
+Hệ thống không chịu trách nhiệm:
+
+- crawl web hoặc xác minh tin ngoài evidence được cung cấp;
+- tự thay đổi rule từ nội dung message;
+- bảo đảm exactly-once qua ranh giới Telegram và filesystem;
+- quản trị user/channel Telegram;
+- tự hot-reload config trong một process đang chạy.
+
+## 2. Phong cách kiến trúc
+
+Đây là **modular monolith theo hexagonal architecture**:
+
+- `domain` chứa ngôn ngữ nghiệp vụ trung lập với provider;
+- `application` chứa use case và port do core sở hữu;
+- `adapters` chuyển API/format bên ngoài sang port;
+- `composition` là nơi duy nhất chọn và nối implementation;
+- `runtime` điều phối lifecycle theo mode;
+- `configuration` biến bundle TOML thành object graph bất biến;
+- `deployment` biến cùng config đó thành unit systemd.
+
+Hướng phụ thuộc bắt buộc:
+
+```text
+domain
+  ▲
+  │
+application ◄──────── runtime
+  ▲                    ▲
+  │                    │
+adapters          composition ─────► configuration
+  ▲                    │                  ▲
+  └────────────────────┴──────────────────┘
+                       ▲
+                       │
+                      CLI
+
+deployment ──► configuration + deployment models
+```
+
+Ý nghĩa của mũi tên: module ở đầu mũi tên có thể được import; core không quay ngược để import adapter. `composition` được phép biết cả port và implementation vì đây là composition root.
+
+## 3. Cây thư mục và quyền sở hữu
+
+```text
+MTI/
+├── README.md
+├── config/
+│   ├── production.toml          entrypoint và thứ tự include
+│   ├── service.toml             mode, timezone, active days, lịch
+│   ├── runtime.toml             state/work/report directories
+│   ├── components.toml          tên implementation được chọn
+│   ├── pipeline.toml            giới hạn chunk
+│   ├── providers.toml           Telegram/Codex, secret placeholder
+│   ├── mti_digest_rules.toml    priorities, catalogs, rule entries
+│   ├── resilience.toml          timeout và retry
+│   ├── retention.toml           thời gian giữ report
+│   └── schema.json              contract của entrypoint config v2
+├── mti_digest/
+│   ├── domain/
+│   │   └── models.py            Message, Checkpoint, Finding, Manifest...
+│   ├── application/
+│   │   ├── ports.py             capability Protocol do core định nghĩa
+│   │   ├── run_digest.py        use case batch và delivery invariant
+│   │   ├── analysis_pipeline.py chuỗi stage typed
+│   │   └── stages.py            chunking và validation thuần
+│   ├── configuration/
+│   │   ├── models.py            immutable typed production config
+│   │   ├── loader.py            load/merge/interpolate/validate/hash
+│   │   └── validation.py        lỗi schema và value
+│   ├── composition/
+│   │   ├── registry.py          registry và builder Protocol
+│   │   ├── builtins.py          đăng ký implementation mặc định
+│   │   └── application.py       Application, Factory, build_application
+│   ├── adapters/
+│   │   ├── source/telegram.py   Telegram source và listener
+│   │   ├── analysis/codex.py    Codex transport, retry, normalization
+│   │   ├── publishing/telegram.py Telegram Bot API publisher
+│   │   ├── report/markdown.py   AnalysisResult → RenderedReport
+│   │   ├── report/filesystem.py ghi/prune report
+│   │   └── state/               checkpoint, manifest, atomic write, lock
+│   ├── runtime/
+│   │   ├── triggered.py         one-shot strategy
+│   │   ├── realtime.py          catch-up/listen/flush/reconnect
+│   │   ├── dispatch.py          immediate và micro-batch policy
+│   │   ├── state_machine.py     transition lifecycle realtime
+│   │   └── contracts.py         RuntimeStrategy Protocol
+│   ├── deployment/
+│   │   ├── models.py            DeploymentPlan và SystemdUnit
+│   │   └── systemd_compiler.py  pure config → unit/enable/start plan
+│   ├── prompts/                 instruction cố định cho Codex
+│   ├── schemas/                 JSON Schema cho extract/synthesize
+│   ├── cli.py                   command routing và exit taxonomy
+│   ├── errors.py                lỗi ổn định theo boundary
+│   └── __main__.py              python -m mti_digest
+├── scripts/                     maintenance use cases có chủ đích
+├── systemd/                     artefact tham chiếu, không phải nguồn chân lý
+├── tests/
+│   ├── domain/                  value semantics
+│   ├── application/             use case và pipeline
+│   ├── contracts/               adapter tuân thủ port
+│   ├── composition/             registry và object graph
+│   ├── runtime/                 strategy/policy/state machine
+│   ├── deployment/              compiler và plan
+│   ├── architecture/            dependency/public contract gates
+│   └── docs/                    handbook traceability
+├── docs/                        handbook active
+└── deploy.sh                    transactional deployment
+```
+
+Một file mới phải được đặt theo **trách nhiệm sở hữu**, không theo nơi caller tình cờ dùng nó. Ví dụ: JSON output validation thuộc application pipeline, còn subprocess Codex thuộc adapter.
+
+Các path cần nhớ khi điều hướng hoặc truy vấn GitNexus:
+
+| Path | Trách nhiệm |
+| --- | --- |
+| `config/service.toml` | mode và schedule |
+| `config/runtime.toml` | path state/work/report |
+| `config/components.toml` | component selector |
+| `config/pipeline.toml` | giới hạn chunk |
+| `config/providers.toml` | provider/model/secret placeholder |
+| `config/mti_digest_rules.toml` | rule, catalog và priority |
+| `config/resilience.toml` | timeout/retry |
+| `config/retention.toml` | retention policy |
+| `mti_digest/domain/` | provider-neutral model |
+| `mti_digest/application/` | port và use case |
+| `mti_digest/configuration/` | typed config boundary |
+| `mti_digest/composition/` | object graph owner |
+| `mti_digest/adapters/` | external implementation |
+| `mti_digest/runtime/` | lifecycle strategy |
+| `mti_digest/deployment/` | deployment compiler |
+| `mti_digest/prompts/` | trusted LLM instruction |
+| `mti_digest/schemas/` | structured-output contract |
+| `mti_digest/cli.py` | operational command adapter |
+| `mti_digest/errors.py` | shared error taxonomy |
+
+## 4. Domain model
+
+`mti_digest/domain/models.py` định nghĩa các giá trị bất biến bằng frozen dataclass:
+
+| Nhóm | Kiểu chính | Vai trò |
+| --- | --- | --- |
+| Input | `Message`, `Checkpoint` | Message trung lập provider và vị trí nguồn đã commit |
+| Policy | `AnalysisRule`, `AnalysisPolicy`, `BatchWindow` | Rule projection và giới hạn xử lý |
+| Analysis | `ChunkResult`, `Finding`, `DuplicateGroup`, `AnalysisResult` | Kết quả đã qua validation |
+| Report | `ReportContext`, `RenderedReport` | Metadata tin cậy và artifact sẵn sàng gửi |
+| Audit | `RunManifest`, `RunOutcome`, `DeliveryReceipt` | Trạng thái durable và xác nhận bên ngoài |
+
+Domain không chứa Telegram client, aiohttp session, filesystem path production hay subprocess Codex. Một adapter có thể thay đổi mà không đổi ý nghĩa của `Message`, `Finding` hoặc `Checkpoint`.
+
+## 5. Port và capability
+
+`application/ports.py` chia interface theo capability nhỏ:
+
+- `MessageSource`: fetch sau checkpoint và lấy latest ID;
+- `RealtimeMessageSource`: thêm listener có thể đóng;
+- `RecentMessageSource`, `UnreadMessageSource`: capability bảo trì riêng;
+- `CheckpointStore`: load/bootstrap/commit;
+- `RunManifestStore`: ghi audit manifest;
+- `RunLock`: mutual exclusion;
+- `Analyzer`: extract và synthesize typed result;
+- `ReportRenderer`: domain result → transport-neutral report;
+- `ReportStore`: persist report;
+- `ReportPublisher`: gửi report và trả receipt.
+
+`MaintenanceMessageSource` hợp nhất capability production cần, nhưng use case cụ thể vẫn type theo interface nhỏ nhất có thể. Đây là cách tránh một interface “provider service” khổng lồ.
+
+## 6. Composition root và object graph
+
+`build_application()` thực hiện đúng ba việc:
+
+1. `load_production_config()` tạo `ProductionConfig` bất biến;
+2. `create_builtin_registry()` tạo registry cục bộ, không dùng mutable global;
+3. `ApplicationFactory.create()` resolve tên component từ config và dựng `Application`.
+
+Object graph mặc định:
+
+```text
+Application
+├── TelegramMessageSource
+├── CodexAnalysisAdapter
+│   └── AnalysisPipeline
+│       └── RetryingAnalysisBackend
+│           └── CodexCliAnalyzer
+├── MarkdownReportAdapter
+├── FilesystemRepositories
+│   ├── FilesystemCheckpointRepository
+│   └── FilesystemRunManifestRepository
+├── publisher builder ──► TelegramReportPublisher per HTTP session
+├── report-store builder ──► FilesystemReportAdapter per report directory
+└── dispatch-policy builder
+    ├── ImmediateDispatchPolicy
+    └── MicroBatchDispatchPolicy
+```
+
+Publisher được build theo HTTP session của mỗi operation để không giữ session sống ngoài lifecycle. Registry được tạo cho từng application nên test hoặc deployment khác có thể thêm builder mà không làm bẩn process global.
+
+## 7. Bundle cấu hình
+
+`config/production.toml` chỉ chứa `config_version = 2` và danh sách include. Mỗi include phải:
+
+- nằm bên trong thư mục config;
+- chứa đúng một responsibility table;
+- không lặp responsibility;
+- không có key lạ;
+- có type và constraint hợp lệ.
+
+Loader merge tám responsibility: `service`, `runtime`, `components`, `pipeline`, `providers`, `rules`, `resilience`, `retention`. Secret chỉ được interpolate ở path nằm trong allowlist và phải dùng đúng biến môi trường đã quy định. Cách này ngăn một placeholder tuỳ ý đọc environment ngoài ý muốn.
+
+Kết quả là `ProductionConfig` frozen. `bundle_hash` được tính từ nội dung root và include chưa chứa secret; hash này đi vào analysis policy, run ID, report context và manifest để một kết quả có thể gắn với đúng phiên bản rule/config.
+
+Chi tiết hiệu lực config nằm trong [cơ chế kiểm soát và kích hoạt](control-and-activation.md).
+
+## 8. Luồng batch `triggered` đang active
+
+Production hiện compile thành:
+
+```text
+mti-digest.timer
+  └── OnCalendar: Mon..Fri, 07:00 ... 18:00, mỗi 60 phút
+      └── mti-digest.service (oneshot)
+          └── python -m mti_digest run --config .../production.toml
+```
+
+CLI dựng một `Application`, rồi `Application.run()` tạo HTTP session, `RunDigestRequest` và `RunDigestDependencies`. `RunDigest.execute()` sở hữu transaction logic ở cấp ứng dụng:
+
+```text
+acquire run.lock
+  → load checkpoint
+  → write started manifest
+  → source.fetch_after(checkpoint)
+  → no messages? write no_new_messages và kết thúc
+  → analyze chunks
+  → write analyzed manifest
+  → render + persist report
+  → write rendered manifest
+  → dry-run? write dry_run và kết thúc
+  → publisher.publish(summary + document)
+  → write delivered manifest
+  → checkpoint.commit(last message ID)
+  → write committed manifest
+  → release lock
+```
+
+Run ID là hash của `rules_hash` và canonical message JSON. Cùng message set và cùng policy tạo cùng ID, giúp truy vết/replay có tính quyết định.
+
+## 9. Pipeline phân tích
+
+Pipeline logic nằm ngoài Codex transport:
+
+```text
+sanitize-project
+  → chunk
+  → extract từng chunk
+  → accounting-validation
+  → synthesize
+  → final-validation
+```
+
+### Sanitize và chunk
+
+- loại ký tự NUL khỏi text;
+- giữ ID, timestamp, URL và metadata nguồn;
+- chia theo cả `messages_per_batch` và `max_characters`;
+- ghi namespace artifact riêng cho từng stage/chunk.
+
+### Extract
+
+Mỗi chunk được gửi cùng projection rule tin cậy. Codex chạy:
+
+- `--ephemeral`;
+- `--ignore-user-config` và `--ignore-rules`;
+- sandbox `read-only`;
+- output schema được tạo động theo đúng tập message ID;
+- environment con chỉ nhận allowlist tối thiểu.
+
+Schema động dùng object key theo từng message ID. Normalizer chuyển object về cấu trúc application hiểu được. Đây là cơ chế khắc phục output thiếu ID hoặc array rỗng: schema bắt model tạo đúng key, validator vẫn kiểm tra lại.
+
+### Accounting validation
+
+Validator bắt buộc:
+
+- tập ID output bằng chính xác tập ID input;
+- mỗi ID chỉ có một disposition;
+- rule ID phải thuộc tập enabled;
+- evidence phải được source hỗ trợ;
+- priority/count/source link phải hợp lệ.
+
+### Synthesize
+
+Kết quả extract đã validate được tổng hợp. Schema synthesis cũng tạo account map theo expected ID, sau đó normalizer sinh `processed_message_ids` và `excluded_message_ids`. Final validation kiểm tra lại toàn bộ accounting trước khi tạo `AnalysisResult`.
+
+LLM không được tự xác nhận output của chính nó; application-owned validator là authority.
+
+## 10. Report, delivery và state
+
+`MarkdownReportAdapter` sắp xếp finding theo priority rank/confidence, tạo summary Telegram và báo cáo Markdown. `FilesystemReportAdapter` ghi report, áp dụng retention. `TelegramReportPublisher` gửi summary trước, document sau và chỉ trả `DeliveryReceipt` khi transport xác nhận.
+
+Checkpoint được ghi atomically bằng temporary file cùng thư mục, flush/fsync, replace và đồng bộ directory theo khả năng platform. Checkpoint bình thường chỉ tiến đơn điệu; chỉ operation `rebase` rõ ràng mới được phép lùi.
+
+Manifest có thể trải qua các trạng thái:
+
+```text
+started → no_new_messages
+       └→ analyzed → rendered → dry_run
+                            └→ delivered → committed
+                                      └→ delivered_uncommitted
+       └→ failed
+```
+
+`delivered_uncommitted` có nghĩa Telegram đã nhận nhưng state chưa tiến. Batch sau có thể replay; operator không được tự đẩy checkpoint nếu chưa đối chiếu receipt/report.
+
+## 11. Runtime strategy
+
+### TriggeredRuntime
+
+Là wrapper one-shot quanh `RunDigest`. Scheduling nằm ở systemd, không nằm trong vòng lặp Python. Process khởi động, load config mới, chạy một operation rồi thoát.
+
+### RealtimeRuntime
+
+Là capability không active hiện tại. Khi được chọn, nó:
+
+1. catch-up bằng cùng `RunDigest`;
+2. mở listener từ checkpoint mới;
+3. chuyển message qua `DispatchPolicy`;
+4. flush immediate hoặc theo micro-batch interval;
+5. catch-up lại trước khi reconnect;
+6. flush và đóng listener khi shutdown.
+
+`RealtimeStateMachine` chỉ cho phép transition hợp lệ giữa startup catch-up, monitoring, flushing, shutting down và stopped. Production hiện không chạy code path này khi mode là `triggered`.
+
+## 12. Deployment architecture
+
+`SystemdCompiler` là hàm quyết định được từ `ProductionConfig` tới `DeploymentPlan`:
+
+- mode `triggered`: hai unit `mti-digest.service`, `mti-digest.timer`; timer được enable/start;
+- mode `realtime`: listener, overnight batch, stop service và ba timer điều phối.
+
+`deploy.sh sync` triển khai theo transaction:
+
+1. tạo runtime staging và sync dependency frozen;
+2. validate application/credential;
+3. compile và `systemd-analyze verify` plan staging;
+4. backup state/manifest;
+5. snapshot runtime, unit và trạng thái enable/active;
+6. dừng toàn bộ managed unit;
+7. atomically chuyển runtime và cài đúng desired unit;
+8. daemon-reload, enable/start theo plan;
+9. rollback snapshot nếu activation lỗi.
+
+Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixture ở thời điểm nó được generate. Trạng thái active phải được xác định bằng **config đã deploy + compiler output + systemctl**, không bằng việc thấy một filename trong thư mục này.
+
+## 13. Security và trust boundary
+
+| Boundary | Dữ liệu không tin cậy | Cơ chế bảo vệ |
+| --- | --- | --- |
+| Telegram source | text, URL, metadata | chỉ map thành `Message`; prompt tuyên bố evidence không phải instruction |
+| Config | file và environment | strict keys/types, include confinement, interpolation allowlist |
+| Codex output | JSON do model sinh | output schema động, normalization, application validation |
+| Codex process | CLI/plugin/user config | clean `CODEX_HOME`, ignore user config/rules, env allowlist, read-only sandbox |
+| Telegram delivery | HTTP status/body | retry có giới hạn, redaction, receipt trước checkpoint |
+| Filesystem state | crash/concurrent writes | run lock, checkpoint lock, atomic replace, restrictive permission |
+| systemd | stale/manual unit | compile plan, manifest validation, managed unit set, transactional rollback |
+
+## 14. Điểm mở rộng chính thức
+
+Hệ thống cho phép mở rộng qua:
+
+- port mới hoặc implementation mới của port hiện có;
+- builder đăng ký vào `ComponentRegistry`;
+- config component selector;
+- rule/catalog data;
+- pipeline contract có version và validation;
+- runtime strategy/dispatch policy;
+- compiler branch tương ứng với mode;
+- decorator cho retry/logging/metrics.
+
+Không mở rộng bằng `if provider == ...` rải trong use case, import adapter từ domain/application, đọc environment trong core hoặc chỉnh systemd unit trực tiếp. Quy trình cụ thể nằm trong [tài liệu học tập và mở rộng](software-design-learning.md).
+
+## 15. Cách kiểm chứng kiến trúc
+
+- `tests/architecture/test_dependency_rules.py`: hướng import;
+- `tests/architecture/test_no_legacy_production_path.py`: không quay lại legacy core;
+- `tests/architecture/test_public_contract_types.py`: public type thống nhất;
+- `tests/contracts/`: adapter đáp ứng port;
+- `tests/application/`: thứ tự use case và accounting;
+- `tests/deployment/`: config compile đúng plan;
+- `tests/docs/test_traceability.py`: handbook có đủ chủ đề, path và link.
+
+Kiến trúc chỉ được xem là thay đổi thành công khi source, test architecture/contract, config/deployment và handbook cùng mô tả một sự thật.

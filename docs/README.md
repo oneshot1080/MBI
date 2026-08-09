@@ -1,40 +1,81 @@
-# Bản đồ tài liệu
+# Bản đồ handbook MTI
 
-Đây là trang điều phối duy nhất cho người mới. Đọc theo lộ trình, không bắt đầu bằng các plan lịch sử.
+Thư mục này là nguồn tài liệu active duy nhất của dự án. Mỗi tài liệu trả lời một nhóm câu hỏi riêng; nội dung lịch sử, kế hoạch triển khai đã hoàn tất và redirect tương thích đã được loại bỏ để người mới không phải đoán đâu là nguồn chân lý.
 
-## Lộ trình theo vai trò
+## Bộ tài liệu chuẩn
 
-### Intern hoặc dev mới
-
-1. Đọc [README gốc](../README.md) để biết dịch vụ làm gì và hai bất biến delivery/checkpoint.
-2. Đọc [kiến trúc hệ thống](architecture/overview.md): layer, object graph, luồng triggered/realtime, pattern.
-3. Đọc [cấu hình, state và lỗi](architecture/configuration-and-state.md): điều gì được phép cấu hình và điều gì không được phá.
-4. Dùng [bản đồ codebase](reference/codebase-map.md) khi mở bất kỳ file nào.
-5. Thực hiện một thay đổi mẫu theo [quy trình phát triển](development/workflow.md) và một [công thức mở rộng](development/extension-recipes.md).
-
-### Người vận hành
-
-Đọc [runbook production](operations/runbook.md) từ đầu đến mục đúng sự cố. Không sửa trực tiếp `/etc/systemd/system`: unit là output của compiler và `deploy.sh`.
-
-### Người thay đổi kiến trúc
-
-Đọc `overview` → `configuration-and-state` → `codebase-map` → `workflow`. Mọi thay đổi ở `domain`, `application`, `ports`, `composition` hoặc deployment phải có test contract/architecture tương ứng và qua GitNexus impact analysis.
-
-## Bản đồ theo câu hỏi
-
-| Câu hỏi | Tài liệu nguồn |
+| Tài liệu | Câu hỏi phải trả lời được sau khi đọc |
 | --- | --- |
-| Dịch vụ chạy lúc nào, triggered khác realtime ra sao? | [Kiến trúc hệ thống](architecture/overview.md) |
-| Một config có hiệu lực từ khi nào và nằm ở đâu? | [Cấu hình, state và lỗi](architecture/configuration-and-state.md) |
-| Thêm LLM/source/publisher/rule/stage như thế nào? | [Công thức mở rộng](development/extension-recipes.md) |
-| Test nào cần chạy trước commit/deploy? | [Quy trình phát triển](development/workflow.md) |
-| Lỗi Codex, Telegram, DNS, checkpoint hoặc systemd xử lý ra sao? | [Runbook](operations/runbook.md) |
-| File nào sở hữu một trách nhiệm cụ thể? | [Bản đồ codebase](reference/codebase-map.md) |
-| Vì sao tồn tại một plan/spec cũ? | [Tài liệu lịch sử](reference/historical-material.md) |
+| [Kiến trúc hệ thống](architecture.md) | Hệ thống gồm những layer/component nào? Dependency đi theo hướng nào? Một message đi qua các bước gì? State và artefact nằm ở đâu? |
+| [Nguyên lý thiết kế](design-principles.md) | Người thiết kế bảo vệ điều gì? SOLID, hexagonal architecture và design pattern được áp dụng ở đâu, vì sao và có trade-off gì? |
+| [Cơ chế kiểm soát và kích hoạt](control-and-activation.md) | Nguồn chân lý nào quyết định mode/lịch/component? Config có hiệu lực khi nào? systemd, CLI, lock, manifest và checkpoint kiểm soát một run ra sao? |
+| [Runbook vận hành](operations-runbook.md) | Cần chạy lệnh nào để deploy, kiểm tra, probe, xem log, xử lý lỗi, khôi phục hoặc rollback? |
+| [Học tập và mở rộng](software-design-learning.md) | Đọc code theo thứ tự nào? Áp dụng Clean Code/SOLID/pattern ra sao? Thêm LLM, rule, stage, source, publisher, config hay runtime như thế nào? |
 
-## Quy ước tài liệu
+## Lộ trình cho từng vai trò
 
-- Tên class, function, config key, CLI command và đường dẫn giữ nguyên tiếng Anh để có thể tìm trực tiếp trong repository.
-- Mệnh đề có chữ “phải” là invariant hoặc điều kiện vận hành; mọi phần khác là hướng dẫn.
-- Đường dẫn production luôn bắt đầu `/var/lib/mti-digest` hoặc `/etc/mti-digest`; không thay bằng đường dẫn local khi thao tác server.
-- Nếu mã và tài liệu mâu thuẫn, dừng thao tác, đọc test/artefact generated và cập nhật tài liệu trong cùng commit với mã.
+### Người quản trị hoặc quản lý kỹ thuật mới
+
+1. Đọc [README gốc](../README.md) để nắm mục tiêu, production mode và các bất biến.
+2. Đọc phần bối cảnh, sơ đồ component và cây thư mục trong [kiến trúc](architecture.md).
+3. Đọc [cơ chế kiểm soát và kích hoạt](control-and-activation.md) để hiểu config, systemd, state và thời điểm thay đổi có hiệu lực.
+4. Dùng [runbook](operations-runbook.md) cho thao tác production; không tự suy luận lệnh từ source.
+5. Đọc [nguyên lý thiết kế](design-principles.md) trước khi phê duyệt thay đổi kiến trúc.
+
+Kết quả mong đợi: có thể giải thích hệ thống đang làm gì, xác định nguồn chân lý production, tìm component sở hữu một trách nhiệm, biết điều gì được phép kích hoạt và biết bằng chứng nào chứng minh một run thành công.
+
+### Intern hoặc developer mới
+
+1. README gốc.
+2. [Kiến trúc hệ thống](architecture.md), đặc biệt hướng phụ thuộc và luồng batch.
+3. [Học tập và mở rộng](software-design-learning.md), theo lộ trình đọc source được ghi trong đó.
+4. [Nguyên lý thiết kế](design-principles.md) để hiểu lý do đằng sau Protocol, registry, immutable dataclass, repository và state machine.
+5. Chọn một recipe thay đổi nhỏ, chạy focused test rồi mới chạy quality gate.
+
+Kết quả mong đợi: có thể thay một rule/config nhỏ mà không đưa logic provider vào application, không phá accounting/delivery invariant và biết test nào đủ để bảo vệ thay đổi.
+
+### Operator hoặc người trực sự cố
+
+1. Xác nhận trạng thái hiện hành ở phần đầu [cơ chế kiểm soát và kích hoạt](control-and-activation.md).
+2. Mở đúng mục trong [runbook](operations-runbook.md).
+3. Thu thập exit code, status, timer, manifest và log trước khi sửa.
+4. Không đọc plan/spec cũ vì chúng không còn tồn tại trong handbook.
+
+### Reviewer
+
+1. Đối chiếu thay đổi với invariant trong [nguyên lý thiết kế](design-principles.md).
+2. Dùng bảng blast radius trong [học tập và mở rộng](software-design-learning.md).
+3. Xác minh config/deployment từ compiler, không từ file unit đang được copy thủ công.
+4. Yêu cầu cập nhật đúng tài liệu khi public contract, config, CLI hoặc runbook thay đổi.
+
+## Nguồn chân lý theo loại thông tin
+
+| Thông tin | Nguồn chân lý | Tài liệu chỉ giải thích |
+| --- | --- | --- |
+| Mode, lịch, timezone | `config/service.toml` trong bundle đã deploy | `control-and-activation.md` |
+| Provider và component được chọn | `config/providers.toml`, `config/components.toml` | `architecture.md` |
+| Rule đang bật | `config/mti_digest_rules.toml` | `software-design-learning.md` |
+| Thứ tự pipeline hợp lệ | `AnalysisPipeline` và `PipelineConfiguration` | `architecture.md` |
+| JSON contract LLM | `mti_digest/schemas/*.schema.json` và validator | `software-design-learning.md` |
+| Unit systemd active | deployment plan compile từ runtime config và `systemctl` | `control-and-activation.md` |
+| Message đã xử lý tới đâu | `/var/lib/mti-digest/state.json` | `operations-runbook.md` |
+| Một run đã gửi/commit hay chưa | manifest trong `/var/lib/mti-digest/manifests` | `operations-runbook.md` |
+| Cách xử lý sự cố | code/exit taxonomy cộng bằng chứng runtime | `operations-runbook.md` |
+
+## Quy ước viết và bảo trì
+
+- Nội dung giải thích dùng tiếng Việt; tên class, function, config key, command và path giữ nguyên để tìm được trong source.
+- Dùng từ **phải** cho invariant hoặc điều kiện vận hành bắt buộc; dùng **nên** cho khuyến nghị có thể cân nhắc.
+- Không ghi token, API hash, session, chat ID thật, nội dung `auth.json` hoặc message nguồn vào tài liệu.
+- Không ghi mode “hiện tại” nếu không đối chiếu `config/service.toml` trong cùng commit.
+- Mọi link nội bộ phải được `tests/docs/test_traceability.py` kiểm tra.
+- Khi kiến trúc thay đổi, sửa tài liệu mô tả **ý định**, **cơ chế**, **trade-off** và **cách mở rộng**, không chỉ sửa tên file.
+- Evidence theo thời điểm thuộc hệ thống log/manifest/backup của production, không lưu lẫn vào handbook lâu dài.
+
+## Khi code và tài liệu mâu thuẫn
+
+1. Dừng thao tác có thể thay đổi state hoặc gửi Telegram.
+2. Xác định runtime config đã deploy và commit tương ứng.
+3. Đối chiếu implementation, test contract, deployment plan và trạng thái systemd.
+4. Sửa tài liệu active trong cùng commit với thay đổi làm phát sinh mâu thuẫn.
+5. Không tạo một tài liệu “bổ sung tạm” khác; hợp nhất vào đúng tài liệu sở hữu chủ đề.
