@@ -276,3 +276,99 @@ def test_save_leaves_committed_config_unchanged_when_audit_revert_fails(
     assert _git(checkout, "status", "--short", "--", "config/service.toml") == ""
     assert "Config change: service.toml" in _git(checkout, "show", "--format=%s", "-s", "HEAD")
     assert list((checkout / ".config-backups").glob("service.*.toml"))
+
+
+def test_save_restores_head_index_and_worktree_when_add_fails_after_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = create_checkout(tmp_path)
+    target = checkout / "config" / "service.toml"
+    original = target.read_text(encoding="utf-8")
+    original_head = _git(checkout, "rev-parse", "HEAD").strip()
+    original_git = checkout_lib._git
+
+    def add_then_fail(checkout_path: Path, *arguments: str) -> str:
+        output = original_git(checkout_path, *arguments)
+        if arguments[:1] == ("add",):
+            raise subprocess.CalledProcessError(1, ["git", *arguments])
+        return output
+
+    monkeypatch.setattr(checkout_lib, "_git", add_then_fail)
+
+    with pytest.raises(ConfigError, match="^configuration change was rejected$"):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert _git(checkout, "rev-parse", "HEAD").strip() == original_head
+    assert _git(checkout, "show", ":config/service.toml") == original
+    assert _git(checkout, "diff", "--cached", "--", "config/service.toml") == ""
+    assert _git(checkout, "diff", "--", "config/service.toml") == ""
+    assert target.read_text(encoding="utf-8") == original
+    assert not (checkout / ".config-backups").exists()
+
+
+def test_save_reverts_commit_when_commit_id_lookup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = create_checkout(tmp_path)
+    target = checkout / "config" / "service.toml"
+    original = target.read_text(encoding="utf-8")
+    original_head = _git(checkout, "rev-parse", "HEAD").strip()
+    original_git = checkout_lib._git
+    commit_finished = False
+
+    def fail_lookup_after_commit(checkout_path: Path, *arguments: str) -> str:
+        nonlocal commit_finished
+        output = original_git(checkout_path, *arguments)
+        if arguments[:1] == ("commit",):
+            commit_finished = True
+        elif arguments == ("rev-parse", "HEAD") and commit_finished:
+            raise subprocess.CalledProcessError(1, ["git", *arguments])
+        return output
+
+    monkeypatch.setattr(checkout_lib, "_git", fail_lookup_after_commit)
+
+    with pytest.raises(ConfigError, match="^configuration change was rejected$"):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert _git(checkout, "rev-list", "--count", f"{original_head}..HEAD").strip() == "2"
+    assert 'Revert "Config change: service.toml"' in _git(
+        checkout, "show", "--format=%s", "-s", "HEAD"
+    )
+    assert _git(checkout, "show", ":config/service.toml") == original
+    assert _git(checkout, "diff", "--cached", "--", "config/service.toml") == ""
+    assert _git(checkout, "diff", "--", "config/service.toml") == ""
+    assert target.read_text(encoding="utf-8") == original
+    assert not (checkout / ".config-backups").exists()
+
+
+def test_save_aborts_incomplete_compensating_revert_before_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = create_checkout(tmp_path)
+    target = checkout / "config" / "service.toml"
+    original_head = _git(checkout, "rev-parse", "HEAD").strip()
+
+    def fail_audit(*_args: object) -> None:
+        raise OSError("audit failure containing source-session-secret")
+
+    original_git = checkout_lib._git
+
+    def revert_without_commit_then_fail(checkout_path: Path, *arguments: str) -> str:
+        if arguments[:2] == ("revert", "--no-edit"):
+            original_git(checkout_path, "revert", "--no-commit", arguments[2])
+            raise subprocess.CalledProcessError(1, ["git", *arguments])
+        return original_git(checkout_path, *arguments)
+
+    monkeypatch.setattr(checkout_lib, "append_audit_event", fail_audit)
+    monkeypatch.setattr(checkout_lib, "_git", revert_without_commit_then_fail)
+
+    with pytest.raises(ConfigError, match="^configuration change was rejected$"):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert _git(checkout, "rev-list", "--count", f"{original_head}..HEAD").strip() == "1"
+    assert "Config change: service.toml" in _git(checkout, "show", "--format=%s", "-s", "HEAD")
+    assert _git(checkout, "show", ":config/service.toml") == changed_service_toml()
+    assert _git(checkout, "diff", "--cached", "--", "config/service.toml") == ""
+    assert _git(checkout, "diff", "--", "config/service.toml") == ""
+    assert target.read_text(encoding="utf-8") == changed_service_toml()
+    assert list((checkout / ".config-backups").glob("service.*.toml"))

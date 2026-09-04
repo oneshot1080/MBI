@@ -10,6 +10,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum, auto
 from pathlib import Path
 
 from mti_digest.configuration.loader import load_production_config
@@ -37,6 +38,21 @@ class ConfigPreview:
 
     member: str
     bundle_hash: str
+
+
+class _SavePhase(Enum):
+    ACTIVE = auto()
+    ADDING = auto()
+    COMMITTING = auto()
+    COMMITTED = auto()
+    IDENTIFIED = auto()
+
+
+@dataclass(slots=True)
+class _SaveGitState:
+    member_path: str
+    phase: _SavePhase = _SavePhase.ACTIVE
+    commit: str | None = None
 
 
 def validate_config_change(
@@ -72,16 +88,18 @@ def save_config_change(
         _require_backup_directory(checkout / ".config-backups")
     except (OSError, ValueError) as error:
         raise ConfigError("configuration change was rejected") from error
-    original = active_target.read_text(encoding="utf-8")
     backup_path: Path | None = None
-    commit: str | None = None
+    git_state = _SaveGitState(f"config/{member}")
     try:
         backup_path = _backup(active_target, checkout / ".config-backups")
         _atomic_write(active_target, content)
-        commit = _git_commit(checkout, member, preview.bundle_hash)
+        commit = _git_commit(checkout, member, preview.bundle_hash, git_state)
         append_audit_event(checkout, AuditEvent.config_saved(member, commit, preview.bundle_hash))
     except (OSError, subprocess.SubprocessError) as error:
-        _compensate_failed_save(checkout, active_target, original, backup_path, commit)
+        try:
+            _compensate_failed_save(checkout, backup_path, git_state)
+        except (OSError, subprocess.SubprocessError):
+            pass
         raise ConfigError("configuration change was rejected") from error
     return ConfigChange(member=member, commit=commit, bundle_hash=preview.bundle_hash)
 
@@ -139,17 +157,42 @@ def _backup(source: Path, backup_dir: Path) -> Path:
 
 
 def _compensate_failed_save(
-    checkout: Path, active_target: Path, original: str, backup_path: Path | None, commit: str | None
+    checkout: Path, backup_path: Path | None, git_state: _SaveGitState
 ) -> None:
-    if commit is not None:
+    if git_state.phase in {_SavePhase.COMMITTED, _SavePhase.IDENTIFIED}:
         try:
-            _git(checkout, "revert", "--no-edit", commit)
+            _git(checkout, "revert", "--no-edit", git_state.commit or "HEAD")
         except (OSError, subprocess.SubprocessError):
+            _abort_incomplete_git_operation(checkout, git_state.member_path)
             return
-    _atomic_write(active_target, original)
+    else:
+        _git(
+            checkout,
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            git_state.member_path,
+        )
+    _remove_backup(backup_path)
+
+
+def _abort_incomplete_git_operation(checkout: Path, member_path: str) -> None:
+    try:
+        _git(checkout, "revert", "--abort")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _git(checkout, "restore", "--source=HEAD", "--staged", "--worktree", "--", member_path)
+
+
+def _remove_backup(backup_path: Path | None) -> None:
     if backup_path is not None:
         backup_path.unlink(missing_ok=True)
-        backup_path.parent.rmdir()
+        try:
+            backup_path.parent.rmdir()
+        except OSError:
+            pass
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -196,8 +239,10 @@ def _git(checkout: Path, *arguments: str) -> str:
     return completed.stdout
 
 
-def _git_commit(checkout: Path, member: str, bundle_hash: str) -> str:
+def _git_commit(checkout: Path, member: str, bundle_hash: str, git_state: _SaveGitState) -> str:
+    git_state.phase = _SavePhase.ADDING
     _git(checkout, "add", "--", f"config/{member}")
+    git_state.phase = _SavePhase.COMMITTING
     _git(
         checkout,
         "commit",
@@ -208,4 +253,7 @@ def _git_commit(checkout: Path, member: str, bundle_hash: str) -> str:
         "-m",
         f"Ui-Bundle-Hash: {bundle_hash}",
     )
-    return _git(checkout, "rev-parse", "HEAD").strip()
+    git_state.phase = _SavePhase.COMMITTED
+    git_state.commit = _git(checkout, "rev-parse", "HEAD").strip()
+    git_state.phase = _SavePhase.IDENTIFIED
+    return git_state.commit
