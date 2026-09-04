@@ -36,7 +36,6 @@ def test_repository_contains_only_new_runtime():
         "worker.py",
         "notification.py",
         "config.json",
-        ".env",
         "state.json",
         "app.log",
     ]

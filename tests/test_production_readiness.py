@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import scripts.check_production_readiness as readiness
 from scripts.check_production_readiness import Dependencies, run
 
+ROOT = Path(__file__).parents[1]
+
 
 def test_runtime_readiness_uses_provider_settings_and_redacts_environment(
     monkeypatch, tmp_path: Path
@@ -46,4 +48,13 @@ def test_local_readiness_compiles_the_real_production_plan() -> None:
     )
 
     assert result.status == "PASS"
-    assert result.detail == "6 units; 3 timers"
+    assert result.detail == "2 units; 1 timers"
+
+
+def test_local_readiness_uses_the_active_runbook_path() -> None:
+    deps = Dependencies(ROOT, {}, lambda: "", lambda args: CompletedProcess(args, 0, "", ""))
+
+    results = readiness._local_checks(Path("config/production.toml"), deps)
+
+    runbook = next(item for item in results if item.name == "runbook")
+    assert runbook.status == "PASS"

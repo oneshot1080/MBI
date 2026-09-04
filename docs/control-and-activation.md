@@ -24,7 +24,7 @@ active_start = "07:00"
 active_end = "18:00"
 ```
 
-Compiler tạo 12 mốc mỗi ngày hoạt động: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
+Compiler tạo 12 mốc mỗi ngày hoạt động, cách nhau 60 phút: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
 
 Deployment plan active gồm:
 

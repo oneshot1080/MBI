@@ -5,9 +5,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from mti_digest.adapters.state.checkpoint import FilesystemCheckpointRepository
 from mti_digest.composition.application import ApplicationFactory
-from mti_digest.composition.builtins import create_builtin_registry
+from mti_digest.composition.builtins import (
+    SqliteCheckpointStore,
+    SqliteRepositories,
+    create_builtin_registry,
+)
 from mti_digest.composition.registry import ComponentResolutionError
 from mti_digest.configuration.loader import load_production_config
 
@@ -36,16 +39,29 @@ def test_factory_reports_unknown_component_path() -> None:
         ApplicationFactory(create_builtin_registry(), Path("state")).create(settings)
 
 
-def test_factory_selects_builtin_components_without_global_state() -> None:
-    application = ApplicationFactory(create_builtin_registry(), Path("state")).create(_settings())
+def test_components_toml_activates_the_sqlite_state_foundation() -> None:
+    assert _settings().components.state_store == "sqlite"
+
+
+def test_factory_builds_sqlite_state_repositories(tmp_path: Path) -> None:
+    application = ApplicationFactory(create_builtin_registry(), tmp_path).create(_settings())
+    _request, dependencies = application._run_configuration(Mock(), False, None)
+
+    assert isinstance(application._repositories, SqliteRepositories)
+    assert isinstance(dependencies.checkpoints, SqliteCheckpointStore)
+    assert (tmp_path / "mti-state.sqlite").exists()
+
+
+def test_factory_selects_builtin_components_without_global_state(tmp_path: Path) -> None:
+    application = ApplicationFactory(create_builtin_registry(), tmp_path).create(_settings())
     _request, dependencies = application._run_configuration(Mock(), False, None)
 
     assert type(dependencies.source).__name__ == "TelegramMessageSource"
     assert type(dependencies.analyzer).__name__ == "CodexAnalysisAdapter"
-    assert isinstance(dependencies.checkpoints, FilesystemCheckpointRepository)
+    assert isinstance(dependencies.checkpoints, SqliteCheckpointStore)
 
 
-def test_config_selects_a_fake_analyzer_registered_on_its_own_registry() -> None:
+def test_config_selects_a_fake_analyzer_registered_on_its_own_registry(tmp_path: Path) -> None:
     class FakeAnalyzer:
         pass
 
@@ -55,7 +71,7 @@ def test_config_selects_a_fake_analyzer_registered_on_its_own_registry() -> None
     registry.analyzers.register("fake", lambda _config: FakeAnalyzer())
     config = replace(_settings(), components=replace(_settings().components, analyzer="fake"))
 
-    application = ApplicationFactory(registry, Path("state")).create(config)
+    application = ApplicationFactory(registry, tmp_path).create(config)
     _request, dependencies = application._run_configuration(Mock(), False, None)
 
     assert type(dependencies.analyzer) is FakeAnalyzer

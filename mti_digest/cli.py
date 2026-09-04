@@ -7,8 +7,8 @@ import asyncio
 import json
 import os
 import re
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from mti_digest.composition.application import build_application
+from mti_digest.composition.builtins import run_state_migration
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.systemd_compiler import SystemdCompiler
@@ -68,6 +69,13 @@ class ApplicationOperations(Protocol):
     async def probe(self) -> None: ...
 
 
+class StateMigrationResult(Protocol):
+    checkpoint: int
+    manifest_count: int
+    source_hash: str
+    database_path: Path
+
+
 @dataclass(slots=True)
 class CliDependencies:
     """Injectable CLI boundaries; production defaults remain concrete-free here."""
@@ -77,6 +85,7 @@ class CliDependencies:
     load_application: Callable[[Path, Mapping[str, str]], ApplicationOperations] = build_application
     validate_runtime: Callable[[ProductionConfig], None] | None = None
     compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
+    migrate_state: Callable[[Path, Path, Path], StateMigrationResult] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
     stderr: TextIO = field(default_factory=lambda: sys.stderr)
 
@@ -99,6 +108,17 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             config = dependencies.load_config(config_path, dependencies.environ)
             (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
             _write(dependencies.stdout, "deployment plan compiled")
+            return EXIT_OK
+        if command == "migrate-state":
+            dependencies.load_config(config_path, dependencies.environ)
+            result = (dependencies.migrate_state or run_state_migration)(
+                Path(arguments.source), Path(arguments.backup), Path(arguments.output)
+            )
+            _write(
+                dependencies.stdout,
+                f"migration complete: checkpoint {result.checkpoint}, "
+                f"{result.manifest_count} manifests, source hash {result.source_hash}",
+            )
             return EXIT_OK
 
         application = dependencies.load_application(config_path, dependencies.environ)
@@ -161,6 +181,7 @@ def _parser() -> argparse.ArgumentParser:
         ("run", "process messages after the committed checkpoint"),
         ("probe-delivery", "send a manual summary and attachment transport probe"),
         ("compile-deployment", "compile validated systemd units into an output directory"),
+        ("migrate-state", "import validated legacy filesystem state into sqlite"),
         ("realtime", "run realtime monitoring with catch-up and graceful flush"),
         ("status", "show local state and latest manifest"),
     ):
@@ -179,6 +200,19 @@ def _parser() -> argparse.ArgumentParser:
         if name == "compile-deployment":
             command.add_argument(
                 "--output", type=Path, required=True, help="empty output directory"
+            )
+        if name == "migrate-state":
+            command.add_argument(
+                "--source", type=Path, required=True, help="legacy filesystem state directory"
+            )
+            command.add_argument(
+                "--backup",
+                type=Path,
+                required=True,
+                help="verified tar.gz backup of the state directory",
+            )
+            command.add_argument(
+                "--output", type=Path, required=True, help="target sqlite database path"
             )
         if name == "run":
             command.add_argument(

@@ -36,7 +36,9 @@ class FilesystemRunManifestRepository:
             {
                 "run_id": manifest.run_id,
                 "started_at": _timestamp(manifest.started_at),
-                "completed_at": _timestamp(manifest.completed_at) if manifest.completed_at else None,
+                "completed_at": _timestamp(manifest.completed_at)
+                if manifest.completed_at
+                else None,
                 "rules_hash": manifest.rules_hash,
                 "message_count": manifest.message_count,
                 "status": manifest.status,
@@ -62,7 +64,9 @@ class FilesystemRunManifestRepository:
             return RunManifest(
                 run_id=payload["run_id"],
                 started_at=datetime.fromisoformat(payload["started_at"]),
-                completed_at=datetime.fromisoformat(payload["completed_at"]) if payload["completed_at"] else None,
+                completed_at=datetime.fromisoformat(payload["completed_at"])
+                if payload["completed_at"]
+                else None,
                 rules_hash=payload["rules_hash"],
                 message_count=payload["message_count"],
                 status=payload.get("status", "started"),

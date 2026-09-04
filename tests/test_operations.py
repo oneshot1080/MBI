@@ -128,13 +128,16 @@ esac
 
 
 def _apply(
-    environment: dict[str, str], *, bootstrap: bool = False
+    environment: dict[str, str],
+    *,
+    bootstrap: bool = False,
+    state_phase: str = "none",
 ) -> subprocess.CompletedProcess[str]:
     pre_start = "bootstrap" if bootstrap else "none"
     command = (
         '. "$DEPLOY_SCRIPT"; '
         'bootstrap_if_needed() { printf "bootstrap\\n" >> "$MTI_TEST_LOG"; }; '
-        f"apply_staged_plan {pre_start}"
+        f"apply_staged_plan {pre_start} {state_phase}"
     )
     return subprocess.run(
         [_shell(), "-c", command],
@@ -229,18 +232,17 @@ def test_failed_stop_keeps_the_current_runtime(tmp_path: Path) -> None:
 
 
 def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
-    for name in ("mti-digest-realtime.service", "mti-digest-overnight.service"):
-        service = (ROOT / "systemd" / name).read_text(encoding="utf-8")
-        for directive in (
-            "User=mti-digest",
-            "Group=mti-digest",
-            "CODEX_HOME=/var/lib/mti-digest/codex-runtime",
-            "NoNewPrivileges=true",
-            "ProtectSystem=strict",
-            "ProtectHome=tmpfs",
-            "TimeoutStartSec=3300s",
-        ):
-            assert directive in service
+    service = (ROOT / "systemd" / "mti-digest.service").read_text(encoding="utf-8")
+    for directive in (
+        "User=mti-digest",
+        "Group=mti-digest",
+        "CODEX_HOME=/var/lib/mti-digest/codex-runtime",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "ProtectHome=tmpfs",
+        "TimeoutStartSec=3300s",
+    ):
+        assert directive in service
 
 
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
@@ -254,17 +256,94 @@ def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     assert "Không sửa systemd unit trực tiếp" in runbook
 
 
-def test_deploy_sync_backs_up_state_before_stopping_or_activating() -> None:
+def test_deploy_stops_before_backup_migration_readiness_then_start() -> None:
     deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
-    sync_body = deploy.split("sync() {", 1)[1].split("\n}", 1)[0]
+    apply_body = deploy.split("apply_staged_plan() {", 1)[1].split("\n}", 1)[0]
+    markers = (
+        "deactivate_managed_units",
+        "backup_state",
+        "migrate_legacy_state",
+        "verify_sqlite_readiness",
+        '"$SYSTEMCTL" start',
+    )
+    positions = [apply_body.index(marker) for marker in markers]
+    assert positions == sorted(positions)
 
-    assert "backup_state" in deploy
-    assert "/var/backups/mti-digest" in deploy
     assert "state-before-deploy-" in deploy
+    assert "/var/backups/mti-digest" in deploy
     assert 'if [ -f "$STATE_DIR/state.json" ]' in deploy
     assert "set -- state.json" in deploy
     assert 'set -- "$@" manifests' in deploy
-    assert sync_body.index("backup_state") < sync_body.index("apply_staged_plan")
+
+    assert "migrate_legacy_state" in deploy
+    assert "migrate-state" in deploy
+    assert '--source "$STATE_DIR"' in deploy
+    assert '--backup "$BACKUP_ARCHIVE"' in deploy
+    assert '--output "$STATE_DIR/mti-state.sqlite"' in deploy
+    assert "verify_sqlite_readiness" in deploy
+
+    sync_body = deploy.split("sync() {", 1)[1].split("\n}", 1)[0]
+    assert "apply_staged_plan none migrate" in sync_body
+
+
+def _write_fake_python(path: Path) -> None:
+    path.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "    *migrate-state*) printf 'phase:migrate\\n' >> \"$MTI_TEST_LOG\" ;;\n"
+        "    *) printf 'phase:ready\\n' >> \"$MTI_TEST_LOG\" ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+def _write_fake_runuser(path: Path) -> None:
+    path.write_text(
+        "#!/bin/sh\n"
+        'while [ "$#" -gt 0 ]; do\n'
+        '    case "$1" in\n'
+        "        -u) shift 2 ;;\n"
+        "        --|env) shift ;;\n"
+        "        HOME=*|CODEX_HOME=*|PYTHONPATH=*) shift ;;\n"
+        "        *) break ;;\n"
+        "    esac\n"
+        "done\n"
+        'exec "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+def test_deploy_sqlite_migration_phases_run_between_stop_and_start(tmp_path: Path) -> None:
+    environment = _prepare_host(tmp_path)
+    state = tmp_path / "state"
+    (state / "state.json").write_text(
+        '{"last_processed_message_id":63792,"updated_at":"2026-07-29T09:00:00Z"}',
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_python(bin_dir / "python")
+    _write_fake_runuser(bin_dir / "runuser")
+    backups = tmp_path / "backups"
+    environment["MTI_DEPLOY_PYTHON"] = _shell_path(bin_dir / "python")
+    environment["MTI_DEPLOY_RUNUSER_BIN"] = _shell_path(bin_dir / "runuser")
+    environment["MTI_DEPLOY_BACKUP_DIR"] = _shell_path(backups)
+
+    completed = _apply(environment, state_phase="migrate")
+
+    assert completed.returncode == 0, completed.stderr
+    log = (tmp_path / "systemctl.log").read_text(encoding="utf-8").splitlines()
+    migrate_index = log.index("phase:migrate")
+    ready_index = log.index("phase:ready")
+    last_stop = max(index for index, line in enumerate(log) if line.startswith("stop "))
+    first_start = min(index for index, line in enumerate(log) if line.startswith("start "))
+    assert last_stop < migrate_index
+    assert migrate_index < ready_index
+    assert ready_index < first_start
+    assert len(list(backups.glob("*.tgz"))) == 1
+    assert (state / "runtime" / "version").read_text(encoding="utf-8") == "new"
 
 
 def test_deploy_check_uses_configured_status_contract() -> None:

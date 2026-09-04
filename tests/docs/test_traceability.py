@@ -70,6 +70,21 @@ DOCUMENTS = {
         "## 31. Ma trận test vừa đủ",
         "## 32. Checklist Definition of Done",
     ),
+    "docs/incident-registry-spec.md": (
+        "# Đặc tả Incident Registry và loại trùng xuyên batch",
+        "## 2. Quyết định thiết kế đã chốt",
+        "## 3. Kiến trúc mục tiêu",
+        "## 9. Rollout",
+        "## 10. Tiêu chí chấp nhận",
+    ),
+    "docs/incident-registry-implementation-plan.md": (
+        "# Incident Registry Implementation Plan",
+        "## Global Constraints",
+        "### Task 2: Build the SQLite Operational Store",
+        "### Task 7: Integrate Shadow Decisions into Digest Runs",
+        "### Task 10: Complete Shadow Evidence and Enforce Production Gates",
+        "## Definition of Done",
+    ),
 }
 
 ARCHITECTURE_PATHS = (
@@ -122,6 +137,8 @@ def test_handbook_has_required_documents_sections_and_depth() -> None:
         "docs/control-and-activation.md": 250,
         "docs/operations-runbook.md": 450,
         "docs/software-design-learning.md": 500,
+        "docs/incident-registry-spec.md": 300,
+        "docs/incident-registry-implementation-plan.md": 500,
     }
     for relative, sections in DOCUMENTS.items():
         text = _text(relative)

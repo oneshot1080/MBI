@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import signal
+import tarfile
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from filelock import FileLock
 
 import mti_digest.cli as cli_module
+from mti_digest.adapters.state.sqlite_migration import MigrationResult
 from mti_digest.cli import CliDependencies, main
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.deployment.models import DeploymentPlan, SystemdUnit
@@ -191,12 +195,8 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
         ".enable-units",
         ".managed-units",
         ".start-units",
-        "mti-digest-overnight.service",
-        "mti-digest-overnight.timer",
-        "mti-digest-realtime-start.timer",
-        "mti-digest-realtime-stop.service",
-        "mti-digest-realtime-stop.timer",
-        "mti-digest-realtime.service",
+        "mti-digest.service",
+        "mti-digest.timer",
     ]
     assert (tmp_path / ".managed-units").read_text(encoding="utf-8") == (
         "mti-digest.service\n"
@@ -208,14 +208,10 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
         "mti-digest-realtime-stop.service\n"
         "mti-digest-realtime-stop.timer\n"
     )
-    expected_timers = (
-        "mti-digest-overnight.timer\n"
-        "mti-digest-realtime-start.timer\n"
-        "mti-digest-realtime-stop.timer\n"
-    )
+    expected_timers = "mti-digest.timer\n"
     assert (tmp_path / ".enable-units").read_text(encoding="utf-8") == expected_timers
     assert (tmp_path / ".start-units").read_text(encoding="utf-8") == expected_timers
-    assert "[Service]" in (tmp_path / "mti-digest-realtime.service").read_text(encoding="utf-8")
+    assert "[Service]" in (tmp_path / "mti-digest.service").read_text(encoding="utf-8")
     assert not stderr.getvalue()
 
 
@@ -363,3 +359,146 @@ def test_cli_maps_domain_failures_to_stable_exit_codes(cli, error, expected) -> 
     application.run.side_effect = error
     assert main(["run", "--config", "config/production.toml"], deps) == expected
     assert str(error) in stderr.getvalue()
+
+
+def test_migrate_state_dispatches_without_building_the_application(cli) -> None:
+    deps, application, load_application, load_config, stdout, _stderr = cli
+    migration = MigrationResult(
+        checkpoint=63792,
+        manifest_count=2,
+        source_hash="a" * 64,
+        database_path=Path("/var/lib/mti-digest/mti-state.sqlite"),
+    )
+    deps.migrate_state = Mock(return_value=migration)
+
+    exit_code = main(
+        [
+            "migrate-state",
+            "--config",
+            "config/production.toml",
+            "--source",
+            "/var/lib/mti-digest",
+            "--backup",
+            "/var/backups/mti-digest/state-before-sqlite.tar.gz",
+            "--output",
+            "/var/lib/mti-digest/mti-state.sqlite",
+        ],
+        deps,
+    )
+
+    assert exit_code == 0
+    load_application.assert_not_called()
+    application.run.assert_not_awaited()
+    load_config.assert_called_once()
+    deps.migrate_state.assert_called_once_with(
+        Path("/var/lib/mti-digest"),
+        Path("/var/backups/mti-digest/state-before-sqlite.tar.gz"),
+        Path("/var/lib/mti-digest/mti-state.sqlite"),
+    )
+    assert "migration complete: checkpoint 63792" in stdout.getvalue()
+    assert "2 manifests" in stdout.getvalue()
+
+
+def _write_backup_archive(path: Path) -> Path:
+    with tarfile.open(path, "w:gz") as archive:
+        member = tarfile.TarInfo("state.json")
+        payload = b"{}"
+        member.size = len(payload)
+        archive.addfile(member, io.BytesIO(payload))
+    return path
+
+
+def _write_legacy_source(source: Path) -> Path:
+    (source / "manifests").mkdir(parents=True)
+    (source / "state.json").write_text(
+        '{"last_processed_message_id":63792,"updated_at":"2026-07-29T09:00:00Z"}',
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_migrate_state_refuses_an_existing_target_database(tmp_path: Path) -> None:
+    stdout, stderr = StringIO(), StringIO()
+    deps = CliDependencies(
+        environ=ENV, load_config=load_production_config, stdout=stdout, stderr=stderr
+    )
+    source = _write_legacy_source(tmp_path / "state")
+    backup = _write_backup_archive(tmp_path / "backup.tar.gz")
+    target = tmp_path / "mti-state.sqlite"
+    target.write_bytes(b"existing")
+
+    exit_code = main(
+        [
+            "migrate-state",
+            "--config",
+            "config/production.toml",
+            "--source",
+            str(source),
+            "--backup",
+            str(backup),
+            "--output",
+            str(target),
+        ],
+        deps,
+    )
+
+    assert exit_code == 20
+    assert "already migrated" in stderr.getvalue()
+
+
+def test_migrate_state_refuses_an_unreadable_backup_archive(tmp_path: Path) -> None:
+    stdout, stderr = StringIO(), StringIO()
+    deps = CliDependencies(
+        environ=ENV, load_config=load_production_config, stdout=stdout, stderr=stderr
+    )
+    source = _write_legacy_source(tmp_path / "state")
+    backup = tmp_path / "backup.tar.gz"
+    backup.write_text("not a tar.gz archive", encoding="utf-8")
+
+    exit_code = main(
+        [
+            "migrate-state",
+            "--config",
+            "config/production.toml",
+            "--source",
+            str(source),
+            "--backup",
+            str(backup),
+            "--output",
+            str(tmp_path / "mti-state.sqlite"),
+        ],
+        deps,
+    )
+
+    assert exit_code == 20
+    assert "backup" in stderr.getvalue()
+    assert not (tmp_path / "mti-state.sqlite").exists()
+
+
+def test_migrate_state_refuses_an_active_run_lock(tmp_path: Path) -> None:
+    stdout, stderr = StringIO(), StringIO()
+    deps = CliDependencies(
+        environ=ENV, load_config=load_production_config, stdout=stdout, stderr=stderr
+    )
+    source = _write_legacy_source(tmp_path / "state")
+    backup = _write_backup_archive(tmp_path / "backup.tar.gz")
+
+    with FileLock(source / "run.lock"):
+        exit_code = main(
+            [
+                "migrate-state",
+                "--config",
+                "config/production.toml",
+                "--source",
+                str(source),
+                "--backup",
+                str(backup),
+                "--output",
+                str(tmp_path / "mti-state.sqlite"),
+            ],
+            deps,
+        )
+
+    assert exit_code == 75
+    assert "already running" in stderr.getvalue()
+    assert not (tmp_path / "mti-state.sqlite").exists()

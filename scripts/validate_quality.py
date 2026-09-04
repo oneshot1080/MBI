@@ -11,7 +11,7 @@ QUALITY_COMMANDS = (
     "uv run ruff check .",
     "uv run ruff format --check .",
     "uv run mypy mti_digest scripts",
-    "uv run pytest tests/architecture -q",
+    "uv run pytest -q",
 )
 
 

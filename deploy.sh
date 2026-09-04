@@ -14,6 +14,7 @@ STAGED_RUNTIME_DIR=${MTI_DEPLOY_STAGED_RUNTIME_DIR:-$STATE_DIR/runtime.next}
 PREVIOUS_RUNTIME_DIR=${MTI_DEPLOY_PREVIOUS_RUNTIME_DIR:-$STATE_DIR/runtime.previous}
 STAGED_UNITS_DIR=${MTI_DEPLOY_STAGED_UNITS_DIR:-$STATE_DIR/units.next}
 SYSTEMD_UNIT_DIR=${MTI_DEPLOY_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+BACKUP_DIR=${MTI_DEPLOY_BACKUP_DIR:-/var/backups/mti-digest}
 SYSTEMCTL=${MTI_DEPLOY_SYSTEMCTL:-systemctl}
 SYSTEMD_ANALYZE=${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}
 PYTHON=${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}
@@ -118,9 +119,8 @@ compile_and_verify_units() {
 }
 
 backup_state() {
-    backup_dir=/var/backups/mti-digest
     backup_stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    backup_path=$backup_dir/state-before-deploy-$backup_stamp.tgz
+    backup_path=$BACKUP_DIR/state-before-deploy-$backup_stamp.tgz
     if [ -f "$STATE_DIR/state.json" ]; then
         set -- state.json
         [ ! -d "$STATE_DIR/manifests" ] || set -- "$@" manifests
@@ -129,10 +129,36 @@ backup_state() {
     else
         return 0
     fi
-    install -d -o root -g root -m 0700 "$backup_dir"
+    install -d -m 0700 "$BACKUP_DIR"
     tar -C "$STATE_DIR" -czf "$backup_path" "$@"
     chmod 0600 "$backup_path"
+    BACKUP_ARCHIVE=$backup_path
     echo "State backup created: $backup_path"
+}
+
+migrate_legacy_state() {
+    # One-shot validated import; refuses an active run lock or existing target.
+    if [ ! -f "$STATE_DIR/state.json" ] || [ -f "$STATE_DIR/mti-state.sqlite" ]; then
+        return 0
+    fi
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest migrate-state \
+        --config "$RUNTIME_DIR/config/production.toml" \
+        --source "$STATE_DIR" \
+        --backup "$BACKUP_ARCHIVE" \
+        --output "$STATE_DIR/mti-state.sqlite"
+}
+
+verify_sqlite_readiness() {
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import sys
+from pathlib import Path
+from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+
+store = SQLiteOperationalStore(Path(sys.argv[1]))
+store.initialize()
+store.checkpoints.load_required()
+print('sqlite state readiness verified')
+" "$STATE_DIR/mti-state.sqlite"
 }
 
 plan_has() {
@@ -276,6 +302,7 @@ deployment_interrupted() {
 
 apply_staged_plan() {
     pre_start=${1:-none}
+    state_phase=${2:-none}
     if validate_staged_plan; then
         :
     else
@@ -327,6 +354,33 @@ apply_staged_plan() {
         deployment_failed "$status"
         return $?
     }
+
+    # Migration phases run while every managed unit is stopped and before any
+    # unit is enabled or started: backup, validated import, readiness.
+    case "$state_phase" in
+        none) : ;;
+        migrate)
+            backup_state || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            migrate_legacy_state || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            verify_sqlite_readiness || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            ;;
+        *)
+            deployment_failed 2
+            return $?
+            ;;
+    esac
 
     if [ "$pre_start" = bootstrap ]; then
         bootstrap_if_needed || {
@@ -392,8 +446,9 @@ sync() {
     compile_and_verify_units "$STAGED_RUNTIME_DIR"
     backup_state
     # Stage failures leave the active runtime and timer untouched. Only after a
-    # validated replacement exists do we freeze scheduling and switch it.
-    apply_staged_plan
+    # validated replacement exists do we freeze scheduling, migrate state, and
+    # switch it over.
+    apply_staged_plan none migrate
 }
 
 check() {
