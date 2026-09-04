@@ -33,6 +33,7 @@ Modelfile
 .test-tmp/
 .uv-cache/
 .uv-cache-docs/
+.superpowers/
 .python-version
 CLAUDE.md
 

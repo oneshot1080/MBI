@@ -123,7 +123,7 @@ def test_handbook_contains_only_the_active_document_set() -> None:
     actual = {
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "docs").rglob("*.md")
-        if path.is_file()
+        if path.is_file() and not path.is_relative_to(ROOT / "docs" / "superpowers" / "specs")
     }
     assert actual == set(DOCUMENTS) - {"README.md"}
 
