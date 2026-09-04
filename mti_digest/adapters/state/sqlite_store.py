@@ -17,9 +17,19 @@ from mti_digest.adapters.state.sqlite_schema import (
     SCHEMA_STATEMENTS,
     SCHEMA_VERSION,
 )
+from mti_digest.application.incident_ports import (
+    STATUS_DEFAULT_LIMIT,
+    STATUS_MAX_LIMIT,
+    IncidentAuditReader,
+    IncidentDetail,
+    IncidentStatusEntry,
+    ObservationExplanation,
+    OutboxStatusCounts,
+)
 from mti_digest.domain.incidents import (
     DeliveryOutboxItem,
     Incident,
+    IncidentDecision,
     IncidentRevision,
     Observation,
     ObservationFact,
@@ -33,6 +43,16 @@ _DELIVERED_STATUS = "delivered"
 _FAILED_STATUS = "failed"
 _AMBIGUOUS_STATUS = "ambiguous"
 _UNASSIGNED_DECISION = "unassigned"
+_DECISION_KINDS = frozenset(
+    {
+        "new_incident",
+        "material_update",
+        "duplicate_observation",
+        "authoritative_confirmation",
+        "uncertain",
+        "unassigned",
+    }
+)
 _CANDIDATE_LIMIT = 50
 
 ConnectionSession = Callable[[], AbstractContextManager[sqlite3.Connection]]
@@ -81,6 +101,32 @@ def _facts_from_json(payload: str) -> tuple[ObservationFact, ...]:
         )
         for fact in raw
     )
+
+
+def _check_decision_kind(kind: str, action: str) -> str:
+    if kind not in _DECISION_KINDS:
+        raise StateError(f"{action} uses unknown decision kind {kind!r}")
+    return kind
+
+
+def _decision_audit(decision: IncidentDecision | None) -> dict[str, object]:
+    if decision is None:
+        return {}
+    _check_decision_kind(decision.kind, "observation decision")
+    return {
+        "decision_kind": decision.kind,
+        "reason_codes": list(decision.reason_codes),
+        "identity_confidence": decision.identity_confidence,
+        "candidate_ids": list(decision.candidate_ids),
+        "material_fact_types": sorted({fact.type for fact in decision.material_facts}),
+    }
+
+
+def clamp_audit_limit(limit: int) -> int:
+    """Clamp a read-model limit to ``[1, STATUS_MAX_LIMIT]``."""
+    if limit < 1:
+        raise StateError("audit limit must be a positive integer")
+    return min(limit, STATUS_MAX_LIMIT)
 
 
 def _raise_state_error(action: str, error: sqlite3.Error) -> StateError:
@@ -305,11 +351,19 @@ class SQLiteIncidentRepository:
         except sqlite3.Error as error:
             raise _raise_state_error("revision write", error) from error
 
-    def add_observation(self, incident_id: str | None, observation: Observation) -> None:
-        audit = {
+    def add_observation(
+        self,
+        incident_id: str | None,
+        observation: Observation,
+        *,
+        decision: IncidentDecision | None = None,
+    ) -> None:
+        audit: dict[str, object] = {
             "canonical_url": observation.canonical_url,
             "content_hash": observation.content_hash,
         }
+        audit.update(_decision_audit(decision))
+        decision_kind = decision.kind if decision is not None else _UNASSIGNED_DECISION
         try:
             with self._session() as connection:
                 connection.execute(
@@ -323,7 +377,7 @@ class SQLiteIncidentRepository:
                         observation.message_id,
                         incident_id,
                         _json_encode(asdict(observation.features), "observation feature"),
-                        _UNASSIGNED_DECISION,
+                        _check_decision_kind(decision_kind, "observation write"),
                         _json_encode(audit, "observation audit"),
                     ),
                 )
@@ -344,6 +398,41 @@ class SQLiteIncidentRepository:
                     )
         except sqlite3.Error as error:
             raise _raise_state_error("observation write", error) from error
+
+    def record_observation_decision(self, message_id: int, decision: IncidentDecision) -> None:
+        """Backfill or correct the stored decision for one observation.
+
+        Merges the decision payload into the existing audit document so the
+        original provenance (canonical URL, content hash) is preserved.
+        """
+        payload = _decision_audit(decision)
+        try:
+            with self._session() as connection:
+                row = connection.execute(
+                    "SELECT audit_json FROM observations WHERE message_id = ?",
+                    (message_id,),
+                ).fetchone()
+                if row is None:
+                    raise StateError(f"unknown observation {message_id!r}")
+                try:
+                    audit = json.loads(row[0])
+                except json.JSONDecodeError as error:
+                    raise StateError(f"observation {message_id!r} has corrupt audit") from error
+                if not isinstance(audit, dict):
+                    raise StateError(f"observation {message_id!r} has corrupt audit")
+                audit.update(payload)
+                cursor = connection.execute(
+                    "UPDATE observations SET decision = ?, audit_json = ? WHERE message_id = ?",
+                    (
+                        decision.kind,
+                        _json_encode(audit, "observation audit"),
+                        message_id,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise StateError(f"unknown observation {message_id!r}")
+        except sqlite3.Error as error:
+            raise _raise_state_error("observation decision write", error) from error
 
 
 class SQLiteDeliveryOutboxRepository:
@@ -622,6 +711,241 @@ class SQLiteOperationalStore:
             yield connection
 
 
+def _open_read_only(database: Path) -> sqlite3.Connection:
+    """Open an existing database without any write permission.
+
+    Raises StateError when the file is missing so read-only commands never
+    create state as a side effect.
+    """
+    if not database.is_file():
+        raise StateError(f"operational store database is missing: {database}")
+    try:
+        connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    except sqlite3.Error as error:
+        raise _raise_state_error("audit read", error) from error
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+    except sqlite3.Error:
+        connection.close()
+        raise
+    return connection
+
+
+@contextmanager
+def _read_session(database: Path) -> Iterator[sqlite3.Connection]:
+    with closing(_open_read_only(database)) as connection:
+        yield connection
+
+
+def read_observation_decision(database: Path, message_id: int) -> str | None:
+    """Return the stored decision kind for one observation, if any."""
+    try:
+        with _read_session(database) as connection:
+            row = connection.execute(
+                "SELECT decision FROM observations WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+    except sqlite3.Error as error:
+        raise _raise_state_error("observation decision read", error) from error
+    return str(row[0]) if row is not None else None
+
+
+def list_incident_status(
+    database: Path, limit: int = STATUS_DEFAULT_LIMIT
+) -> tuple[IncidentStatusEntry, ...]:
+    """Return bounded incident summaries ordered by recency.
+
+    Uses the ``incident_event_time`` index via ORDER BY last_seen_at DESC,
+    incident_id ASC and never exposes raw message text.
+    """
+    bounded = clamp_audit_limit(limit)
+    try:
+        with _read_session(database) as connection:
+            rows = connection.execute(
+                """
+                SELECT incident_id, event_type, first_seen_at, last_seen_at,
+                       (SELECT COUNT(*) FROM observations
+                        WHERE observations.incident_id = incidents.incident_id),
+                       (SELECT COUNT(*) FROM incident_revisions
+                        WHERE incident_revisions.incident_id = incidents.incident_id)
+                FROM incidents
+                ORDER BY last_seen_at DESC, incident_id ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise _raise_state_error("incident status read", error) from error
+    return tuple(
+        IncidentStatusEntry(
+            incident_id=str(row[0]),
+            event_type=str(row[1]),
+            first_seen_at=_parse_timestamp(str(row[2])),
+            last_seen_at=_parse_timestamp(str(row[3])),
+            observation_count=int(row[4]),
+            revision_count=int(row[5]),
+        )
+        for row in rows
+    )
+
+
+def read_incident_detail(database: Path, incident_id: str) -> IncidentDetail | None:
+    """Return exact-match incident detail with bounded related IDs."""
+    try:
+        with _read_session(database) as connection:
+            row = connection.execute(
+                """
+                SELECT incident_id, event_type, first_seen_at,
+                       last_seen_at, identity_json, current_facts_json
+                FROM incidents
+                WHERE incident_id = ?
+                """,
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            observation_rows = connection.execute(
+                """
+                SELECT message_id FROM observations
+                WHERE incident_id = ?
+                ORDER BY message_id ASC
+                LIMIT ?
+                """,
+                (incident_id, STATUS_MAX_LIMIT),
+            ).fetchall()
+            revision_rows = connection.execute(
+                """
+                SELECT revision_id FROM incident_revisions
+                WHERE incident_id = ?
+                ORDER BY observed_at ASC, revision_id ASC
+                LIMIT ?
+                """,
+                (incident_id, STATUS_MAX_LIMIT),
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise _raise_state_error("incident detail read", error) from error
+    return IncidentDetail(
+        incident=_incident_from_row(row),
+        observation_ids=tuple(int(item[0]) for item in observation_rows),
+        revision_ids=tuple(str(item[0]) for item in revision_rows),
+    )
+
+
+def _audit_dict(audit_json: str, message_id: int) -> dict[str, Any]:
+    try:
+        audit = json.loads(audit_json)
+    except json.JSONDecodeError as error:
+        raise StateError(f"observation {message_id!r} has corrupt audit") from error
+    if not isinstance(audit, dict):
+        raise StateError(f"observation {message_id!r} has corrupt audit")
+    return cast("dict[str, Any]", audit)
+
+
+def explain_observation(database: Path, message_id: int) -> ObservationExplanation | None:
+    """Return the auditable decision trail for one exact message ID."""
+    try:
+        with _read_session(database) as connection:
+            row = connection.execute(
+                "SELECT message_id, incident_id, decision, audit_json"
+                " FROM observations WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+    except sqlite3.Error as error:
+        raise _raise_state_error("observation explain read", error) from error
+    if row is None:
+        return None
+    audit = _audit_dict(str(row[3]), int(row[0]))
+    reason_codes = audit.get("reason_codes", ())
+    candidate_ids = audit.get("candidate_ids", ())
+    material_fact_types = audit.get("material_fact_types", ())
+    confidence = audit.get("identity_confidence", 0.0)
+    try:
+        confidence_value = float(confidence)
+    except (TypeError, ValueError):
+        confidence_value = 0.0
+    return ObservationExplanation(
+        message_id=int(row[0]),
+        incident_id=str(row[1]) if row[1] is not None else None,
+        decision_kind=str(row[2]),
+        reason_codes=tuple(str(code) for code in reason_codes)
+        if isinstance(reason_codes, list)
+        else (),
+        identity_confidence=confidence_value,
+        candidate_ids=tuple(str(item) for item in candidate_ids)
+        if isinstance(candidate_ids, list)
+        else (),
+        material_fact_types=tuple(str(item) for item in material_fact_types)
+        if isinstance(material_fact_types, list)
+        else (),
+    )
+
+
+def read_outbox_counts(database: Path) -> OutboxStatusCounts:
+    """Count pending/ambiguous outbox rows without sending anything."""
+    try:
+        with _read_session(database) as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) FROM delivery_outbox GROUP BY status"
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise _raise_state_error("outbox count read", error) from error
+    counts = {str(status): int(total) for status, total in rows}
+    return OutboxStatusCounts(
+        pending=counts.get(_PENDING_STATUS, 0),
+        ambiguous=counts.get(_AMBIGUOUS_STATUS, 0),
+    )
+
+
+def read_schema_version(database: Path) -> int | None:
+    """Return the stored schema version, or None when unreadable."""
+    try:
+        with _read_session(database) as connection:
+            row = connection.execute("SELECT version FROM schema_metadata").fetchone()
+    except (sqlite3.Error, StateError):
+        return None
+    if row is None:
+        return None
+    try:
+        return int(row[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def run_integrity_check(database: Path) -> bool:
+    """Return True only when ``PRAGMA integrity_check`` reports ``ok``."""
+    try:
+        with _read_session(database) as connection:
+            rows = connection.execute("PRAGMA integrity_check").fetchall()
+    except (sqlite3.Error, StateError):
+        return False
+    return len(rows) == 1 and str(rows[0][0]).lower() == "ok"
+
+
+def abandoned_migration_file(database: Path) -> Path | None:
+    """Return the staged migration path when a migration was abandoned."""
+    staged = database.with_name(f"{database.name}.migrating")
+    return staged if staged.exists() else None
+
+
+class SQLiteIncidentAuditReader:
+    """Read-only audit surface over one SQLite database file."""
+
+    def __init__(self, database: Path) -> None:
+        self._database = database
+
+    def list_status(self, limit: int = STATUS_DEFAULT_LIMIT) -> tuple[IncidentStatusEntry, ...]:
+        return list_incident_status(self._database, limit)
+
+    def get_detail(self, incident_id: str) -> IncidentDetail | None:
+        return read_incident_detail(self._database, incident_id)
+
+    def explain_observation(self, message_id: int) -> ObservationExplanation | None:
+        return explain_observation(self._database, message_id)
+
+    def outbox_counts(self) -> OutboxStatusCounts:
+        return read_outbox_counts(self._database)
+
+
 class _SqliteTransaction(AbstractContextManager[SQLiteOperationalUnitOfWork]):
     def __init__(self, open_connection: ConnectionOpener) -> None:
         self._open_connection = open_connection
@@ -679,6 +1003,7 @@ class _SqliteTransaction(AbstractContextManager[SQLiteOperationalUnitOfWork]):
 if TYPE_CHECKING:
     from mti_digest.application.incident_ports import (
         DeliveryOutboxRepository,
+        IncidentAuditReader,
         IncidentRepository,
         OperationalStore,
         OperationalUnitOfWork,
@@ -705,13 +1030,24 @@ if TYPE_CHECKING:
     _outbox_repo_protocol_check: DeliveryOutboxRepository = SQLiteDeliveryOutboxRepository(
         _protocol_session
     )
+    _audit_reader_protocol_check: IncidentAuditReader = SQLiteIncidentAuditReader(Path())
 
 
 __all__ = [
     "SQLiteCheckpointRepository",
     "SQLiteDeliveryOutboxRepository",
+    "SQLiteIncidentAuditReader",
     "SQLiteIncidentRepository",
     "SQLiteOperationalStore",
     "SQLiteOperationalUnitOfWork",
     "SQLiteRunRepository",
+    "abandoned_migration_file",
+    "clamp_audit_limit",
+    "explain_observation",
+    "list_incident_status",
+    "read_incident_detail",
+    "read_observation_decision",
+    "read_outbox_counts",
+    "read_schema_version",
+    "run_integrity_check",
 ]
