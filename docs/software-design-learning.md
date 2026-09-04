@@ -625,6 +625,19 @@ Compile một config triggered 30 phút trong khung nhỏ, đếm calendar và g
 
 Hoàn thành năm bài và giải thích được trade-off quan trọng hơn việc chỉ làm test pass.
 
+## 35. Bài học incident shadow/enforce ở mức tài liệu
+
+Incident registry là ví dụ rollout state rồi mới đổi projection: Task 3 kích hoạt SQLite,
+Task 4 cố định transaction ordering (render/store report trước, rồi một transaction stage
+run state, incident mutations, outbox item và checkpoint, delivery chỉ qua drain outbox),
+Task 7 giữ shadow projection byte-equivalent, Task 9 đặt enforce sau `incidents.mode`.
+
+Trust boundary cần nhớ: Codex chỉ trích xuất `ObservationFeatures` có evidence, không cấp
+`incident_id` và không quyết định suppression; `IncidentResolver` của application là nơi
+duy nhất quyết định identity/material delta; mọi uncertainty hoặc resolver failure phải
+fail-open để không mất message. Khi review thay đổi incident, kiểm tra đúng ba nơi này
+trước khi nhìn report Markdown: domain policy typed, resolver thuần và adapter SQLite.
+
 ## 34. Từ điển thuật ngữ
 
 | Thuật ngữ | Nghĩa trong MTI |

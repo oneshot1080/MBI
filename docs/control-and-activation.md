@@ -287,6 +287,22 @@ State backup được tạo trước khi stop/activate. Backup không thay thế
 | đổi mode | runtime + compiler + deployment tests, kiểm tra unit managed | topology sau deploy |
 | state migration | backup, migration validator, rollback rehearsal | khi migration commit thành công |
 
+## 14. Incident mode shadow/enforce và rollback
+
+`config/incidents.toml` sở hữu `incidents.mode` với hai giá trị `shadow` và `enforce`.
+Mặc định production là `incidents.mode = "shadow"`: resolver vẫn chạy, decision vẫn persist
+trong SQLite và CLI read-only, nhưng report projection giữ byte-equivalent với pipeline cũ.
+
+Chuyển sang `incidents.mode = "enforce"` là thay đổi projection mode, có hiệu lực từ batch
+triggered kế tiếp sau deploy thành công (cùng lifecycle mục 3, không hot-reload giữa run).
+Enforce chỉ được deploy bằng một release config-only riêng sau shadow evidence và sign-off
+ghi trong runbook mục 22: zero known false suppression decisions, reason codes giải thích
+được, TTL đúng 90/180/30 ngày, không lỗi migration/outbox.
+
+Rollback projection sai bằng cách trả config về `incidents.mode = "shadow"` rồi deploy lại
+theo mục 4 và xác nhận `deploy.sh check`. Rollback này không chạm operational store;
+do not roll operational state back to JSON. SQLite vẫn là store duy nhất sau Task 3.
+
 ## 13. Bằng chứng xác nhận
 
 ### Config/deploy thành công

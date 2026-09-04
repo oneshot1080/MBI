@@ -634,3 +634,97 @@ sudo systemctl start mti-digest.timer
 - [ ] Secret không xuất hiện trong log/ticket.
 - [ ] Fix nằm trong Git và đã deploy, không chỉ sửa live.
 - [ ] Handbook được cập nhật nếu sự cố phát hiện quy trình/path/invariant mới.
+
+## 22. Incident shadow evidence và enforce gate
+
+Slice này chỉ ghi lại gate vận hành; `config/incidents.toml` giữ `incidents.mode = "shadow"`.
+Enforce chỉ được bật bằng một release config riêng sau khi có đủ shadow evidence và
+sign-off của operator. Tuyệt đối tuân thủ: do not roll operational state back to JSON.
+
+### 22.1 Kiểm tra quyết định shadow bằng incident-status và incident-explain
+
+Shadow mode không thay đổi report projection hiện tại; mọi quyết định suppression đề xuất
+chỉ nằm trong SQLite, run state và output CLI read-only.
+
+```sh
+sudo sh -c 'set -a
+. /etc/mti-digest/mti-digest.env
+set +a
+exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest incident-status --config /var/lib/mti-digest/runtime/config/production.toml --limit 50'
+```
+
+```sh
+sudo sh -c 'set -a
+. /etc/mti-digest/mti-digest.env
+set +a
+exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest incident-explain --config /var/lib/mti-digest/runtime/config/production.toml --message-id 42'
+```
+
+Mong đợi ở `incident-status`: danh sách bounded (mặc định 50, tối đa 200), không in raw
+message text. Mong đợi ở `incident-explain`: `decision kind`, `identity_confidence`,
+`matched_anchors` và `material_facts: none` khi không có delta. Không copy message source
+ra ticket hoặc tài liệu khi giải thích quyết định.
+
+### 22.2 Drain outbox và kiểm tra integrity trước khi nhận batch mới
+
+Runtime phải drain pending outbox trước khi nhận batch mới. Kiểm tra tồn đọng mà không gửi:
+
+```sh
+cd /home/user/SNI
+sudo ./deploy.sh check
+```
+
+`deploy.sh check` và readiness báo số lượng outbox `pending`/`ambiguous` mà không thực hiện
+delivery. Nếu còn tồn đọng, drain outbox đã commit trước, rồi mới cho batch kế tiếp chạy.
+Kiểm tra integrity của SQLite operational store:
+
+```sh
+sudo sh -c 'exec /usr/bin/sqlite3 /var/lib/mti-digest/mti-state.sqlite "PRAGMA integrity_check;"'
+```
+
+Mong đợi output đúng một dòng `ok`. Dừng và chẩn đoán nếu có dòng khác, nếu còn file
+`mti-state.sqlite.migrating` bị bỏ dở, hoặc schema version không khớp version hiện hành.
+
+### 22.3 Mẫu review shadow trước enforce
+
+Thu thập nhiều batch đại diện ở `incidents.mode = "shadow"` và đối chiếu từng tiêu chí.
+Enforce chỉ được duyệt khi tất cả đều đạt:
+
+- zero known false suppression decisions trên toàn bộ batch mẫu;
+- mọi đề xuất `duplicate_observation` đều giải thích được `reason_codes`,
+  `identity_confidence` và anchors đã match qua `incident-explain`;
+- TTL đúng policy: attack/breach/ransomware 90 ngày, campaign/malware 180 ngày,
+  generic event 30 ngày, CVE/advisory có stable identifier không TTL cứng;
+- không có lỗi migration/outbox trong journal và manifest;
+- report shadow byte-equivalent với projection trước incident (không footer, không ẩn nội dung);
+- operator sign-off bằng văn bản ghi rõ batch mẫu, commit đã deploy và người duyệt.
+
+### 22.4 Phê duyệt và bật enforce bằng release config riêng
+
+Enforce là thay đổi projection mode, không phải migration lại state (SQLite đã được
+Task 3 kích hoạt). Sau sign-off ở mục 22.3, tạo đúng một commit config-only:
+
+```toml
+[incidents]
+incidents.mode = "enforce"
+```
+
+Giữ nguyên mọi threshold/TTL đã review; bước này không đổi gì khác ngoài mode.
+Sau deploy, validate config, deploy generated units, rồi xác minh trên một fixture hoặc
+batch kiểm soát đủ năm trường hợp: một `new_incident`, một `duplicate_observation`,
+một `material_update`, một `authoritative_confirmation` và một `uncertain`.
+`uncertain` phải luôn fail-open và hiển thị đầy đủ.
+
+### 22.5 Rollback config về shadow
+
+Nếu bất kỳ quyết định projection nào sai, rollback bằng config về shadow:
+
+```toml
+[incidents]
+incidents.mode = "shadow"
+```
+
+Deploy lại theo quy trình mục 4, xác nhận `deploy.sh check` xanh và batch kế tiếp dùng
+shadow projection. Rollback này chỉ đổi mode hiển thị; do not roll operational state back to JSON.
+Không đưa checkpoint, incident, revision, observation hay outbox từ SQLite về lại file JSON,
+không sửa `/var/lib/mti-digest/state.json` bằng editor, không restore state JSON đè lên SQLite.
