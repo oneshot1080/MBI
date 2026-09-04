@@ -806,3 +806,81 @@ Kết quả mong đợi ở `ss -tulpn`: socket listen hiển thị `<tailscale-
   sudo -u mti-admin /usr/bin/sudo --non-interactive /usr/local/libexec/mti-admin-privileged status
   ```
 
+### 23.5 Checklist bằng chứng rollout production
+
+Trước khi nghiệm thu hoặc chuyển giao Admin Console lên production, operator cần thực hiện và thu thập đầy đủ 9 hạng mục bằng chứng sau:
+
+#### 1. Xác minh Tailscale listener
+Kiểm tra port lắng nghe của console trên postmarketOS:
+```sh
+ss -tulpn | grep 8501
+```
+- **Bằng chứng đạt yêu cầu:** Socket hiển thị `<tailscale-ip>:8501` (địa chỉ IP riêng từ mạng Tailscale), tuyệt đối không xuất hiện `0.0.0.0:8501` hay `:::8501`.
+- **Kiểm tra bổ sung:** Thử nghiệm kết nối qua loopback `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8501` hoặc từ interface mạng ngoài khác phải bị từ chối kết nối (connection refused).
+
+#### 2. Xác minh ACL/firewall peer
+- **Bằng chứng ACL:** Kiểm tra kết nối từ máy trạm operator (có gán tag `tag:operator-workstation` trong Tailnet). Truy cập URL `http://<tailscale-ip>:8501` mở thành công giao diện Streamlit. Thử truy cập từ thiết bị ngoài nhóm phân quyền Tailscale hoặc IP internet bị drop/timeout.
+- **Bằng chứng Firewall:** Kiểm tra các rule của nftables/iptables trên host:
+  ```sh
+  sudo nft list ruleset | grep 8501
+  ```
+  Xác nhận có rule accept cho `iifname "tailscale0" tcp dport 8501` và drop tất cả các traffic dport 8501 còn lại.
+
+#### 3. Trạng thái mti-admin.service
+Kiểm tra trạng thái của systemd unit:
+```sh
+sudo systemctl status mti-admin.service --no-pager
+```
+- **Bằng chứng đạt yêu cầu:** `Active: active (running)`.
+- Chạy dưới đúng quyền người dùng `User=mti-admin`.
+- Các sandbox restriction có hiệu lực (`ProtectSystem=strict`).
+- Kiểm tra `sudo journalctl -u mti-admin.service -n 50 --no-pager` không ghi nhận Python traceback, lỗi import hay loop crash.
+
+#### 4. Bằng chứng Git và audit khi lưu config
+- **Thao tác:** Trên giao diện Console (trang Cấu hình), thực hiện thay đổi giá trị một trường an toàn (ví dụ: điều chỉnh `window_start_utc` hoặc một tham số trong file toml), sau đó bấm "Lưu cấu hình".
+- **Bằng chứng Git:** Kiểm tra lịch sử git trong runtime:
+  ```sh
+  git -C /var/lib/mti-digest/runtime/config log -1 --stat
+  ```
+  Xác nhận commit mới tự động được tạo với thông điệp rõ ràng, ghi nhận chính xác diff các dòng thay đổi, tác giả và timestamp.
+- **Bằng chứng Audit:** Kiểm tra log kiểm toán:
+  ```sh
+  tail -n 20 /var/lib/mti-digest/runtime/audit.log
+  ```
+  Xác nhận có sự kiện ghi nhận thay đổi gồm định danh `actor`, `timestamp`, `file` đã sửa đổi và nội dung diff tương ứng.
+
+#### 5. Kích hoạt triggered theo lịch và tức thì
+Hệ thống hỗ trợ cả kích hoạt theo lịch và theo yêu cầu tức thì cho chế độ `triggered`:
+- **Kích hoạt tức thì:** Trên trang Vận hành, bấm nút kích hoạt batch `triggered` ngay lập tức (`start-triggered`). Console gọi wrapper sudoers privileged `/usr/local/libexec/mti-admin-privileged start-triggered`. Xác nhận `mti-digest.service` chạy batch, xử lý tin nhắn và hoàn tất thành công.
+- **Kích hoạt theo lịch:** Kiểm tra timer định kỳ:
+  ```sh
+  systemctl status mti-digest.timer --no-pager
+  ```
+  Xác nhận timer ở trạng thái `active (waiting)` với lịch chạy hai mốc chuẩn 07:00 và 18:00 Asia/Ho_Chi_Minh.
+
+#### 6. Kích hoạt realtime trong khung giờ và theo lịch
+Khi cấu hình được chuyển sang hỗ trợ chế độ `realtime`:
+- **Kích hoạt tức thì trong khung giờ:** Khi thời gian hiện tại nằm trong khung giờ quy định (08:00 - 19:00 Asia/Ho_Chi_Minh), bấm nút kích hoạt realtime (`start-realtime`). Console kích hoạt lệnh `/usr/local/libexec/mti-admin-privileged start-realtime`. Xác nhận `mti-digest-realtime.service` chuyển sang trạng thái `active (running)`.
+- **Kích hoạt theo lịch:** Xác nhận các timer điều phối của chế độ realtime:
+  ```sh
+  systemctl list-timers | grep mti-digest
+  ```
+  Gồm `mti-digest-overnight.timer` (07:00), `mti-digest-realtime-start.timer` (08:00) và `mti-digest-realtime-stop.timer` (19:00).
+
+#### 7. Từ chối kích hoạt realtime ngoài khung giờ
+- **Thử nghiệm an toàn:** Thực hiện lệnh `start-realtime` khi đồng hồ hệ thống nằm ngoài khung giờ cho phép (trước 08:00 hoặc sau 19:00).
+- **Bằng chứng đạt yêu cầu:** Giao diện hiển thị thông báo lỗi rõ ràng từ chối kích hoạt ("Từ chối kích hoạt realtime ngoài khung giờ quy định"). Không có tiến trình realtime nào được khởi chạy dưới systemd, và hành động từ chối được ghi vết cảnh báo trong audit log.
+
+#### 8. Spot-check che giấu secret
+- **Thao tác:** Điều hướng qua các trang Cấu hình, Vận hành và Tài liệu trên Admin Console.
+- **Bằng chứng đạt yêu cầu:** Toàn bộ các thông tin nhạy cảm (như token bot Telegram `bot_token`, api key `api_key`, khoá xác thực session, v.v.) hiển thị trên UI dưới dạng mask `***REDACTED***`. Diff so sánh trước khi lưu và log vận hành trên giao diện tuyệt đối không xuất hiện plain text của secret.
+
+#### 9. Quy trình rollback qua git revert
+Trong trường hợp cấu hình mới lưu trên UI gặp sự cố hoặc cần khôi phục về phiên bản trước:
+```sh
+cd /var/lib/mti-digest/runtime
+git log -n 5 --oneline
+git revert --no-edit HEAD
+sudo /usr/local/libexec/mti-admin-privileged sync
+```
+- **Bằng chứng đạt yêu cầu:** Git tạo commit revert đảo ngược thay đổi, file cấu hình trở về trạng thái đã kiểm chứng trước đó, audit log ghi nhận phiên rollback, và lệnh `sudo ./deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.

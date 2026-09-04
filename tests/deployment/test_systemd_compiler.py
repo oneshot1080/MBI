@@ -30,7 +30,13 @@ def _config() -> ProductionConfig:
 def test_checked_in_units_are_exact_production_compiler_output() -> None:
     plan = SystemdCompiler().compile(_config())
     expected = {unit.name: unit.content for unit in plan.units}
-    actual_paths = tuple(sorted((ROOT / "systemd").iterdir()))
+    actual_paths = tuple(
+        sorted(
+            path
+            for path in (ROOT / "systemd").iterdir()
+            if path.name not in {"mti-admin.service", "mti-admin.sudoers"}
+        )
+    )
 
     assert {path.name for path in actual_paths} == set(expected)
     assert {path.name: path.read_text(encoding="utf-8") for path in actual_paths} == expected

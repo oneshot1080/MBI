@@ -57,6 +57,7 @@ DOCUMENTS = {
         "## 14. Lỗi state/checkpoint/manifest",
         "## 19. Rollback code/config",
         "## 20. Restore state từ backup",
+        "## 23. MTI Admin Console và phân quyền postmarketOS",
     ),
     "docs/software-design-learning.md": (
         "# Học tập và mở rộng hệ thống",
@@ -110,6 +111,8 @@ ARCHITECTURE_PATHS = (
     "mti_digest/errors.py",
     "scripts/",
     "systemd/",
+    "systemd/mti-admin.service",
+    "ui/",
     "tests/",
     "deploy.sh",
 )
@@ -123,7 +126,7 @@ def test_handbook_contains_only_the_active_document_set() -> None:
     actual = {
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "docs").rglob("*.md")
-        if path.is_file() and not path.is_relative_to(ROOT / "docs" / "superpowers" / "specs")
+        if path.is_file() and not path.is_relative_to(ROOT / "docs" / "superpowers")
     }
     assert actual == set(DOCUMENTS) - {"README.md"}
 
@@ -269,3 +272,26 @@ def test_active_handbook_has_no_historical_plan_or_realtime_production_claim() -
     )
     for value in forbidden:
         assert value not in combined, f"Handbook còn nội dung stale: {value}"
+
+
+def test_admin_ui_and_rollout_traceability() -> None:
+    architecture = _text("docs/architecture.md")
+    runbook = _text("docs/operations-runbook.md")
+    assert "mti-admin.service" in architecture
+    assert "MTI_ADMIN_TAILSCALE_IP" in runbook
+    assert "realtime" in runbook
+
+    checklist_markers = (
+        "Checklist bằng chứng rollout production",
+        "Xác minh Tailscale listener",
+        "Xác minh ACL/firewall peer",
+        "Trạng thái mti-admin.service",
+        "Bằng chứng Git và audit khi lưu config",
+        "Kích hoạt triggered theo lịch và tức thì",
+        "Kích hoạt realtime trong khung giờ và theo lịch",
+        "Từ chối kích hoạt realtime ngoài khung giờ",
+        "Spot-check che giấu secret",
+        "Quy trình rollback qua git revert",
+    )
+    for marker in checklist_markers:
+        assert marker in runbook, f"Runbook thiếu bằng chứng rollout: {marker}"

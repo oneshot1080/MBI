@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mti_digest.composition.application import build_application
 
 
@@ -24,7 +26,13 @@ def test_bootstrap_builds_the_selected_object_graph(tmp_path: Path) -> None:
     assert application._state_dir == tmp_path
 
 
-def test_bootstrap_uses_the_state_directory_owned_by_config() -> None:
+def test_bootstrap_uses_the_state_directory_owned_by_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "mti_digest.adapters.state.sqlite_store.SQLiteOperationalStore.initialize",
+        lambda self: None,
+    )
     application = build_application(
         Path("config/production.toml"),
         {

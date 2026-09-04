@@ -380,7 +380,7 @@ Là capability không active hiện tại. Khi được chọn, nó:
 8. daemon-reload, enable/start theo plan;
 9. rollback snapshot nếu activation lỗi.
 
-Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MTI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là web UI (Streamlit) được triển khai qua lệnh `sudo ./deploy.sh install-admin`. Quá trình `deploy.sh sync` đồng bộ cả `ui/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai.
+Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MTI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là web UI (Streamlit) được triển khai qua lệnh `sudo ./deploy.sh install-admin`. Quá trình `deploy.sh sync` đồng bộ cả `ui/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai. Quy trình xác minh rollout, ranh giới mạng Tailscale, chính sách sudoers và bằng chứng vận hành cho cả hai chế độ `triggered` và `realtime` được quy định chi tiết tại [Runbook vận hành production](operations-runbook.md#23-mti-admin-console-và-phân-quyền-postmarketos).
 
 Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixture ở thời điểm nó được generate. Trạng thái active phải được xác định bằng **config đã deploy + compiler output + systemctl**, không bằng việc thấy một filename trong thư mục này.
 
