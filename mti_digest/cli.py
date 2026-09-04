@@ -517,9 +517,10 @@ def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds
                 else None
             )
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
-            raise ConfigError("Codex authentication/readiness check failed") from error
+            raise ConfigError(f"Codex authentication/readiness check failed: {type(error).__name__} ({error})") from error
         if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
-            raise ConfigError("Codex authentication/readiness check failed")
+            err = completed.stderr.strip() or completed.stdout.strip()
+            raise ConfigError(f"Codex authentication/readiness check failed: exit={completed.returncode}, err={err}")
 
 
 def _codex_environment() -> dict[str, str]:
