@@ -10,12 +10,88 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["message_id", "disposition", "matched_rule_ids", "evidence"],
+        "required": ["message_id", "disposition", "matched_rule_ids", "evidence", "observation"],
         "properties": {
           "message_id": {"type": "integer"},
           "disposition": {"type": "string", "enum": ["matched", "excluded", "duplicate"]},
           "matched_rule_ids": {"type": "array", "items": {"type": "string"}},
-          "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+          "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "observation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event_type",
+              "identifiers",
+              "actors",
+              "malware",
+              "victims",
+              "vendors_products",
+              "event_time",
+              "facts",
+              "impact",
+              "exploitation",
+              "source_role",
+              "confidence"
+            ],
+            "properties": {
+              "event_type": {
+                "type": "string",
+                "enum": [
+                  "attack",
+                  "breach",
+                  "ransomware",
+                  "campaign",
+                  "malware",
+                  "vulnerability",
+                  "advisory",
+                  "generic"
+                ]
+              },
+              "identifiers": {"type": "array", "items": {"type": "string"}},
+              "actors": {"type": "array", "items": {"type": "string"}},
+              "malware": {"type": "array", "items": {"type": "string"}},
+              "victims": {"type": "array", "items": {"type": "string"}},
+              "vendors_products": {"type": "array", "items": {"type": "string"}},
+              "event_time": {"type": ["string", "null"]},
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type", "value", "claim_status", "evidence"],
+                  "properties": {
+                    "type": {"type": "string", "minLength": 1},
+                    "value": {"type": "string", "minLength": 1},
+                    "claim_status": {
+                      "type": "string",
+                      "enum": ["confirmed", "unverified", "disputed"]
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {"type": "string", "minLength": 1},
+                      "minItems": 1
+                    }
+                  }
+                }
+              },
+              "impact": {"type": "array", "items": {"type": "string"}},
+              "exploitation": {"type": "array", "items": {"type": "string"}},
+              "source_role": {
+                "type": "string",
+                "enum": [
+                  "official",
+                  "vendor",
+                  "victim",
+                  "law_enforcement",
+                  "news",
+                  "researcher",
+                  "community",
+                  "unknown"
+                ]
+              },
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+            }
+          }
         }
       }
     }
