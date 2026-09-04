@@ -9,6 +9,8 @@ from types import MappingProxyType
 from typing import Mapping, Protocol, TypeAlias, runtime_checkable
 from zoneinfo import ZoneInfo
 
+from mti_digest.domain.incidents import ObservationFeatures
+
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
 
@@ -145,6 +147,7 @@ class ChunkResult:
     chunk_index: int
     message_ids: tuple[int, ...]
     content: str
+    observations: tuple[ObservationFeatures, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,6 +14,30 @@ def schema_dir() -> Path:
     return Path(__file__).parents[1] / "mti_digest" / "schemas"
 
 
+def _default_observation(*, message_id: int = 1) -> dict[str, object]:
+    return {
+        "event_type": "vulnerability",
+        "identifiers": ["CVE-2026-0001"],
+        "actors": [],
+        "malware": [],
+        "victims": [],
+        "vendors_products": [],
+        "event_time": None,
+        "facts": [
+            {
+                "type": "affected_product",
+                "value": "Example product",
+                "claim_status": "unverified",
+                "evidence": [f"message:{message_id}"],
+            }
+        ],
+        "impact": [],
+        "exploitation": [],
+        "source_role": "news",
+        "confidence": 0.8,
+    }
+
+
 def extraction_payload(*, message_id: int = 1, rule_id: str = "vulnerability-high"):
     return {
         "accounts": [
@@ -22,6 +46,7 @@ def extraction_payload(*, message_id: int = 1, rule_id: str = "vulnerability-hig
                 "disposition": "matched",
                 "matched_rule_ids": [rule_id],
                 "evidence": ["CVE-2026-0001 is explicitly named."],
+                "observation": _default_observation(message_id=message_id),
             }
         ]
     }
@@ -279,3 +304,45 @@ def test_extraction_rejects_unsupported_evidence_as_analysis_failure(
 
     with pytest.raises(ValidationError, match="unsupported analyzer evidence"):
         validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+
+def _observation_payload() -> dict[str, object]:
+    return {
+        "event_type": "breach",
+        "identifiers": [],
+        "actors": ["xyz"],
+        "malware": [],
+        "victims": ["acme"],
+        "vendors_products": [],
+        "event_time": "2026-08-25T00:00:00Z",
+        "facts": [
+            {
+                "type": "exfiltration",
+                "value": "200 GB",
+                "claim_status": "confirmed",
+                "evidence": ["message:42"],
+            }
+        ],
+        "impact": ["exfiltration"],
+        "exploitation": [],
+        "source_role": "news",
+        "confidence": 0.92,
+    }
+
+
+def test_extraction_requires_evidenced_observation_features(schema_dir: Path) -> None:
+    payload = extraction_payload(message_id=42)
+    payload["accounts"][0]["observation"] = _observation_payload()
+    result = validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
+    assert result.observations[0].message_id == 42
+
+
+def test_extraction_rejects_fact_without_message_evidence(schema_dir: Path) -> None:
+    payload = extraction_payload(message_id=42)
+    observation = _observation_payload()
+    fact = dict(observation["facts"][0])  # type: ignore[index]
+    fact["evidence"] = []
+    observation["facts"] = [fact]
+    payload["accounts"][0]["observation"] = observation
+    with pytest.raises(ValidationError, match="evidence"):
+        validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
