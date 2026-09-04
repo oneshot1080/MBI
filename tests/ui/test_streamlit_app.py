@@ -95,7 +95,11 @@ def test_docs_page_search_interaction() -> None:
     assert not app.exception
     app.text_input[0].set_value("checkpoint").run()
     assert not app.exception
+    assert any("Showing first 20 results" in item.value for item in app.markdown)
+
+    app.text_input[0].set_value("Kiểm tra sức khoẻ").run()
     assert not app.exception
+    assert any("Found 3 matching line(s):" in item.value for item in app.markdown)
 
 
 def test_switch_to_operations_without_exception() -> None:

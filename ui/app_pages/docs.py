@@ -58,7 +58,10 @@ search_query = st.text_input(
 if search_query.strip():
     results = search_docs(search_query)
     if results:
-        st.write(f"Found {len(results)} matching line(s):")
+        if len(results) > 20:
+            st.write(f"Showing first 20 results (out of {len(results)}):")
+        else:
+            st.write(f"Found {len(results)} matching line(s):")
         for res in results[:20]:
             with st.container(border=True):
                 st.write(f"`{res.path}` (line {res.line_number}) — *{res.heading}*")

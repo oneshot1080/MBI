@@ -883,4 +883,4 @@ git log -n 5 --oneline
 git revert --no-edit HEAD
 sudo /usr/local/libexec/mti-admin-privileged sync
 ```
-- **Bằng chứng đạt yêu cầu:** Git tạo commit revert đảo ngược thay đổi, file cấu hình trở về trạng thái đã kiểm chứng trước đó, audit log ghi nhận phiên rollback, và lệnh `sudo ./deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.
+- **Bằng chứng đạt yêu cầu:** Git tạo commit revert đảo ngược thay đổi, file cấu hình trở về trạng thái đã kiểm chứng trước đó, audit log ghi nhận phiên rollback, và lệnh `sudo /home/user/SNI/deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.
