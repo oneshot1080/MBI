@@ -2,7 +2,7 @@
 
 ## 1. Trạng thái và mục tiêu
 
-- Trạng thái: đề xuất thiết kế, chưa triển khai.
+- Trạng thái: thiết kế đã thống nhất, chưa triển khai.
 - Phạm vi: MTI modular monolith hiện tại.
 - Mục tiêu chính: người quản trị không phải đọc lại cùng một vụ việc khi nhiều nguồn đăng lại ở các batch khác nhau.
 - Nguyên tắc an toàn: chỉ loại khi đủ bằng chứng; mọi trường hợp không chắc chắn tiếp tục được phân tích và giữ lại.
@@ -13,6 +13,10 @@ Hệ thống phải phân biệt bốn khái niệm:
 2. `Observation`: các đặc trưng và tuyên bố được trích từ một message.
 3. `Incident`: một vụ việc tồn tại xuyên nguồn và xuyên batch.
 4. `IncidentRevision`: một thay đổi có ý nghĩa đối với incident đã biết.
+
+Tên gọi vận hành “cache sự việc” chỉ khả năng ghi nhớ và đối chiếu xuyên batch. Dữ liệu
+này là incident registry bền vững, có audit và migration; không phải cache có thể xóa
+tùy ý hoặc tái tạo mà không ảnh hưởng quyết định suppression.
 
 Ví dụ: hai báo cùng đưa tin ransomware XYZ tấn công Công ty ABC là hai observation của một incident. Nếu bài sau chỉ nhắc lại dữ kiện cũ thì bị loại. Nếu bài sau bổ sung việc đánh cắp 200 GB dữ liệu thì tạo revision mới.
 
@@ -35,7 +39,9 @@ Nguồn có thẩm quyền được xác định bởi config và metadata đã 
 - CVE/advisory có định danh ổn định được liên kết bằng định danh đó.
 - Với tấn công, ransomware, breach hoặc campaign, cùng actor và victim không đủ để mặc định là cùng incident.
 - Một cuộc tấn công xuất hiện sau thời gian dài mặc định là incident mới, trừ khi nguồn thể hiện rõ đó là cập nhật hoặc diễn biến tiếp theo.
-- Không gộp chỉ vì title, URL hoặc một từ khóa giống nhau.
+- Không merge hai incident chỉ vì title hoặc từ khóa giống nhau. Exact canonical URL hoặc
+  content hash chỉ được deduplicate cùng một source observation; nó không tự chứng minh
+  hai sự việc khác nguồn là cùng incident.
 
 ### 2.3 Trách nhiệm của Codex
 
@@ -49,7 +55,25 @@ Codex chỉ trích xuất `ObservationFeatures` và evidence. Codex không:
 
 Không thêm `suggested_relation` trong mô hình single-LLM hiện tại. Khái niệm này chỉ có giá trị nếu sau này có một LLM correlation riêng được cung cấp candidate incidents.
 
-### 2.4 Một nguồn trạng thái duy nhất
+### 2.4 Matching và lifecycle TTL
+
+Resolver so khớp theo thứ tự bảo thủ: exact stable identifier; canonical URL hoặc
+content hash; sau đó mới tới composite anchors phù hợp event type. Cùng actor và victim
+không đủ để tự động gộp. Nhiều candidate hoặc bằng chứng continuation không rõ ràng phải
+trả `UNCERTAIN` và fail-open.
+
+Lifecycle TTL mặc định:
+
+- CVE/advisory có stable identifier: không TTL cứng;
+- ransomware, breach hoặc attack: 90 ngày;
+- campaign hoặc malware activity: 180 ngày;
+- generic security event: 30 ngày.
+
+TTL và threshold là typed config có constraint. Exact URL/content hash vẫn có thể nhận
+ra repost cũ, nhưng incident ngoài lifecycle window không được suppress nếu không có
+bằng chứng continuation.
+
+### 2.5 Một nguồn trạng thái duy nhất
 
 Không thêm incident database song song với `state.json`. Toàn bộ operational state được chuyển sang một SQLite database duy nhất:
 
@@ -324,6 +348,7 @@ Architecture gates hiện tại phải được mở rộng để kiểm tra:
 - Codex trả ObservationFeatures.
 - Resolver ghi quyết định và incident history.
 - Báo cáo vẫn giữ tin như hiện tại.
+- Suppression counter và audit reason được ghi nhưng không thay đổi report projection.
 - So sánh quyết định với dữ liệu thực tế qua vài batch.
 
 ### Giai đoạn 3: enforce mode

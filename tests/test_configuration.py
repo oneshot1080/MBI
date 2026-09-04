@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
+import mti_digest.configuration as configuration
 from mti_digest.configuration import ProductionConfig, load_production_config
+from mti_digest.configuration.models import IncidentMode, IncidentPolicyConfig
 from mti_digest.errors import ConfigError
 
 
@@ -113,6 +116,22 @@ delivery_retry_delay_seconds = 2.0
 report_days = 30
 """,
         ),
+        (
+            "incidents.toml",
+            """[incidents]
+mode = "shadow"
+identity_threshold = 0.95
+duplicate_threshold = 0.98
+attack_ttl_days = 90
+campaign_ttl_days = 180
+generic_ttl_days = 30
+authoritative_sources = ["cisa.gov", "cert.gov.vn"]
+material_fact_types = ["kev", "active_exploitation"]
+
+[incidents.entity_aliases]
+"lockbit 3.0" = "lockbit"
+""",
+        ),
     )
 
 
@@ -203,4 +222,264 @@ def test_rejects_overlapping_trigger_schedule(tmp_path, environment):
         includes[0][1].replace('active_end = "18:00"', 'active_end = "06:00"'),
     )
     with pytest.raises(ConfigError, match=r"service\.trigger\.active_end"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_loads_typed_incident_policy_in_shadow_mode(tmp_path, environment):
+    config = load_production_config(_write_config(tmp_path, *_valid_includes()), environment)
+
+    assert config.incidents.mode == "shadow"
+    assert config.incidents.stable_identifier_ttl_days is None
+    assert config.incidents.entity_aliases["lockbit 3.0"] == "lockbit"
+    with pytest.raises(TypeError):
+        config.incidents.entity_aliases["lockbit 3.0"] = "changed"  # type: ignore[index]
+
+
+def test_incident_mode_has_only_the_approved_values() -> None:
+    assert get_args(IncidentMode) == ("shadow", "enforce")
+
+
+def test_checked_in_incident_policy_has_all_approved_defaults(environment) -> None:
+    root = Path(__file__).resolve().parents[1]
+    config = load_production_config(root / "config" / "production.toml", environment)
+
+    assert config.incidents == IncidentPolicyConfig(
+        mode="shadow",
+        identity_threshold=0.95,
+        duplicate_threshold=0.98,
+        attack_ttl_days=90,
+        campaign_ttl_days=180,
+        generic_ttl_days=30,
+        stable_identifier_ttl_days=None,
+        authoritative_sources=("cisa.gov", "cert.gov.vn"),
+        material_fact_types=(
+            "public_poc",
+            "kev",
+            "active_exploitation",
+            "patch_workaround",
+            "new_victim_product",
+            "exfiltration_leak",
+            "scope_impact",
+            "attribution_ioc_ttp",
+            "recovery_status",
+            "authoritative_confirmation",
+        ),
+        entity_aliases={"lockbit 3.0": "lockbit"},
+    )
+
+
+@pytest.mark.parametrize("threshold", [0, 1])
+def test_accepts_incident_threshold_boundaries(tmp_path, environment, threshold):
+    includes = list(_valid_includes())
+    incidents = includes[-1][1].replace(
+        "identity_threshold = 0.95", f"identity_threshold = {threshold}"
+    )
+    incidents = incidents.replace(
+        "duplicate_threshold = 0.98", f"duplicate_threshold = {threshold}"
+    )
+    includes[-1] = ("incidents.toml", incidents)
+
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+
+    assert config.incidents.identity_threshold == threshold
+    assert config.incidents.duplicate_threshold == threshold
+
+
+@pytest.mark.parametrize("field", ["attack_ttl_days", "campaign_ttl_days", "generic_ttl_days"])
+def test_rejects_quoted_incident_ttls_with_full_paths(tmp_path, environment, field):
+    includes = list(_valid_includes())
+    incidents = includes[-1][1]
+    value = {"attack_ttl_days": "90", "campaign_ttl_days": "180", "generic_ttl_days": "30"}[field]
+    includes[-1] = (
+        "incidents.toml",
+        incidents.replace(f"{field} = {value}", f'{field} = "{value}"'),
+    )
+
+    with pytest.raises(ConfigError, match=rf"incidents\.{field}"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_incident_aliases_are_trusted_config_with_bundle_provenance(tmp_path, environment):
+    includes = list(_valid_includes())
+    first = load_production_config(_write_config(tmp_path, *includes), environment)
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace('"lockbit 3.0" = "lockbit"', '"lockbit black" = "lockbit"'),
+    )
+    second = load_production_config(_write_config(tmp_path, *includes), environment)
+
+    assert first.incidents.entity_aliases == {"lockbit 3.0": "lockbit"}
+    assert second.incidents.entity_aliases == {"lockbit black": "lockbit"}
+    assert first.bundle_hash != second.bundle_hash
+
+
+def test_incident_aliases_are_canonicalized_before_storage(tmp_path, environment):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace('"lockbit 3.0" = "lockbit"', '" Straße " = " ROOT "'),
+    )
+
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+
+    assert config.incidents.entity_aliases == {"strasse": "root"}
+
+
+def test_rejects_normalized_incident_alias_key_collisions(tmp_path, environment):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace(
+            '"lockbit 3.0" = "lockbit"', '" LockBit " = "alpha"\nlockbit = "beta"'
+        ),
+    )
+
+    with pytest.raises(ConfigError, match=r"incidents\.entity_aliases.*duplicate"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+@pytest.mark.parametrize(
+    "alias",
+    ['"   " = "lockbit"', 'lockbit = "   "'],
+)
+def test_rejects_blank_canonical_incident_aliases(tmp_path, environment, alias):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace('"lockbit 3.0" = "lockbit"', alias),
+    )
+
+    with pytest.raises(ConfigError, match=r"incidents\.entity_aliases"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+@pytest.mark.parametrize(
+    "aliases",
+    [
+        '" LOCKBIT " = "lockbit"',
+        'alpha = " BETA "\nbeta = "gamma"\ngamma = " Alpha "',
+    ],
+)
+def test_rejects_incident_alias_cycles_after_normalization(tmp_path, environment, aliases):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace('"lockbit 3.0" = "lockbit"', aliases),
+    )
+
+    with pytest.raises(ConfigError, match=r"incidents\.entity_aliases.*cycles"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+@pytest.mark.parametrize("field", ["identity_threshold", "duplicate_threshold"])
+def test_rejects_huge_incident_thresholds_with_full_paths(tmp_path, environment, field):
+    includes = list(_valid_includes())
+    old = {"identity_threshold": "0.95", "duplicate_threshold": "0.98"}[field]
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace(f"{field} = {old}", f"{field} = {10**400}"),
+    )
+
+    with pytest.raises(ConfigError, match=rf"incidents\.{field}"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["identity_threshold", "duplicate_threshold", "attack_ttl_days"],
+)
+def test_rejects_boolean_incident_numbers_with_full_paths(tmp_path, environment, field):
+    includes = list(_valid_includes())
+    old = {
+        "identity_threshold": "0.95",
+        "duplicate_threshold": "0.98",
+        "attack_ttl_days": "90",
+    }[field]
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace(f"{field} = {old}", f"{field} = true"),
+    )
+
+    with pytest.raises(ConfigError, match=rf"incidents\.{field}"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_incident_policy_types_are_exported_from_configuration_package() -> None:
+    assert configuration.IncidentMode is IncidentMode
+    assert configuration.IncidentPolicyConfig is IncidentPolicyConfig
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ('mode = "shadow"', 'mode = "observe"', r"incidents\.mode"),
+        (
+            "identity_threshold = 0.95",
+            "identity_threshold = 1.01",
+            r"incidents\.identity_threshold",
+        ),
+        (
+            "duplicate_threshold = 0.98",
+            "duplicate_threshold = -0.01",
+            r"incidents\.duplicate_threshold",
+        ),
+        ("attack_ttl_days = 90", "attack_ttl_days = 0", r"incidents\.attack_ttl_days"),
+        ("campaign_ttl_days = 180", "campaign_ttl_days = 0", r"incidents\.campaign_ttl_days"),
+        ("generic_ttl_days = 30", "generic_ttl_days = 0", r"incidents\.generic_ttl_days"),
+    ],
+)
+def test_rejects_invalid_incident_policy_values_with_full_paths(
+    tmp_path, environment, old, new, path
+):
+    includes = list(_valid_includes())
+    includes[-1] = ("incidents.toml", includes[-1][1].replace(old, new))
+
+    with pytest.raises(ConfigError, match=path):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_rejects_unknown_incident_policy_key_with_full_path(tmp_path, environment):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace("[incidents]\n", "[incidents]\nunknown = true\n"),
+    )
+
+    with pytest.raises(ConfigError, match=r"incidents\.unknown"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        (
+            'authoritative_sources = ["cisa.gov", "cert.gov.vn"]',
+            'authoritative_sources = ["cisa.gov", "cisa.gov"]',
+            r"incidents\.authoritative_sources",
+        ),
+        (
+            'material_fact_types = ["kev", "active_exploitation"]',
+            'material_fact_types = ["kev", "kev"]',
+            r"incidents\.material_fact_types",
+        ),
+    ],
+)
+def test_rejects_duplicate_incident_policy_entries(tmp_path, environment, old, new, path):
+    includes = list(_valid_includes())
+    includes[-1] = ("incidents.toml", includes[-1][1].replace(old, new))
+
+    with pytest.raises(ConfigError, match=path):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_rejects_incident_alias_cycles_with_full_path(tmp_path, environment):
+    includes = list(_valid_includes())
+    includes[-1] = (
+        "incidents.toml",
+        includes[-1][1].replace(
+            '"lockbit 3.0" = "lockbit"', 'lockbit = "lockbit 3.0"\n"lockbit 3.0" = "lockbit"'
+        ),
+    )
+
+    with pytest.raises(ConfigError, match=r"incidents\.entity_aliases"):
         load_production_config(_write_config(tmp_path, *includes), environment)

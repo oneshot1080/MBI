@@ -4,6 +4,8 @@ from .loader import load_production_config
 from .models import (
     CodexProviderConfig,
     ComponentConfig,
+    IncidentMode,
+    IncidentPolicyConfig,
     PipelineConfig,
     ProductionConfig,
     ProvidersConfig,
@@ -21,6 +23,8 @@ from .models import (
 __all__ = [
     "CodexProviderConfig",
     "ComponentConfig",
+    "IncidentMode",
+    "IncidentPolicyConfig",
     "PipelineConfig",
     "ProductionConfig",
     "ProvidersConfig",

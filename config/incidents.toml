@@ -1,0 +1,23 @@
+[incidents]
+mode = "shadow"
+identity_threshold = 0.95
+duplicate_threshold = 0.98
+attack_ttl_days = 90
+campaign_ttl_days = 180
+generic_ttl_days = 30
+authoritative_sources = ["cisa.gov", "cert.gov.vn"]
+material_fact_types = [
+  "public_poc",
+  "kev",
+  "active_exploitation",
+  "patch_workaround",
+  "new_victim_product",
+  "exfiltration_leak",
+  "scope_impact",
+  "attribution_ioc_ttp",
+  "recovery_status",
+  "authoritative_confirmation",
+]
+
+[incidents.entity_aliases]
+"lockbit 3.0" = "lockbit"
