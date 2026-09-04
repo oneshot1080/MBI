@@ -8,15 +8,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 QUALITY_COMMANDS = (
-    "uv run ruff check .",
-    "uv run ruff format --check .",
-    "uv run mypy mti_digest scripts",
-    "uv run pytest -q",
+    ("uv", "run", "ruff", "check", "."),
+    ("uv", "run", "ruff", "format", "--check", "."),
+    ("uv", "run", "mypy", "mti_digest", "scripts", "ui"),
+    ("uv", "run", "pytest", "-q"),
 )
 
 
-def _run(command: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=ROOT, shell=True, capture_output=True, text=True)
+def _run(command: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
 
 
 def main() -> int:
@@ -24,7 +24,7 @@ def main() -> int:
     for command in QUALITY_COMMANDS:
         result = _run(command)
         if result.returncode:
-            failures.append(f"{command} failed:\\n{result.stdout}{result.stderr}")
+            failures.append(f"{' '.join(command)} failed:\\n{result.stdout}{result.stderr}")
     if failures:
         print("\\n".join(failures), file=sys.stderr)
         return 1
