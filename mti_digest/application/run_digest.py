@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from mti_digest.application.incident_ports import DeliveryOutboxRepository
+from mti_digest.application.outbox import OutboxDispatcher
 from mti_digest.application.ports import (
     Analyzer,
     CheckpointStore,
@@ -21,12 +23,15 @@ from mti_digest.application.ports import (
     RunManifestStore,
 )
 from mti_digest.application.stages import canonical_message_json, chunk_messages
+from mti_digest.domain.incidents import DeliveryOutboxItem
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
     Checkpoint,
+    DeliveryReceipt,
     Message,
+    RenderedReport,
     ReportContext,
     RunManifest,
     RunOutcome,
@@ -82,6 +87,7 @@ class RunDigestDependencies:
     reports: ReportStore
     publisher: ReportPublisher
     clock: Callable[[], datetime]
+    outbox: DeliveryOutboxRepository | None = None
 
 
 class RunDigest:
@@ -98,6 +104,8 @@ class RunDigest:
             )
             dependencies.manifests.write_manifest(manifest)
             try:
+                if dependencies.outbox is not None and not request.dry_run:
+                    await OutboxDispatcher(dependencies.outbox, dependencies.publisher).drain()
                 messages = (
                     _ordered(request.messages)
                     if request.messages is not None
@@ -157,7 +165,12 @@ class RunDigest:
                     dependencies.manifests.write_manifest(finished)
                     return RunOutcome("dry_run", run_id, report_path, messages[-1].id)
 
-                receipt = await dependencies.publisher.publish(report, report_path)
+                if dependencies.outbox is None:
+                    receipt = await dependencies.publisher.publish(report, report_path)
+                else:
+                    receipt = await self._deliver_via_outbox(
+                        run_id, report, report_path, started_at, dependencies
+                    )
                 delivered = replace(
                     manifest,
                     status="delivered",
@@ -210,6 +223,43 @@ class RunDigest:
             source_links={item.id: item.url for item in messages},
         )
         return analysis, len(chunks)
+
+    async def _deliver_via_outbox(
+        self,
+        run_id: str,
+        report: RenderedReport,
+        report_path: Path,
+        started_at: datetime,
+        dependencies: RunDigestDependencies,
+    ) -> DeliveryReceipt:
+        """Enqueue the current report, then drain; a terminal item never blocks redelivery."""
+        assert dependencies.outbox is not None
+        outbox = dependencies.outbox
+        existing = outbox.get(run_id)
+        if existing is None:
+            item = DeliveryOutboxItem(run_id, run_id, report_path, report.summary)
+            outbox.enqueue(item)
+        elif existing.status == "pending":
+            item = existing
+        elif (
+            existing.status == "delivered"
+            and existing.summary_message_id is not None
+            and existing.document_message_id is not None
+        ):
+            return DeliveryReceipt(existing.summary_message_id, existing.document_message_id)
+        else:
+            retry_id = f"{run_id}:{int(started_at.timestamp())}"
+            item = DeliveryOutboxItem(retry_id, run_id, report_path, report.summary)
+            outbox.enqueue(item)
+        await OutboxDispatcher(outbox, dependencies.publisher).drain()
+        current = outbox.get(item.delivery_id)
+        if (
+            current is None
+            or current.summary_message_id is None
+            or current.document_message_id is None
+        ):
+            raise DeliveryError(f"outbox delivery {item.delivery_id!r} is incomplete")
+        return DeliveryReceipt(current.summary_message_id, current.document_message_id)
 
 
 def _ordered(messages: Sequence[Message]) -> tuple[Message, ...]:
