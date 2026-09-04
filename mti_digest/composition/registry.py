@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Generic, Protocol, TypeVar
+from typing import Generic, Protocol, TypeVar, runtime_checkable
 
 import aiohttp
 
+from mti_digest.application.incident_ports import OperationalStore
 from mti_digest.application.ports import (
     Analyzer,
     CheckpointStore,
@@ -83,6 +84,14 @@ class StateRepositories(Protocol):
     def manifests(self) -> RunManifestStore: ...
 
 
+@runtime_checkable
+class OperationalStateRepositories(StateRepositories, Protocol):
+    """State foundation that also owns the incident operational store."""
+
+    @property
+    def operational_store(self) -> OperationalStore: ...
+
+
 class StateStoreBuilder(Protocol):
     def __call__(self, state_dir: Path) -> StateRepositories: ...
 
@@ -122,6 +131,7 @@ __all__ = [
     "DispatchPolicyBuilder",
     "DuplicateComponentError",
     "NamedRegistry",
+    "OperationalStateRepositories",
     "PublisherBuilder",
     "RendererBuilder",
     "ReportStoreBuilder",

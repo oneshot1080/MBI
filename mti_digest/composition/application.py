@@ -12,6 +12,8 @@ from types import MappingProxyType
 import aiohttp
 
 from mti_digest.adapters.state.checkpoint import FilesystemRunLock
+from mti_digest.application.incident_ports import OperationalStore
+from mti_digest.application.incidents import IncidentResolver
 from mti_digest.application.ports import (
     Analyzer,
     MaintenanceMessageSource,
@@ -27,6 +29,7 @@ from mti_digest.application.stages import chunk_messages
 from mti_digest.composition.builtins import create_builtin_registry
 from mti_digest.composition.registry import (
     ComponentRegistry,
+    OperationalStateRepositories,
     PublisherBuilder,
     ReportStoreBuilder,
     StateRepositories,
@@ -62,6 +65,7 @@ class Application:
     _report_store_builder: ReportStoreBuilder
     _dispatch_policy_builder: Callable[[ProductionConfig], DispatchPolicy]
     _state_dir: Path
+    _operational_store: OperationalStore | None = None
 
     async def bootstrap(self) -> Checkpoint:
         existing = self._repositories.checkpoints.load()
@@ -186,6 +190,7 @@ class Application:
             retention_days=self.config.retention.report_days,
             dry_run=dry_run,
         )
+        operational_store = self._operational_store
         dependencies = RunDigestDependencies(
             source=self._source,
             checkpoints=self._repositories.checkpoints,
@@ -196,6 +201,10 @@ class Application:
             reports=self._report_store_builder(directory, self.config.retention.report_days),
             publisher=self._publisher_builder(self.config, http),
             clock=lambda: datetime.now(UTC),
+            operational_store=operational_store,
+            incident_resolver=(
+                IncidentResolver(self.config.incidents) if operational_store is not None else None
+            ),
         )
         return request, dependencies
 
@@ -211,12 +220,18 @@ class ApplicationFactory:
         repositories = self._registry.state_stores.resolve(config.components.state_store)(
             self._state_dir
         )
+        operational_store = (
+            repositories.operational_store
+            if isinstance(repositories, OperationalStateRepositories)
+            else None
+        )
         return Application(
             config=config,
             _source=self._registry.sources.resolve(config.components.source)(config),
             _analyzer=self._registry.analyzers.resolve(config.components.analyzer)(config),
             _renderer=self._registry.renderers.resolve(config.components.renderer)(config),
             _repositories=repositories,
+            _operational_store=operational_store,
             _publisher_builder=self._registry.publishers.resolve(config.components.publisher),
             _report_store_builder=self._registry.report_stores.resolve(
                 config.components.report_store
