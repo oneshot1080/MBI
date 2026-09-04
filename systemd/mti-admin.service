@@ -7,12 +7,14 @@ Wants=network-online.target
 Type=simple
 User=mti-admin
 Group=mti-admin
+SupplementaryGroups=mti-digest
 WorkingDirectory=/var/lib/mti-digest/runtime
 EnvironmentFile=/etc/mti-admin/mti-admin.env
 ExecStart=/var/lib/mti-digest/runtime/.venv/bin/streamlit run /var/lib/mti-digest/runtime/ui/streamlit_app.py --server.address=${MTI_ADMIN_TAILSCALE_IP} --server.port=8501
 Restart=on-failure
 RestartSec=5s
 ProtectSystem=strict
+ReadWritePaths=/var/lib/mti-digest /etc/systemd/system /var/backups/mti-digest /var/log/mti-digest
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

@@ -541,6 +541,7 @@ ensure_admin_layout() {
         useradd --system --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
     fi
     usermod -aG "$SERVICE_USER" "$ADMIN_USER" >/dev/null 2>&1 || :
+    [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"
@@ -610,7 +611,7 @@ install_admin_service() {
         "$SYSTEMD_ANALYZE" verify "$ADMIN_SERVICE_DST" 2>/dev/null || :
     fi
     "$SYSTEMCTL" daemon-reload
-    "$SYSTEMCTL" enable "${ADMIN_SERVICE_DST##*/}"
+    "$SYSTEMCTL" enable --now "${ADMIN_SERVICE_DST##*/}"
 }
 
 install_admin() {

@@ -36,7 +36,12 @@ def test_admin_service_is_tailscale_bound_and_hardened() -> None:
     assert "--server.address=${MTI_ADMIN_TAILSCALE_IP}" in unit
     assert "User=mti-admin" in unit
     assert "Group=mti-admin" in unit
+    assert "SupplementaryGroups=mti-digest" in unit
     assert "ProtectSystem=strict" in unit
+    assert (
+        "ReadWritePaths=/var/lib/mti-digest /etc/systemd/system "
+        "/var/backups/mti-digest /var/log/mti-digest" in unit
+    )
     assert "NoNewPrivileges=true" not in unit  # sudo needs setuid elevation
     assert "RestrictSUIDSGID=true" not in unit  # sudo needs setuid elevation
     assert "0.0.0.0" not in unit
@@ -101,6 +106,8 @@ def test_deploy_sh_admin_install_validates_tailscale_ip_and_modes() -> None:
     assert "/usr/local/libexec/mti-admin-privileged" in deploy
     assert "/etc/sudoers.d/mti-admin" in deploy
     assert "mti-admin.service" in deploy
+    assert 'chmod 0750 "$STATE_DIR"' in deploy
+    assert 'enable --now "${ADMIN_SERVICE_DST##*/}"' in deploy
 
 
 def test_deploy_admin_tailscale_ip_validation(tmp_path: Path) -> None:
@@ -223,4 +230,4 @@ def test_deploy_install_admin_lifecycle(tmp_path: Path) -> None:
 
     log_content = log_file.read_text(encoding="utf-8")
     assert "daemon-reload" in log_content
-    assert "enable mti-admin.service" in log_content
+    assert "enable --now mti-admin.service" in log_content
