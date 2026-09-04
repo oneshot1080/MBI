@@ -29,6 +29,7 @@ Modelfile
 .claude/
 .pytest_cache/
 .pytest-tmp/
+.pytest_tmp/
 .pytest-tmp-current/
 .test-tmp/
 .uv-cache/

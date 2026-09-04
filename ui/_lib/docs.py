@@ -280,7 +280,7 @@ def doc_help(doc_id: str) -> str:
     entry = docs_for(doc_id)
     lines = [
         f"[{doc_id}] {entry.summary}",
-        f"Reference: {entry.path} -> {entry.heading}",
+        f"Reference: {entry.path.as_posix()} -> {entry.heading}",
     ]
     if entry.valid_values:
         lines.append(f"Valid values: {entry.valid_values}")

@@ -143,9 +143,12 @@ backup_state() {
     else
         return 0
     fi
-    install -d -m 0700 "$BACKUP_DIR"
+    install -d -m 0750 "$BACKUP_DIR"
+    chmod 0750 "$BACKUP_DIR" 2>/dev/null || :
+    chgrp "$SERVICE_USER" "$BACKUP_DIR" 2>/dev/null || :
     tar -C "$STATE_DIR" -czf "$backup_path" "$@"
-    chmod 0600 "$backup_path"
+    chgrp "$SERVICE_USER" "$backup_path" 2>/dev/null || :
+    chmod 0640 "$backup_path"
     BACKUP_ARCHIVE=$backup_path
     echo "State backup created: $backup_path"
 }
@@ -542,7 +545,7 @@ ensure_admin_layout() {
     fi
     usermod -aG "$SERVICE_USER" "$ADMIN_USER" >/dev/null 2>&1 || :
     [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
-    install -d -m 0750 "$ADMIN_ENV_DIR"
+    install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"
     install -d -m 0755 "$SUDOERS_DIR"
