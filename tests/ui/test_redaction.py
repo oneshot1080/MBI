@@ -69,6 +69,7 @@ def test_every_allowlisted_operation_has_a_fixed_failure_summary(monkeypatch: ob
         "Unread export failed.",
         "Readiness checks failed.",
         "Quality gate failed.",
+        "Checkpoint reset failed.",
     ]
 
 

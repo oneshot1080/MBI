@@ -56,10 +56,13 @@ def test_registry_preserves_only_current_operations_with_risk_metadata() -> None
         "run-dry",
         "run",
         "bootstrap",
+        "reset-checkpoint",
     )
     assert operation_spec("status").risk is OperationRisk.READ_ONLY
     assert operation_spec("run").confirmation_required is True
     assert operation_spec("bootstrap").confirmation_required is True
+    assert operation_spec("reset-checkpoint").confirmation_required is True
+    assert operation_spec("reset-checkpoint").risk is OperationRisk.CHECKPOINT_CHANGE
 
 
 def test_registry_rejects_unknown_operation() -> None:

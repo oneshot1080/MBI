@@ -44,6 +44,10 @@ _SUMMARIES: dict[UiOperation, tuple[str, str]] = {
         "Quality gate completed.",
         "Quality gate failed.",
     ),
+    UiOperation.RESET_CHECKPOINT: (
+        "Checkpoint reset completed.",
+        "Checkpoint reset failed.",
+    ),
 }
 
 

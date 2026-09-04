@@ -127,6 +127,20 @@ class Application:
             self.rebase(checkpoint)
             return previous, checkpoint, len(messages)
 
+    async def reset_checkpoint_to_latest(self) -> tuple[int, int]:
+        """Atomically advance or reset the checkpoint to the newest message in the channel."""
+        with _run_lock(self._state_dir / "run.lock"):
+            latest_id = await self._source.latest_message_id()
+            if latest_id <= 0:
+                raise StateError("cannot reset checkpoint from an empty source channel")
+            existing = self._repositories.checkpoints.load()
+            previous = 0 if existing is None else existing.last_processed_message_id
+            if existing is None:
+                self._repositories.checkpoints.bootstrap(latest_id)
+            else:
+                self.rebase(latest_id)
+            return previous, latest_id
+
     async def analyze_recent(self, limit: int, output_path: Path) -> int:
         """Analyze a bounded source sample without delivery or checkpoint mutation."""
         if limit < 1:

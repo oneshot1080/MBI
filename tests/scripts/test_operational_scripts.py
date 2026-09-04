@@ -16,6 +16,7 @@ from scripts import analyze_recent_mti, rebase_recent_mti
         "analyze_recent_mti.py",
         "export_unread_mti.py",
         "rebase_recent_mti.py",
+        "reset_checkpoint_to_latest.py",
         "check_production_readiness.py",
         "setup_telegram_session.py",
     ),
@@ -51,6 +52,30 @@ async def test_rebase_delegates_the_atomic_operation_to_the_composed_application
 
     assert checkpoint == 6
     assert rebased == [3]
+
+
+@pytest.mark.asyncio
+async def test_reset_checkpoint_delegates_to_the_composed_application(
+    monkeypatch, tmp_path: Path
+) -> None:
+    called = False
+
+    async def reset_checkpoint_to_latest() -> tuple[int, int]:
+        nonlocal called
+        called = True
+        return 65000, 65620
+
+    application = SimpleNamespace(
+        reset_checkpoint_to_latest=reset_checkpoint_to_latest,
+    )
+    from scripts import reset_checkpoint_to_latest as reset_script
+
+    monkeypatch.setattr(reset_script, "load_application", lambda *_: application)
+
+    checkpoint = await reset_script.reset_to_latest(Path("production.toml"), tmp_path / ".env")
+
+    assert checkpoint == 65620
+    assert called is True
 
 
 @pytest.mark.asyncio

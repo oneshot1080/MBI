@@ -22,6 +22,7 @@ class UiOperation(str, Enum):
     EXPORT_UNREAD = "export-unread"
     READINESS = "readiness"
     QUALITY = "quality"
+    RESET_CHECKPOINT = "reset-checkpoint"
 
 
 @dataclass(frozen=True, slots=True)
