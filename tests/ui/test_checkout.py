@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from ui._lib.checkout import ConfigError, revert_config_change, save_config_change
+from ui._lib import checkout as checkout_lib
+from ui._lib.checkout import (
+    ConfigError,
+    revert_config_change,
+    save_config_change,
+    validate_config_change,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -60,7 +66,9 @@ def changed_service_toml() -> str:
 def test_save_config_change_validates_commits_and_audits(tmp_path: Path) -> None:
     checkout = create_checkout(tmp_path)
 
-    change = save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+    change = save_config_change(
+        checkout, "service.toml", changed_service_toml(), production_environ()
+    )
 
     assert change.commit
     assert "Ui-Action: config-save" in _git(checkout, "show", "--format=%B", "-s", change.commit)
@@ -68,12 +76,28 @@ def test_save_config_change_validates_commits_and_audits(tmp_path: Path) -> None
     assert list((checkout / ".config-backups").glob("service.*.toml"))
 
 
+def test_validate_config_change_uses_typed_loader_without_touching_checkout(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    preview = validate_config_change(
+        checkout, "service.toml", changed_service_toml(), production_environ()
+    )
+
+    assert preview.member == "service.toml"
+    assert preview.bundle_hash
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert not (checkout / ".config-backups").exists()
+
+
 def test_invalid_change_never_touches_active_bundle(tmp_path: Path) -> None:
     checkout = create_checkout(tmp_path)
     before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
 
     with pytest.raises(ConfigError):
-        save_config_change(checkout, "service.toml", "[service]\nmode = 'invalid'\n", production_environ())
+        save_config_change(
+            checkout, "service.toml", "[service]\nmode = 'invalid'\n", production_environ()
+        )
 
     assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
     assert not (checkout / ".config-backups").exists()
@@ -170,15 +194,56 @@ def test_save_rejects_dangling_symlinked_backup_directory(tmp_path: Path) -> Non
 def test_revert_config_change_uses_git_revert_and_audits(tmp_path: Path) -> None:
     checkout = create_checkout(tmp_path)
     before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
-    change = save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+    change = save_config_change(
+        checkout, "service.toml", changed_service_toml(), production_environ()
+    )
 
     reverted = revert_config_change(checkout, change, production_environ())
 
     assert reverted.commit != change.commit
     assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
-    assert "Revert \"Config change: service.toml\"" in _git(
+    assert 'Revert "Config change: service.toml"' in _git(
         checkout, "show", "--format=%s", "-s", reverted.commit
     )
     assert '"action": "config-revert"' in (checkout / "admin-audit.jsonl").read_text(
         encoding="utf-8"
+    )
+
+
+def test_save_restores_active_member_and_backup_when_commit_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    def fail_commit(*_args: object) -> str:
+        raise OSError("commit failure at C:/private/config")
+
+    monkeypatch.setattr(checkout_lib, "_git_commit", fail_commit)
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert not (checkout / ".config-backups").exists()
+
+
+def test_save_reverts_commit_and_restores_backup_when_audit_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    def fail_audit(*_args: object) -> None:
+        raise OSError("audit failure at C:/private/audit")
+
+    monkeypatch.setattr(checkout_lib, "append_audit_event", fail_audit)
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert not (checkout / ".config-backups").exists()
+    assert 'Revert "Config change: service.toml"' in _git(
+        checkout, "show", "--format=%s", "-s", "HEAD"
     )

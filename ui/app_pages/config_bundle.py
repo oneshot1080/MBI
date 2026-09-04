@@ -8,7 +8,8 @@ from pathlib import Path
 
 import streamlit as st
 
-from ui._lib.checkout import ConfigError, save_config_change
+from ui._lib import checkout as checkout_lib
+from ui._lib.checkout import save_config_change
 from ui._lib.config_bundle import declared_members, is_safe_config_text, read_bundle_file
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.output import render_result
@@ -48,6 +49,14 @@ if is_safe_config_text(content, environ):
 else:
     st.error("Configuration content cannot be displayed.")
 
+if st.button("Validate proposed change"):
+    try:
+        checkout_lib.validate_config_change(_CONFIG_PATH.parents[1], member, content, environ)
+    except Exception:
+        st.error("Configuration validation failed.")
+    else:
+        st.success("Configuration validation completed.")
+
 with st.form("config_change"):
     st.selectbox("Activation", _ACTIVATION_OPTIONS)
     confirmed = st.checkbox("I confirm this validated change should be activated")
@@ -56,7 +65,7 @@ with st.form("config_change"):
 if submitted and confirmed and is_safe_config_text(content, environ):
     try:
         save_config_change(_CONFIG_PATH.parents[1], member, content, environ)
-    except ConfigError:
+    except Exception:
         render_result(UiResult(UiOperation.VALIDATE, succeeded=False))
     else:
         render_result(UiResult(UiOperation.VALIDATE, succeeded=True))
