@@ -89,9 +89,7 @@ def test_ui_sources_exclude_raw_and_dynamic_streamlit_values() -> None:
         assert "st.code(" not in contents
         assert "st.markdown(" not in contents
         assert "st.metric(" not in contents
-        assert "st.selectbox(" not in contents
         assert "st.table(" not in contents
-        assert "st.text_input(" not in contents
         assert "st.number_input(" not in contents
         assert "data=content" not in contents
         assert "format_command" not in contents
@@ -99,6 +97,14 @@ def test_ui_sources_exclude_raw_and_dynamic_streamlit_values() -> None:
         assert "read_text_file" not in contents
         assert "read_markdown_text" not in contents
         assert "list_markdown_files" not in contents
+        if source.name == "config_bundle.py":
+            assert "st.selectbox(" in contents
+            assert "st.text_area(" in contents
+            assert "is_safe_config_text" in contents
+        else:
+            assert "st.selectbox(" not in contents
+            assert "st.text_area(" not in contents
+            assert "st.text_input(" not in contents
 
 
 def test_maintenance_never_executes_or_renders_child_process_output() -> None:

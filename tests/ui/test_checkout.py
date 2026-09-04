@@ -1,0 +1,184 @@
+"""Tests for fail-closed configuration checkout transactions."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from ui._lib.checkout import ConfigError, revert_config_change, save_config_change
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _git(checkout: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=checkout,
+        check=True,
+        shell=False,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout
+
+
+def create_checkout(tmp_path: Path) -> Path:
+    checkout = tmp_path / "checkout"
+    shutil.copytree(_PROJECT_ROOT / "config", checkout / "config")
+    _git(checkout, "init")
+    _git(checkout, "config", "user.name", "Test User")
+    _git(checkout, "config", "user.email", "test@example.invalid")
+    _git(checkout, "add", "config")
+    _git(checkout, "commit", "-m", "Initial configuration")
+    return checkout
+
+
+def production_environ() -> Mapping[str, str]:
+    return {
+        "MTI_API_ID": "123456",
+        "MTI_API_HASH": "api-hash-secret",
+        "MTI_SOURCE_SESSION": "source-session-secret",
+        "MTI_SOURCE_CHANNEL": "source-channel-secret",
+        "MTI_BOT_TOKEN": "bot-token-secret",
+        "MTI_DESTINATION_CHAT": "987654",
+        "MTI_CODEX_BIN": "/usr/local/bin/codex",
+    }
+
+
+def valid_service_toml() -> str:
+    return (_PROJECT_ROOT / "config" / "service.toml").read_text(encoding="utf-8")
+
+
+def changed_service_toml() -> str:
+    return valid_service_toml().replace("every_minutes = 60", "every_minutes = 30")
+
+
+def test_save_config_change_validates_commits_and_audits(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+
+    change = save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert change.commit
+    assert "Ui-Action: config-save" in _git(checkout, "show", "--format=%B", "-s", change.commit)
+    assert (checkout / "admin-audit.jsonl").read_text(encoding="utf-8")
+    assert list((checkout / ".config-backups").glob("service.*.toml"))
+
+
+def test_invalid_change_never_touches_active_bundle(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", "[service]\nmode = 'invalid'\n", production_environ())
+
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert not (checkout / ".config-backups").exists()
+
+
+def test_save_rejects_undeclared_member_without_touching_checkout(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "unlisted.toml", "[service]\n", production_environ())
+
+    assert not (checkout / "config" / "unlisted.toml").exists()
+
+
+def test_save_rejects_resolved_secret_content_without_touching_checkout(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        save_config_change(
+            checkout,
+            "service.toml",
+            valid_service_toml() + "\nsecret = 'bot-token-secret'\n",
+            production_environ(),
+        )
+
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+
+
+def test_save_rejects_symlinked_member_without_touching_checkout(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    target = checkout / "config" / "service.toml"
+    replacement = checkout / "service-replacement.toml"
+    replacement.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
+    target.unlink()
+    try:
+        target.symlink_to(replacement)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", valid_service_toml(), production_environ())
+
+    assert target.is_symlink()
+
+
+def test_save_rejects_symlinked_config_directory_without_touching_target(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    config_dir = checkout / "config"
+    external_config = checkout / "external-config"
+    config_dir.rename(external_config)
+    try:
+        config_dir.symlink_to(external_config, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    before = (external_config / "service.toml").read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert (external_config / "service.toml").read_text(encoding="utf-8") == before
+
+
+def test_save_rejects_symlinked_backup_directory_without_touching_bundle(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    external_backups = checkout / "external-backups"
+    external_backups.mkdir()
+    backup_dir = checkout / ".config-backups"
+    try:
+        backup_dir.symlink_to(external_backups, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert not list(external_backups.iterdir())
+
+
+def test_save_rejects_dangling_symlinked_backup_directory(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    backup_dir = checkout / ".config-backups"
+    try:
+        backup_dir.symlink_to(checkout / "missing-backups", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(ConfigError):
+        save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+
+def test_revert_config_change_uses_git_revert_and_audits(tmp_path: Path) -> None:
+    checkout = create_checkout(tmp_path)
+    before = (checkout / "config" / "service.toml").read_text(encoding="utf-8")
+    change = save_config_change(checkout, "service.toml", changed_service_toml(), production_environ())
+
+    reverted = revert_config_change(checkout, change, production_environ())
+
+    assert reverted.commit != change.commit
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == before
+    assert "Revert \"Config change: service.toml\"" in _git(
+        checkout, "show", "--format=%s", "-s", reverted.commit
+    )
+    assert '"action": "config-revert"' in (checkout / "admin-audit.jsonl").read_text(
+        encoding="utf-8"
+    )

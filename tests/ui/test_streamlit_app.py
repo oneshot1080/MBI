@@ -37,3 +37,13 @@ def test_switch_to_config_bundle_without_exception() -> None:
     assert not app.exception
     app.switch_page("app_pages/config_bundle.py").run()
     assert not app.exception
+
+
+def test_config_bundle_renders_only_controlled_editor_inputs() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/config_bundle.py").run()
+
+    assert [item.label for item in app.selectbox] == ["Configuration member", "Activation"]
+    assert [item.label for item in app.text_area] == ["TOML member", "Validated difference"]
+    assert [item.label for item in app.checkbox] == ["I confirm this validated change should be activated"]
+    assert [item.label for item in app.button] == ["Save validated change"]

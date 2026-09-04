@@ -1,17 +1,65 @@
-"""Configuration page: fixed validation action with no source values displayed."""
+"""Controlled configuration editing for declared TOML bundle members."""
 
 from __future__ import annotations
 
+import os
+from difflib import unified_diff
+from pathlib import Path
+
 import streamlit as st
 
-from ui._lib.cli_runner import run_cli
+from ui._lib.checkout import ConfigError, save_config_change
+from ui._lib.config_bundle import declared_members, is_safe_config_text, read_bundle_file
+from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.output import render_result
+from ui._lib.redaction import redact_text
 
-_CONFIG_PATH = "config/production.toml"
+_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
+_ACTIVATION_OPTIONS = ("Activate validated change",)
 
 st.header("Config bundle")
-st.caption("Configuration paths, source text, and secret presence are unavailable in Task 1.")
+st.caption("Declared TOML members can be validated and activated after confirmation.")
 
-if st.button("Run validation", icon=":material/play_arrow:", key="config_validate"):
-    with st.spinner("Validating configuration..."):
-        render_result(run_cli(["validate", "--config", _CONFIG_PATH]))
+environ = os.environ
+member = st.selectbox("Configuration member", declared_members(_CONFIG_PATH))
+content = read_bundle_file(_CONFIG_PATH, member)
+
+if not is_safe_config_text(content, environ):
+    st.error("Configuration content cannot be displayed.")
+    st.stop()
+
+content = st.text_area("TOML member", value=content, height=360)
+if is_safe_config_text(content, environ):
+    difference = "\n".join(
+        unified_diff(
+            read_bundle_file(_CONFIG_PATH, member).splitlines(),
+            content.splitlines(),
+            fromfile="current",
+            tofile="proposed",
+            lineterm="",
+        )
+    )
+    st.text_area(
+        "Validated difference",
+        value=redact_text(difference, environ),
+        height=220,
+        disabled=True,
+    )
+else:
+    st.error("Configuration content cannot be displayed.")
+
+with st.form("config_change"):
+    st.selectbox("Activation", _ACTIVATION_OPTIONS)
+    confirmed = st.checkbox("I confirm this validated change should be activated")
+    submitted = st.form_submit_button("Save validated change")
+
+if submitted and confirmed and is_safe_config_text(content, environ):
+    try:
+        save_config_change(_CONFIG_PATH.parents[1], member, content, environ)
+    except ConfigError:
+        render_result(UiResult(UiOperation.VALIDATE, succeeded=False))
+    else:
+        render_result(UiResult(UiOperation.VALIDATE, succeeded=True))
+        st.success("Validated configuration change was activated.")
+elif submitted and not confirmed:
+    st.error("Confirmation is required before activation.")

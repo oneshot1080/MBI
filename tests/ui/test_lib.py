@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mti_digest import cli
-from ui._lib import cli_runner, output, secrets, state_browser
+from ui._lib import cli_runner, config_bundle, output, secrets, state_browser
 from ui._lib.contracts import UiOperation, UiResult
 
 
@@ -70,3 +70,10 @@ def test_state_browser_rejects_path_traversal(tmp_path: Path) -> None:
     else:
         raise AssertionError("expected ValueError for traversal")
     assert outside.read_text(encoding="utf-8") == "outside content"
+
+
+def test_config_content_for_display_rejects_resolved_values() -> None:
+    environ = {"MTI_BOT_TOKEN": "bot-token-secret"}
+
+    assert config_bundle.is_safe_config_text("[service]\nmode = 'triggered'\n", environ)
+    assert not config_bundle.is_safe_config_text("token = 'bot-token-secret'\n", environ)
