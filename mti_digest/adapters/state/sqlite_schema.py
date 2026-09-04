@@ -1,0 +1,89 @@
+"""SQLite schema definition for the operational store, version 1."""
+
+from __future__ import annotations
+
+SCHEMA_VERSION = 1
+
+PRAGMAS: tuple[str, ...] = (
+    "PRAGMA foreign_keys = ON",
+    "PRAGMA busy_timeout = 5000",
+    "PRAGMA journal_mode = WAL",
+)
+
+SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE schema_metadata(version INTEGER NOT NULL)
+    """,
+    """
+    CREATE TABLE checkpoint(
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        message_id INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE runs(
+        run_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE incidents(
+        incident_id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        identity_json TEXT NOT NULL,
+        current_facts_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE observations(
+        message_id INTEGER PRIMARY KEY,
+        incident_id TEXT,
+        features_json TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        audit_json TEXT NOT NULL,
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+    )
+    """,
+    """
+    CREATE TABLE incident_revisions(
+        revision_id TEXT PRIMARY KEY,
+        incident_id TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        material_facts_json TEXT NOT NULL,
+        source_message_id INTEGER NOT NULL,
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+    )
+    """,
+    """
+    CREATE TABLE incident_sources(
+        incident_id TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        canonical_url TEXT,
+        source_role TEXT NOT NULL,
+        PRIMARY KEY(incident_id, message_id)
+    )
+    """,
+    """
+    CREATE TABLE delivery_outbox(
+        delivery_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        report_path TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        summary_message_id INTEGER,
+        document_message_id INTEGER,
+        status TEXT NOT NULL,
+        last_error TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX incident_event_time ON incidents(event_type, last_seen_at)",
+    "CREATE INDEX observation_incident ON observations(incident_id)",
+    "CREATE INDEX outbox_status ON delivery_outbox(status, updated_at)",
+)
+
+__all__ = ["PRAGMAS", "SCHEMA_STATEMENTS", "SCHEMA_VERSION"]
