@@ -2,6 +2,8 @@
 # Install and operate the MTI scheduled digest.  This script must be run from
 # the production checkout as root; it deliberately never fetches code itself.
 set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+export PATH
 
 CHECKOUT_DIR=${MTI_DEPLOY_CHECKOUT_DIR:-/home/user/SNI}
 SERVICE_USER=${MTI_DEPLOY_SERVICE_USER:-mti-digest}
@@ -684,8 +686,7 @@ EOF
         nftables_dir=/etc/nftables.d
         if [ -d "$nftables_dir" ]; then
             rule_file=$nftables_dir/60_mti_gateway.nft
-            if [ ! -f "$rule_file" ]; then
-                cat <<'EOF' > "$rule_file"
+            cat <<'EOF' > "$rule_file"
 table inet filter {
 	chain input {
 		iifname "tailscale0" accept comment "Accept incoming traffic on Tailscale"
@@ -693,13 +694,12 @@ table inet filter {
 	}
 }
 EOF
-                chmod 0644 "$rule_file"
-                if command -v nft >/dev/null 2>&1; then
-                    nft -f /etc/nftables.nft 2>/dev/null || :
-                fi
-                if command -v "$SYSTEMCTL" >/dev/null 2>&1; then
-                    "$SYSTEMCTL" reload nftables 2>/dev/null || "$SYSTEMCTL" restart nftables 2>/dev/null || :
-                fi
+            chmod 0644 "$rule_file"
+            if command -v nft >/dev/null 2>&1; then
+                nft -f /etc/nftables.nft 2>/dev/null || :
+            fi
+            if command -v "$SYSTEMCTL" >/dev/null 2>&1; then
+                "$SYSTEMCTL" reload nftables 2>/dev/null || "$SYSTEMCTL" restart nftables 2>/dev/null || :
             fi
         fi
 
