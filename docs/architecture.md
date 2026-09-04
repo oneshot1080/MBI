@@ -405,6 +405,38 @@ Hệ thống cho phép mở rộng qua:
 
 Không mở rộng bằng `if provider == ...` rải trong use case, import adapter từ domain/application, đọc environment trong core hoặc chỉnh systemd unit trực tiếp. Quy trình cụ thể nằm trong [tài liệu học tập và mở rộng](software-design-learning.md).
 
+## 16. Incident registry: SQLite activation, transaction ordering và trust boundary
+
+Slice incident giữ nguyên hexagonal layering: `mti_digest/domain/incidents.py` định nghĩa
+`ObservationFeatures`, `Incident`, `IncidentRevision`, `IncidentDecision` và
+`IncidentPolicyConfig`; `mti_digest/application/incidents.py` chứa `IncidentResolver`
+thuần; `mti_digest/adapters/state/sqlite_store.py` sở hữu toàn bộ SQL.
+
+### 16.1 Task 3 SQLite activation
+
+Task 3 đưa SQLite thành operational store duy nhất qua `migrate-state` staged:
+ghi `mti-state.sqlite.migrating`, import checkpoint/manifest cũ trong một transaction,
+validate row count và canonical payload hash, đóng connection rồi replace nguyên tử thành
+`mti-state.sqlite`. Legacy file không bao giờ bị mutate. `components.state_store = "sqlite"`
+được đăng ký trong `create_builtin_registry()`. Sau activation, không runtime path nào
+ghi JSON operational state nữa; JSON chỉ còn là input legacy cho migration.
+
+### 16.2 Task 4 transaction ordering
+
+Task 4 đổi thứ tự run transaction: render/store report trước, sau đó một SQLite transaction
+duy nhất stage run state, incident mutations, outbox item và checkpoint. Delivery ngoài
+chỉ xảy ra khi drain outbox đã commit (`pending -> summary_sent -> delivered`, với
+`ambiguous` cho timeout sau dispatch). Dry-run không stage checkpoint, incident hay outbox.
+Thứ tự này bảo đảm crash có thể duplicate nhưng không bao giờ mất batch.
+
+### 16.3 Trust boundary mới của incident pipeline
+
+| Boundary | Dữ liệu không tin cậy | Cơ chế bảo vệ |
+| --- | --- | --- |
+| Codex extraction | text/message, observation JSON do model sinh | Codex chỉ trích xuất `ObservationFeatures` có evidence; không cấp `incident_id`, không quyết định suppression, không truy cập store |
+| Resolver policy | candidate incidents, TTL, material allowlist | `IncidentResolver` của application là authority quyết định identity và material delta bằng evidence và policy typed; exact URL/hash chỉ dedup cùng source, không merge cross-source |
+| Resolver failure | uncertainty, thiếu evidence, nhiều candidate | mọi uncertainty hoặc resolver failure phải fail-open; `uncertain` luôn hiển thị đầy đủ, không bao giờ bị suppress |
+
 ## 15. Cách kiểm chứng kiến trúc
 
 - `tests/architecture/test_dependency_rules.py`: hướng import;
