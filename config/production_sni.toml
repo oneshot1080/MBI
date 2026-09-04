@@ -1,0 +1,12 @@
+config_version = 2
+includes = [
+  "service.toml",
+  "runtime.toml",
+  "components.toml",
+  "pipeline.toml",
+  "providers.toml",
+  "sni_service_rules.toml",
+  "resilience.toml",
+  "retention.toml",
+  "incidents.toml",
+]

@@ -11,11 +11,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-st.set_page_config(page_title="MTI admin", page_icon=":material/shield:", layout="wide")
+st.set_page_config(page_title="MBI admin", page_icon=":material/shield:", layout="wide")
 
 with st.sidebar:
-    st.header("MTI admin")
-    st.caption("Operational console for MTI Security Digest.")
+    st.header("MBI admin")
+    st.caption("Operational console for MB Intelligence (MTI Security & SNI Service).")
 
 pages = st.navigation(
     {

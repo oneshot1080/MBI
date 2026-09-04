@@ -12,8 +12,17 @@ from ui._lib.docs import doc_help
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROMPTS_DIR = _PROJECT_ROOT / "mti_digest" / "prompts"
-_EXTRACT_PATH = _PROMPTS_DIR / "extract.md"
-_SYNTHESIZE_PATH = _PROMPTS_DIR / "synthesize.md"
+
+_PROMPT_MAP = {
+    "MTI: extract.md (Trích xuất sự việc An ninh mạng)": _PROMPTS_DIR / "extract.md",
+    "MTI: synthesize.md (Tổng hợp & Khử trùng lặp An ninh mạng)": _PROMPTS_DIR / "synthesize.md",
+    "SNI: extract_sni.md (Trích xuất phản ánh CSKH & Sự cố dịch vụ)": (
+        _PROMPTS_DIR / "extract_sni.md"
+    ),
+    "SNI: synthesize_sni.md (Tổng hợp sự cố dịch vụ & Phản ánh)": (
+        _PROMPTS_DIR / "synthesize_sni.md"
+    ),
+}
 
 st.header("Vendors & Prompts")
 st.caption(
@@ -34,8 +43,9 @@ tab_vendors, tab_prompts, tab_sources = st.tabs(
 with tab_vendors:
     st.subheader("Nhà cung cấp mô hình phân tích (Analyzer Plugins)")
     st.text(
-        "Hệ thống MTI được thiết kế theo kiến trúc Hexagonal Architecture với cơ chế plugin cho bộ phân tích.\n"
-        "Điều này cho phép thay thế hoặc luân chuyển linh hoạt giữa các backend AI mà không cần viết lại mã lõi."
+        "Hệ thống MBI (MB Intelligence) được thiết kế theo kiến trúc Hexagonal Architecture.\n"
+        "Bao quát 2 mảng nghiệp vụ: MTI (Security Intelligence) và SNI (Service Intelligence).\n"
+        "Cơ chế plugin cho phép thay thế hoặc luân chuyển linh hoạt giữa các backend AI."
     )
 
     st.info("Vendor hiện tại: codex | Model: gpt-5.6-luna | Trạng thái: Active")
@@ -61,11 +71,12 @@ with tab_prompts:
     st.subheader("Quản lý System Prompts")
     st.text(
         "Các prompt định nghĩa ranh giới an toàn (fail-closed, untrusted evidence boundary)\n"
-        "và hướng dẫn AI trích xuất sự việc chính xác theo schema v1."
+        "và hướng dẫn AI trích xuất thông tin theo từng nghiệp vụ kênh."
     )
 
-    prompt_choice = st.radio("Chọn prompt", ["extract.md", "synthesize.md"], horizontal=True)
-    target_path = _EXTRACT_PATH if prompt_choice == "extract.md" else _SYNTHESIZE_PATH
+    prompt_keys = list(_PROMPT_MAP.keys())
+    selected_prompt_key = st.selectbox("Chọn prompt cần xem hoặc chỉnh sửa", prompt_keys)
+    target_path = _PROMPT_MAP[selected_prompt_key]
 
     if not target_path.exists():
         st.error("Prompt file could not be found.")
@@ -103,8 +114,9 @@ with tab_prompts:
 with tab_sources:
     st.subheader("Kênh thu thập thông tin (Source Plugins)")
     st.text(
-        "MTI giám sát các nguồn dữ liệu an ninh mạng theo mô hình luồng (stream/micro-batch).\n"
-        "Mỗi nguồn tin được định danh với checkpoint nhằm đảm bảo không xử lý lặp lại tin nhắn."
+        "MBI giám sát các nguồn dữ liệu mạng theo luồng (stream/micro-batch):\n"
+        "1. Kênh MTI: Giám sát lỗ hổng CVE, mã độc, hacker APT\n"
+        "2. Kênh SNI: Giám sát chất lượng dịch vụ, khiếu nại khách hàng, lỗi giao dịch"
     )
 
     st.info("Kênh đang giám sát: Telegram Channel / Supergroup (với Checkpoint trong SQLite)")
@@ -112,5 +124,5 @@ with tab_sources:
         "Nguồn tin mở rộng tương lai:\n"
         "- Discord: Webhook / Bot reading announcement channels\n"
         "- RSS Feeds: CISA Advisories, Security Week, BleepingComputer\n"
-        "- Custom Webhook: Nhận cảnh báo từ SIEM / SOC nội bộ"
+        "- Custom Webhook: Nhận cảnh báo từ SIEM / SOC nội bộ hoặc CRM"
     )

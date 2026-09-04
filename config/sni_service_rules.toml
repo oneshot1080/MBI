@@ -1,0 +1,68 @@
+[rules]
+
+[rules.priorities]
+critical = 100
+high = 80
+medium = 50
+low = 20
+
+[rules.evidence_policy]
+service_evidence = "require-user-complaint-and-timestamp"
+
+[rules.numeric_ranges]
+cvss_min = [0.0, 10.0]
+
+[rules.catalogs]
+banking_services = ["Internet Banking", "MB Bank App", "Chuyển tiền 247", "Thanh toán QR", "Ví điện tử", "Thẻ tín dụng", "Thẻ ghi nợ", "Tiết kiệm online", "Thanh toán hoá đơn", "Nạp tiền điện thoại", "Vay trực tuyến", "Dịch vụ tài khoản"]
+digital_channels = ["Mobile App", "Web Banking", "ATM", "POS", "Tổng đài Hotline", "Quầy giao dịch"]
+outage_terms = ["sập", "lỗi hệ thống", "bảo trì", "không vào được", "treo app", "chậm", "disconnect", "đơ", "nghẽn mạng", "timeout", "mất kết nối", "không tải được"]
+transaction_error_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "chuyển khoản không tới", "lỗi OTP", "sai số dư", "thất bại", "không chuyển được", "lệnh treo"]
+complaint_terms = ["khiếu nại", "bức xúc", "mất tiền", "chưa nhận được", "lừa đảo", "hoàn tiền", "tra soát", "tố cáo", "thất vọng", "cảnh báo"]
+sentiment_levels = ["rất gay gắt", "khẩn cấp", "thất vọng", "bất tiện", "yêu cầu giải quyết"]
+
+[[rules.entries]]
+id = "service-outage-critical"
+enabled = true
+priority = "critical"
+description = "Sự cố gián đoạn dịch vụ diện rộng (sập app, nghẽn mạng toàn hệ thống, không thể truy cập dịch vụ)."
+[rules.entries.criteria]
+impact_terms = ["sập", "lỗi hệ thống", "không vào được", "treo app", "mất kết nối"]
+product_catalogs = ["banking_services", "digital_channels"]
+requires_explicit_source_evidence = true
+
+[[rules.entries]]
+id = "transaction-failure-high"
+enabled = true
+priority = "high"
+description = "Sự cố giao dịch tài chính (bị trừ tiền nhưng chưa nhận, kẹt tiền chuyển khoản 247, lỗi sinh mã OTP)."
+[rules.entries.criteria]
+impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
+product_catalogs = ["banking_services"]
+requires_explicit_source_evidence = true
+
+[[rules.entries]]
+id = "customer-complaint-high"
+enabled = true
+priority = "high"
+description = "Phản ánh bức xúc, khiếu nại chất lượng dịch vụ hoặc nghi vấn lừa đảo từ khách hàng."
+[rules.entries.criteria]
+complaint_terms = ["khiếu nại", "bức xúc", "tra soát", "hoàn tiền", "thất vọng", "lừa đảo"]
+requires_explicit_source_evidence = true
+
+[[rules.entries]]
+id = "account-access-issue"
+enabled = true
+priority = "medium"
+description = "Khách hàng gặp lỗi đăng nhập, quên mật khẩu, khóa tài khoản hoặc lỗi xác thực sinh trắc học."
+[rules.entries.criteria]
+impact_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
+requires_explicit_source_evidence = true
+
+[[rules.entries]]
+id = "service-feedback-suggestion"
+enabled = true
+priority = "low"
+description = "Ý kiến đóng góp, góp ý cải tiến giao diện, bổ sung tính năng tiện ích mới cho người dùng."
+[rules.entries.criteria]
+feedback_terms = ["góp ý", "cải tiến", "tính năng mới", "đề xuất", "giao diện"]
+requires_explicit_source_evidence = false

@@ -56,11 +56,16 @@ class _SaveGitState:
 
 
 def validate_config_change(
-    checkout: Path, member: str, content: str, environ: Mapping[str, str]
+    checkout: Path,
+    member: str,
+    content: str,
+    environ: Mapping[str, str],
+    *,
+    entrypoint: str = "production.toml",
 ) -> ConfigPreview:
     """Validate a proposed member in a private copy without changing the checkout."""
     config_dir = checkout / "config"
-    production_path = config_dir / "production.toml"
+    production_path = config_dir / entrypoint
     try:
         _require_directory(config_dir)
         _require_regular_file(production_path)
@@ -70,21 +75,26 @@ def validate_config_change(
         with tempfile.TemporaryDirectory(prefix="mti-config-") as temporary:
             staged_dir = Path(temporary) / "config"
             _stage_config_copy(config_dir, staged_dir)
-            staged_target = declared_member(staged_dir / "production.toml", member)
+            staged_target = declared_member(staged_dir / entrypoint, member)
             _atomic_write(staged_target, content)
-            config = load_production_config(staged_dir / "production.toml", environ)
+            config = load_production_config(staged_dir / entrypoint, environ)
     except (OSError, ProductionConfigError, ValueError) as error:
         raise ConfigError("configuration change was rejected") from error
     return ConfigPreview(member=member, bundle_hash=config.bundle_hash)
 
 
 def save_config_change(
-    checkout: Path, member: str, content: str, environ: Mapping[str, str]
+    checkout: Path,
+    member: str,
+    content: str,
+    environ: Mapping[str, str],
+    *,
+    entrypoint: str = "production.toml",
 ) -> ConfigChange:
     """Validate a private copy before atomically activating and committing one member."""
     try:
-        preview = validate_config_change(checkout, member, content, environ)
-        active_target = declared_member(checkout / "config" / "production.toml", member)
+        preview = validate_config_change(checkout, member, content, environ, entrypoint=entrypoint)
+        active_target = declared_member(checkout / "config" / entrypoint, member)
         _require_backup_directory(checkout / ".config-backups")
     except (OSError, ValueError) as error:
         raise ConfigError("configuration change was rejected") from error

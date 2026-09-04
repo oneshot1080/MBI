@@ -10,11 +10,10 @@ import streamlit as st
 
 from ui._lib import checkout as checkout_lib
 from ui._lib import rules_manager
-from ui._lib.config_bundle import is_safe_config_text, read_bundle_file
+from ui._lib.config_bundle import is_safe_config_text
 from ui._lib.docs import doc_help
 
 _CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
-_MEMBER_NAME = "mti_digest_rules.toml"
 
 st.header("Security rules")
 st.caption(
@@ -22,9 +21,22 @@ st.caption(
     help=doc_help("config_bundle.member"),
 )
 
+ruleset_option = st.selectbox(
+    "Bộ quy tắc (Ruleset Profile)",
+    [
+        "MTI: mti_digest_rules.toml (An ninh mạng & Lỗ hổng)",
+        "SNI: sni_service_rules.toml (Chất lượng dịch vụ & CSKH)",
+    ],
+    key="select_ruleset_profile",
+)
+is_sni = "sni_service_rules" in ruleset_option
+member_name = "sni_service_rules.toml" if is_sni else "mti_digest_rules.toml"
+entrypoint = "production_sni.toml" if is_sni else "production.toml"
+
 environ = os.environ
 try:
-    original_content = read_bundle_file(_CONFIG_PATH, _MEMBER_NAME)
+    rule_file = _CONFIG_PATH.parent / member_name
+    original_content = rule_file.read_text(encoding="utf-8")
     if not is_safe_config_text(original_content, environ):
         st.error("Configuration content cannot be displayed.")
         st.stop()
@@ -41,7 +53,7 @@ enabled_count = sum(1 for r in rules_list if r.get("enabled", False))
 critical_high_count = sum(1 for r in rules_list if r.get("priority") in ("critical", "high"))
 
 st.text(
-    f"Total rules: {len(rules_list)} | Enabled: {enabled_count} | "
+    f"Profile: {member_name} | Total rules: {len(rules_list)} | Enabled: {enabled_count} | "
     f"Critical/High: {critical_high_count} | Catalogs: {len(catalogs)}"
 )
 st.divider()
@@ -99,7 +111,7 @@ with tab_list:
 with tab_add:
     st.subheader("Tạo mới quy tắc giám sát")
     with st.form("add_rule_form"):
-        new_id = st.text_input("Rule ID (ví dụ: banking-credential-stealer)")
+        new_id = st.text_input("Rule ID (ví dụ: service-outage-core)")
         new_prio = st.selectbox("Mức độ ưu tiên (Priority)", priorities)
         new_enabled = st.checkbox("Kích hoạt ngay (Enabled)", value=True)
         new_desc = st.text_area(
@@ -108,12 +120,12 @@ with tab_add:
 
         cvss_str = st.text_input("CVSS tối thiểu (để trống nếu không yêu cầu, ví dụ: 7.0)", "")
         impact_terms_raw = st.text_input(
-            "Từ khoá tác động (phân cách bằng dấu phẩy, e.g. RCE, bypass)", ""
+            "Từ khoá tác động (phân cách bằng dấu phẩy, e.g. RCE, sập app)", ""
         )
         catalog_choices = ["None"] + list(catalogs.keys())
         selected_catalog = st.selectbox("Product Catalog liên kết (tuỳ chọn)", catalog_choices)
         security_terms_raw = st.text_input(
-            "Từ khoá an ninh (phân cách bằng dấu phẩy, e.g. breach, leak)", ""
+            "Từ khoá an ninh/sự cố (phân cách bằng dấu phẩy, e.g. breach, lỗi)", ""
         )
 
         confirmed_add = st.checkbox("Xác nhận lưu quy tắc mới vào hệ thống và commit kiểm toán Git")
@@ -154,10 +166,10 @@ with tab_add:
                     st.stop()
                 checkout_dir = _CONFIG_PATH.parents[1]
                 preview = checkout_lib.validate_config_change(
-                    checkout_dir, _MEMBER_NAME, serialized, environ
+                    checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                 )
                 change = checkout_lib.save_config_change(
-                    checkout_dir, _MEMBER_NAME, serialized, environ
+                    checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                 )
                 st.success("Configuration change was committed successfully.")
                 st.write(f"Commit Git: {change.commit[:8]} | Bundle hash: {change.bundle_hash[:8]}")
@@ -179,9 +191,11 @@ with tab_edit:
             edit_prio = st.selectbox(
                 "Mức độ ưu tiên (Priority)",
                 priorities,
-                index=priorities.index(target_rule.get("priority", "medium"))
-                if target_rule.get("priority") in priorities
-                else 0,
+                index=(
+                    priorities.index(target_rule.get("priority", "medium"))
+                    if target_rule.get("priority") in priorities
+                    else 0
+                ),
             )
             edit_enabled = st.checkbox(
                 "Trạng thái kích hoạt (Enabled)", value=bool(target_rule.get("enabled", True))
@@ -221,10 +235,10 @@ with tab_edit:
                         st.stop()
                     checkout_dir = _CONFIG_PATH.parents[1]
                     preview = checkout_lib.validate_config_change(
-                        checkout_dir, _MEMBER_NAME, serialized, environ
+                        checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                     )
                     change = checkout_lib.save_config_change(
-                        checkout_dir, _MEMBER_NAME, serialized, environ
+                        checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                     )
                     st.success("Configuration change was committed successfully.")
                     st.write(f"Commit Git: {change.commit[:8]}")
@@ -250,10 +264,10 @@ with tab_edit:
                         st.stop()
                     checkout_dir = _CONFIG_PATH.parents[1]
                     preview = checkout_lib.validate_config_change(
-                        checkout_dir, _MEMBER_NAME, serialized, environ
+                        checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                     )
                     change = checkout_lib.save_config_change(
-                        checkout_dir, _MEMBER_NAME, serialized, environ
+                        checkout_dir, member_name, serialized, environ, entrypoint=entrypoint
                     )
                     st.success("Configuration change was committed successfully.")
                     st.write(f"Đã xoá quy tắc. Commit Git: {change.commit[:8]}")

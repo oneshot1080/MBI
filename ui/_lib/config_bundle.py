@@ -13,6 +13,7 @@ BUNDLE_FILES: tuple[str, ...] = (
     "pipeline.toml",
     "providers.toml",
     "mti_digest_rules.toml",
+    "sni_service_rules.toml",
     "resilience.toml",
     "retention.toml",
     "incidents.toml",
