@@ -9,7 +9,11 @@ from types import MappingProxyType
 from typing import Mapping, Protocol, TypeAlias, runtime_checkable
 from zoneinfo import ZoneInfo
 
-from mti_digest.domain.incidents import ObservationFeatures
+from mti_digest.domain.incidents import (
+    IncidentCounts,
+    IncidentDecision,
+    ObservationFeatures,
+)
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
@@ -164,6 +168,10 @@ class ReportContext:
     priority_ranks: Mapping[str, int]
     telegram_max_length: int = 4_000
     read_ids: tuple[int, ...] = ()
+    incident_decisions: tuple[IncidentDecision, ...] = ()
+    incident_counts: IncidentCounts = IncidentCounts()
+    incident_mode: str = "shadow"
+    observation_decisions: Mapping[int, IncidentDecision] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +182,7 @@ class RenderedReport:
     markdown: str
     filename: str
     run_id: str
+    counters: IncidentCounts = IncidentCounts()
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +214,7 @@ class RunOutcome:
     run_id: str
     report_path: Path | None = None
     checkpoint: int | None = None
+    incident_counts: IncidentCounts = IncidentCounts()
 
 
 @runtime_checkable

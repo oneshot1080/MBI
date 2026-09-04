@@ -173,3 +173,17 @@ async def test_restart_after_delivery_replays_the_batch_until_checkpoint_commits
     outcome = await RunDigest().execute(_request(tmp_path), _run(tmp_path, state))
     assert outcome.status == "delivered"
     assert state.checkpoint == Checkpoint(1201)
+
+
+@pytest.mark.asyncio
+async def test_legacy_path_carries_zero_incident_counts_without_incident_store(
+    tmp_path: Path,
+) -> None:
+    """Additive Task 9 defaults: no store means no incident accounting, same delivery."""
+    from mti_digest.domain.incidents import IncidentCounts
+
+    state = State()
+    outcome = await RunDigest().execute(_request(tmp_path), _run(tmp_path, state))
+    assert outcome.status == "delivered"
+    assert outcome.incident_counts == IncidentCounts(input_messages=201)
+    assert state.events == ["write", "publish", "commit"]
