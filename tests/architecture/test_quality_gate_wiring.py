@@ -7,10 +7,10 @@ from scripts import validate_quality
 
 def test_development_quality_workflow_runs_full_repository_checks() -> None:
     assert validate_quality.QUALITY_COMMANDS == (
-        "uv run ruff check .",
-        "uv run ruff format --check .",
-        "uv run mypy mti_digest scripts",
-        "uv run pytest tests/architecture -q",
+        ("uv", "run", "ruff", "check", "."),
+        ("uv", "run", "ruff", "format", "--check", "."),
+        ("uv", "run", "mypy", "mti_digest", "scripts", "ui"),
+        ("uv", "run", "pytest", "-q"),
     )
 
 
@@ -20,3 +20,4 @@ def test_development_quality_workflow_has_no_compatibility_baseline() -> None:
     contents = Path(source).read_text(encoding="utf-8")
     assert "BASELINE" not in contents
     assert "--isolated" not in contents
+    assert "shell=True" not in contents

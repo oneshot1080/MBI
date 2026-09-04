@@ -8,4 +8,5 @@ includes = [
   "mti_digest_rules.toml",
   "resilience.toml",
   "retention.toml",
+  "incidents.toml",
 ]

@@ -14,11 +14,25 @@ STAGED_RUNTIME_DIR=${MTI_DEPLOY_STAGED_RUNTIME_DIR:-$STATE_DIR/runtime.next}
 PREVIOUS_RUNTIME_DIR=${MTI_DEPLOY_PREVIOUS_RUNTIME_DIR:-$STATE_DIR/runtime.previous}
 STAGED_UNITS_DIR=${MTI_DEPLOY_STAGED_UNITS_DIR:-$STATE_DIR/units.next}
 SYSTEMD_UNIT_DIR=${MTI_DEPLOY_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+BACKUP_DIR=${MTI_DEPLOY_BACKUP_DIR:-/var/backups/mti-digest}
 SYSTEMCTL=${MTI_DEPLOY_SYSTEMCTL:-systemctl}
 SYSTEMD_ANALYZE=${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}
 PYTHON=${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}
 UV_BIN=${MTI_DEPLOY_UV_BIN:-/home/user/.local/bin/uv}
 RUNUSER_BIN=${MTI_DEPLOY_RUNUSER_BIN:-/usr/sbin/runuser}
+ADMIN_USER=${MTI_DEPLOY_ADMIN_USER:-mti-admin}
+ADMIN_ENV_DIR=${MTI_DEPLOY_ADMIN_ENV_DIR:-/etc/mti-admin}
+ADMIN_ENV_FILE=${MTI_DEPLOY_ADMIN_ENV_FILE:-$ADMIN_ENV_DIR/mti-admin.env}
+LIBEXEC_DIR=${MTI_DEPLOY_LIBEXEC_DIR:-/usr/local/libexec}
+ADMIN_WRAPPER_SRC=${MTI_DEPLOY_ADMIN_WRAPPER_SRC:-$CHECKOUT_DIR/scripts/mti_admin_privileged.py}
+ADMIN_WRAPPER_DST=${MTI_DEPLOY_ADMIN_WRAPPER_DST:-/usr/local/libexec/mti-admin-privileged}
+SUDOERS_DIR=${MTI_DEPLOY_SUDOERS_DIR:-/etc/sudoers.d}
+ADMIN_SUDOERS_SRC=${MTI_DEPLOY_ADMIN_SUDOERS_SRC:-$CHECKOUT_DIR/systemd/mti-admin.sudoers}
+ADMIN_SUDOERS_DST=${MTI_DEPLOY_ADMIN_SUDOERS_DST:-/etc/sudoers.d/mti-admin}
+ADMIN_SERVICE_SRC=${MTI_DEPLOY_ADMIN_SERVICE_SRC:-$CHECKOUT_DIR/systemd/mti-admin.service}
+ADMIN_SERVICE_DST=${MTI_DEPLOY_ADMIN_SERVICE_DST:-$SYSTEMD_UNIT_DIR/mti-admin.service}
+VISUDO_BIN=${MTI_DEPLOY_VISUDO_BIN:-visudo}
+
 
 die() {
     printf '%s\n' "$*" >&2
@@ -96,10 +110,11 @@ sync_dependencies() {
     [ -x "$UV_BIN" ] || die "Required command is unavailable: $UV_BIN"
     runtime_dir=$1
     rm -rf "$runtime_dir"
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
+    chmod -R a+rX "$runtime_dir"
 }
 
 validate_application() {
@@ -118,9 +133,8 @@ compile_and_verify_units() {
 }
 
 backup_state() {
-    backup_dir=/var/backups/mti-digest
     backup_stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    backup_path=$backup_dir/state-before-deploy-$backup_stamp.tgz
+    backup_path=$BACKUP_DIR/state-before-deploy-$backup_stamp.tgz
     if [ -f "$STATE_DIR/state.json" ]; then
         set -- state.json
         [ ! -d "$STATE_DIR/manifests" ] || set -- "$@" manifests
@@ -129,10 +143,36 @@ backup_state() {
     else
         return 0
     fi
-    install -d -o root -g root -m 0700 "$backup_dir"
+    install -d -m 0700 "$BACKUP_DIR"
     tar -C "$STATE_DIR" -czf "$backup_path" "$@"
     chmod 0600 "$backup_path"
+    BACKUP_ARCHIVE=$backup_path
     echo "State backup created: $backup_path"
+}
+
+migrate_legacy_state() {
+    # One-shot validated import; refuses an active run lock or existing target.
+    if [ ! -f "$STATE_DIR/state.json" ] || [ -f "$STATE_DIR/mti-state.sqlite" ]; then
+        return 0
+    fi
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest migrate-state \
+        --config "$RUNTIME_DIR/config/production.toml" \
+        --source "$STATE_DIR" \
+        --backup "$BACKUP_ARCHIVE" \
+        --output "$STATE_DIR/mti-state.sqlite"
+}
+
+verify_sqlite_readiness() {
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import sys
+from pathlib import Path
+from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+
+store = SQLiteOperationalStore(Path(sys.argv[1]))
+store.initialize()
+store.checkpoints.load_required()
+print('sqlite state readiness verified')
+" "$STATE_DIR/mti-state.sqlite"
 }
 
 plan_has() {
@@ -276,6 +316,7 @@ deployment_interrupted() {
 
 apply_staged_plan() {
     pre_start=${1:-none}
+    state_phase=${2:-none}
     if validate_staged_plan; then
         :
     else
@@ -327,6 +368,33 @@ apply_staged_plan() {
         deployment_failed "$status"
         return $?
     }
+
+    # Migration phases run while every managed unit is stopped and before any
+    # unit is enabled or started: backup, validated import, readiness.
+    case "$state_phase" in
+        none) : ;;
+        migrate)
+            backup_state || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            migrate_legacy_state || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            verify_sqlite_readiness || {
+                status=$?
+                deployment_failed "$status"
+                return $?
+            }
+            ;;
+        *)
+            deployment_failed 2
+            return $?
+            ;;
+    esac
 
     if [ "$pre_start" = bootstrap ]; then
         bootstrap_if_needed || {
@@ -392,8 +460,9 @@ sync() {
     compile_and_verify_units "$STAGED_RUNTIME_DIR"
     backup_state
     # Stage failures leave the active runtime and timer untouched. Only after a
-    # validated replacement exists do we freeze scheduling and switch it.
-    apply_staged_plan
+    # validated replacement exists do we freeze scheduling, migrate state, and
+    # switch it over.
+    apply_staged_plan none migrate
 }
 
 check() {
@@ -419,6 +488,9 @@ check() {
         "$SYSTEMCTL" is-active "$unit"
     done < "$check_units/.start-units"
     rm -rf "$check_units"
+    if [ -f "$ADMIN_SERVICE_DST" ]; then
+        "$SYSTEMCTL" status "${ADMIN_SERVICE_DST##*/}" --no-pager || true
+    fi
 }
 
 sample() {
@@ -464,6 +536,100 @@ sample() {
         --limit "$limit" --output "$STATE_DIR/reports/recent-$limit.md"
 }
 
+ensure_admin_layout() {
+    if ! id "$ADMIN_USER" >/dev/null 2>&1; then
+        useradd --system --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
+    fi
+    usermod -aG "$SERVICE_USER" "$ADMIN_USER" >/dev/null 2>&1 || :
+    [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
+    install -d -m 0750 "$ADMIN_ENV_DIR"
+    chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
+    install -d -m 0755 "$LIBEXEC_DIR"
+    install -d -m 0755 "$SUDOERS_DIR"
+}
+
+load_admin_environment() {
+    if [ -f "$ADMIN_ENV_FILE" ]; then
+        [ ! -L "$ADMIN_ENV_FILE" ] || die "Refusing symbolic-link admin environment file: $ADMIN_ENV_FILE"
+        env_owner=$(stat -c '%u' -- "$ADMIN_ENV_FILE") || die "Unable to inspect $ADMIN_ENV_FILE."
+        env_mode=$(stat -c '%a' -- "$ADMIN_ENV_FILE") || die "Unable to inspect $ADMIN_ENV_FILE."
+        [ "$env_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_ENV_FILE must be owned by root."
+        case "$env_mode" in
+            640|600|440|400) ;;
+            *) die "$ADMIN_ENV_FILE must have restricted mode (0640, 0600, 0440, or 0400)." ;;
+        esac
+        set -a
+        . "$ADMIN_ENV_FILE"
+        set +a
+    fi
+}
+
+validate_admin_tailscale_ip() {
+    if [ -z "${MTI_ADMIN_TAILSCALE_IP:-}" ] && [ -f "$ADMIN_ENV_FILE" ]; then
+        load_admin_environment
+    fi
+    tailscale_ip=${MTI_ADMIN_TAILSCALE_IP:-}
+    [ -n "$tailscale_ip" ] || die "MTI_ADMIN_TAILSCALE_IP is required and must not be empty."
+    [ "$tailscale_ip" != "0.0.0.0" ] || die "MTI_ADMIN_TAILSCALE_IP must not be 0.0.0.0 (Tailscale IP required)."
+}
+
+install_admin_wrapper() {
+    [ -f "$ADMIN_WRAPPER_SRC" ] || die "Admin wrapper source missing: $ADMIN_WRAPPER_SRC"
+    install -d -m 0755 "$LIBEXEC_DIR"
+    install -m 0750 "$ADMIN_WRAPPER_SRC" "$ADMIN_WRAPPER_DST"
+    chown "root:$ADMIN_USER" "$ADMIN_WRAPPER_DST" 2>/dev/null || chown 0 "$ADMIN_WRAPPER_DST" 2>/dev/null || :
+
+    wrapper_owner=$(stat -c '%u' -- "$ADMIN_WRAPPER_DST") || die "Unable to inspect $ADMIN_WRAPPER_DST."
+    wrapper_mode=$(stat -c '%a' -- "$ADMIN_WRAPPER_DST") || die "Unable to inspect $ADMIN_WRAPPER_DST."
+    [ "$wrapper_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_WRAPPER_DST must be owned by root."
+    [ "$wrapper_mode" = "750" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_WRAPPER_DST must have mode 0750."
+}
+
+install_admin_sudoers() {
+    [ -f "$ADMIN_SUDOERS_SRC" ] || die "Admin sudoers source missing: $ADMIN_SUDOERS_SRC"
+    require_command "$VISUDO_BIN"
+    "$VISUDO_BIN" -cf "$ADMIN_SUDOERS_SRC" || die "Invalid sudoers source file: $ADMIN_SUDOERS_SRC"
+
+    install -d -m 0755 "$SUDOERS_DIR"
+    install -m 0440 "$ADMIN_SUDOERS_SRC" "$ADMIN_SUDOERS_DST"
+    chown root:root "$ADMIN_SUDOERS_DST" 2>/dev/null || chown 0 "$ADMIN_SUDOERS_DST" 2>/dev/null || :
+
+    "$VISUDO_BIN" -cf "$ADMIN_SUDOERS_DST" || die "Invalid installed sudoers file: $ADMIN_SUDOERS_DST"
+    sudoers_owner=$(stat -c '%u' -- "$ADMIN_SUDOERS_DST") || die "Unable to inspect $ADMIN_SUDOERS_DST."
+    sudoers_mode=$(stat -c '%a' -- "$ADMIN_SUDOERS_DST") || die "Unable to inspect $ADMIN_SUDOERS_DST."
+    [ "$sudoers_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_SUDOERS_DST must be owned by root."
+    [ "$sudoers_mode" = "440" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_SUDOERS_DST must have mode 0440."
+}
+
+install_admin_service() {
+    [ -f "$ADMIN_SERVICE_SRC" ] || die "Admin service unit missing: $ADMIN_SERVICE_SRC"
+    install -d -m 0755 "$SYSTEMD_UNIT_DIR"
+    install -m 0644 "$ADMIN_SERVICE_SRC" "$ADMIN_SERVICE_DST"
+    chown root:root "$ADMIN_SERVICE_DST" 2>/dev/null || chown 0 "$ADMIN_SERVICE_DST" 2>/dev/null || :
+
+    if command -v "$SYSTEMD_ANALYZE" >/dev/null 2>&1; then
+        "$SYSTEMD_ANALYZE" verify "$ADMIN_SERVICE_DST" 2>/dev/null || :
+    fi
+    "$SYSTEMCTL" daemon-reload
+    "$SYSTEMCTL" enable --now "${ADMIN_SERVICE_DST##*/}"
+}
+
+install_admin() {
+    require_root_and_checkout
+    require_command "$SYSTEMCTL"
+    validate_admin_tailscale_ip
+    ensure_admin_layout
+    if [ ! -f "$ADMIN_ENV_FILE" ]; then
+        printf 'MTI_ADMIN_TAILSCALE_IP=%s\n' "$MTI_ADMIN_TAILSCALE_IP" > "$ADMIN_ENV_FILE"
+        chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
+        chmod 0640 "$ADMIN_ENV_FILE"
+    fi
+    install_admin_wrapper
+    install_admin_sudoers
+    install_admin_service
+    printf '%s\n' "mti-admin service, privilege policy, and wrapper installed successfully."
+}
+
 if [ "${MTI_DEPLOY_SOURCE_ONLY:-0}" = 1 ]; then
     return 0 2>/dev/null || exit 0
 fi
@@ -473,8 +639,9 @@ case "${1:-}" in
     sync) sync ;;
     check) check ;;
     sample) sample "${2:-70}" "${3:-}" ;;
+    install-admin|admin) install_admin ;;
     *)
-        printf 'Usage: %s {init|sync|check|sample [limit]}\n' "$0" >&2
+        printf 'Usage: %s {init|sync|check|sample [limit]|install-admin}\n' "$0" >&2
         exit 2
         ;;
 esac

@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, Mapping
 from zoneinfo import ZoneInfo
 
 RuntimeMode = Literal["triggered", "realtime"]
 ScheduleType = Literal["structured", "raw_calendar"]
 DispatchPolicy = Literal["immediate", "micro_batch"]
+IncidentMode = Literal["shadow", "enforce"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +120,49 @@ class RetentionConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class IncidentPolicyConfig:
+    mode: IncidentMode
+    identity_threshold: float
+    duplicate_threshold: float
+    attack_ttl_days: int
+    campaign_ttl_days: int
+    generic_ttl_days: int
+    stable_identifier_ttl_days: None
+    authoritative_sources: tuple[str, ...]
+    material_fact_types: tuple[str, ...]
+    entity_aliases: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "entity_aliases", MappingProxyType(dict(self.entity_aliases)))
+
+    @classmethod
+    def defaults(cls) -> IncidentPolicyConfig:
+        return cls(
+            mode="shadow",
+            identity_threshold=0.95,
+            duplicate_threshold=0.98,
+            attack_ttl_days=90,
+            campaign_ttl_days=180,
+            generic_ttl_days=30,
+            stable_identifier_ttl_days=None,
+            authoritative_sources=("cisa.gov", "cert.gov.vn"),
+            material_fact_types=(
+                "public_poc",
+                "kev",
+                "active_exploitation",
+                "patch_workaround",
+                "new_victim_product",
+                "exfiltration_leak",
+                "scope_impact",
+                "attribution_ioc_ttp",
+                "recovery_status",
+                "authoritative_confirmation",
+            ),
+            entity_aliases=MappingProxyType({}),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionConfig:
     config_version: int
     service: ServiceConfig
@@ -128,6 +173,7 @@ class ProductionConfig:
     rules: RulesConfig
     resilience: ResilienceConfig
     retention: RetentionConfig
+    incidents: IncidentPolicyConfig
     bundle_hash: str
 
 
@@ -135,6 +181,8 @@ __all__ = [
     "CodexProviderConfig",
     "ComponentConfig",
     "DispatchPolicy",
+    "IncidentMode",
+    "IncidentPolicyConfig",
     "ProductionConfig",
     "ProvidersConfig",
     "RealtimeSchedule",

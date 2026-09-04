@@ -76,6 +76,27 @@ def test_domain_and_application_do_not_depend_on_adapters() -> None:
     assert violations == []
 
 
+def test_domain_and_application_do_not_import_sqlite3() -> None:
+    violations = [
+        str(path)
+        for package in ("domain", "application")
+        for path in (ROOT / "mti_digest" / package).rglob("*.py")
+        if any(name == "sqlite3" or name.startswith("sqlite3.") for name in _imports(path))
+    ]
+    assert violations == []
+
+
+def test_sql_stays_inside_the_state_adapter_package() -> None:
+    sql_markers = ("SELECT ", "INSERT ", "UPDATE ", "DELETE FROM", "CREATE TABLE")
+    violations = {
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "mti_digest").rglob("*.py")
+        if not path.is_relative_to(ROOT / "mti_digest" / "adapters" / "state")
+        and any(marker in path.read_text(encoding="utf-8") for marker in sql_markers)
+    }
+    assert violations == set()
+
+
 def test_only_the_composition_root_selects_concrete_adapters() -> None:
     violations = [
         str(path)

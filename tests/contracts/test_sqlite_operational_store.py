@@ -1,0 +1,519 @@
+"""Contract tests for the transactional SQLite operational store."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from mti_digest.adapters.state import sqlite_store as sqlite_store_module
+from mti_digest.adapters.state.sqlite_schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
+from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+from mti_digest.application.incident_ports import (
+    DeliveryOutboxRepository,
+    IncidentRepository,
+    OperationalStore,
+    OperationalUnitOfWork,
+    RunRepository,
+    TransactionCheckpointRepository,
+)
+from mti_digest.domain.incidents import (
+    DeliveryOutboxItem,
+    Incident,
+    IncidentRevision,
+    Observation,
+    ObservationFact,
+    ObservationFeatures,
+)
+from mti_digest.domain.models import Checkpoint, RunManifest
+from mti_digest.errors import StateError
+
+
+def _now() -> datetime:
+    return datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
+
+
+def _manifest(run_id: str) -> RunManifest:
+    return RunManifest(
+        run_id=run_id,
+        started_at=_now(),
+        completed_at=None,
+        rules_hash="rules-hash",
+        message_count=3,
+    )
+
+
+def _incident(incident_id: str) -> Incident:
+    return Incident(
+        incident_id=incident_id,
+        event_type="malware_disclosure",
+        first_seen_at=_now(),
+        last_seen_at=_now(),
+        identity_keys=("example.com", "198.51.100.7"),
+        current_facts=(
+            ObservationFact(type="target", value="acme", claim_status="claimed", evidence=("m1",)),
+        ),
+    )
+
+
+def _features(identifiers: tuple[str, ...] = ("example.com",)) -> ObservationFeatures:
+    return ObservationFeatures(
+        message_id=1,
+        event_type="malware_disclosure",
+        identifiers=identifiers,
+        actors=(),
+        malware=(),
+        victims=(),
+        vendors_products=(),
+        event_time=_now(),
+        facts=(),
+        impact=(),
+        exploitation=(),
+        source_role="primary",
+        confidence=0.9,
+    )
+
+
+def _observation(message_id: int) -> Observation:
+    return Observation(
+        message_id=message_id,
+        canonical_url="https://example.com/post",
+        content_hash=f"hash-{message_id}",
+        features=_features(),
+    )
+
+
+def _outbox(delivery_id: str, run_id: str) -> DeliveryOutboxItem:
+    return DeliveryOutboxItem(
+        delivery_id=delivery_id,
+        run_id=run_id,
+        report_path=Path("reports") / f"{delivery_id}.md",
+        summary_payload=json.dumps({"title": "digest"}),
+    )
+
+
+def test_unit_of_work_commits_checkpoint_incident_run_and_outbox_atomically(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        uow.checkpoints.put(Checkpoint(42))
+        uow.runs.put(_manifest("run-1"))
+        uow.incidents.create(_incident("incident-1"))
+        uow.outbox.enqueue(_outbox("delivery-1", "run-1"))
+        uow.commit()
+    assert store.checkpoints.load_required() == Checkpoint(42)
+    assert store.incidents.get("incident-1") is not None
+    assert store.outbox.get("delivery-1") is not None
+
+
+def test_unit_of_work_rolls_back_every_capability_on_failure(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with pytest.raises(RuntimeError):
+        with store.transaction() as uow:
+            uow.checkpoints.put(Checkpoint(42))
+            uow.runs.put(_manifest("run-1"))
+            uow.incidents.create(_incident("incident-1"))
+            uow.outbox.enqueue(_outbox("delivery-1", "run-1"))
+            raise RuntimeError("stop")
+    assert store.checkpoints.load() is None
+    assert store.incidents.get("incident-1") is None
+    assert store.outbox.get("delivery-1") is None
+    with store.transaction() as uow:
+        assert uow.runs.get("run-1") is None
+
+
+def test_initialize_records_schema_version_one_and_enforces_it(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    store.initialize()
+    connection = sqlite3.connect(path)
+    try:
+        row = connection.execute("SELECT version FROM schema_metadata").fetchone()
+    finally:
+        connection.close()
+    assert row == (SCHEMA_VERSION,)
+    assert SCHEMA_VERSION == 1
+
+    foreign_connection = sqlite3.connect(path)
+    try:
+        foreign_connection.execute("UPDATE schema_metadata SET version = 2")
+        foreign_connection.commit()
+    finally:
+        foreign_connection.close()
+
+    with pytest.raises(StateError):
+        SQLiteOperationalStore(path).initialize()
+
+
+def test_state_persists_across_connections(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    first = SQLiteOperationalStore(path)
+    first.initialize()
+    with first.transaction() as uow:
+        uow.checkpoints.put(Checkpoint(7))
+        uow.runs.put(_manifest("run-9"))
+        uow.commit()
+
+    reopened = SQLiteOperationalStore(path)
+    reopened.initialize()
+    assert reopened.checkpoints.load_required() == Checkpoint(7)
+    with reopened.transaction() as uow:
+        assert uow.runs.get("run-9") == _manifest("run-9")
+
+
+def test_pending_outbox_returns_oldest_pending_first_with_limit(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        for delivery_id in ("delivery-1", "delivery-2", "delivery-3"):
+            uow.outbox.enqueue(_outbox(delivery_id, "run-1"))
+        uow.outbox.record_error("delivery-2", "send failed", ambiguous=False)
+        uow.commit()
+
+    pending = store.outbox.pending(limit=2)
+    assert [item.delivery_id for item in pending] == ["delivery-1", "delivery-3"]
+    assert all(item.status == "pending" for item in pending)
+
+
+def test_outbox_records_summary_document_and_error_including_ambiguous_flag(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        uow.outbox.enqueue(_outbox("delivery-ok", "run-1"))
+        uow.outbox.enqueue(_outbox("delivery-failed", "run-1"))
+        uow.outbox.enqueue(_outbox("delivery-ambiguous", "run-1"))
+        uow.outbox.record_summary("delivery-ok", 101)
+        uow.outbox.record_document("delivery-ok", 102)
+        uow.outbox.record_error("delivery-failed", "telegram timeout", ambiguous=False)
+        uow.outbox.record_error("delivery-ambiguous", "network reset mid-send", ambiguous=True)
+        uow.commit()
+
+    delivered = store.outbox.get("delivery-ok")
+    assert delivered is not None
+    assert delivered.summary_message_id == 101
+    assert delivered.document_message_id == 102
+    assert delivered.status == "delivered"
+
+    failed = store.outbox.get("delivery-failed")
+    assert failed is not None
+    assert failed.status == "failed"
+    assert failed.last_error == "telegram timeout"
+
+    ambiguous = store.outbox.get("delivery-ambiguous")
+    assert ambiguous is not None
+    assert ambiguous.status != "failed"
+    assert ambiguous.last_error == "network reset mid-send"
+
+    remaining_ids = {item.delivery_id for item in store.outbox.pending(limit=10)}
+    assert "delivery-failed" not in remaining_ids
+    assert "delivery-ambiguous" not in remaining_ids
+
+
+def test_incident_candidates_is_empty_for_unknown_identity(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    candidates = store.incidents.candidates(_features(("unknown.example",)), _now())
+    assert candidates == ()
+
+
+def test_candidates_beyond_the_newest_fifty_are_still_matched(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    base = _now()
+    with store.transaction() as uow:
+        for index in range(55):
+            uow.incidents.create(
+                Incident(
+                    incident_id=f"incident-{index:03d}",
+                    event_type="malware_disclosure",
+                    first_seen_at=base + timedelta(minutes=index),
+                    last_seen_at=base + timedelta(minutes=index),
+                    identity_keys=(
+                        ("unique.example",) if index < 5 else (f"other-{index}.example",)
+                    ),
+                    current_facts=(),
+                )
+            )
+        uow.commit()
+    candidates = store.incidents.candidates(_features(("unique.example",)), base)
+    assert [incident.incident_id for incident in candidates] == [
+        "incident-004",
+        "incident-003",
+        "incident-002",
+        "incident-001",
+        "incident-000",
+    ]
+
+
+def test_incident_candidates_matches_identity_keys_for_same_event_type(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        uow.incidents.create(_incident("incident-1"))
+        uow.commit()
+    candidates = store.incidents.candidates(_features(("example.com", "198.51.100.7")), _now())
+    assert [incident.incident_id for incident in candidates] == ["incident-1"]
+
+
+def test_incident_repository_round_trip_create_get_revision_observation(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    incident = _incident("incident-1")
+    revision = IncidentRevision(
+        revision_id="revision-1",
+        incident_id="incident-1",
+        observed_at=_now(),
+        source_message_id=11,
+        material_facts=(
+            ObservationFact(
+                type="impact", value="outage", claim_status="confirmed", evidence=("m2",)
+            ),
+        ),
+    )
+    observation = _observation(11)
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.add_revision(revision)
+        uow.incidents.add_observation("incident-1", observation)
+        uow.commit()
+
+    loaded = store.incidents.get("incident-1")
+    assert loaded == incident
+
+    connection = sqlite3.connect(path)
+    try:
+        revision_row = connection.execute(
+            "SELECT revision_id, incident_id, source_message_id FROM incident_revisions"
+        ).fetchall()
+        observation_rows = connection.execute(
+            "SELECT message_id, incident_id FROM observations"
+        ).fetchall()
+        source_rows = connection.execute(
+            "SELECT incident_id, message_id, canonical_url FROM incident_sources"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert revision_row == [("revision-1", "incident-1", 11)]
+    assert observation_rows == [(11, "incident-1")]
+    assert source_rows == [("incident-1", 11, "https://example.com/post")]
+
+
+def test_orphan_observation_is_allowed_without_incident(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    with store.transaction() as uow:
+        uow.incidents.add_observation(None, _observation(5))
+        uow.commit()
+    connection = sqlite3.connect(path)
+    try:
+        rows = connection.execute("SELECT message_id, incident_id FROM observations").fetchall()
+    finally:
+        connection.close()
+    assert rows == [(5, None)]
+
+
+def test_foreign_keys_are_enforced_inside_transactions(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    revision = IncidentRevision(
+        revision_id="revision-orphan",
+        incident_id="missing",
+        observed_at=_now(),
+        source_message_id=1,
+        material_facts=(),
+    )
+    with pytest.raises(StateError):
+        with store.transaction() as uow:
+            uow.incidents.add_revision(revision)
+            uow.commit()
+
+
+def test_explicit_rollback_discards_uncommitted_writes(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        uow.checkpoints.put(Checkpoint(99))
+        uow.rollback()
+    assert store.checkpoints.load() is None
+
+
+def test_original_exception_survives_rollback_failure_on_exit(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with pytest.raises(RuntimeError, match="stop"):
+        with store.transaction() as uow:
+            uow.checkpoints.put(Checkpoint(42))
+
+            def broken_rollback() -> None:
+                raise StateError("rollback blew up")
+
+            uow.rollback = broken_rollback  # type: ignore[method-assign]
+            raise RuntimeError("stop")
+    assert store.checkpoints.load() is None
+
+
+def test_initialize_failure_leaves_no_partial_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    monkeypatch.setattr(
+        sqlite_store_module,
+        "SCHEMA_STATEMENTS",
+        (*SCHEMA_STATEMENTS[:3], "CREATE TABLE broken("),
+    )
+    with pytest.raises(StateError):
+        store.initialize()
+    connection = sqlite3.connect(path)
+    try:
+        names = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    finally:
+        connection.close()
+    assert names == set()
+
+
+def test_unserializable_incident_facts_raise_state_error(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    incident = Incident(
+        incident_id="incident-bad",
+        event_type="malware_disclosure",
+        first_seen_at=_now(),
+        last_seen_at=_now(),
+        identity_keys=("example.com",),
+        current_facts=(
+            ObservationFact(type="target", value=object(), claim_status="claimed", evidence=()),  # type: ignore[arg-type]
+        ),
+    )
+    with pytest.raises(StateError):
+        store.incidents.create(incident)
+
+
+def test_unserializable_run_manifest_values_raise_state_error(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    manifest = RunManifest(
+        run_id="run-bad",
+        started_at=_now(),
+        completed_at=None,
+        rules_hash=object(),  # type: ignore[arg-type]
+        message_count=1,
+    )
+    with pytest.raises(StateError):
+        with store.transaction() as uow:
+            uow.runs.put(manifest)
+
+
+def test_unserializable_observation_features_raise_state_error(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    features = ObservationFeatures(
+        message_id=1,
+        event_type="malware_disclosure",
+        identifiers=(object(),),  # type: ignore[arg-type]
+        actors=(),
+        malware=(),
+        victims=(),
+        vendors_products=(),
+        event_time=None,
+        facts=(),
+        impact=(),
+        exploitation=(),
+        source_role="primary",
+        confidence=0.9,
+    )
+    observation = Observation(
+        message_id=1,
+        canonical_url=None,
+        content_hash="hash",
+        features=features,
+    )
+    with pytest.raises(StateError):
+        with store.transaction() as uow:
+            uow.incidents.add_observation(None, observation)
+
+
+def test_enqueue_round_trips_populated_delivery_fields(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    item = DeliveryOutboxItem(
+        delivery_id="delivery-populated",
+        run_id="run-1",
+        report_path=Path("reports") / "delivery-populated.md",
+        summary_payload=json.dumps({"title": "digest"}),
+        summary_message_id=11,
+        document_message_id=None,
+        status="failed",
+        last_error="boom",
+    )
+    with store.transaction() as uow:
+        uow.outbox.enqueue(item)
+        uow.commit()
+    assert store.outbox.get("delivery-populated") == item
+
+
+def test_enqueue_normalizes_empty_status_to_pending(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    item = DeliveryOutboxItem(
+        delivery_id="delivery-empty-status",
+        run_id="run-1",
+        report_path=Path("reports") / "delivery.md",
+        summary_payload="{}",
+        status="",
+    )
+    with store.transaction() as uow:
+        uow.outbox.enqueue(item)
+        uow.commit()
+    loaded = store.outbox.get("delivery-empty-status")
+    assert loaded is not None
+    assert loaded.status == "pending"
+
+
+@pytest.mark.parametrize("limit", [0, -3])
+def test_pending_rejects_non_positive_limit(tmp_path: Path, limit: int) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with pytest.raises(StateError):
+        store.outbox.pending(limit=limit)
+
+
+def test_transaction_rejects_double_enter(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    transaction = store.transaction()
+    try:
+        transaction.__enter__()
+        with pytest.raises(StateError):
+            transaction.__enter__()
+    finally:
+        transaction.__exit__(None, None, None)
+    assert store.checkpoints.load() is None
+
+
+def test_concrete_classes_satisfy_operational_protocols(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    assert isinstance(store, OperationalStore)
+    assert isinstance(store.checkpoints, TransactionCheckpointRepository)
+    assert isinstance(store.incidents, IncidentRepository)
+    assert isinstance(store.outbox, DeliveryOutboxRepository)
+    store.initialize()
+    with store.transaction() as uow:
+        assert isinstance(uow, OperationalUnitOfWork)
+        assert isinstance(uow.runs, RunRepository)

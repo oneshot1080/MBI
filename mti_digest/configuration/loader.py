@@ -19,6 +19,8 @@ from .models import (
     CodexProviderConfig,
     ComponentConfig,
     DispatchPolicy,
+    IncidentMode,
+    IncidentPolicyConfig,
     PipelineConfig,
     ProductionConfig,
     ProvidersConfig,
@@ -46,6 +48,7 @@ _RESPONSIBILITIES = {
     "rules",
     "resilience",
     "retention",
+    "incidents",
 }
 _ENV_ALLOWLIST = {
     "providers.telegram.api_id": "MTI_API_ID",
@@ -111,6 +114,7 @@ def load_production_config(
         rules=_rules_config(_table(resolved, "rules")),
         resilience=_resilience(_table(resolved, "resilience")),
         retention=_retention(_table(resolved, "retention")),
+        incidents=_incidents(_table(resolved, "incidents")),
         bundle_hash=_hash(root, raw_bundle),
     )
     return config
@@ -289,7 +293,7 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
         "analyzer": {"codex"},
         "renderer": {"markdown"},
         "publisher": {"telegram"},
-        "state_store": {"filesystem"},
+        "state_store": {"filesystem", "sqlite"},
         "report_store": {"filesystem"},
     }
     for name, value in values.items():
@@ -429,6 +433,115 @@ def _resilience(raw: Mapping[str, Any]) -> ResilienceConfig:
 def _retention(raw: Mapping[str, Any]) -> RetentionConfig:
     _unknown("retention", raw, {"report_days"})
     return RetentionConfig(_positive_int(raw, "report_days", "retention.report_days"))
+
+
+def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
+    _unknown(
+        "incidents",
+        raw,
+        {
+            "mode",
+            "identity_threshold",
+            "duplicate_threshold",
+            "attack_ttl_days",
+            "campaign_ttl_days",
+            "generic_ttl_days",
+            "authoritative_sources",
+            "material_fact_types",
+            "entity_aliases",
+        },
+    )
+    mode = _string(raw, "mode", "incidents.mode")
+    if mode not in {"shadow", "enforce"}:
+        raise ConfigValueError("incidents.mode must be shadow or enforce")
+    authoritative_sources = _unique_strings(
+        raw, "authoritative_sources", "incidents.authoritative_sources"
+    )
+    material_fact_types = _unique_strings(
+        raw, "material_fact_types", "incidents.material_fact_types"
+    )
+    aliases = _table(raw, "entity_aliases", "incidents.entity_aliases")
+    entity_aliases: dict[str, str] = {}
+    for alias, target in aliases.items():
+        if not isinstance(alias, str) or not isinstance(target, str):
+            raise ConfigValueError(
+                "incidents.entity_aliases must map non-empty strings to non-empty strings"
+            )
+        canonical_alias = _canonical_alias(alias)
+        canonical_target = _canonical_alias(target)
+        if not canonical_alias or not canonical_target:
+            raise ConfigValueError(
+                "incidents.entity_aliases must map non-empty strings to non-empty strings"
+            )
+        if canonical_alias in entity_aliases:
+            raise ConfigValueError(
+                f"incidents.entity_aliases.{alias} is a duplicate normalized key"
+            )
+        entity_aliases[canonical_alias] = canonical_target
+    _validate_aliases(entity_aliases)
+    return IncidentPolicyConfig(
+        mode=cast(IncidentMode, mode),
+        identity_threshold=_threshold(raw, "identity_threshold", "incidents.identity_threshold"),
+        duplicate_threshold=_threshold(raw, "duplicate_threshold", "incidents.duplicate_threshold"),
+        attack_ttl_days=_strict_positive_int(raw, "attack_ttl_days", "incidents.attack_ttl_days"),
+        campaign_ttl_days=_strict_positive_int(
+            raw, "campaign_ttl_days", "incidents.campaign_ttl_days"
+        ),
+        generic_ttl_days=_strict_positive_int(
+            raw, "generic_ttl_days", "incidents.generic_ttl_days"
+        ),
+        stable_identifier_ttl_days=None,
+        authoritative_sources=authoritative_sources,
+        material_fact_types=material_fact_types,
+        entity_aliases=entity_aliases,
+    )
+
+
+def _unique_strings(raw: Mapping[str, Any], name: str, path: str) -> tuple[str, ...]:
+    values = raw.get(name)
+    if not isinstance(values, list) or not values:
+        raise ConfigValueError(f"{path} must be a non-empty string array")
+    if any(not isinstance(value, str) or not value for value in values):
+        raise ConfigValueError(f"{path} must be a non-empty string array")
+    if len(set(values)) != len(values):
+        raise ConfigValueError(f"{path} must not contain duplicates")
+    return tuple(values)
+
+
+def _validate_aliases(aliases: Mapping[str, str]) -> None:
+    for start in aliases:
+        seen: set[str] = set()
+        current = start
+        while current in aliases:
+            if current in seen:
+                raise ConfigValueError("incidents.entity_aliases must not contain cycles")
+            seen.add(current)
+            current = aliases[current]
+
+
+def _canonical_alias(value: str) -> str:
+    return value.strip().casefold()
+
+
+def _threshold(raw: Mapping[str, Any], name: str, path: str) -> float:
+    value = raw.get(name)
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or (isinstance(value, float) and not math.isfinite(value))
+        or not 0 <= value <= 1
+    ):
+        raise ConfigValueError(f"{path} must be a number between 0 and 1")
+    return float(value)
+
+
+def _strict_positive_int(raw: Mapping[str, Any], name: str, path: str) -> int:
+    value = raw.get(name)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigValueError(f"{path} must be an integer")
+    if value < 1:
+        raise ConfigValueError(f"{path} must be positive")
+    return value
 
 
 def _table(raw: Mapping[str, Any], name: str, path: str | None = None) -> Mapping[str, Any]:

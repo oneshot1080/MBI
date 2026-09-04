@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from mti_digest.application.incident_ports import (
+    DeliveryOutboxRepository,
+    OperationalStore,
+    OperationalUnitOfWork,
+)
+from mti_digest.application.incidents import IncidentResolver
+from mti_digest.application.outbox import OutboxDispatcher
 from mti_digest.application.ports import (
     Analyzer,
     CheckpointStore,
@@ -21,12 +28,22 @@ from mti_digest.application.ports import (
     RunManifestStore,
 )
 from mti_digest.application.stages import canonical_message_json, chunk_messages
+from mti_digest.domain.incidents import (
+    DeliveryOutboxItem,
+    IncidentCounts,
+    IncidentDecision,
+    IncidentMutationPlan,
+    Observation,
+    ObservationFeatures,
+)
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
     Checkpoint,
+    DeliveryReceipt,
     Message,
+    RenderedReport,
     ReportContext,
     RunManifest,
     RunOutcome,
@@ -67,6 +84,7 @@ class RunDigestRequest:
     messages: tuple[Message, ...] | None = None
     dry_run: bool = False
     pipeline_version: str = "0.1.0"
+    incident_mode: str = "shadow"
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +100,9 @@ class RunDigestDependencies:
     reports: ReportStore
     publisher: ReportPublisher
     clock: Callable[[], datetime]
+    outbox: DeliveryOutboxRepository | None = None
+    operational_store: OperationalStore | None = None
+    incident_resolver: IncidentResolver | None = None
 
 
 class RunDigest:
@@ -98,6 +119,8 @@ class RunDigest:
             )
             dependencies.manifests.write_manifest(manifest)
             try:
+                if dependencies.outbox is not None and not request.dry_run:
+                    await OutboxDispatcher(dependencies.outbox, dependencies.publisher).drain()
                 messages = (
                     _ordered(request.messages)
                     if request.messages is not None
@@ -119,7 +142,13 @@ class RunDigest:
                 run_id = _run_id(messages, request.policy)
                 manifest = _manifest(run_id, started_at, request.policy, messages)
                 dependencies.manifests.write_manifest(manifest)
-                analysis, chunk_count = await self._analyze(messages, run_id, request, dependencies)
+                analysis, chunk_count, observations = await self._analyze(
+                    messages, run_id, request, dependencies
+                )
+                plans, orphan_decisions = self._resolve_incident_plans(
+                    observations, messages, started_at, dependencies
+                )
+                incident_counts = _incident_counts(messages, observations, plans, orphan_decisions)
                 manifest = replace(
                     manifest,
                     status="analyzed",
@@ -140,6 +169,14 @@ class RunDigest:
                         run_id=run_id,
                         priority_ranks=request.policy.priorities,
                         read_ids=tuple(item.id for item in messages),
+                        incident_decisions=tuple(plan.decision for plan in plans)
+                        + tuple(decision for _, decision in orphan_decisions),
+                        incident_counts=incident_counts,
+                        incident_mode=request.incident_mode,
+                        observation_decisions={
+                            plan.observation.message_id: plan.decision for plan in plans
+                        }
+                        | dict(orphan_decisions),
                     ),
                 )
                 report_path = dependencies.reports.write(report)
@@ -155,9 +192,28 @@ class RunDigest:
                         manifest, status="dry_run", completed_at=_aware(dependencies.clock())
                     )
                     dependencies.manifests.write_manifest(finished)
-                    return RunOutcome("dry_run", run_id, report_path, messages[-1].id)
+                    return RunOutcome(
+                        "dry_run", run_id, report_path, messages[-1].id, incident_counts
+                    )
 
-                receipt = await dependencies.publisher.publish(report, report_path)
+                if dependencies.operational_store is not None:
+                    return await self._execute_unified(
+                        manifest,
+                        run_id,
+                        report,
+                        report_path,
+                        messages,
+                        plans,
+                        incident_counts,
+                        started_at,
+                        dependencies,
+                    )
+                if dependencies.outbox is None:
+                    receipt = await dependencies.publisher.publish(report, report_path)
+                else:
+                    receipt = await self._deliver_via_outbox(
+                        run_id, report, report_path, started_at, dependencies
+                    )
                 delivered = replace(
                     manifest,
                     status="delivered",
@@ -175,7 +231,11 @@ class RunDigest:
                 )
                 dependencies.manifests.write_manifest(finished)
                 return RunOutcome(
-                    "delivered", run_id, report_path, committed.last_processed_message_id
+                    "delivered",
+                    run_id,
+                    report_path,
+                    committed.last_processed_message_id,
+                    incident_counts,
                 )
             except Exception as error:
                 failure = _failed_manifest(manifest, error, dependencies.clock)
@@ -190,18 +250,19 @@ class RunDigest:
         run_id: str,
         request: RunDigestRequest,
         dependencies: RunDigestDependencies,
-    ) -> tuple[AnalysisResult, int]:
+    ) -> tuple[AnalysisResult, int, tuple[ObservationFeatures, ...]]:
         chunks = chunk_messages(
             messages, request.batch.messages_per_batch, request.batch.max_characters
         )
         run_dir = request.report_dir / ".runs" / run_id
         extracted = []
+        observations: list[ObservationFeatures] = []
         for index, chunk in enumerate(chunks):
-            extracted.append(
-                await dependencies.analyzer.extract(
-                    chunk, request.policy, run_dir / f"extract-{index:04d}"
-                )
+            result = await dependencies.analyzer.extract(
+                chunk, request.policy, run_dir / f"extract-{index:04d}"
             )
+            extracted.append(result)
+            observations.extend(getattr(result, "observations", ()))
         analysis = await dependencies.analyzer.synthesize(
             tuple(extracted),
             request.policy,
@@ -209,7 +270,265 @@ class RunDigest:
             run_dir / "synthesize",
             source_links={item.id: item.url for item in messages},
         )
-        return analysis, len(chunks)
+        return analysis, len(chunks), tuple(observations)
+
+    def _resolve_incident_plans(
+        self,
+        observations: tuple[ObservationFeatures, ...],
+        messages: tuple[Message, ...],
+        observed_at: datetime,
+        dependencies: RunDigestDependencies,
+    ) -> tuple[tuple[IncidentMutationPlan, ...], tuple[tuple[int, IncidentDecision], ...]]:
+        """Resolve in-memory mutation plans without persisting anything.
+
+        Reads stay outside any transaction; persistence happens once in the
+        unified commit. Fail-open by contract: resolver or candidate failures
+        degrade one observation to ``uncertain`` (visible), never to silence.
+        Messages without any analyzer observation fail open the same way so
+        every input ID remains represented in decisions and counters.
+        """
+        store = dependencies.operational_store
+        resolver = dependencies.incident_resolver
+        if store is None or resolver is None:
+            return (), ()
+        plans: list[IncidentMutationPlan] = []
+        observed_ids: set[int] = set()
+        for features in observations:
+            observed_ids.add(features.message_id)
+            try:
+                candidates = store.incidents.candidates(features, observed_at)
+            except Exception:
+                candidates = ()
+            try:
+                plans.append(resolver.resolve(features, candidates, observed_at))
+            except Exception:
+                plans.append(_uncertain_plan(features, "resolver_error"))
+        orphans = tuple(
+            (
+                item.id,
+                IncidentDecision(
+                    kind="uncertain",
+                    incident_id=None,
+                    candidate_ids=(),
+                    reason_codes=("no_observation",),
+                    identity_confidence=0.0,
+                    material_facts=(),
+                ),
+            )
+            for item in messages
+            if item.id not in observed_ids
+        )
+        return tuple(plans), orphans
+
+    def _stage_plan(self, unit_of_work: OperationalUnitOfWork, plan: IncidentMutationPlan) -> None:
+        """Persist one resolved plan with its real decision (never "unassigned").
+
+        Replay is idempotent by message ID: a duplicate observation row keeps
+        its provenance and only refreshes the stored decision.
+        """
+        try:
+            if (
+                plan.incident is not None
+                and unit_of_work.incidents.get(plan.incident.incident_id) is None
+            ):
+                unit_of_work.incidents.create(plan.incident)
+            if plan.revision is not None:
+                try:
+                    unit_of_work.incidents.add_revision(plan.revision)
+                except StateError:
+                    pass
+            try:
+                unit_of_work.incidents.add_observation(
+                    plan.decision.incident_id, plan.observation, decision=plan.decision
+                )
+            except StateError:
+                try:
+                    unit_of_work.incidents.record_observation_decision(
+                        plan.observation.message_id, plan.decision
+                    )
+                except StateError:
+                    pass
+        except Exception:
+            return
+
+    async def _execute_unified(
+        self,
+        manifest: RunManifest,
+        run_id: str,
+        report: RenderedReport,
+        report_path: Path,
+        messages: tuple[Message, ...],
+        plans: tuple[IncidentMutationPlan, ...],
+        incident_counts: IncidentCounts,
+        started_at: datetime,
+        dependencies: RunDigestDependencies,
+    ) -> RunOutcome:
+        """Commit checkpoint, run, incident and outbox state in ONE transaction.
+
+        Delivery drains only committed outbox rows; receipts are recorded after
+        the drain. The legacy checkpoint commit is intentionally skipped here
+        because the checkpoint is already durable in the unified transaction.
+        """
+        store = dependencies.operational_store
+        assert store is not None
+        with store.transaction() as unit_of_work:
+            for plan in plans:
+                self._stage_plan(unit_of_work, plan)
+            unit_of_work.checkpoints.put(Checkpoint(messages[-1].id))
+            unit_of_work.runs.put(
+                replace(
+                    manifest,
+                    status="rendered",
+                    artifact_id=report_path.name,
+                    completed_at=_aware(dependencies.clock()),
+                )
+            )
+            item = self._enqueue_report(unit_of_work, run_id, report, report_path, started_at)
+            unit_of_work.commit()
+        await OutboxDispatcher(store.outbox, dependencies.publisher).drain()
+        current = store.outbox.get(item.delivery_id)
+        if (
+            current is None
+            or current.summary_message_id is None
+            or current.document_message_id is None
+        ):
+            raise DeliveryError(f"outbox delivery {item.delivery_id!r} is incomplete")
+        receipt = DeliveryReceipt(current.summary_message_id, current.document_message_id)
+        delivered = replace(
+            manifest,
+            status="delivered",
+            delivery_state="delivered",
+            summary_message_id=receipt.summary_message_id,
+            document_message_id=receipt.document_message_id,
+            completed_at=_aware(dependencies.clock()),
+        )
+        dependencies.manifests.write_manifest(delivered)
+        finished = replace(delivered, status="committed", completed_at=_aware(dependencies.clock()))
+        dependencies.manifests.write_manifest(finished)
+        return RunOutcome("delivered", run_id, report_path, messages[-1].id, incident_counts)
+
+    def _enqueue_report(
+        self,
+        unit_of_work: OperationalUnitOfWork,
+        run_id: str,
+        report: RenderedReport,
+        report_path: Path,
+        started_at: datetime,
+    ) -> DeliveryOutboxItem:
+        """Stage the outbox item inside the unified transaction; never resend."""
+        existing = unit_of_work.outbox.get(run_id)
+        if existing is None:
+            item = DeliveryOutboxItem(run_id, run_id, report_path, report.summary)
+            unit_of_work.outbox.enqueue(item)
+            return item
+        if existing.status == "pending":
+            return existing
+        if (
+            existing.status == "delivered"
+            and existing.summary_message_id is not None
+            and existing.document_message_id is not None
+        ):
+            return existing
+        retry_id = f"{run_id}:{int(started_at.timestamp())}"
+        item = DeliveryOutboxItem(retry_id, run_id, report_path, report.summary)
+        unit_of_work.outbox.enqueue(item)
+        return item
+
+    async def _deliver_via_outbox(
+        self,
+        run_id: str,
+        report: RenderedReport,
+        report_path: Path,
+        started_at: datetime,
+        dependencies: RunDigestDependencies,
+    ) -> DeliveryReceipt:
+        """Enqueue the current report, then drain; a terminal item never blocks redelivery."""
+        assert dependencies.outbox is not None
+        outbox = dependencies.outbox
+        existing = outbox.get(run_id)
+        if existing is None:
+            item = DeliveryOutboxItem(run_id, run_id, report_path, report.summary)
+            outbox.enqueue(item)
+        elif existing.status == "pending":
+            item = existing
+        elif (
+            existing.status == "delivered"
+            and existing.summary_message_id is not None
+            and existing.document_message_id is not None
+        ):
+            return DeliveryReceipt(existing.summary_message_id, existing.document_message_id)
+        else:
+            retry_id = f"{run_id}:{int(started_at.timestamp())}"
+            item = DeliveryOutboxItem(retry_id, run_id, report_path, report.summary)
+            outbox.enqueue(item)
+        await OutboxDispatcher(outbox, dependencies.publisher).drain()
+        current = outbox.get(item.delivery_id)
+        if (
+            current is None
+            or current.summary_message_id is None
+            or current.document_message_id is None
+        ):
+            raise DeliveryError(f"outbox delivery {item.delivery_id!r} is incomplete")
+        return DeliveryReceipt(current.summary_message_id, current.document_message_id)
+
+
+def _uncertain_plan(features: ObservationFeatures, reason: str) -> IncidentMutationPlan:
+    """Fail-open plan when the resolver itself cannot decide; stays visible."""
+    observation = Observation(
+        message_id=features.message_id,
+        canonical_url=None,
+        content_hash=f"unresolved-{features.message_id}",
+        features=features,
+    )
+    decision = IncidentDecision(
+        kind="uncertain",
+        incident_id=None,
+        candidate_ids=(),
+        reason_codes=(reason,),
+        identity_confidence=0.0,
+        material_facts=(),
+    )
+    return IncidentMutationPlan(
+        observation=observation, decision=decision, incident=None, revision=None
+    )
+
+
+def _incident_counts(
+    messages: tuple[Message, ...],
+    observations: tuple[ObservationFeatures, ...],
+    plans: tuple[IncidentMutationPlan, ...],
+    orphans: tuple[tuple[int, IncidentDecision], ...],
+) -> IncidentCounts:
+    """Full projection accounting: every input ID lands in exactly one bucket.
+
+    Analyzer exact-ID accounting (processed/excluded IDs) is preserved
+    untouched in the report context; these counters never replace it.
+    """
+    new_incidents = 0
+    material_updates = 0
+    authoritative_confirmations = 0
+    duplicate_observations = 0
+    uncertain_observations = len(orphans)
+    for plan in plans:
+        if plan.decision.kind == "new_incident":
+            new_incidents += 1
+        elif plan.decision.kind == "material_update":
+            material_updates += 1
+        elif plan.decision.kind == "authoritative_confirmation":
+            authoritative_confirmations += 1
+        elif plan.decision.kind == "duplicate_observation":
+            duplicate_observations += 1
+        else:
+            uncertain_observations += 1
+    return IncidentCounts(
+        input_messages=len(messages),
+        codex_analyzed=len(observations),
+        new_incidents=new_incidents,
+        material_updates=material_updates,
+        authoritative_confirmations=authoritative_confirmations,
+        duplicate_observations=duplicate_observations,
+        uncertain_observations=uncertain_observations,
+    )
 
 
 def _ordered(messages: Sequence[Message]) -> tuple[Message, ...]:

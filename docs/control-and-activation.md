@@ -24,7 +24,7 @@ active_start = "07:00"
 active_end = "18:00"
 ```
 
-Compiler tạo 12 mốc mỗi ngày hoạt động: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
+Compiler tạo 12 mốc mỗi ngày hoạt động, cách nhau 60 phút: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
 
 Deployment plan active gồm:
 
@@ -286,6 +286,22 @@ State backup được tạo trước khi stop/activate. Backup không thay thế
 | đổi schema LLM | schema/normalizer/accounting tests | batch kế tiếp |
 | đổi mode | runtime + compiler + deployment tests, kiểm tra unit managed | topology sau deploy |
 | state migration | backup, migration validator, rollback rehearsal | khi migration commit thành công |
+
+## 14. Incident mode shadow/enforce và rollback
+
+`config/incidents.toml` sở hữu `incidents.mode` với hai giá trị `shadow` và `enforce`.
+Mặc định production là `incidents.mode = "shadow"`: resolver vẫn chạy, decision vẫn persist
+trong SQLite và CLI read-only, nhưng report projection giữ byte-equivalent với pipeline cũ.
+
+Chuyển sang `incidents.mode = "enforce"` là thay đổi projection mode, có hiệu lực từ batch
+triggered kế tiếp sau deploy thành công (cùng lifecycle mục 3, không hot-reload giữa run).
+Enforce chỉ được deploy bằng một release config-only riêng sau shadow evidence và sign-off
+ghi trong runbook mục 22: zero known false suppression decisions, reason codes giải thích
+được, TTL đúng 90/180/30 ngày, không lỗi migration/outbox.
+
+Rollback projection sai bằng cách trả config về `incidents.mode = "shadow"` rồi deploy lại
+theo mục 4 và xác nhận `deploy.sh check`. Rollback này không chạm operational store;
+do not roll operational state back to JSON. SQLite vẫn là store duy nhất sau Task 3.
 
 ## 13. Bằng chứng xác nhận
 

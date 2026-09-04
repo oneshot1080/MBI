@@ -7,8 +7,8 @@ import asyncio
 import json
 import os
 import re
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,7 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, TextIO
 
+from mti_digest.application.incident_ports import (
+    STATUS_DEFAULT_LIMIT,
+    STATUS_MAX_LIMIT,
+    IncidentAuditReader,
+)
 from mti_digest.composition.application import build_application
+from mti_digest.composition.builtins import open_audit_reader, run_state_migration
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.systemd_compiler import SystemdCompiler
@@ -45,6 +51,7 @@ EXIT_ALREADY_RUNNING = 75
 _SYSTEMD_UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]*\.(?:service|timer)")
 
 _STATE_DIR_ENV = "MTI_STATE_DIR"
+_SQLITE_STATE_FILENAME = "mti-state.sqlite"
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
 _CODEX_ENV_ALLOWLIST = (
     "PATH",
@@ -68,6 +75,13 @@ class ApplicationOperations(Protocol):
     async def probe(self) -> None: ...
 
 
+class StateMigrationResult(Protocol):
+    checkpoint: int
+    manifest_count: int
+    source_hash: str
+    database_path: Path
+
+
 @dataclass(slots=True)
 class CliDependencies:
     """Injectable CLI boundaries; production defaults remain concrete-free here."""
@@ -77,6 +91,8 @@ class CliDependencies:
     load_application: Callable[[Path, Mapping[str, str]], ApplicationOperations] = build_application
     validate_runtime: Callable[[ProductionConfig], None] | None = None
     compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
+    migrate_state: Callable[[Path, Path, Path], StateMigrationResult] | None = None
+    open_audit_reader: Callable[[Path], IncidentAuditReader] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
     stderr: TextIO = field(default_factory=lambda: sys.stderr)
 
@@ -94,11 +110,24 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
                 state_dir = config.runtime.state_directory
             _print_status(dependencies, state_dir)
             return EXIT_OK
+        if command in ("incident-status", "incident-show", "incident-explain"):
+            return _run_incident_command(dependencies, arguments)
         config_path = Path(arguments.config)
         if command == "compile-deployment":
             config = dependencies.load_config(config_path, dependencies.environ)
             (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
             _write(dependencies.stdout, "deployment plan compiled")
+            return EXIT_OK
+        if command == "migrate-state":
+            dependencies.load_config(config_path, dependencies.environ)
+            result = (dependencies.migrate_state or run_state_migration)(
+                Path(arguments.source), Path(arguments.backup), Path(arguments.output)
+            )
+            _write(
+                dependencies.stdout,
+                f"migration complete: checkpoint {result.checkpoint}, "
+                f"{result.manifest_count} manifests, source hash {result.source_hash}",
+            )
             return EXIT_OK
 
         application = dependencies.load_application(config_path, dependencies.environ)
@@ -161,30 +190,75 @@ def _parser() -> argparse.ArgumentParser:
         ("run", "process messages after the committed checkpoint"),
         ("probe-delivery", "send a manual summary and attachment transport probe"),
         ("compile-deployment", "compile validated systemd units into an output directory"),
+        ("migrate-state", "import validated legacy filesystem state into sqlite"),
         ("realtime", "run realtime monitoring with catch-up and graceful flush"),
         ("status", "show local state and latest manifest"),
+        ("incident-status", "list recent incidents without raw message text"),
+        ("incident-show", "show one incident by exact incident id"),
+        ("incident-explain", "explain one observation decision by exact message id"),
     ):
         command = subcommands.add_parser(name, help=help_text)
-        if name != "status":
-            command.add_argument(
-                "--config", type=Path, required=True, help="production config entrypoint"
-            )
-        else:
+        if name in ("status", "incident-status", "incident-show", "incident-explain"):
             command.add_argument(
                 "--config",
                 type=Path,
                 required=False,
                 help="optional production config used to locate state",
             )
+            command.add_argument(
+                "--state-db",
+                type=Path,
+                required=False,
+                help="explicit sqlite database path, overrides config and environment",
+            )
+        else:
+            command.add_argument(
+                "--config", type=Path, required=True, help="production config entrypoint"
+            )
         if name == "compile-deployment":
             command.add_argument(
                 "--output", type=Path, required=True, help="empty output directory"
+            )
+        if name == "migrate-state":
+            command.add_argument(
+                "--source", type=Path, required=True, help="legacy filesystem state directory"
+            )
+            command.add_argument(
+                "--backup",
+                type=Path,
+                required=True,
+                help="verified tar.gz backup of the state directory",
+            )
+            command.add_argument(
+                "--output", type=Path, required=True, help="target sqlite database path"
             )
         if name == "run":
             command.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="render without delivery or checkpoint commit",
+            )
+        if name == "incident-status":
+            command.add_argument(
+                "--limit",
+                type=int,
+                default=STATUS_DEFAULT_LIMIT,
+                help=f"bounded summary count, default {STATUS_DEFAULT_LIMIT},"
+                f" max {STATUS_MAX_LIMIT}",
+            )
+        if name == "incident-show":
+            command.add_argument(
+                "--incident-id",
+                type=str,
+                required=True,
+                help="exact incident id to inspect",
+            )
+        if name == "incident-explain":
+            command.add_argument(
+                "--message-id",
+                type=int,
+                required=True,
+                help="exact source message id to explain",
             )
     return parser
 
@@ -220,6 +294,93 @@ def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
     except Exception:
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise
+
+
+def _run_incident_command(deps: CliDependencies, arguments: argparse.Namespace) -> int:
+    """Dispatch read-only incident audit commands without touching runtime state."""
+    database = _audit_database(deps, arguments)
+    reader = (deps.open_audit_reader or open_audit_reader)(database)
+    command = arguments.command
+    if command == "incident-status":
+        _print_incident_status(deps, reader, arguments.limit)
+    elif command == "incident-show":
+        _print_incident_show(deps, reader, arguments.incident_id)
+    else:
+        _print_incident_explain(deps, reader, arguments.message_id)
+    return EXIT_OK
+
+
+def _audit_database(deps: CliDependencies, arguments: argparse.Namespace) -> Path:
+    state_db = getattr(arguments, "state_db", None)
+    if state_db is not None:
+        return Path(state_db)
+    config = getattr(arguments, "config", None)
+    if config is not None:
+        loaded = deps.load_config(Path(config), deps.environ)
+        return loaded.runtime.state_directory / _SQLITE_STATE_FILENAME
+    return _state_dir(deps.environ) / _SQLITE_STATE_FILENAME
+
+
+def _print_incident_status(deps: CliDependencies, reader: IncidentAuditReader, limit: int) -> None:
+    """Print bounded incident summaries; read-only, never raw message text."""
+    if limit < 1:
+        raise ConfigError("incident-status limit must be a positive integer")
+    entries = reader.list_status(limit=min(limit, STATUS_MAX_LIMIT))
+    counts = reader.outbox_counts()
+    _write(deps.stdout, f"incidents: {len(entries)}")
+    _write(deps.stdout, f"outbox: pending={counts.pending} ambiguous={counts.ambiguous}")
+    for entry in entries:
+        _write(
+            deps.stdout,
+            f"{entry.incident_id} | {entry.event_type}"
+            f" | observations={entry.observation_count}"
+            f" revisions={entry.revision_count}"
+            f" | last_seen={entry.last_seen_at.isoformat()}",
+        )
+
+
+def _print_incident_show(
+    deps: CliDependencies, reader: IncidentAuditReader, incident_id: str
+) -> None:
+    """Print exact-match incident detail; read-only, never raw message text."""
+    detail = reader.get_detail(incident_id)
+    if detail is None:
+        raise StateError(f"unknown incident {incident_id!r}")
+    incident = detail.incident
+    observations = ", ".join(str(item) for item in detail.observation_ids) or "none"
+    revisions = ", ".join(detail.revision_ids) or "none"
+    identity = ", ".join(incident.identity_keys) or "none"
+    _write(deps.stdout, f"incident_id: {incident.incident_id}")
+    _write(deps.stdout, f"event_type: {incident.event_type}")
+    _write(deps.stdout, f"first_seen_at: {incident.first_seen_at.isoformat()}")
+    _write(deps.stdout, f"last_seen_at: {incident.last_seen_at.isoformat()}")
+    _write(deps.stdout, f"identity_keys: {identity}")
+    _write(deps.stdout, f"observations: {observations}")
+    _write(deps.stdout, f"revisions: {revisions}")
+    _write(deps.stdout, f"observation_count: {len(detail.observation_ids)}")
+    _write(deps.stdout, f"revision_count: {len(detail.revision_ids)}")
+
+
+def _print_incident_explain(
+    deps: CliDependencies, reader: IncidentAuditReader, message_id: int
+) -> None:
+    """Print the auditable decision trail for one exact message id."""
+    explanation = reader.explain_observation(message_id)
+    if explanation is None:
+        raise StateError(f"unknown observation {message_id!r}")
+    reasons = ", ".join(explanation.reason_codes) or "none"
+    anchors = ", ".join(explanation.candidate_ids) or "none"
+    facts = ", ".join(explanation.material_fact_types) or "none"
+    _write(deps.stdout, f"message_id: {explanation.message_id}")
+    _write(
+        deps.stdout,
+        f"incident_id: {explanation.incident_id if explanation.incident_id else 'none'}",
+    )
+    _write(deps.stdout, f"decision: {explanation.decision_kind}")
+    _write(deps.stdout, f"reason_codes: {reasons}")
+    _write(deps.stdout, f"identity_confidence: {explanation.identity_confidence}")
+    _write(deps.stdout, f"matched_anchors: {anchors}")
+    _write(deps.stdout, f"material_facts: {facts}")
 
 
 def _print_status(deps: CliDependencies, state_dir: Path) -> None:

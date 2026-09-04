@@ -1,4 +1,5 @@
 """State adapters."""
+
 from mti_digest.adapters.state.checkpoint import (
     FilesystemCheckpointRepository,
     FilesystemRunLock,

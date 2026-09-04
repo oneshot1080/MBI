@@ -1,0 +1,79 @@
+"""Unit tests for pure UI helpers (no Streamlit runtime)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from mti_digest import cli
+from ui._lib import cli_runner, config_bundle, output, secrets, state_browser
+from ui._lib.contracts import UiOperation, UiResult
+
+
+def test_secret_presence_never_exposes_values() -> None:
+    result = secrets.secret_presence({"MTI_API_HASH": "super-secret", "OTHER": "x"})
+    assert result["MTI_API_HASH"] == "set"
+    assert result["MTI_BOT_TOKEN"] == "missing"
+    assert "super-secret" not in " ".join(result.values())
+    assert "super-secret" not in repr(result)
+
+
+def test_cli_runner_returns_allowlisted_status_result() -> None:
+    result = cli_runner.run_cli(["status", "--help"])
+    assert result == UiResult(operation=UiOperation.STATUS, succeeded=True)
+
+
+def test_cli_runner_keeps_raw_streams_out_of_result(monkeypatch: object) -> None:
+    def fake_main(_argv: list[str], deps: cli.CliDependencies) -> int:
+        deps.stdout.write("raw-message-text incident-id=incident-123")
+        deps.stderr.write("env-file-only-secret")
+        return 1
+
+    monkeypatch.setattr(cli, "main", fake_main)  # type: ignore[union-attr]
+    result = cli_runner.run_cli(["status"], environ={})
+
+    assert result == UiResult(operation=UiOperation.STATUS, succeeded=False)
+    assert not hasattr(result, "stdout")
+    assert not hasattr(result, "stderr")
+    messages: list[str] = []
+    monkeypatch.setattr(output.st, "error", messages.append)  # type: ignore[union-attr]
+    output.render_result(result)
+    assert all(
+        value not in message
+        for value in ("raw-message-text", "incident-123", "env-file-only-secret")
+        for message in messages
+    )
+
+
+def test_cli_runner_rejects_unknown_operations() -> None:
+    try:
+        cli_runner.run_cli(["custom-operation"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected an unknown operation to be rejected")
+
+
+def test_state_browser_lists_markdown_only(tmp_path: Path) -> None:
+    (tmp_path / "report.md").write_text("# Hi\n", encoding="utf-8")
+    (tmp_path / "data.json").write_text("{}", encoding="utf-8")
+    files = state_browser.list_markdown_files(tmp_path)
+    assert [item.name for item in files] == ["report.md"]
+
+
+def test_state_browser_rejects_path_traversal(tmp_path: Path) -> None:
+    outside = tmp_path.parent / "outside.md"
+    outside.write_text("outside content", encoding="utf-8")
+    try:
+        state_browser.read_markdown_text(tmp_path, "../outside.md")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError for traversal")
+    assert outside.read_text(encoding="utf-8") == "outside content"
+
+
+def test_config_content_for_display_rejects_resolved_values() -> None:
+    environ = {"MTI_BOT_TOKEN": "bot-token-secret"}
+
+    assert config_bundle.is_safe_config_text("[service]\nmode = 'triggered'\n", environ)
+    assert not config_bundle.is_safe_config_text("token = 'bot-token-secret'\n", environ)

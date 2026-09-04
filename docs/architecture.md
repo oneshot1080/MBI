@@ -121,6 +121,7 @@ MTI/
 │   ├── cli.py                   command routing và exit taxonomy
 │   ├── errors.py                lỗi ổn định theo boundary
 │   └── __main__.py              python -m mti_digest
+├── ui/                          Streamlit admin console và read models
 ├── scripts/                     maintenance use cases có chủ đích
 ├── systemd/                     artefact tham chiếu, không phải nguồn chân lý
 ├── tests/
@@ -161,6 +162,9 @@ Các path cần nhớ khi điều hướng hoặc truy vấn GitNexus:
 | `mti_digest/schemas/` | structured-output contract |
 | `mti_digest/cli.py` | operational command adapter |
 | `mti_digest/errors.py` | shared error taxonomy |
+| `ui/` | Admin console, trang vận hành, tài liệu contextual |
+| `systemd/mti-admin.service` | Unit service tĩnh cho admin console trên Tailscale |
+| `systemd/mti-admin.sudoers` | Chính sách sudoers least-privilege cho mti-admin |
 
 ## 4. Domain model
 
@@ -376,6 +380,8 @@ Là capability không active hiện tại. Khi được chọn, nó:
 8. daemon-reload, enable/start theo plan;
 9. rollback snapshot nếu activation lỗi.
 
+Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MTI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là web UI (Streamlit) được triển khai qua lệnh `sudo ./deploy.sh install-admin`. Quá trình `deploy.sh sync` đồng bộ cả `ui/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai. Quy trình xác minh rollout, ranh giới mạng Tailscale, chính sách sudoers và bằng chứng vận hành cho cả hai chế độ `triggered` và `realtime` được quy định chi tiết tại [Runbook vận hành production](operations-runbook.md#23-mti-admin-console-và-phân-quyền-postmarketos).
+
 Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixture ở thời điểm nó được generate. Trạng thái active phải được xác định bằng **config đã deploy + compiler output + systemctl**, không bằng việc thấy một filename trong thư mục này.
 
 ## 13. Security và trust boundary
@@ -389,6 +395,8 @@ Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixt
 | Telegram delivery | HTTP status/body | retry có giới hạn, redaction, receipt trước checkpoint |
 | Filesystem state | crash/concurrent writes | run lock, checkpoint lock, atomic replace, restrictive permission |
 | systemd | stale/manual unit | compile plan, manifest validation, managed unit set, transactional rollback |
+| Admin UI (Streamlit) | HTTP requests từ mạng ngoài | Bind duy nhất Tailscale IP (`${MTI_ADMIN_TAILSCALE_IP}:8501`), không bind `0.0.0.0`; Tailscale ACL + host firewall chỉ cho phép máy trạm Windows; chạy dưới user `mti-admin`, `ProtectSystem=strict` |
+| Admin Privileged Escalation | Lệnh nâng quyền từ UI console | Không cấp root shell; chỉ gọi qua root-owned wrapper `/usr/local/libexec/mti-admin-privileged` mode `0750`. Sudoers policy `/etc/sudoers.d/mti-admin` mode `0440` enumerates đúng 4 action (`sync`, `start-triggered`, `start-realtime`, `status`), không dùng wildcard |
 
 ## 14. Điểm mở rộng chính thức
 
@@ -404,6 +412,38 @@ Hệ thống cho phép mở rộng qua:
 - decorator cho retry/logging/metrics.
 
 Không mở rộng bằng `if provider == ...` rải trong use case, import adapter từ domain/application, đọc environment trong core hoặc chỉnh systemd unit trực tiếp. Quy trình cụ thể nằm trong [tài liệu học tập và mở rộng](software-design-learning.md).
+
+## 16. Incident registry: SQLite activation, transaction ordering và trust boundary
+
+Slice incident giữ nguyên hexagonal layering: `mti_digest/domain/incidents.py` định nghĩa
+`ObservationFeatures`, `Incident`, `IncidentRevision`, `IncidentDecision` và
+`IncidentPolicyConfig`; `mti_digest/application/incidents.py` chứa `IncidentResolver`
+thuần; `mti_digest/adapters/state/sqlite_store.py` sở hữu toàn bộ SQL.
+
+### 16.1 Task 3 SQLite activation
+
+Task 3 đưa SQLite thành operational store duy nhất qua `migrate-state` staged:
+ghi `mti-state.sqlite.migrating`, import checkpoint/manifest cũ trong một transaction,
+validate row count và canonical payload hash, đóng connection rồi replace nguyên tử thành
+`mti-state.sqlite`. Legacy file không bao giờ bị mutate. `components.state_store = "sqlite"`
+được đăng ký trong `create_builtin_registry()`. Sau activation, không runtime path nào
+ghi JSON operational state nữa; JSON chỉ còn là input legacy cho migration.
+
+### 16.2 Task 4 transaction ordering
+
+Task 4 đổi thứ tự run transaction: render/store report trước, sau đó một SQLite transaction
+duy nhất stage run state, incident mutations, outbox item và checkpoint. Delivery ngoài
+chỉ xảy ra khi drain outbox đã commit (`pending -> summary_sent -> delivered`, với
+`ambiguous` cho timeout sau dispatch). Dry-run không stage checkpoint, incident hay outbox.
+Thứ tự này bảo đảm crash có thể duplicate nhưng không bao giờ mất batch.
+
+### 16.3 Trust boundary mới của incident pipeline
+
+| Boundary | Dữ liệu không tin cậy | Cơ chế bảo vệ |
+| --- | --- | --- |
+| Codex extraction | text/message, observation JSON do model sinh | Codex chỉ trích xuất `ObservationFeatures` có evidence; không cấp `incident_id`, không quyết định suppression, không truy cập store |
+| Resolver policy | candidate incidents, TTL, material allowlist | `IncidentResolver` của application là authority quyết định identity và material delta bằng evidence và policy typed; exact URL/hash chỉ dedup cùng source, không merge cross-source |
+| Resolver failure | uncertainty, thiếu evidence, nhiều candidate | mọi uncertainty hoặc resolver failure phải fail-open; `uncertain` luôn hiển thị đầy đủ, không bao giờ bị suppress |
 
 ## 15. Cách kiểm chứng kiến trúc
 

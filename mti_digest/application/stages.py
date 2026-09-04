@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, TypeVar, cast
 
 from jsonschema import Draft202012Validator
 
+from mti_digest.domain.incidents import ObservationFact, ObservationFeatures
 from mti_digest.domain.models import (
     AnalysisResult,
     ChunkResult,
@@ -110,9 +111,70 @@ def validate_extraction(
             _raise("matched disposition requires at least one rule id")
         if disposition in {"excluded", "duplicate"} and rule_ids:
             _raise(f"{disposition} disposition cannot have rule ids")
+    observations = tuple(_observation(account) for account in accounts)
     return ChunkResult(
-        0, tuple(_integer(account, "message_id") for account in accounts), _json(payload)
+        0,
+        tuple(_integer(account, "message_id") for account in accounts),
+        _json(payload),
+        observations,
     )
+
+
+def _observation(account: JsonObject) -> ObservationFeatures:
+    message_id = _integer(account, "message_id")
+    value = _object(account, "observation")
+    event_time = _parse_event_time(value.get("event_time"))
+    facts = tuple(_observation_fact(item) for item in _objects(value, "facts"))
+    for fact in facts:
+        if not fact.evidence or any(not item.strip() for item in fact.evidence):
+            _raise("fact evidence must be non-empty")
+    confidence_candidate = value["confidence"]
+    if isinstance(confidence_candidate, bool) or not isinstance(confidence_candidate, (int, float)):
+        raise ValidationError("confidence must be a number")
+    confidence = float(confidence_candidate)
+    if not 0.0 <= confidence <= 1.0:
+        _raise("confidence must be within [0, 1]")
+    return ObservationFeatures(
+        message_id=message_id,
+        event_type=_string(value, "event_type"),
+        identifiers=_strings(value, "identifiers"),
+        actors=_strings(value, "actors"),
+        malware=_strings(value, "malware"),
+        victims=_strings(value, "victims"),
+        vendors_products=_strings(value, "vendors_products"),
+        event_time=event_time,
+        facts=facts,
+        impact=_strings(value, "impact"),
+        exploitation=_strings(value, "exploitation"),
+        source_role=_string(value, "source_role"),
+        confidence=confidence,
+    )
+
+
+def _observation_fact(value: JsonObject) -> ObservationFact:
+    evidence = _strings(value, "evidence")
+    if not evidence:
+        _raise("fact evidence must be non-empty")
+    return ObservationFact(
+        type=_string(value, "type"),
+        value=_string(value, "value"),
+        claim_status=_string(value, "claim_status"),
+        evidence=evidence,
+    )
+
+
+def _parse_event_time(candidate: object) -> datetime | None:
+    if candidate is None:
+        return None
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise ValidationError("event_time must be an ISO timestamp or null")
+    try:
+        parsed = datetime.fromisoformat(candidate.strip().replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValidationError(f"invalid event_time: {candidate!r}") from error
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 def validate_synthesis(

@@ -48,7 +48,11 @@ class FilesystemCheckpointRepository:
             payload = json.loads(self.state_path.read_text(encoding="utf-8"))
             message_id = payload["last_processed_message_id"]
             updated_at = datetime.fromisoformat(payload["updated_at"])
-            if not isinstance(message_id, int) or isinstance(message_id, bool) or updated_at.tzinfo is None:
+            if (
+                not isinstance(message_id, int)
+                or isinstance(message_id, bool)
+                or updated_at.tzinfo is None
+            ):
                 raise ValueError("invalid state fields")
             return Checkpoint(message_id)
         except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError) as error:
