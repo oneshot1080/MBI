@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from mti_digest.application.incident_ports import DeliveryOutboxRepository
+from mti_digest.application.incident_ports import (
+    DeliveryOutboxRepository,
+    OperationalStore,
+    OperationalUnitOfWork,
+)
+from mti_digest.application.incidents import IncidentResolver
 from mti_digest.application.outbox import OutboxDispatcher
 from mti_digest.application.ports import (
     Analyzer,
@@ -23,7 +28,7 @@ from mti_digest.application.ports import (
     RunManifestStore,
 )
 from mti_digest.application.stages import canonical_message_json, chunk_messages
-from mti_digest.domain.incidents import DeliveryOutboxItem
+from mti_digest.domain.incidents import DeliveryOutboxItem, ObservationFeatures
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
@@ -88,6 +93,8 @@ class RunDigestDependencies:
     publisher: ReportPublisher
     clock: Callable[[], datetime]
     outbox: DeliveryOutboxRepository | None = None
+    operational_store: OperationalStore | None = None
+    incident_resolver: IncidentResolver | None = None
 
 
 class RunDigest:
@@ -127,7 +134,11 @@ class RunDigest:
                 run_id = _run_id(messages, request.policy)
                 manifest = _manifest(run_id, started_at, request.policy, messages)
                 dependencies.manifests.write_manifest(manifest)
-                analysis, chunk_count = await self._analyze(messages, run_id, request, dependencies)
+                analysis, chunk_count, observations = await self._analyze(
+                    messages, run_id, request, dependencies
+                )
+                if not request.dry_run:
+                    self._stage_incidents(observations, started_at, dependencies)
                 manifest = replace(
                     manifest,
                     status="analyzed",
@@ -203,18 +214,19 @@ class RunDigest:
         run_id: str,
         request: RunDigestRequest,
         dependencies: RunDigestDependencies,
-    ) -> tuple[AnalysisResult, int]:
+    ) -> tuple[AnalysisResult, int, tuple[ObservationFeatures, ...]]:
         chunks = chunk_messages(
             messages, request.batch.messages_per_batch, request.batch.max_characters
         )
         run_dir = request.report_dir / ".runs" / run_id
         extracted = []
+        observations: list[ObservationFeatures] = []
         for index, chunk in enumerate(chunks):
-            extracted.append(
-                await dependencies.analyzer.extract(
-                    chunk, request.policy, run_dir / f"extract-{index:04d}"
-                )
+            result = await dependencies.analyzer.extract(
+                chunk, request.policy, run_dir / f"extract-{index:04d}"
             )
+            extracted.append(result)
+            observations.extend(getattr(result, "observations", ()))
         analysis = await dependencies.analyzer.synthesize(
             tuple(extracted),
             request.policy,
@@ -222,7 +234,59 @@ class RunDigest:
             run_dir / "synthesize",
             source_links={item.id: item.url for item in messages},
         )
-        return analysis, len(chunks)
+        return analysis, len(chunks), tuple(observations)
+
+    def _stage_incidents(
+        self,
+        observations: tuple[ObservationFeatures, ...],
+        observed_at: datetime,
+        dependencies: RunDigestDependencies,
+    ) -> None:
+        """Resolve and persist shadow incident decisions without touching the report.
+
+        Fail-open by contract: any resolver or store failure skips shadow
+        bookkeeping so no message is ever lost. Replay is idempotent because
+        observation rows are keyed by message ID and incident/revision IDs are
+        deterministic functions of the message ID.
+        """
+        store = dependencies.operational_store
+        resolver = dependencies.incident_resolver
+        if store is None or resolver is None:
+            return
+        try:
+            with store.transaction() as unit_of_work:
+                for features in observations:
+                    self._stage_one_observation(unit_of_work, resolver, features, observed_at)
+                unit_of_work.commit()
+        except Exception:
+            return
+
+    def _stage_one_observation(
+        self,
+        unit_of_work: OperationalUnitOfWork,
+        resolver: IncidentResolver,
+        features: ObservationFeatures,
+        observed_at: datetime,
+    ) -> None:
+        try:
+            candidates = unit_of_work.incidents.candidates(features, observed_at)
+            plan = resolver.resolve(features, candidates, observed_at)
+            if (
+                plan.incident is not None
+                and unit_of_work.incidents.get(plan.incident.incident_id) is None
+            ):
+                unit_of_work.incidents.create(plan.incident)
+            if plan.revision is not None:
+                try:
+                    unit_of_work.incidents.add_revision(plan.revision)
+                except StateError:
+                    pass
+            try:
+                unit_of_work.incidents.add_observation(plan.decision.incident_id, plan.observation)
+            except StateError:
+                pass
+        except Exception:
+            return
 
     async def _deliver_via_outbox(
         self,

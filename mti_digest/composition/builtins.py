@@ -27,6 +27,7 @@ from mti_digest.adapters.state.sqlite_store import (
     SQLiteOperationalStore,
     SQLiteRunRepository,
 )
+from mti_digest.application.incident_ports import OperationalStore
 from mti_digest.application.ports import (
     Analyzer,
     ReportPublisher,
@@ -57,6 +58,7 @@ class FilesystemRepositories:
 class SqliteRepositories:
     checkpoints: SqliteCheckpointStore
     manifests: SqliteRunManifestStore
+    operational_store: OperationalStore
 
 
 _SQLITE_STATE_FILENAME = "mti-state.sqlite"
@@ -153,6 +155,7 @@ def _sqlite_repositories(state_dir: Path) -> StateRepositories:
     return SqliteRepositories(
         checkpoints=SqliteCheckpointStore(store.checkpoints),
         manifests=SqliteRunManifestStore(store.runs),
+        operational_store=store,
     )
 
 
