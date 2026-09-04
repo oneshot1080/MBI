@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -14,29 +13,9 @@ import streamlit as st  # noqa: E402
 
 st.set_page_config(page_title="MTI admin", page_icon=":material/shield:", layout="wide")
 
-_DEFAULT_CONFIG = "config/production.toml"
-_DEFAULT_ENV_FILE = ".env"
-_DEFAULT_STATE_DIR = os.environ.get("MTI_STATE_DIR", "/var/lib/mti-digest")
-
-st.session_state.setdefault("config_path", _DEFAULT_CONFIG)
-st.session_state.setdefault("env_file", _DEFAULT_ENV_FILE)
-st.session_state.setdefault("state_dir", _DEFAULT_STATE_DIR)
-st.session_state.setdefault("state_db_override", "")
-
 with st.sidebar:
-    st.header("Connection")
-    st.text_input("Config path", key="config_path")
-    st.text_input("Environment file", key="env_file")
-    st.text_input("State directory", key="state_dir")
-    st.text_input(
-        "State database override",
-        key="state_db_override",
-        help="Optional explicit sqlite path for incident audit commands.",
-    )
-    st.caption("Secrets are read from process environment only.")
-    st.caption(
-        "Run locally: uv run streamlit run ui/streamlit_app.py --server.address localhost --server.port 8501"
-    )
+    st.header("MTI admin")
+    st.caption("Task 1 exposes only fixed actions and fixed summaries.")
 
 pages = st.navigation(
     {

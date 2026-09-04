@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from mti_digest import cli
-from ui._lib import cli_runner, secrets, state_browser
+from ui._lib import cli_runner, output, secrets, state_browser
+from ui._lib.contracts import UiOperation, UiResult
 
 
 def test_secret_presence_never_exposes_values() -> None:
@@ -16,29 +17,40 @@ def test_secret_presence_never_exposes_values() -> None:
     assert "super-secret" not in repr(result)
 
 
-def test_cli_runner_validate_with_fake_deps() -> None:
+def test_cli_runner_returns_allowlisted_status_result() -> None:
     result = cli_runner.run_cli(["status", "--help"])
-    assert result.exit_code == 0
+    assert result == UiResult(operation=UiOperation.STATUS, succeeded=True)
 
 
-def test_cli_runner_redacts_both_output_streams(monkeypatch: object) -> None:
+def test_cli_runner_keeps_raw_streams_out_of_result(monkeypatch: object) -> None:
     def fake_main(_argv: list[str], deps: cli.CliDependencies) -> int:
-        deps.stdout.write("token=abc123")
-        deps.stderr.write("token=abc123")
+        deps.stdout.write("raw-message-text incident-id=incident-123")
+        deps.stderr.write("env-file-only-secret")
         return 1
 
     monkeypatch.setattr(cli, "main", fake_main)  # type: ignore[union-attr]
-    result = cli_runner.run_cli(["status"], environ={"MTI_BOT_TOKEN": "abc123"})
+    result = cli_runner.run_cli(["status"], environ={})
 
-    assert result.exit_code == 1
-    assert "abc123" not in result.stdout
-    assert "abc123" not in result.stderr
+    assert result == UiResult(operation=UiOperation.STATUS, succeeded=False)
+    assert not hasattr(result, "stdout")
+    assert not hasattr(result, "stderr")
+    messages: list[str] = []
+    monkeypatch.setattr(output.st, "error", messages.append)  # type: ignore[union-attr]
+    output.render_result(result)
+    assert all(
+        value not in message
+        for value in ("raw-message-text", "incident-123", "env-file-only-secret")
+        for message in messages
+    )
 
 
-def test_command_preview_redacts_known_secret_values(monkeypatch: object) -> None:
-    monkeypatch.setenv("MTI_BOT_TOKEN", "abc123")  # type: ignore[union-attr]
-    command = cli_runner.format_command(["validate", "--token", "abc123"])
-    assert "abc123" not in command
+def test_cli_runner_rejects_unknown_operations() -> None:
+    try:
+        cli_runner.run_cli(["custom-operation"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected an unknown operation to be rejected")
 
 
 def test_state_browser_lists_markdown_only(tmp_path: Path) -> None:
@@ -50,10 +62,11 @@ def test_state_browser_lists_markdown_only(tmp_path: Path) -> None:
 
 def test_state_browser_rejects_path_traversal(tmp_path: Path) -> None:
     outside = tmp_path.parent / "outside.md"
+    outside.write_text("outside content", encoding="utf-8")
     try:
         state_browser.read_markdown_text(tmp_path, "../outside.md")
     except ValueError:
         pass
     else:
         raise AssertionError("expected ValueError for traversal")
-    assert not outside.exists() or True
+    assert outside.read_text(encoding="utf-8") == "outside content"

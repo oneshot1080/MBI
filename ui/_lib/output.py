@@ -4,13 +4,37 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ui._lib.contracts import UiResult
+from ui._lib.contracts import UiOperation, UiResult
+
+_SUMMARIES: dict[UiOperation, tuple[str, str]] = {
+    UiOperation.STATUS: ("Status check completed.", "Status check could not be completed."),
+    UiOperation.VALIDATE: (
+        "Configuration validation completed.",
+        "Configuration validation failed.",
+    ),
+    UiOperation.PROBE_DELIVERY: ("Delivery probe completed.", "Delivery probe failed."),
+    UiOperation.RUN: ("Batch run completed.", "Batch run failed."),
+    UiOperation.REALTIME: ("Realtime operation completed.", "Realtime operation failed."),
+    UiOperation.BOOTSTRAP: ("Bootstrap completed.", "Bootstrap failed."),
+    UiOperation.INCIDENT_STATUS: (
+        "Incident status loaded.",
+        "Incident status could not be loaded.",
+    ),
+    UiOperation.INCIDENT_SHOW: (
+        "Incident detail loaded.",
+        "Incident detail could not be loaded.",
+    ),
+    UiOperation.INCIDENT_EXPLAIN: (
+        "Observation explanation loaded.",
+        "Observation explanation could not be loaded.",
+    ),
+}
 
 
 def render_result(result: UiResult) -> None:
-    """Render a result that was sanitized before it entered the UI."""
-    st.code(result.stdout or "(no output)")
-    if result.exit_code != 0:
-        st.error(result.stderr or f"Command exited with code {result.exit_code}")
+    """Render only the fixed summary approved for an allowlisted operation."""
+    succeeded, failed = _SUMMARIES[result.operation]
+    if result.succeeded:
+        st.success(succeeded)
     else:
-        st.success(f"Command completed with exit code {result.exit_code}")
+        st.error(failed)

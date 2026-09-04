@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
+
+
+class UiOperation(str, Enum):
+    """Operations with summaries approved for the Task 1 UI."""
+
+    STATUS = "status"
+    VALIDATE = "validate"
+    PROBE_DELIVERY = "probe-delivery"
+    RUN = "run"
+    REALTIME = "realtime"
+    BOOTSTRAP = "bootstrap"
+    INCIDENT_STATUS = "incident-status"
+    INCIDENT_SHOW = "incident-show"
+    INCIDENT_EXPLAIN = "incident-explain"
 
 
 @dataclass(frozen=True, slots=True)
 class UiResult:
-    """Sanitized command result that may be rendered by Streamlit."""
+    """Allowlisted command outcome that may be rendered by Streamlit."""
 
-    exit_code: int
-    stdout: str
-    stderr: str
+    operation: UiOperation
+    succeeded: bool
