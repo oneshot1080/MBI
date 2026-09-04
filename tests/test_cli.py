@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import signal
+import subprocess
 import tarfile
 from io import StringIO
 from pathlib import Path
@@ -502,3 +503,19 @@ def test_migrate_state_refuses_an_active_run_lock(tmp_path: Path) -> None:
     assert exit_code == 75
     assert "already running" in stderr.getvalue()
     assert not (tmp_path / "mti-state.sqlite").exists()
+
+
+def test_check_codex_auth_accepts_temporary_upstream_usage_limit(monkeypatch, tmp_path: Path) -> None:
+    from mti_digest.cli import _check_codex_auth
+
+    fake_completed = subprocess.CompletedProcess(
+        args=["codex", "exec"],
+        returncode=1,
+        stdout="",
+        stderr="ERROR: You've hit your usage limit. Upgrade to Pro or try again at 3:57 AM.",
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: fake_completed)
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    _check_codex_auth("codex", "gpt-5.6-luna", schema, 30)
+
