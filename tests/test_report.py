@@ -2,6 +2,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from mti_digest.adapters.report.markdown import MarkdownReportAdapter
+from mti_digest.domain.incidents import IncidentCounts, IncidentDecision, ObservationFact
 from mti_digest.domain.models import (
     AnalysisResult,
     DuplicateGroup,
@@ -199,3 +200,119 @@ def test_read_count_remains_complete_when_analyzer_excludes_messages():
     assert "Đã xử lý: 1" in report.markdown
     assert "Loại trừ: 1" in report.markdown
     assert report.filename.endswith("ids-7-8.md")
+
+
+def _duplicate_context() -> ReportContext:
+    decision = IncidentDecision(
+        kind="duplicate_observation",
+        incident_id="inc-000042",
+        candidate_ids=("inc-000042",),
+        reason_codes=("identity_match", "no_material_delta"),
+        identity_confidence=1.0,
+        material_facts=(),
+    )
+    return sample_context(
+        processed_ids=(42,),
+        excluded_ids=(),
+        incident_decisions=(decision,),
+        incident_counts=IncidentCounts(
+            input_messages=1, codex_analyzed=1, duplicate_observations=1
+        ),
+        incident_mode="enforce",
+        observation_decisions={42: decision},
+    )
+
+
+def _duplicate_result() -> AnalysisResult:
+    return AnalysisResult(
+        (
+            Finding(
+                "breach",
+                "high",
+                "Repeated incident body",
+                ("Repeated incident body detail",),
+                (SourceReference(42, None),),
+            ),
+        ),
+        "Overview",
+        processed_message_ids=(42,),
+    )
+
+
+def test_shadow_mode_renders_duplicates_fully_despite_decisions():
+    report = MarkdownReportAdapter().render(_duplicate_result(), sample_context())
+    assert "Repeated incident body" in report.markdown
+    assert report.counters == IncidentCounts()
+
+
+def test_enforce_mode_suppresses_duplicate_finding_body_but_keeps_counters():
+    report = MarkdownReportAdapter().render(_duplicate_result(), _duplicate_context())
+    assert "Repeated incident body" not in report.markdown
+    assert "Không phát hiện nội dung phù hợp." in report.markdown
+    assert report.counters.duplicate_observations == 1
+    assert report.counters.input_messages == 1
+
+
+def test_enforce_mode_renders_authoritative_confirmation_as_one_line():
+    decision = IncidentDecision(
+        kind="authoritative_confirmation",
+        incident_id="inc-000042",
+        candidate_ids=("inc-000042",),
+        reason_codes=("authoritative_source", "no_material_delta"),
+        identity_confidence=1.0,
+        material_facts=(),
+    )
+    context = sample_context(
+        processed_ids=(42,),
+        excluded_ids=(),
+        incident_decisions=(decision,),
+        incident_counts=IncidentCounts(
+            input_messages=1, codex_analyzed=1, authoritative_confirmations=1
+        ),
+        incident_mode="enforce",
+        observation_decisions={42: decision},
+    )
+    report = MarkdownReportAdapter().render(_duplicate_result(), context)
+    assert "Repeated incident body" not in report.markdown
+    assert "inc-000042" in report.markdown
+    assert report.counters.authoritative_confirmations == 1
+
+
+def test_enforce_mode_keeps_only_material_delta_with_incident_reference():
+    decision = IncidentDecision(
+        kind="material_update",
+        incident_id="inc-000042",
+        candidate_ids=("inc-000042",),
+        reason_codes=("identity_match",),
+        identity_confidence=1.0,
+        material_facts=(
+            ObservationFact(
+                "exfiltration_leak", "200 GB exfiltrated", "confirmed", ("message:42",)
+            ),
+        ),
+    )
+    context = sample_context(
+        processed_ids=(42,),
+        excluded_ids=(),
+        incident_decisions=(decision,),
+        incident_counts=IncidentCounts(input_messages=1, codex_analyzed=1, material_updates=1),
+        incident_mode="enforce",
+        observation_decisions={42: decision},
+    )
+    result = AnalysisResult(
+        (
+            Finding(
+                "breach",
+                "high",
+                "Incident delta finding",
+                ("Previously reported background", "200 GB exfiltrated"),
+                (SourceReference(42, None),),
+            ),
+        ),
+        "Overview",
+        processed_message_ids=(42,),
+    )
+    report = MarkdownReportAdapter().render(result, context)
+    assert "200 GB exfiltrated" in report.markdown
+    assert "Previously reported background" not in report.markdown
+    assert "inc-000042" in report.markdown

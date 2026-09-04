@@ -189,6 +189,7 @@ class Application:
             lock_path=self._state_dir / "run.lock",
             retention_days=self.config.retention.report_days,
             dry_run=dry_run,
+            incident_mode=self.config.incidents.mode,
         )
         operational_store = self._operational_store
         dependencies = RunDigestDependencies(
@@ -201,6 +202,7 @@ class Application:
             reports=self._report_store_builder(directory, self.config.retention.report_days),
             publisher=self._publisher_builder(self.config, http),
             clock=lambda: datetime.now(UTC),
+            outbox=operational_store.outbox if operational_store is not None else None,
             operational_store=operational_store,
             incident_resolver=(
                 IncidentResolver(self.config.incidents) if operational_store is not None else None

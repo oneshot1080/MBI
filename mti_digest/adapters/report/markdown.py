@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime
 from html import escape
 from typing import Mapping
 from unicodedata import normalize
 from zoneinfo import ZoneInfo
 
+from mti_digest.domain.incidents import IncidentDecision
 from mti_digest.domain.models import (
     AnalysisResult,
     DuplicateGroup,
@@ -27,14 +29,16 @@ class MarkdownReportAdapter:
     def render(self, result: AnalysisResult, context: ReportContext) -> RenderedReport:
         local_time = _local_time(context.local_time, context.timezone)
         findings = sorted(result.findings, key=lambda f: _finding_key(f, context.priority_ranks))
+        visible = _project_findings(findings, context)
         counts = _counts(result, context)
         return RenderedReport(
             summary=_summary(
-                result.summary, result.findings, local_time, counts, context.telegram_max_length
+                result.summary, tuple(visible), local_time, counts, context.telegram_max_length
             ),
-            markdown=_markdown(result, context, local_time, findings, counts),
+            markdown=_markdown(result, context, local_time, visible, counts),
             filename=_filename(local_time, context.read_ids or context.processed_ids),
             run_id=context.run_id,
+            counters=context.incident_counts,
         )
 
 
@@ -115,7 +119,7 @@ def _markdown(
     findings: list[Finding],
     counts: Mapping[str, int],
 ) -> str:
-    priorities, rules = _aggregates(result.findings)
+    priorities, rules = _aggregates(tuple(findings))
     lines = [
         "# MTI Digest",
         "",
@@ -232,6 +236,116 @@ def _escape(value: str) -> str:
 
 def _truncate(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: max(limit - 1, 0)] + "…"
+
+
+_UNCERTAIN_MARKER = "uncertain identity — fail-open, requires review"
+
+
+def _project_findings(findings: list[Finding], context: ReportContext) -> list[Finding]:
+    """Decision-aware projection; only active when incidents.mode == "enforce".
+
+    Shadow mode (and any finding without a linked decision) renders fully so
+    reports stay byte-equivalent. Fail-open by contract: unknown or mixed
+    linkages remain visible.
+    """
+    if context.incident_mode != "enforce" or not context.observation_decisions:
+        return findings
+    decisions = context.observation_decisions
+    visible: list[Finding] = []
+    for finding in findings:
+        kinds = {
+            decisions[reference.message_id].kind
+            for reference in finding.source_refs
+            if reference.message_id in decisions
+        }
+        if kinds == {"duplicate_observation"}:
+            continue
+        if kinds == {"authoritative_confirmation"}:
+            visible.append(_confirmation_line(finding, decisions))
+        elif kinds == {"material_update"}:
+            visible.append(_delta_only(finding, decisions))
+        elif kinds == {"uncertain"}:
+            visible.append(_mark_uncertain(finding))
+        else:
+            visible.append(finding)
+    return visible
+
+
+def _linked_decisions(
+    finding: Finding, decisions: Mapping[int, IncidentDecision]
+) -> list[IncidentDecision]:
+    return [
+        decisions[reference.message_id]
+        for reference in finding.source_refs
+        if reference.message_id in decisions
+    ]
+
+
+def _incident_reference(finding: Finding, decisions: Mapping[int, IncidentDecision]) -> str:
+    for decision in _linked_decisions(finding, decisions):
+        if decision.incident_id is not None:
+            return decision.incident_id
+    return "unknown"
+
+
+def _confirmation_line(finding: Finding, decisions: Mapping[int, IncidentDecision]) -> Finding:
+    """One concise line for an authoritative no-delta confirmation."""
+    incident_id = _incident_reference(finding, decisions)
+    return replace(
+        finding,
+        summary=f"Xác nhận chính thức cho sự việc {incident_id}.",
+        evidence=(),
+        uncertainty=(),
+        recommended_actions=(),
+        cves=(),
+        cvss=(),
+        exploitation_status=None,
+        affected_products=(),
+        platforms=(),
+        regions=(),
+        targets=(),
+        malware_or_actor=(),
+    )
+
+
+def _delta_only(finding: Finding, decisions: Mapping[int, IncidentDecision]) -> Finding:
+    """Keep only material facts plus the incident reference."""
+    material_values: list[str] = []
+    seen: set[str] = set()
+    for decision in _linked_decisions(finding, decisions):
+        for fact in decision.material_facts:
+            if fact.value not in seen:
+                seen.add(fact.value)
+                material_values.append(fact.value)
+    kept = [
+        value
+        for value in finding.evidence
+        if any(material in value or value in material for material in material_values)
+    ]
+    evidence = tuple(kept) if kept else tuple(material_values)
+    incident_id = _incident_reference(finding, decisions)
+    return replace(
+        finding,
+        summary=f"{finding.summary} · cập nhật sự việc {incident_id}",
+        evidence=evidence,
+        uncertainty=(),
+        recommended_actions=(),
+        cves=(),
+        cvss=(),
+        exploitation_status=None,
+        affected_products=(),
+        platforms=(),
+        regions=(),
+        targets=(),
+        malware_or_actor=(),
+    )
+
+
+def _mark_uncertain(finding: Finding) -> Finding:
+    """Uncertain identity always stays visible with an explicit marker."""
+    if _UNCERTAIN_MARKER in finding.uncertainty:
+        return finding
+    return replace(finding, uncertainty=(*finding.uncertainty, _UNCERTAIN_MARKER))
 
 
 def _filename(local_time: datetime, ids: tuple[int, ...]) -> str:

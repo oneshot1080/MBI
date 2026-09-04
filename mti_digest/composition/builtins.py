@@ -24,10 +24,11 @@ from mti_digest.adapters.state.sqlite_migration import (
 )
 from mti_digest.adapters.state.sqlite_store import (
     SQLiteCheckpointRepository,
+    SQLiteIncidentAuditReader,
     SQLiteOperationalStore,
     SQLiteRunRepository,
 )
-from mti_digest.application.incident_ports import OperationalStore
+from mti_digest.application.incident_ports import IncidentAuditReader, OperationalStore
 from mti_digest.application.ports import (
     Analyzer,
     ReportPublisher,
@@ -165,6 +166,17 @@ def run_state_migration(source: Path, backup: Path, output: Path) -> MigrationRe
     return migrate_filesystem_state(source, output)
 
 
+def open_audit_reader(database: Path) -> IncidentAuditReader:
+    """Composition-owned factory for the read-only incident audit surface.
+
+    The CLI injects this via ``CliDependencies.open_audit_reader`` instead of
+    lazy-loading the adapter with ``importlib``.
+    """
+    reader = SQLiteIncidentAuditReader(database)
+    assert isinstance(reader, IncidentAuditReader)
+    return reader
+
+
 def _require_readable_backup(backup: Path) -> None:
     try:
         with tarfile.open(backup, "r:gz") as archive:
@@ -189,5 +201,6 @@ __all__ = [
     "SqliteRepositories",
     "SqliteRunManifestStore",
     "create_builtin_registry",
+    "open_audit_reader",
     "run_state_migration",
 ]

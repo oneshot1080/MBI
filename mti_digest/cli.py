@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib
 import json
 import os
 import re
@@ -24,7 +23,7 @@ from mti_digest.application.incident_ports import (
     IncidentAuditReader,
 )
 from mti_digest.composition.application import build_application
-from mti_digest.composition.builtins import run_state_migration
+from mti_digest.composition.builtins import open_audit_reader, run_state_migration
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
 from mti_digest.deployment.systemd_compiler import SystemdCompiler
@@ -300,7 +299,7 @@ def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
 def _run_incident_command(deps: CliDependencies, arguments: argparse.Namespace) -> int:
     """Dispatch read-only incident audit commands without touching runtime state."""
     database = _audit_database(deps, arguments)
-    reader = (deps.open_audit_reader or _default_audit_reader)(database)
+    reader = (deps.open_audit_reader or open_audit_reader)(database)
     command = arguments.command
     if command == "incident-status":
         _print_incident_status(deps, reader, arguments.limit)
@@ -309,19 +308,6 @@ def _run_incident_command(deps: CliDependencies, arguments: argparse.Namespace) 
     else:
         _print_incident_explain(deps, reader, arguments.message_id)
     return EXIT_OK
-
-
-def _default_audit_reader(database: Path) -> IncidentAuditReader:
-    """Resolve the SQLite audit reader without a static adapter import.
-
-    The CLI is a driving adapter and the composition root owns concrete
-    wiring; Task 9 should move this factory into composition and inject it
-    via CliDependencies.open_audit_reader instead.
-    """
-    module = importlib.import_module("mti_digest.adapters.state.sqlite_store")
-    reader = module.SQLiteIncidentAuditReader(database)
-    assert isinstance(reader, IncidentAuditReader)
-    return reader
 
 
 def _audit_database(deps: CliDependencies, arguments: argparse.Namespace) -> Path:
