@@ -569,10 +569,15 @@ sample() {
 }
 
 ensure_admin_layout() {
-    if ! id "$ADMIN_USER" >/dev/null 2>&1; then
-        useradd --system --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
+    if ! getent group "$ADMIN_USER" >/dev/null 2>&1; then
+        groupadd --system "$ADMIN_USER" 2>/dev/null || addgroup -S "$ADMIN_USER" 2>/dev/null || :
     fi
-    usermod -aG "$SERVICE_USER" "$ADMIN_USER" >/dev/null 2>&1 || :
+    if ! id "$ADMIN_USER" >/dev/null 2>&1; then
+        useradd --system -g "$ADMIN_USER" -G "$SERVICE_USER" --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || \
+        useradd --system --user-group --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || \
+        adduser -S -D -G "$ADMIN_USER" -h "/home/$ADMIN_USER" -s /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
+    fi
+    usermod -aG "$SERVICE_USER" "$ADMIN_USER" 2>/dev/null || addgroup "$ADMIN_USER" "$SERVICE_USER" 2>/dev/null || :
     [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
@@ -675,6 +680,29 @@ http://${tailscale_ip}, http://qcom-msm8953 {
 }
 EOF
         chmod 0644 "$CADDY_CONF_FILE"
+
+        nftables_dir=/etc/nftables.d
+        if [ -d "$nftables_dir" ]; then
+            rule_file=$nftables_dir/60_mti_gateway.nft
+            if [ ! -f "$rule_file" ]; then
+                cat <<'EOF' > "$rule_file"
+table inet filter {
+	chain input {
+		iifname "tailscale0" accept comment "Accept incoming traffic on Tailscale"
+		tcp dport 80 accept comment "Accept HTTP"
+	}
+}
+EOF
+                chmod 0644 "$rule_file"
+                if command -v nft >/dev/null 2>&1; then
+                    nft -f /etc/nftables.nft 2>/dev/null || :
+                fi
+                if command -v "$SYSTEMCTL" >/dev/null 2>&1; then
+                    "$SYSTEMCTL" reload nftables 2>/dev/null || "$SYSTEMCTL" restart nftables 2>/dev/null || :
+                fi
+            fi
+        fi
+
         if command -v "$SYSTEMCTL" >/dev/null 2>&1; then
             "$SYSTEMCTL" daemon-reload 2>/dev/null || :
             "$SYSTEMCTL" enable --now caddy 2>/dev/null || :
