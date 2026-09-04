@@ -22,18 +22,23 @@ st.header("Config bundle")
 st.caption("Declared TOML members can be validated and activated after confirmation.")
 
 environ = os.environ
-member = st.selectbox("Configuration member", declared_members(_CONFIG_PATH))
-content = read_bundle_file(_CONFIG_PATH, member)
+try:
+    member = st.selectbox("Configuration member", declared_members(_CONFIG_PATH))
+    original_content = read_bundle_file(_CONFIG_PATH, member)
+    safe_original_content = is_safe_config_text(original_content, environ)
+except Exception:
+    st.error("Configuration bundle could not be loaded.")
+    st.stop()
 
-if not is_safe_config_text(content, environ):
+if not safe_original_content:
     st.error("Configuration content cannot be displayed.")
     st.stop()
 
-content = st.text_area("TOML member", value=content, height=360)
+content = st.text_area("TOML member", value=original_content, height=360)
 if is_safe_config_text(content, environ):
     difference = "\n".join(
         unified_diff(
-            read_bundle_file(_CONFIG_PATH, member).splitlines(),
+            original_content.splitlines(),
             content.splitlines(),
             fromfile="current",
             tofile="proposed",

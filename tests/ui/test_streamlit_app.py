@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from ui._lib import checkout as checkout_lib
+from ui._lib import config_bundle as config_bundle_lib
 from ui._lib.checkout import ConfigPreview
 
 ENTRY = str(Path(__file__).resolve().parents[2] / "ui" / "streamlit_app.py")
@@ -89,6 +91,27 @@ def test_config_bundle_hides_unexpected_preview_failure(monkeypatch: object) -> 
     assert not app.exception
     messages = [item.value for item in app.error]
     assert messages == ["Configuration validation failed."]
+    assert all(
+        "secret output" not in message and "C:/private" not in message for message in messages
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute", ["declared_members", "read_bundle_file", "is_safe_config_text"]
+)
+def test_config_bundle_hides_unexpected_initialization_failures(
+    monkeypatch: object, attribute: str
+) -> None:
+    def fail_initialization(*_args: object) -> object:
+        raise OSError("secret output at C:/private/config")
+
+    monkeypatch.setattr(config_bundle_lib, attribute, fail_initialization)  # type: ignore[union-attr]
+    app = _app().run()
+    app.switch_page("app_pages/config_bundle.py").run()
+
+    assert not app.exception
+    messages = [item.value for item in app.error]
+    assert messages == ["Configuration bundle could not be loaded."]
     assert all(
         "secret output" not in message and "C:/private" not in message for message in messages
     )

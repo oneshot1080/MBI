@@ -144,8 +144,8 @@ def _compensate_failed_save(
     if commit is not None:
         try:
             _git(checkout, "revert", "--no-edit", commit)
-        except subprocess.SubprocessError:
-            pass
+        except (OSError, subprocess.SubprocessError):
+            return
     _atomic_write(active_target, original)
     if backup_path is not None:
         backup_path.unlink(missing_ok=True)
