@@ -18,6 +18,10 @@ class UiOperation(str, Enum):
     INCIDENT_STATUS = "incident-status"
     INCIDENT_SHOW = "incident-show"
     INCIDENT_EXPLAIN = "incident-explain"
+    ANALYZE_RECENT = "analyze-recent"
+    EXPORT_UNREAD = "export-unread"
+    READINESS = "readiness"
+    QUALITY = "quality"
 
 
 @dataclass(frozen=True, slots=True)

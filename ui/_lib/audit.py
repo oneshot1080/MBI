@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,9 +31,11 @@ class AuditEvent:
 
 
 def append_audit_event(checkout: Path, event: AuditEvent) -> None:
-    """Append a single sanitized audit record without exposing configuration text."""
+    """Durably append one sanitized audit record before returning."""
     with (checkout / "admin-audit.jsonl").open("a", encoding="utf-8") as audit_file:
         audit_file.write(json.dumps(asdict(event), sort_keys=True) + "\n")
+        audit_file.flush()
+        os.fsync(audit_file.fileno())
 
 
 def _timestamp() -> str:

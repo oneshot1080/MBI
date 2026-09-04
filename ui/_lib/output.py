@@ -28,6 +28,22 @@ _SUMMARIES: dict[UiOperation, tuple[str, str]] = {
         "Observation explanation loaded.",
         "Observation explanation could not be loaded.",
     ),
+    UiOperation.ANALYZE_RECENT: (
+        "Recent analysis completed.",
+        "Recent analysis failed.",
+    ),
+    UiOperation.EXPORT_UNREAD: (
+        "Unread export completed.",
+        "Unread export failed.",
+    ),
+    UiOperation.READINESS: (
+        "Readiness checks completed.",
+        "Readiness checks failed.",
+    ),
+    UiOperation.QUALITY: (
+        "Quality gate completed.",
+        "Quality gate failed.",
+    ),
 }
 
 

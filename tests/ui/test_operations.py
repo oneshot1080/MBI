@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import time
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +16,12 @@ from ui._lib.checkout import ConfigChange
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.operations import (
     ActivationMode,
+    OperationArea,
     OperationRisk,
     activate_config_change,
     activation_command,
     execute_registered_operation,
+    operation_keys,
     operation_spec,
     run_activation,
     run_registered_operation,
@@ -42,8 +44,12 @@ def _config(mode: str) -> ProductionConfig:
     return replace(config, service=replace(config.service, mode=mode))  # type: ignore[arg-type]
 
 
+def _clock_at(value: time) -> operations.Clock:
+    return lambda zone: datetime.combine(date(2026, 9, 4), value, tzinfo=zone)
+
+
 def test_registry_preserves_only_current_operations_with_risk_metadata() -> None:
-    assert tuple(operations.OPERATION_REGISTRY) == (
+    assert operation_keys(OperationArea.OPERATIONS) == (
         "status",
         "validate",
         "probe-delivery",
@@ -98,14 +104,14 @@ def test_registered_operation_uses_only_the_registry_vector(
 
 @pytest.mark.parametrize("mode", ["triggered", "realtime"])
 def test_scheduled_activation_only_syncs_compiler_owned_plan(mode: str) -> None:
-    decision = activation_command(_config(mode), ActivationMode.SCHEDULED, time(9, 0))
+    decision = activation_command(_config(mode), ActivationMode.SCHEDULED)
 
     assert decision.allowed is True
     assert decision.argv == ("sync",)
 
 
 def test_triggered_immediate_syncs_then_starts_one_batch() -> None:
-    decision = activation_command(_config("triggered"), ActivationMode.IMMEDIATE, time(9, 0))
+    decision = activation_command(_config("triggered"), ActivationMode.IMMEDIATE)
 
     assert decision.allowed is True
     assert decision.argv == ("sync", "start-triggered")
@@ -113,7 +119,7 @@ def test_triggered_immediate_syncs_then_starts_one_batch() -> None:
 
 @pytest.mark.parametrize("current", [time(8, 0), time(19, 0)])
 def test_realtime_immediate_allows_equality_at_active_window_bounds(current: time) -> None:
-    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, current)
+    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, _clock_at(current))
 
     assert decision.allowed is True
     assert decision.argv == ("sync", "start-realtime")
@@ -121,7 +127,7 @@ def test_realtime_immediate_allows_equality_at_active_window_bounds(current: tim
 
 @pytest.mark.parametrize("current", [time(7, 59), time(19, 1), time(21, 0)])
 def test_realtime_immediate_refuses_outside_active_window(current: time) -> None:
-    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, current)
+    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, _clock_at(current))
 
     assert decision.allowed is False
     assert decision.argv == ()
@@ -130,7 +136,7 @@ def test_realtime_immediate_refuses_outside_active_window(current: time) -> None
 
 def test_activation_command_rejects_an_untyped_activation_choice() -> None:
     with pytest.raises(ValueError, match="unsupported activation mode"):
-        activation_command(_config("triggered"), "immediate", time(9, 0))  # type: ignore[arg-type]
+        activation_command(_config("triggered"), "immediate")  # type: ignore[arg-type]
 
 
 def test_activation_runner_preserves_sync_before_start_order(
@@ -146,9 +152,10 @@ def test_activation_runner_preserves_sync_before_start_order(
         return Completed()
 
     monkeypatch.setattr(operations.subprocess, "run", fake_run)
-    decision = activation_command(_config("triggered"), ActivationMode.IMMEDIATE, time(9, 0))
+    config = _config("triggered")
+    decision = activation_command(config, ActivationMode.IMMEDIATE)
 
-    result = run_activation(decision)
+    result = run_activation(config, decision)
 
     assert result.succeeded is True
     assert [call[0][-1] for call in calls] == ["sync", "start-triggered"]
@@ -167,9 +174,11 @@ def test_activation_runner_stops_when_sync_fails(monkeypatch: pytest.MonkeyPatch
         return Completed()
 
     monkeypatch.setattr(operations.subprocess, "run", fake_run)
-    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, time(9, 0))
+    config = _config("realtime")
+    clock = _clock_at(time(9, 0))
+    decision = activation_command(config, ActivationMode.IMMEDIATE, clock)
 
-    result = run_activation(decision)
+    result = run_activation(config, decision, clock=clock)
 
     assert result.succeeded is False
     assert calls == ["sync"]
@@ -180,9 +189,10 @@ def test_disallowed_activation_never_starts_a_process(monkeypatch: pytest.Monkey
         raise AssertionError("a refused activation must not start a process")
 
     monkeypatch.setattr(operations.subprocess, "run", fail_run)
-    decision = activation_command(_config("realtime"), ActivationMode.IMMEDIATE, time(21, 0))
+    config = _config("realtime")
+    decision = activation_command(config, ActivationMode.IMMEDIATE, _clock_at(time(21, 0)))
 
-    result = run_activation(decision)
+    result = run_activation(config, decision)
 
     assert result.succeeded is False
 
@@ -192,9 +202,10 @@ def test_activation_runner_hides_process_start_errors(monkeypatch: pytest.Monkey
         raise OSError("secret path C:/private/wrapper")
 
     monkeypatch.setattr(operations.subprocess, "run", fail_run)
-    decision = activation_command(_config("triggered"), ActivationMode.SCHEDULED, time(9, 0))
+    config = _config("triggered")
+    decision = activation_command(config, ActivationMode.SCHEDULED)
 
-    result = run_activation(decision)
+    result = run_activation(config, decision)
 
     assert result.succeeded is False
     assert not hasattr(result, "error")
@@ -217,7 +228,6 @@ def test_config_activation_rejects_a_bundle_hash_mismatch_before_execution(
             change,
             config,
             ActivationMode.SCHEDULED,
-            time(9, 0),
         )
 
     assert not (tmp_path / "admin-audit.jsonl").exists()
@@ -244,13 +254,14 @@ def test_config_activation_uses_selected_mode_and_audits_fixed_outcome(
         change,
         config,
         ActivationMode.IMMEDIATE,
-        time(8, 0),
+        clock=_clock_at(time(8, 0)),
     )
 
     assert result.succeeded is True
     assert actions == ["sync", "start-realtime"]
     audit = (tmp_path / "admin-audit.jsonl").read_text(encoding="utf-8")
-    assert '"action": "activation-realtime-immediate-succeeded"' in audit
+    assert '"action": "activation-realtime-immediate-intent"' in audit
+    assert '"action": "activation-realtime-immediate-started"' in audit
     assert "start-realtime" not in audit
 
 

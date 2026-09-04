@@ -17,7 +17,7 @@ st.caption("Select one approved operation and review its fixed impact before exe
 
 operation_key = st.radio(
     "Operation",
-    tuple(operations_lib.OPERATION_REGISTRY),
+    operations_lib.operation_keys(operations_lib.OperationArea.OPERATIONS),
     format_func=lambda key: operations_lib.operation_spec(key).label,
 )
 spec = operations_lib.operation_spec(operation_key)
@@ -27,6 +27,8 @@ with st.container(border=True):
         st.caption("Risk: read-only")
     elif spec.risk is operations_lib.OperationRisk.EXTERNAL_DELIVERY:
         st.caption("Risk: external delivery")
+    elif spec.risk is operations_lib.OperationRisk.LOCAL_ARTIFACT:
+        st.caption("Risk: local artifact")
     else:
         st.caption("Risk: checkpoint change")
     st.write(spec.impact)

@@ -65,6 +65,10 @@ def test_every_allowlisted_operation_has_a_fixed_failure_summary(monkeypatch: ob
         "Incident status could not be loaded.",
         "Incident detail could not be loaded.",
         "Observation explanation could not be loaded.",
+        "Recent analysis failed.",
+        "Unread export failed.",
+        "Readiness checks failed.",
+        "Quality gate failed.",
     ]
 
 

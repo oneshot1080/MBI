@@ -8,15 +8,19 @@ from pathlib import Path
 
 import streamlit as st
 
+from mti_digest.configuration import loader as config_loader
 from ui._lib import checkout as checkout_lib
-from ui._lib.checkout import save_config_change
+from ui._lib import operations as operations_lib
 from ui._lib.config_bundle import declared_members, is_safe_config_text, read_bundle_file
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.output import render_result
 from ui._lib.redaction import redact_text
 
 _CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
-_ACTIVATION_OPTIONS = ("Activate validated change",)
+_ACTIVATION_OPTIONS = {
+    "Scheduled": operations_lib.ActivationMode.SCHEDULED,
+    "Immediate": operations_lib.ActivationMode.IMMEDIATE,
+}
 
 st.header("Config bundle")
 st.caption("Declared TOML members can be validated and activated after confirmation.")
@@ -63,17 +67,49 @@ if st.button("Validate proposed change"):
         st.success("Configuration validation completed.")
 
 with st.form("config_change"):
-    st.selectbox("Activation", _ACTIVATION_OPTIONS)
+    activation_label = st.selectbox("Activation", tuple(_ACTIVATION_OPTIONS))
     confirmed = st.checkbox("I confirm this validated change should be activated")
     submitted = st.form_submit_button("Save validated change")
 
 if submitted and confirmed and is_safe_config_text(content, environ):
     try:
-        save_config_change(_CONFIG_PATH.parents[1], member, content, environ)
+        checkout = _CONFIG_PATH.parents[1]
+        change = checkout_lib.save_config_change(checkout, member, content, environ)
     except Exception:
         render_result(UiResult(UiOperation.VALIDATE, succeeded=False))
     else:
-        render_result(UiResult(UiOperation.VALIDATE, succeeded=True))
-        st.success("Validated configuration change was activated.")
+        st.success("Configuration change saved.")
+        try:
+            config = config_loader.load_production_config(_CONFIG_PATH, environ)
+            result = operations_lib.activate_config_change(
+                checkout,
+                change,
+                config,
+                _ACTIVATION_OPTIONS[activation_label],
+            )
+        except Exception:
+            st.error("Configuration saved, but activation could not be attempted.")
+        else:
+            if result.outcome is operations_lib.ActivationOutcome.DEPLOYED:
+                st.success("Configuration deployed. Scheduled start remains timer-controlled.")
+            elif result.outcome is operations_lib.ActivationOutcome.STARTED:
+                st.success("Configuration deployed and immediate start completed.")
+            elif result.outcome is operations_lib.ActivationOutcome.DEPLOYMENT_FAILED:
+                st.error("Configuration saved, but deployment failed. Retry activation.")
+            elif result.outcome is operations_lib.ActivationOutcome.DEPLOYED_START_FAILED:
+                st.error(
+                    "Configuration deployed, but immediate start failed. "
+                    "Retry only the immediate start."
+                )
+            elif result.outcome is operations_lib.ActivationOutcome.DEPLOYED_START_REFUSED:
+                st.warning(
+                    "Configuration deployed, but immediate start is no longer allowed. "
+                    "Retry only the immediate start during an active day and window."
+                )
+            else:
+                st.warning(
+                    "Configuration saved, but activation was refused. "
+                    "Retry activation during an active day and window."
+                )
 elif submitted and not confirmed:
     st.error("Confirmation is required before activation.")
