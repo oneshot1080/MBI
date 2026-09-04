@@ -91,7 +91,6 @@ def test_ui_sources_exclude_raw_and_dynamic_streamlit_values() -> None:
         assert "render_result(result.stdout" not in contents
         assert "render_result(result.stderr" not in contents
         assert "st.code(" not in contents
-        assert "st.markdown(" not in contents
         assert "st.metric(" not in contents
         assert "st.table(" not in contents
         assert "st.number_input(" not in contents
@@ -102,10 +101,17 @@ def test_ui_sources_exclude_raw_and_dynamic_streamlit_values() -> None:
         assert "read_markdown_text" not in contents
         assert "list_markdown_files" not in contents
         if source.name == "config_bundle.py":
+            assert "st.markdown(" not in contents
             assert "st.selectbox(" in contents
             assert "st.text_area(" in contents
             assert "is_safe_config_text" in contents
+        elif source.name == "docs.py":
+            assert "st.markdown(" in contents
+            assert "st.selectbox(" in contents
+            assert "st.text_input(" in contents
+            assert "search_docs" in contents
         else:
+            assert "st.markdown(" not in contents
             assert "st.selectbox(" not in contents
             assert "st.text_area(" not in contents
             assert "st.text_input(" not in contents

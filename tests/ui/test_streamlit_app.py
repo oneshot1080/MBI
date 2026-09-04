@@ -25,6 +25,79 @@ def test_entry_loads_without_exception() -> None:
     assert not app.exception
 
 
+@pytest.mark.parametrize(
+    "page_script",
+    [
+        "app_pages/overview.py",
+        "app_pages/incidents.py",
+        "app_pages/reports.py",
+        "app_pages/config_bundle.py",
+        "app_pages/operations.py",
+        "app_pages/maintenance.py",
+        "app_pages/docs.py",
+    ],
+)
+def test_all_seven_pages_load_without_exception(page_script: str) -> None:
+    app = _app().run()
+    assert not app.exception
+    app.switch_page(page_script).run()
+    assert not app.exception
+
+
+def test_overview_page_elements() -> None:
+    app = _app().run()
+    assert not app.exception
+    assert [item.label for item in app.button] == ["Check service status"]
+    assert "overview.status" in (app.button[0].help or "")
+    assert "overview.checkpoint" in (app.caption[0].help or "")
+
+
+def test_incidents_page_elements() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/incidents.py").run()
+    assert not app.exception
+    assert [item.label for item in app.button] == ["Load incident status"]
+    assert "incidents.status" in (app.button[0].help or "")
+
+
+def test_reports_page_elements() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/reports.py").run()
+    assert not app.exception
+    assert "Reports and manifests" in [item.value for item in app.header]
+    assert "reports.browse" in (app.caption[0].help or "")
+
+
+def test_maintenance_page_elements() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/maintenance.py").run()
+    assert not app.exception
+    assert [item.label for item in app.radio] == ["Maintenance operation"]
+    assert [item.label for item in app.button] == ["Run selected maintenance"]
+
+
+def test_docs_page_topic_selection_and_checkpoint_reference() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/docs.py").run()
+    assert not app.exception
+    assert "Checkpoint" in app.markdown[0].value
+    assert [item.label for item in app.selectbox] == ["Documentation topic"]
+    assert [item.label for item in app.text_input] == ["Search documentation"]
+
+    app.selectbox[0].set_value("overview.checkpoint").run()
+    assert not app.exception
+    assert any("overview.checkpoint" in item.value for item in app.markdown)
+
+
+def test_docs_page_search_interaction() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/docs.py").run()
+    assert not app.exception
+    app.text_input[0].set_value("checkpoint").run()
+    assert not app.exception
+    assert not app.exception
+
+
 def test_switch_to_operations_without_exception() -> None:
     app = _app().run()
     assert not app.exception

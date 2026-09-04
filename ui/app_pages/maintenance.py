@@ -8,6 +8,7 @@ import streamlit as st
 
 from ui._lib import operations as operations_lib
 from ui._lib.contracts import UiResult
+from ui._lib.docs import doc_help
 from ui._lib.output import render_result
 
 _CHECKOUT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,7 @@ operation_key = st.radio(
     "Maintenance operation",
     operations_lib.operation_keys(operations_lib.OperationArea.MAINTENANCE),
     format_func=lambda key: operations_lib.operation_spec(key).label,
+    help=doc_help("maintenance.select"),
 )
 spec = operations_lib.operation_spec(operation_key)
 
@@ -35,11 +37,13 @@ with st.container(border=True):
             "I confirm the displayed maintenance impact",
             value=False,
             key=f"maintenance_confirm_{spec.key}",
+            help=doc_help("maintenance.confirm"),
         )
     submitted = st.button(
         "Run selected maintenance",
         icon=":material/play_arrow:",
         key="maintenance_run",
+        help=doc_help("maintenance.run"),
     )
 
 if submitted:

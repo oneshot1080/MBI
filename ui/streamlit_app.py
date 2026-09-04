@@ -15,7 +15,7 @@ st.set_page_config(page_title="MTI admin", page_icon=":material/shield:", layout
 
 with st.sidebar:
     st.header("MTI admin")
-    st.caption("Task 1 exposes only fixed actions and fixed summaries.")
+    st.caption("Operational console for MTI Security Digest.")
 
 pages = st.navigation(
     {
@@ -26,10 +26,13 @@ pages = st.navigation(
                 "app_pages/reports.py", title="Reports and manifests", icon=":material/description:"
             ),
         ],
-        "Manage": [
+        "Control": [
             st.Page("app_pages/config_bundle.py", title="Config bundle", icon=":material/tune:"),
             st.Page("app_pages/operations.py", title="Operations", icon=":material/play_arrow:"),
             st.Page("app_pages/maintenance.py", title="Maintenance", icon=":material/handyman:"),
+        ],
+        "Learn": [
+            st.Page("app_pages/docs.py", title="Docs", icon=":material/menu_book:"),
         ],
     },
     position="sidebar",
