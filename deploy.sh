@@ -32,6 +32,9 @@ ADMIN_SUDOERS_DST=${MTI_DEPLOY_ADMIN_SUDOERS_DST:-/etc/sudoers.d/mti-admin}
 ADMIN_SERVICE_SRC=${MTI_DEPLOY_ADMIN_SERVICE_SRC:-$CHECKOUT_DIR/systemd/mti-admin.service}
 ADMIN_SERVICE_DST=${MTI_DEPLOY_ADMIN_SERVICE_DST:-$SYSTEMD_UNIT_DIR/mti-admin.service}
 VISUDO_BIN=${MTI_DEPLOY_VISUDO_BIN:-visudo}
+CADDY_BIN=${MTI_DEPLOY_CADDY_BIN:-/usr/sbin/caddy}
+CADDY_CONF_DIR=${MTI_DEPLOY_CADDY_CONF_DIR:-/etc/caddy}
+CADDY_CONF_FILE=${MTI_DEPLOY_CADDY_CONF_FILE:-$CADDY_CONF_DIR/Caddyfile}
 
 
 die() {
@@ -368,6 +371,15 @@ apply_staged_plan() {
         deployment_failed "$status"
         return $?
     }
+    if [ -d "$RUNTIME_DIR/.venv/bin" ]; then
+        for script in "$RUNTIME_DIR/.venv/bin"/*; do
+            [ -f "$script" ] && [ ! -L "$script" ] || continue
+            if head -n 1 "$script" 2>/dev/null | grep -q "$STAGED_RUNTIME_DIR/.venv"; then
+                sed -i "s|$STAGED_RUNTIME_DIR/.venv|$RUNTIME_DIR/.venv|g" "$script" 2>/dev/null || :
+            fi
+        done
+        ln -sfn "$RUNTIME_DIR" "$STAGED_RUNTIME_DIR" || :
+    fi
     remove_managed_unit_files || {
         status=$?
         deployment_failed "$status"
@@ -480,6 +492,9 @@ sync() {
     # validated replacement exists do we freeze scheduling, migrate state, and
     # switch it over.
     apply_staged_plan none migrate
+    if [ -f "$ADMIN_ENV_FILE" ] || command -v tailscale >/dev/null 2>&1; then
+        install_admin || :
+    fi
 }
 
 check() {
@@ -585,6 +600,12 @@ validate_admin_tailscale_ip() {
     if [ -z "${MTI_ADMIN_TAILSCALE_IP:-}" ] && [ -f "$ADMIN_ENV_FILE" ]; then
         load_admin_environment
     fi
+    if [ "${MTI_ADMIN_TAILSCALE_IP-unset}" = "unset" ] && command -v tailscale >/dev/null 2>&1; then
+        detected_ip=$(tailscale ip -4 2>/dev/null || :)
+        if [ -n "$detected_ip" ]; then
+            MTI_ADMIN_TAILSCALE_IP=$detected_ip
+        fi
+    fi
     tailscale_ip=${MTI_ADMIN_TAILSCALE_IP:-}
     [ -n "$tailscale_ip" ] || die "MTI_ADMIN_TAILSCALE_IP is required and must not be empty."
     [ "$tailscale_ip" != "0.0.0.0" ] || die "MTI_ADMIN_TAILSCALE_IP must not be 0.0.0.0 (Tailscale IP required)."
@@ -629,6 +650,37 @@ install_admin_service() {
     fi
     "$SYSTEMCTL" daemon-reload
     "$SYSTEMCTL" enable --now "${ADMIN_SERVICE_DST##*/}"
+    "$SYSTEMCTL" restart "${ADMIN_SERVICE_DST##*/}" 2>/dev/null || :
+}
+
+ensure_caddy_gateway() {
+    tailscale_ip=${MTI_ADMIN_TAILSCALE_IP:-}
+    [ -n "$tailscale_ip" ] && [ "$tailscale_ip" != "0.0.0.0" ] || return 0
+
+    if ! command -v "$CADDY_BIN" >/dev/null 2>&1 && [ ! -x "$CADDY_BIN" ] && [ -x /sbin/apk ]; then
+        /sbin/apk add --no-cache caddy >/dev/null 2>&1 || :
+    fi
+
+    if command -v "$CADDY_BIN" >/dev/null 2>&1 || [ -x "$CADDY_BIN" ] || command -v caddy >/dev/null 2>&1; then
+        install -d -m 0755 "$CADDY_CONF_DIR"
+        cat <<EOF > "$CADDY_CONF_FILE"
+http://${tailscale_ip}, http://qcom-msm8953 {
+    handle /mti* {
+        reverse_proxy ${tailscale_ip}:8501
+    }
+
+    handle {
+        respond "MTI Gateway Active. Đi đến /mti" 200
+    }
+}
+EOF
+        chmod 0644 "$CADDY_CONF_FILE"
+        if command -v "$SYSTEMCTL" >/dev/null 2>&1; then
+            "$SYSTEMCTL" daemon-reload 2>/dev/null || :
+            "$SYSTEMCTL" enable --now caddy 2>/dev/null || :
+            "$SYSTEMCTL" restart caddy 2>/dev/null || :
+        fi
+    fi
 }
 
 install_admin() {
@@ -637,13 +689,19 @@ install_admin() {
     validate_admin_tailscale_ip
     ensure_admin_layout
     if [ ! -f "$ADMIN_ENV_FILE" ]; then
-        printf 'MTI_ADMIN_TAILSCALE_IP=%s\n' "$MTI_ADMIN_TAILSCALE_IP" > "$ADMIN_ENV_FILE"
+        printf 'MTI_ADMIN_TAILSCALE_IP=%s\nSTREAMLIT_SERVER_BASE_URL_PATH=%s\n' \
+            "$MTI_ADMIN_TAILSCALE_IP" "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" > "$ADMIN_ENV_FILE"
         chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0640 "$ADMIN_ENV_FILE"
+    else
+        if ! grep -q "STREAMLIT_SERVER_BASE_URL_PATH" "$ADMIN_ENV_FILE" 2>/dev/null; then
+            printf 'STREAMLIT_SERVER_BASE_URL_PATH=%s\n' "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" >> "$ADMIN_ENV_FILE"
+        fi
     fi
     install_admin_wrapper
     install_admin_sudoers
     install_admin_service
+    ensure_caddy_gateway
     printf '%s\n' "mti-admin service, privilege policy, and wrapper installed successfully."
 }
 
