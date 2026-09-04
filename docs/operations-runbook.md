@@ -728,3 +728,81 @@ Deploy lại theo quy trình mục 4, xác nhận `deploy.sh check` xanh và bat
 shadow projection. Rollback này chỉ đổi mode hiển thị; do not roll operational state back to JSON.
 Không đưa checkpoint, incident, revision, observation hay outbox từ SQLite về lại file JSON,
 không sửa `/var/lib/mti-digest/state.json` bằng editor, không restore state JSON đè lên SQLite.
+
+## 23. MTI Admin Console và phân quyền postmarketOS
+
+MTI cung cấp giao diện quản trị Streamlit dành riêng cho operator qua Tailnet, chạy trên thiết bị postmarketOS.
+
+### 23.1 Topology và ranh giới an toàn
+
+| Thành phần | Đường dẫn / Giá trị | Phân quyền & Ràng buộc |
+| --- | --- | --- |
+| Service unit | `/etc/systemd/system/mti-admin.service` | Chạy dưới user `mti-admin`, `ProtectSystem=strict`, không bật `NoNewPrivileges` (để sudo wrapper hoạt động). |
+| Privileged wrapper | `/usr/local/libexec/mti-admin-privileged` | Root-owned, mode `0750`, chỉ nhận 4 action cố định: `sync`, `start-triggered`, `start-realtime`, `status`. |
+| Sudoers policy | `/etc/sudoers.d/mti-admin` | Root-owned, mode `0440`, validate qua `visudo -cf`, không dùng wildcard command. |
+| Admin environment | `/etc/mti-admin/mti-admin.env` | Root-owned, mode `0640`, chứa biến `MTI_ADMIN_TAILSCALE_IP`. |
+| Network listener | `${MTI_ADMIN_TAILSCALE_IP}:8501` | Chỉ bind vào Tailscale IP của server; tuyệt đối không bind `0.0.0.0`. |
+
+### 23.2 Cấu hình Tailscale ACL và firewall
+
+Ranh giới xác thực của Admin Console là mạng riêng Tailscale. Không cấu hình username/password trong Streamlit.
+
+1. **Tailscale ACL:** Cấu hình trong Tailscale Admin Console để chỉ cho phép máy trạm Windows của operator truy cập port 8501 của server:
+   ```json
+   {
+     "acls": [
+       {
+         "action": "accept",
+         "src": ["tag:operator-workstation"],
+         "dst": ["tag:mti-server:8501"]
+       }
+     ]
+   }
+   ```
+
+2. **Host firewall (nftables/iptables trên postmarketOS):** Đảm bảo chỉ nhận kết nối port 8501 từ interface `tailscale0`:
+   ```sh
+   sudo nft add rule inet filter input iifname "tailscale0" tcp dport 8501 accept
+   sudo nft add rule inet filter input tcp dport 8501 drop
+   ```
+
+### 23.3 Quy trình cài đặt mti-admin
+
+Thực hiện trên server postmarketOS:
+
+```sh
+cd /home/user/SNI
+
+# Bước 1: Lấy Tailscale IP của server
+tailscale ip -4
+
+# Bước 2: Tạo thư mục cấu hình và gán Tailscale IP
+sudo install -d -m 0750 /etc/mti-admin
+echo "MTI_ADMIN_TAILSCALE_IP=$(tailscale ip -4)" | sudo tee /etc/mti-admin/mti-admin.env
+sudo chmod 0640 /etc/mti-admin/mti-admin.env
+
+# Bước 3: Cài đặt wrapper, sudoers và systemd service qua deploy script
+sudo ./deploy.sh install-admin
+
+# Bước 4: Kiểm tra trạng thái service và listener
+sudo systemctl status mti-admin.service --no-pager
+ss -tulpn | grep 8501
+```
+
+Kết quả mong đợi ở `ss -tulpn`: socket listen hiển thị `<tailscale-ip>:8501`, không xuất hiện `0.0.0.0:8501`.
+
+### 23.4 Vận hành và xử lý sự cố Admin Console
+
+- **Kiểm tra log console:**
+  ```sh
+  sudo journalctl -u mti-admin.service -n 100 --no-pager
+  ```
+- **Khởi động lại console:**
+  ```sh
+  sudo systemctl restart mti-admin.service
+  ```
+- **Kiểm tra quyền sudoers wrapper:**
+  ```sh
+  sudo -u mti-admin /usr/bin/sudo --non-interactive /usr/local/libexec/mti-admin-privileged status
+  ```
+

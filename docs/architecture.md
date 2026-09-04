@@ -121,6 +121,7 @@ MTI/
 │   ├── cli.py                   command routing và exit taxonomy
 │   ├── errors.py                lỗi ổn định theo boundary
 │   └── __main__.py              python -m mti_digest
+├── ui/                          Streamlit admin console và read models
 ├── scripts/                     maintenance use cases có chủ đích
 ├── systemd/                     artefact tham chiếu, không phải nguồn chân lý
 ├── tests/
@@ -161,6 +162,9 @@ Các path cần nhớ khi điều hướng hoặc truy vấn GitNexus:
 | `mti_digest/schemas/` | structured-output contract |
 | `mti_digest/cli.py` | operational command adapter |
 | `mti_digest/errors.py` | shared error taxonomy |
+| `ui/` | Admin console, trang vận hành, tài liệu contextual |
+| `systemd/mti-admin.service` | Unit service tĩnh cho admin console trên Tailscale |
+| `systemd/mti-admin.sudoers` | Chính sách sudoers least-privilege cho mti-admin |
 
 ## 4. Domain model
 
@@ -376,6 +380,8 @@ Là capability không active hiện tại. Khi được chọn, nó:
 8. daemon-reload, enable/start theo plan;
 9. rollback snapshot nếu activation lỗi.
 
+Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MTI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là web UI (Streamlit) được triển khai qua lệnh `sudo ./deploy.sh install-admin`. Quá trình `deploy.sh sync` đồng bộ cả `ui/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai.
+
 Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixture ở thời điểm nó được generate. Trạng thái active phải được xác định bằng **config đã deploy + compiler output + systemctl**, không bằng việc thấy một filename trong thư mục này.
 
 ## 13. Security và trust boundary
@@ -389,6 +395,8 @@ Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixt
 | Telegram delivery | HTTP status/body | retry có giới hạn, redaction, receipt trước checkpoint |
 | Filesystem state | crash/concurrent writes | run lock, checkpoint lock, atomic replace, restrictive permission |
 | systemd | stale/manual unit | compile plan, manifest validation, managed unit set, transactional rollback |
+| Admin UI (Streamlit) | HTTP requests từ mạng ngoài | Bind duy nhất Tailscale IP (`${MTI_ADMIN_TAILSCALE_IP}:8501`), không bind `0.0.0.0`; Tailscale ACL + host firewall chỉ cho phép máy trạm Windows; chạy dưới user `mti-admin`, `ProtectSystem=strict` |
+| Admin Privileged Escalation | Lệnh nâng quyền từ UI console | Không cấp root shell; chỉ gọi qua root-owned wrapper `/usr/local/libexec/mti-admin-privileged` mode `0750`. Sudoers policy `/etc/sudoers.d/mti-admin` mode `0440` enumerates đúng 4 action (`sync`, `start-triggered`, `start-realtime`, `status`), không dùng wildcard |
 
 ## 14. Điểm mở rộng chính thức
 

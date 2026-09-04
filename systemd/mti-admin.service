@@ -1,0 +1,22 @@
+[Unit]
+Description=MTI Admin Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mti-admin
+Group=mti-admin
+WorkingDirectory=/var/lib/mti-digest/runtime
+EnvironmentFile=/etc/mti-admin/mti-admin.env
+ExecStart=/var/lib/mti-digest/runtime/.venv/bin/streamlit run /var/lib/mti-digest/runtime/ui/streamlit_app.py --server.address=${MTI_ADMIN_TAILSCALE_IP} --server.port=8501
+Restart=on-failure
+RestartSec=5s
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

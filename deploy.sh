@@ -20,6 +20,19 @@ SYSTEMD_ANALYZE=${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}
 PYTHON=${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}
 UV_BIN=${MTI_DEPLOY_UV_BIN:-/home/user/.local/bin/uv}
 RUNUSER_BIN=${MTI_DEPLOY_RUNUSER_BIN:-/usr/sbin/runuser}
+ADMIN_USER=${MTI_DEPLOY_ADMIN_USER:-mti-admin}
+ADMIN_ENV_DIR=${MTI_DEPLOY_ADMIN_ENV_DIR:-/etc/mti-admin}
+ADMIN_ENV_FILE=${MTI_DEPLOY_ADMIN_ENV_FILE:-$ADMIN_ENV_DIR/mti-admin.env}
+LIBEXEC_DIR=${MTI_DEPLOY_LIBEXEC_DIR:-/usr/local/libexec}
+ADMIN_WRAPPER_SRC=${MTI_DEPLOY_ADMIN_WRAPPER_SRC:-$CHECKOUT_DIR/scripts/mti_admin_privileged.py}
+ADMIN_WRAPPER_DST=${MTI_DEPLOY_ADMIN_WRAPPER_DST:-/usr/local/libexec/mti-admin-privileged}
+SUDOERS_DIR=${MTI_DEPLOY_SUDOERS_DIR:-/etc/sudoers.d}
+ADMIN_SUDOERS_SRC=${MTI_DEPLOY_ADMIN_SUDOERS_SRC:-$CHECKOUT_DIR/systemd/mti-admin.sudoers}
+ADMIN_SUDOERS_DST=${MTI_DEPLOY_ADMIN_SUDOERS_DST:-/etc/sudoers.d/mti-admin}
+ADMIN_SERVICE_SRC=${MTI_DEPLOY_ADMIN_SERVICE_SRC:-$CHECKOUT_DIR/systemd/mti-admin.service}
+ADMIN_SERVICE_DST=${MTI_DEPLOY_ADMIN_SERVICE_DST:-$SYSTEMD_UNIT_DIR/mti-admin.service}
+VISUDO_BIN=${MTI_DEPLOY_VISUDO_BIN:-visudo}
+
 
 die() {
     printf '%s\n' "$*" >&2
@@ -97,10 +110,11 @@ sync_dependencies() {
     [ -x "$UV_BIN" ] || die "Required command is unavailable: $UV_BIN"
     runtime_dir=$1
     rm -rf "$runtime_dir"
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
+    chmod -R a+rX "$runtime_dir"
 }
 
 validate_application() {
@@ -474,6 +488,9 @@ check() {
         "$SYSTEMCTL" is-active "$unit"
     done < "$check_units/.start-units"
     rm -rf "$check_units"
+    if [ -f "$ADMIN_SERVICE_DST" ]; then
+        "$SYSTEMCTL" status "${ADMIN_SERVICE_DST##*/}" --no-pager || true
+    fi
 }
 
 sample() {
@@ -519,6 +536,99 @@ sample() {
         --limit "$limit" --output "$STATE_DIR/reports/recent-$limit.md"
 }
 
+ensure_admin_layout() {
+    if ! id "$ADMIN_USER" >/dev/null 2>&1; then
+        useradd --system --create-home --shell /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
+    fi
+    usermod -aG "$SERVICE_USER" "$ADMIN_USER" >/dev/null 2>&1 || :
+    install -d -m 0750 "$ADMIN_ENV_DIR"
+    chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
+    install -d -m 0755 "$LIBEXEC_DIR"
+    install -d -m 0755 "$SUDOERS_DIR"
+}
+
+load_admin_environment() {
+    if [ -f "$ADMIN_ENV_FILE" ]; then
+        [ ! -L "$ADMIN_ENV_FILE" ] || die "Refusing symbolic-link admin environment file: $ADMIN_ENV_FILE"
+        env_owner=$(stat -c '%u' -- "$ADMIN_ENV_FILE") || die "Unable to inspect $ADMIN_ENV_FILE."
+        env_mode=$(stat -c '%a' -- "$ADMIN_ENV_FILE") || die "Unable to inspect $ADMIN_ENV_FILE."
+        [ "$env_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_ENV_FILE must be owned by root."
+        case "$env_mode" in
+            640|600|440|400) ;;
+            *) die "$ADMIN_ENV_FILE must have restricted mode (0640, 0600, 0440, or 0400)." ;;
+        esac
+        set -a
+        . "$ADMIN_ENV_FILE"
+        set +a
+    fi
+}
+
+validate_admin_tailscale_ip() {
+    if [ -z "${MTI_ADMIN_TAILSCALE_IP:-}" ] && [ -f "$ADMIN_ENV_FILE" ]; then
+        load_admin_environment
+    fi
+    tailscale_ip=${MTI_ADMIN_TAILSCALE_IP:-}
+    [ -n "$tailscale_ip" ] || die "MTI_ADMIN_TAILSCALE_IP is required and must not be empty."
+    [ "$tailscale_ip" != "0.0.0.0" ] || die "MTI_ADMIN_TAILSCALE_IP must not be 0.0.0.0 (Tailscale IP required)."
+}
+
+install_admin_wrapper() {
+    [ -f "$ADMIN_WRAPPER_SRC" ] || die "Admin wrapper source missing: $ADMIN_WRAPPER_SRC"
+    install -d -m 0755 "$LIBEXEC_DIR"
+    install -m 0750 "$ADMIN_WRAPPER_SRC" "$ADMIN_WRAPPER_DST"
+    chown "root:$ADMIN_USER" "$ADMIN_WRAPPER_DST" 2>/dev/null || chown 0 "$ADMIN_WRAPPER_DST" 2>/dev/null || :
+
+    wrapper_owner=$(stat -c '%u' -- "$ADMIN_WRAPPER_DST") || die "Unable to inspect $ADMIN_WRAPPER_DST."
+    wrapper_mode=$(stat -c '%a' -- "$ADMIN_WRAPPER_DST") || die "Unable to inspect $ADMIN_WRAPPER_DST."
+    [ "$wrapper_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_WRAPPER_DST must be owned by root."
+    [ "$wrapper_mode" = "750" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_WRAPPER_DST must have mode 0750."
+}
+
+install_admin_sudoers() {
+    [ -f "$ADMIN_SUDOERS_SRC" ] || die "Admin sudoers source missing: $ADMIN_SUDOERS_SRC"
+    require_command "$VISUDO_BIN"
+    "$VISUDO_BIN" -cf "$ADMIN_SUDOERS_SRC" || die "Invalid sudoers source file: $ADMIN_SUDOERS_SRC"
+
+    install -d -m 0755 "$SUDOERS_DIR"
+    install -m 0440 "$ADMIN_SUDOERS_SRC" "$ADMIN_SUDOERS_DST"
+    chown root:root "$ADMIN_SUDOERS_DST" 2>/dev/null || chown 0 "$ADMIN_SUDOERS_DST" 2>/dev/null || :
+
+    "$VISUDO_BIN" -cf "$ADMIN_SUDOERS_DST" || die "Invalid installed sudoers file: $ADMIN_SUDOERS_DST"
+    sudoers_owner=$(stat -c '%u' -- "$ADMIN_SUDOERS_DST") || die "Unable to inspect $ADMIN_SUDOERS_DST."
+    sudoers_mode=$(stat -c '%a' -- "$ADMIN_SUDOERS_DST") || die "Unable to inspect $ADMIN_SUDOERS_DST."
+    [ "$sudoers_owner" = "0" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_SUDOERS_DST must be owned by root."
+    [ "$sudoers_mode" = "440" ] || [ "${MTI_DEPLOY_ALLOW_NON_ROOT_TEST:-0}" = 1 ] || die "$ADMIN_SUDOERS_DST must have mode 0440."
+}
+
+install_admin_service() {
+    [ -f "$ADMIN_SERVICE_SRC" ] || die "Admin service unit missing: $ADMIN_SERVICE_SRC"
+    install -d -m 0755 "$SYSTEMD_UNIT_DIR"
+    install -m 0644 "$ADMIN_SERVICE_SRC" "$ADMIN_SERVICE_DST"
+    chown root:root "$ADMIN_SERVICE_DST" 2>/dev/null || chown 0 "$ADMIN_SERVICE_DST" 2>/dev/null || :
+
+    if command -v "$SYSTEMD_ANALYZE" >/dev/null 2>&1; then
+        "$SYSTEMD_ANALYZE" verify "$ADMIN_SERVICE_DST" 2>/dev/null || :
+    fi
+    "$SYSTEMCTL" daemon-reload
+    "$SYSTEMCTL" enable "${ADMIN_SERVICE_DST##*/}"
+}
+
+install_admin() {
+    require_root_and_checkout
+    require_command "$SYSTEMCTL"
+    validate_admin_tailscale_ip
+    ensure_admin_layout
+    if [ ! -f "$ADMIN_ENV_FILE" ]; then
+        printf 'MTI_ADMIN_TAILSCALE_IP=%s\n' "$MTI_ADMIN_TAILSCALE_IP" > "$ADMIN_ENV_FILE"
+        chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
+        chmod 0640 "$ADMIN_ENV_FILE"
+    fi
+    install_admin_wrapper
+    install_admin_sudoers
+    install_admin_service
+    printf '%s\n' "mti-admin service, privilege policy, and wrapper installed successfully."
+}
+
 if [ "${MTI_DEPLOY_SOURCE_ONLY:-0}" = 1 ]; then
     return 0 2>/dev/null || exit 0
 fi
@@ -528,8 +638,9 @@ case "${1:-}" in
     sync) sync ;;
     check) check ;;
     sample) sample "${2:-70}" "${3:-}" ;;
+    install-admin|admin) install_admin ;;
     *)
-        printf 'Usage: %s {init|sync|check|sample [limit]}\n' "$0" >&2
+        printf 'Usage: %s {init|sync|check|sample [limit]|install-admin}\n' "$0" >&2
         exit 2
         ;;
 esac
