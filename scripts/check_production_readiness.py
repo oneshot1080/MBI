@@ -15,6 +15,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from mti_digest.adapters.state.sqlite_schema import SCHEMA_VERSION  # noqa: E402
+from mti_digest.adapters.state.sqlite_store import (  # noqa: E402
+    abandoned_migration_file,
+    read_outbox_counts,
+    read_schema_version,
+    run_integrity_check,
+)
 from mti_digest.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
 from mti_digest.deployment.systemd_compiler import SystemdCompiler  # noqa: E402
 
@@ -22,6 +29,7 @@ Status = Literal["PASS", "FAIL", "SKIP"]
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 GitStatus = Callable[[], str]
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
+_SQLITE_STATE_FILENAME = "mti-state.sqlite"
 _PLACEHOLDERS = {
     "MTI_API_ID": "1",
     "MTI_API_HASH": "placeholder-api-hash",
@@ -79,12 +87,63 @@ def _local_checks(config_path: Path, deps: Dependencies) -> list[CheckResult]:
     return [
         _check_placeholder_config(config_path, deps.environ),
         _check_deployment_plan(config_path, deps.environ),
+        _check_operational_store_for_config(config_path, deps.environ),
         _check_text_file(
             "deploy script", deps.root / "deploy.sh", ("sync) sync ;;", "check) check ;;")
         ),
         _check_file("runbook", deps.root / "docs" / "operations-runbook.md"),
         _check_git_worktree(deps.git_status()),
     ]
+
+
+def check_operational_store(database: Path) -> CheckResult:
+    """Verify the SQLite operational store without sending anything.
+
+    Checks the database file exists, the schema version matches, PRAGMA
+    integrity_check reports ok, no abandoned migration file remains, and
+    reports pending/ambiguous outbox counts. Read-only: only SELECT and
+    PRAGMA reads are issued.
+    """
+    if not database.is_file():
+        return CheckResult("operational store", "FAIL", "database file is missing")
+    version = read_schema_version(database)
+    if version != SCHEMA_VERSION:
+        recorded = "unreadable" if version is None else str(version)
+        return CheckResult(
+            "operational store",
+            "FAIL",
+            f"schema version {recorded} is not current (expected {SCHEMA_VERSION})",
+        )
+    if not run_integrity_check(database):
+        return CheckResult("operational store", "FAIL", "integrity_check did not report ok")
+    staged = abandoned_migration_file(database)
+    if staged is not None:
+        return CheckResult(
+            "operational store", "FAIL", f"abandoned migration file exists: {staged.name}"
+        )
+    try:
+        counts = read_outbox_counts(database)
+    except Exception as error:
+        return CheckResult("operational store", "FAIL", _error_detail(error))
+    return CheckResult(
+        "operational store",
+        "PASS",
+        f"schema {SCHEMA_VERSION}; integrity ok;"
+        f" outbox pending={counts.pending} ambiguous={counts.ambiguous}",
+    )
+
+
+def _check_operational_store_for_config(
+    config_path: Path, environ: Mapping[str, str]
+) -> CheckResult:
+    try:
+        config = load_production_config(config_path, {**_PLACEHOLDERS, **environ})
+    except Exception as error:
+        return CheckResult("operational store", "FAIL", _error_detail(error))
+    state_directory = getattr(getattr(config, "runtime", None), "state_directory", None)
+    if state_directory is None:
+        return CheckResult("operational store", "SKIP", "state directory is unknown")
+    return check_operational_store(Path(state_directory) / _SQLITE_STATE_FILENAME)
 
 
 def _check_deployment_plan(config_path: Path, environ: Mapping[str, str]) -> CheckResult:
@@ -111,6 +170,11 @@ def _runtime_checks(
         return [CheckResult("runtime configuration", "FAIL", _error_detail(error))], None
 
     results = [_check_telegram_session(config), _check_codex_binary(config)]
+    state_directory = getattr(getattr(config, "runtime", None), "state_directory", None)
+    if state_directory is None:
+        results.append(CheckResult("operational store", "SKIP", "state directory is unknown"))
+    else:
+        results.append(check_operational_store(Path(state_directory) / _SQLITE_STATE_FILENAME))
     if all(result.status == "PASS" for result in results):
         results.append(_run_cli_check("Codex validation", ("validate",), config_path, deps))
     else:
