@@ -9,7 +9,9 @@ from streamlit.testing.v1 import AppTest
 
 from ui._lib import checkout as checkout_lib
 from ui._lib import config_bundle as config_bundle_lib
+from ui._lib import operations as operations_lib
 from ui._lib.checkout import ConfigPreview
+from ui._lib.contracts import UiOperation, UiResult
 
 ENTRY = str(Path(__file__).resolve().parents[2] / "ui" / "streamlit_app.py")
 
@@ -28,6 +30,60 @@ def test_switch_to_operations_without_exception() -> None:
     assert not app.exception
     app.switch_page("app_pages/operations.py").run()
     assert not app.exception
+
+
+def test_operations_page_uses_one_closed_registry_selection() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/operations.py").run()
+
+    assert not app.exception
+    assert [item.label for item in app.radio] == ["Operation"]
+    assert [item.label for item in app.button] == ["Run selected operation"]
+    assert not app.checkbox
+    assert app.text[0].value == "status --config config/production.toml"
+
+
+def test_operations_page_requires_registry_confirmation_for_real_run() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/operations.py").run()
+    app.radio[0].set_value("run").run()
+
+    assert not app.exception
+    assert [item.label for item in app.checkbox] == ["I confirm the displayed operation impact"]
+
+
+def test_operations_page_hides_unexpected_execution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_operation(*_args: object, **_kwargs: object) -> UiResult:
+        raise OSError("secret output at C:/private/config")
+
+    monkeypatch.setattr(operations_lib, "execute_registered_operation", fail_operation)
+    app = _app().run()
+    app.switch_page("app_pages/operations.py").run()
+    app.button[0].click().run()
+
+    assert not app.exception
+    assert [item.value for item in app.error] == ["Status check could not be completed."]
+    assert all(
+        "secret output" not in item.value and "C:/private" not in item.value for item in app.error
+    )
+
+
+def test_operations_page_renders_only_typed_operation_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        operations_lib,
+        "execute_registered_operation",
+        lambda *_args, **_kwargs: UiResult(UiOperation.STATUS, succeeded=True),
+    )
+    app = _app().run()
+    app.switch_page("app_pages/operations.py").run()
+    app.button[0].click().run()
+
+    assert not app.exception
+    assert [item.value for item in app.success] == ["Status check completed."]
 
 
 def test_switch_to_incidents_without_exception() -> None:
