@@ -155,8 +155,22 @@ backup_state() {
 
 migrate_legacy_state() {
     # One-shot validated import; refuses an active run lock or existing target.
-    if [ ! -f "$STATE_DIR/state.json" ] || [ -f "$STATE_DIR/mti-state.sqlite" ]; then
+    if [ ! -f "$STATE_DIR/state.json" ]; then
         return 0
+    fi
+    if [ -f "$STATE_DIR/mti-state.sqlite" ]; then
+        if run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import sys
+from pathlib import Path
+from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+
+store = SQLiteOperationalStore(Path(sys.argv[1]))
+store.initialize()
+store.checkpoints.load_required()
+" "$STATE_DIR/mti-state.sqlite" >/dev/null 2>&1; then
+            return 0
+        fi
+        rm -f "$STATE_DIR/mti-state.sqlite"
     fi
     run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest migrate-state \
         --config "$RUNTIME_DIR/config/production.toml" \

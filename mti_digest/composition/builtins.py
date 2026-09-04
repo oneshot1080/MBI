@@ -152,7 +152,8 @@ class SqliteRunManifestStore:
 
 def _sqlite_repositories(state_dir: Path) -> StateRepositories:
     store = SQLiteOperationalStore(state_dir / _SQLITE_STATE_FILENAME)
-    store.initialize()
+    if not (state_dir / "state.json").exists() or store.path.exists():
+        store.initialize()
     return SqliteRepositories(
         checkpoints=SqliteCheckpointStore(store.checkpoints),
         manifests=SqliteRunManifestStore(store.runs),
