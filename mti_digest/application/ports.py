@@ -28,8 +28,12 @@ class MessageSource(Protocol):
     async def latest_message_id(self) -> int: ...
 
 
-class RealtimeListener(AsyncIterator[Message], Protocol):
+class RealtimeListener(Protocol):
     """A live source stream which can be deterministically closed by the runtime."""
+
+    def __aiter__(self) -> AsyncIterator[Message]: ...
+
+    async def __anext__(self) -> Message: ...
 
     async def aclose(self) -> None: ...
 
