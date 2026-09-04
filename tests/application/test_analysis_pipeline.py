@@ -32,6 +32,27 @@ class RecordingBackend:
                     "disposition": "excluded",
                     "matched_rule_ids": [],
                     "evidence": ["No matching configured rule."],
+                    "observation": {
+                        "event_type": "generic",
+                        "identifiers": [],
+                        "actors": [],
+                        "malware": [],
+                        "victims": [],
+                        "vendors_products": [],
+                        "event_time": None,
+                        "facts": [
+                            {
+                                "type": "no_match",
+                                "value": "No matching configured rule.",
+                                "claim_status": "unverified",
+                                "evidence": [f"message:{message.id}"],
+                            }
+                        ],
+                        "impact": [],
+                        "exploitation": [],
+                        "source_role": "unknown",
+                        "confidence": 0.5,
+                    },
                 }
                 for message in call.chunk.messages
             ]
@@ -83,6 +104,27 @@ async def test_pipeline_rejects_unreadable_analyzer_marker_before_synthesis(tmp_
                         "disposition": "excluded",
                         "matched_rule_ids": [],
                         "evidence": ["Input content unavailable"],
+                        "observation": {
+                            "event_type": "generic",
+                            "identifiers": [],
+                            "actors": [],
+                            "malware": [],
+                            "victims": [],
+                            "vendors_products": [],
+                            "event_time": None,
+                            "facts": [
+                                {
+                                    "type": "no_match",
+                                    "value": "Input content unavailable",
+                                    "claim_status": "unverified",
+                                    "evidence": [f"message:{message.id}"],
+                                }
+                            ],
+                            "impact": [],
+                            "exploitation": [],
+                            "source_role": "unknown",
+                            "confidence": 0.5,
+                        },
                     }
                     for message in call.chunk.messages
                 ]
