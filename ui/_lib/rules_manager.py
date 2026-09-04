@@ -1,0 +1,193 @@
+"""Security rules management library for MTI admin console.
+
+Provides structured parsing, querying, adding, updating, toggling, and deleting
+rules entries in config/mti_digest_rules.toml.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, cast
+
+import toml  # type: ignore[import-untyped]
+
+
+class RuleValidationError(ValueError):
+    """Raised when a rule definition fails validation constraints."""
+
+
+def load_rules_doc(toml_content: str) -> dict[str, Any]:
+    """Parse TOML content into a structured rules dictionary."""
+    try:
+        data = toml.loads(toml_content)
+    except Exception as error:
+        raise RuleValidationError(f"Invalid TOML format: {error}") from error
+
+    if "rules" not in data:
+        data["rules"] = {}
+    if "entries" not in data["rules"]:
+        data["rules"]["entries"] = []
+    if "catalogs" not in data["rules"]:
+        data["rules"]["catalogs"] = {}
+    if "priorities" not in data["rules"]:
+        data["rules"]["priorities"] = {
+            "critical": 100,
+            "high": 80,
+            "medium": 50,
+            "low": 20,
+        }
+    return cast("dict[str, Any]", data)
+
+
+def get_rules(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return all rule entry objects."""
+    entries = data.get("rules", {}).get("entries", [])
+    if not isinstance(entries, list):
+        return []
+    return list(entries)
+
+
+def get_rule_by_id(data: dict[str, Any], rule_id: str) -> dict[str, Any] | None:
+    """Find a specific rule entry by its unique ID."""
+    for entry in get_rules(data):
+        if entry.get("id") == rule_id:
+            return entry
+    return None
+
+
+def get_catalogs(data: dict[str, Any]) -> dict[str, list[str]]:
+    """Return configured catalogs as a mapping of name to items list."""
+    catalogs = data.get("rules", {}).get("catalogs", {})
+    if not isinstance(catalogs, dict):
+        return {}
+    return {k: list(v) if isinstance(v, list) else [] for k, v in catalogs.items()}
+
+
+def get_priorities(data: dict[str, Any]) -> list[str]:
+    """Return ordered list of priority names from critical to low."""
+    priorities = data.get("rules", {}).get("priorities", {})
+    if isinstance(priorities, dict) and priorities:
+        # Sort by weight descending
+        sorted_p = sorted(
+            priorities.items(),
+            key=lambda x: int(x[1]) if isinstance(x[1], (int, float)) else 0,
+            reverse=True,
+        )
+        return [k for k, _ in sorted_p]
+    return ["critical", "high", "medium", "low"]
+
+
+def add_rule(
+    data: dict[str, Any],
+    rule_id: str,
+    priority: str,
+    description: str,
+    enabled: bool = True,
+    criteria: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Add a new rule entry, ensuring ID uniqueness and priority validity."""
+    rule_id = rule_id.strip()
+    if not rule_id:
+        raise RuleValidationError("Rule ID cannot be empty.")
+    if not all(c.isalnum() or c in "-_" for c in rule_id):
+        raise RuleValidationError(
+            "Rule ID can only contain letters, numbers, hyphens, and underscores."
+        )
+
+    if get_rule_by_id(data, rule_id) is not None:
+        raise RuleValidationError(f"Rule ID '{rule_id}' already exists.")
+
+    priorities = get_priorities(data)
+    if priority not in priorities:
+        raise RuleValidationError(f"Priority '{priority}' must be one of {priorities}.")
+
+    new_data = copy.deepcopy(data)
+    entry: dict[str, Any] = {
+        "id": rule_id,
+        "enabled": bool(enabled),
+        "priority": priority,
+        "description": description.strip(),
+    }
+    if criteria:
+        # Clean up empty values in criteria
+        clean_criteria = {
+            k: v for k, v in criteria.items() if v is not None and v != "" and v != []
+        }
+        if clean_criteria:
+            entry["criteria"] = clean_criteria
+
+    new_data["rules"]["entries"].append(entry)
+    return new_data
+
+
+def update_rule(
+    data: dict[str, Any],
+    rule_id: str,
+    new_rule_id: str | None = None,
+    priority: str | None = None,
+    description: str | None = None,
+    enabled: bool | None = None,
+    criteria: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update fields of an existing rule entry."""
+    target = get_rule_by_id(data, rule_id)
+    if target is None:
+        raise RuleValidationError(f"Rule '{rule_id}' not found.")
+
+    new_id = (new_rule_id or rule_id).strip()
+    if new_id != rule_id:
+        if not all(c.isalnum() or c in "-_" for c in new_id):
+            raise RuleValidationError(
+                "Rule ID can only contain letters, numbers, hyphens, and underscores."
+            )
+        if get_rule_by_id(data, new_id) is not None:
+            raise RuleValidationError(f"Rule ID '{new_id}' already exists.")
+
+    new_data = copy.deepcopy(data)
+    entries = new_data["rules"]["entries"]
+    for i, entry in enumerate(entries):
+        if entry.get("id") == rule_id:
+            updated_entry = dict(entry)
+            updated_entry["id"] = new_id
+            if priority is not None:
+                priorities = get_priorities(data)
+                if priority not in priorities:
+                    raise RuleValidationError(f"Priority '{priority}' must be one of {priorities}.")
+                updated_entry["priority"] = priority
+            if description is not None:
+                updated_entry["description"] = description.strip()
+            if enabled is not None:
+                updated_entry["enabled"] = bool(enabled)
+            if criteria is not None:
+                clean_criteria = {
+                    k: v for k, v in criteria.items() if v is not None and v != "" and v != []
+                }
+                if clean_criteria:
+                    updated_entry["criteria"] = clean_criteria
+                elif "criteria" in updated_entry:
+                    del updated_entry["criteria"]
+            entries[i] = updated_entry
+            break
+
+    return new_data
+
+
+def toggle_rule(data: dict[str, Any], rule_id: str, enabled: bool) -> dict[str, Any]:
+    """Toggle enabled status for one rule."""
+    return update_rule(data, rule_id, enabled=enabled)
+
+
+def delete_rule(data: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    """Remove a rule entry by ID."""
+    if get_rule_by_id(data, rule_id) is None:
+        raise RuleValidationError(f"Rule '{rule_id}' not found.")
+
+    new_data = copy.deepcopy(data)
+    entries = new_data["rules"]["entries"]
+    new_data["rules"]["entries"] = [e for e in entries if e.get("id") != rule_id]
+    return new_data
+
+
+def serialize_rules(data: dict[str, Any]) -> str:
+    """Serialize the rules data structure back to clean, valid TOML."""
+    return str(toml.dumps(data))

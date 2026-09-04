@@ -505,7 +505,9 @@ def test_migrate_state_refuses_an_active_run_lock(tmp_path: Path) -> None:
     assert not (tmp_path / "mti-state.sqlite").exists()
 
 
-def test_check_codex_auth_accepts_temporary_upstream_usage_limit(monkeypatch, tmp_path: Path) -> None:
+def test_check_codex_auth_accepts_temporary_upstream_usage_limit(
+    monkeypatch, tmp_path: Path
+) -> None:
     from mti_digest.cli import _check_codex_auth
 
     fake_completed = subprocess.CompletedProcess(
@@ -518,4 +520,3 @@ def test_check_codex_auth_accepts_temporary_upstream_usage_limit(monkeypatch, tm
     schema = tmp_path / "schema.json"
     schema.write_text("{}", encoding="utf-8")
     _check_codex_auth("codex", "gpt-5.6-luna", schema, 30)
-

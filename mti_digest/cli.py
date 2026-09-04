@@ -517,16 +517,30 @@ def _check_codex_auth(executable: str, model: str, schema: Path, timeout_seconds
                 else None
             )
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
-            raise ConfigError(f"Codex authentication/readiness check failed: {type(error).__name__} ({error})") from error
+            raise ConfigError(
+                f"Codex authentication/readiness check failed: {type(error).__name__} ({error})"
+            ) from error
         if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
             err = completed.stderr.strip() or completed.stdout.strip()
             err_lower = err.casefold()
-            if any(marker in err_lower for marker in ("usage limit", "rate limit", "rate_limit", "quota", "too many requests", "429")):
+            if any(
+                marker in err_lower
+                for marker in (
+                    "usage limit",
+                    "rate limit",
+                    "rate_limit",
+                    "quota",
+                    "too many requests",
+                    "429",
+                )
+            ):
                 sys.stderr.write(
                     f"Warning: Codex authenticated successfully but is temporarily rate-limited upstream: {err}\n"
                 )
                 return
-            raise ConfigError(f"Codex authentication/readiness check failed: exit={completed.returncode}, err={err}")
+            raise ConfigError(
+                f"Codex authentication/readiness check failed: exit={completed.returncode}, err={err}"
+            )
 
 
 def _codex_environment() -> dict[str, str]:

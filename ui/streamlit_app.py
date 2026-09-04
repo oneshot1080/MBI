@@ -28,6 +28,10 @@ pages = st.navigation(
         ],
         "Control": [
             st.Page("app_pages/config_bundle.py", title="Config bundle", icon=":material/tune:"),
+            st.Page("app_pages/rules.py", title="Security rules", icon=":material/rule:"),
+            st.Page(
+                "app_pages/prompts.py", title="Vendors & Prompts", icon=":material/psychology:"
+            ),
             st.Page("app_pages/operations.py", title="Operations", icon=":material/play_arrow:"),
             st.Page("app_pages/maintenance.py", title="Maintenance", icon=":material/handyman:"),
         ],
