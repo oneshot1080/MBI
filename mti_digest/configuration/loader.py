@@ -122,7 +122,7 @@ def load_production_config(
 
 def _document(path: Path) -> dict[str, Any]:
     try:
-        value = tomllib.loads(path.read_text(encoding="utf-8"))
+        value = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigSchemaError("document: unable to load configuration") from error
     if not isinstance(value, dict):
