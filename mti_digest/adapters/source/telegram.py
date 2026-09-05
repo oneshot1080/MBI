@@ -62,10 +62,9 @@ class TelegramMessageSource:
         try:
             async with self._client() as client:
                 entity = await self._resolve_entity(client)
-                latest = 0
-                async for item in client.iter_messages(entity):
-                    latest = max(latest, int(item.id))
-                return latest
+                async for item in client.iter_messages(entity, limit=1):
+                    return int(item.id)
+                return 0
         except Exception as exc:
             raise _source_error("failed to fetch MTI messages", exc) from exc
 
