@@ -10,6 +10,7 @@ from mti_digest.application.analysis_pipeline import (
     ExtractionCall,
     SynthesisCall,
 )
+from mti_digest.application.stages import MessageChunk
 from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Message
 
 
@@ -136,3 +137,18 @@ async def test_pipeline_rejects_unreadable_analyzer_marker_before_synthesis(tmp_
         await pipeline.analyze(
             (_message(1),), AnalysisPolicy("rules-hash"), BatchWindow(10, 10_000), tmp_path / "run"
         )
+
+
+@pytest.mark.asyncio
+async def test_extract_preserves_observations_in_chunk_results(tmp_path: Path) -> None:
+    backend = RecordingBackend()
+    pipeline = AnalysisPipeline(backend)
+    chunk = MessageChunk((_message(101), _message(102)))
+
+    result = await pipeline.extract(chunk, AnalysisPolicy("rules-hash"), tmp_path / "run")
+
+    assert result.message_ids == (101, 102)
+    assert len(result.observations) == 2
+    assert result.observations[0].message_id == 101
+    assert result.observations[1].message_id == 102
+

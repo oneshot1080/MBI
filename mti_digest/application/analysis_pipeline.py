@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -163,7 +163,7 @@ class AnalysisPipeline:
                 {rule.id for rule in policy.rules},
                 _schema_dir(),
             )
-            results.append(ChunkResult(index, result.message_ids, result.content))
+            results.append(replace(result, chunk_index=index))
         (artifacts.stage("accounting-validation") / "validated-chunks.txt").write_text(
             str(len(results)), encoding="utf-8"
         )

@@ -652,6 +652,8 @@ for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-s
                 print('    inc:', inc)
         if 'observations' in tables:
             print('  observations:', conn.execute('SELECT count(1) FROM observations').fetchone()[0])
+        if 'runs' in tables:
+            print('  runs:', conn.execute('SELECT count(1) FROM runs').fetchone()[0])
         if 'checkpoint' in tables:
             print('  checkpoint:', conn.execute('SELECT message_id FROM checkpoint').fetchone())
     else:
