@@ -659,10 +659,8 @@ for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-s
     else:
         print(f'{p}: NOT FOUND')
 "
-        chmod 0750 "$STATE_DIR" 2>/dev/null || :
-        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
-        chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
-        chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/mti-state.sqlite"* "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 from ui._lib.incident_feed import get_source_and_vendor_status, load_incident_cards
 print('--- AS MTI-ADMIN ---')
@@ -790,8 +788,8 @@ else:
 store.checkpoints.put(Checkpoint(val))
 print(f'CHECKPOINT_SET profile={profile} checkpoint={val} db={db_path}')
 " "$target_profile" "$ckpt_val"
-        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
-        chmod 0640 "$STATE_DIR/$target_profile/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/$target_profile/mti-state.sqlite"* 2>/dev/null || :
         return
     fi
     if [ "$limit" = "rebase" ]; then
@@ -805,8 +803,8 @@ print(f'CHECKPOINT_SET profile={profile} checkpoint={val} db={db_path}')
     if [ "$limit" = "reset" ]; then
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/reset_checkpoint_to_latest.py" \
             --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE"
-        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
-        chmod 0640 "$STATE_DIR/state.json"* 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/state.json"* 2>/dev/null || :
         return
     fi
     if [ "$limit" = "run" ]; then

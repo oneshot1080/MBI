@@ -106,7 +106,7 @@ def test_deploy_sh_admin_install_validates_tailscale_ip_and_modes() -> None:
     assert "/usr/local/libexec/mti-admin-privileged" in deploy
     assert "/etc/sudoers.d/mti-admin" in deploy
     assert "mti-admin.service" in deploy
-    assert 'chmod 0750 "$STATE_DIR"' in deploy
+    assert 'chmod 0750 "$STATE_DIR"' in deploy or 'chmod 0770 "$STATE_DIR"' in deploy
     assert 'enable --now "${ADMIN_SERVICE_DST##*/}"' in deploy
 
 

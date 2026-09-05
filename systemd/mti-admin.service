@@ -13,6 +13,7 @@ EnvironmentFile=/etc/mti-admin/mti-admin.env
 EnvironmentFile=-/etc/mti-digest/mti-digest.env
 Environment=HOME=/home/mti-admin
 Environment=CODEX_HOME=/var/lib/mti-digest/codex-admin
+UMask=0007
 ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m streamlit run /var/lib/mti-digest/runtime/ui/streamlit_app.py --server.address=${MTI_ADMIN_TAILSCALE_IP} --server.port=8501
 Restart=on-failure
 RestartSec=5s
