@@ -70,7 +70,20 @@ def _derive_severity(event_type: str, facts: list[dict[str, Any]]) -> str:
     has_high = False
 
     ev_lower = event_type.lower()
-    if any(k in ev_lower for k in ("rce", "critical", "zero-day", "root", "bypass", "outage", "gián đoạn", "ngừng trệ", "đình trệ")):
+    if any(
+        k in ev_lower
+        for k in (
+            "rce",
+            "critical",
+            "zero-day",
+            "root",
+            "bypass",
+            "outage",
+            "gián đoạn",
+            "ngừng trệ",
+            "đình trệ",
+        )
+    ):
         return "CRITICAL"
 
     for fact in facts:
@@ -91,10 +104,28 @@ def _derive_severity(event_type: str, facts: list[dict[str, Any]]) -> str:
             except Exception:
                 pass
         if any(
-            k in val for k in ("rce", "remote code execution", "critical", "elevation of privilege", "outage", "sập hệ thống", "mất kết nối")
+            k in val
+            for k in (
+                "rce",
+                "remote code execution",
+                "critical",
+                "elevation of privilege",
+                "outage",
+                "sập hệ thống",
+                "mất kết nối",
+            )
         ):
             has_critical = True
-        elif any(k in val for k in ("high", "exploit in the wild", "active exploitation", "lỗi chuyển tiền", "treo app")):
+        elif any(
+            k in val
+            for k in (
+                "high",
+                "exploit in the wild",
+                "active exploitation",
+                "lỗi chuyển tiền",
+                "treo app",
+            )
+        ):
             has_high = True
 
     if has_critical:
@@ -132,17 +163,33 @@ def _extract_incident_entities(
 
         if ftype in ("threat_actor", "actor", "attacker") and not threat_actor and val:
             threat_actor = val
-        elif ftype in ("target", "victim", "sector", "channel", "kênh") and val and val not in targets:
+        elif (
+            ftype in ("target", "victim", "sector", "channel", "kênh")
+            and val
+            and val not in targets
+        ):
             targets.append(val)
         elif ftype in ("cve", "vulnerability_id") and val and val not in cves:
             cves.append(val)
-        elif ftype in ("product", "vendor", "platform", "banking_service", "service", "dịch vụ", "hệ thống") and val and val not in products:
+        elif (
+            ftype
+            in (
+                "product",
+                "vendor",
+                "platform",
+                "banking_service",
+                "service",
+                "dịch vụ",
+                "hệ thống",
+            )
+            and val
+            and val not in products
+        ):
             products.append(val)
         elif ftype in ("error_code", "mã lỗi", "lỗi", "issue") and val and val not in targets:
             targets.append(val)
 
     return threat_actor, targets, cves, products, evidence_list
-
 
 
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
@@ -196,7 +243,9 @@ def load_incident_cards(
                 state_dir / "sni-state.sqlite",
                 state_dir / "mti-state.sqlite",
             ]
-            database_path = next((p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite")
+            database_path = next(
+                (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+            )
         else:
             database_path = state_dir / "mti-state.sqlite"
 
@@ -377,7 +426,9 @@ def get_source_and_vendor_status(
                 state_dir / "sni-state.sqlite",
                 state_dir / "mti-state.sqlite",
             ]
-            target_db = next((p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite")
+            target_db = next(
+                (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+            )
         else:
             target_db = state_dir / "mti-state.sqlite"
 
@@ -391,10 +442,12 @@ def get_source_and_vendor_status(
         if result["source_checkpoint"] == "None":
             candidate_jsons = []
             if profile_id == "sni":
-                candidate_jsons.extend([
-                    state_dir / "sni" / "state.json",
-                    state_dir / "state_sni.json",
-                ])
+                candidate_jsons.extend(
+                    [
+                        state_dir / "sni" / "state.json",
+                        state_dir / "state_sni.json",
+                    ]
+                )
             candidate_jsons.append(state_dir / "state.json")
             for json_path in candidate_jsons:
                 f_chk, f_chk_time = _inspect_state_json_checkpoint(json_path)
@@ -406,4 +459,3 @@ def get_source_and_vendor_status(
         pass
 
     return result
-

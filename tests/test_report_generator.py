@@ -1,0 +1,216 @@
+"""Tests for Report Generator (sentence builder, IOC processor, renderer, adapters)."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import docx
+
+from ui._lib.report_generator.ai_adapters import LocalRuleDraftingAdapter
+from ui._lib.report_generator.contracts import (
+    CveItem,
+    MalwareReportData,
+    ScrapedArticle,
+    Severity,
+    VulnerabilityReportData,
+)
+from ui._lib.report_generator.docx_renderer import (
+    render_malware_report,
+    render_vulnerability_report,
+    sanitize_filename,
+)
+from ui._lib.report_generator.iocs_processor import defang, extract_iocs, refang
+from ui._lib.report_generator.sentence_builder import (
+    build_vulnerability_qualifier_sentence,
+)
+
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates" / "reports"
+
+
+def test_sentence_builder_all_combinations() -> None:
+    # 1. All three
+    s_all = build_vulnerability_qualifier_sentence(
+        actively_exploited=True, has_poc=True, no_patch=True
+    )
+    assert "chưa có bản vá từ nhà phát hành" in s_all
+    assert "đã có mã khai thác được công bố" in s_all
+    assert "đang được khai thác ngoài thực tế bởi tin tặc" in s_all
+
+    # 2. PoC + Exploited
+    s_poc_exp = build_vulnerability_qualifier_sentence(
+        actively_exploited=True, has_poc=True, no_patch=False
+    )
+    assert "đã có mã khai thác được công bố" in s_poc_exp
+    assert "đang được khai thác ngoài thực tế bởi tin tặc" in s_poc_exp
+    assert "chưa có bản vá" not in s_poc_exp
+
+    # 3. No patch + PoC
+    s_np_poc = build_vulnerability_qualifier_sentence(
+        actively_exploited=False, has_poc=True, no_patch=True
+    )
+    assert "chưa có bản vá chính thức" in s_np_poc
+    assert "đã có mã khai thác được công bố" in s_np_poc
+
+    # 4. Exploited only
+    s_exp = build_vulnerability_qualifier_sentence(actively_exploited=True)
+    assert s_exp == "Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc."
+
+    # 5. PoC only
+    s_poc = build_vulnerability_qualifier_sentence(has_poc=True)
+    assert s_poc == "Lỗ hổng đã có mã khai thác được công bố trên không gian mạng."
+
+    # 6. No patch only
+    s_np = build_vulnerability_qualifier_sentence(no_patch=True)
+    assert s_np == "Lỗ hổng hiện chưa có bản vá chính thức."
+
+    # 7. None
+    assert build_vulnerability_qualifier_sentence() == ""
+
+
+def test_iocs_processor_defanging() -> None:
+    assert defang("192.168.1.1") == "192[.]168[.]1[.]1"
+    assert defang("192[.]168[.]1[.]1") == "192[.]168[.]1[.]1"
+    assert defang("evil.example.com") == "evil[.]example[.]com"
+    assert refang("evil[.]example[.]com") == "evil.example.com"
+
+
+def test_iocs_processor_extraction() -> None:
+    text = """
+    Found malware hash: d41d8cd98f00b204e9800998ecf8427e (MD5)
+    SHA1: da39a3ee5e6b4b0d3255bfef95601890afd80709
+    SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    C2 server: 45.131.66.106 and domain evil-tracker.top
+    Ignored site: https://github.com/torvalds/linux
+    """
+    iocs = extract_iocs(text)
+    assert "d41d8cd98f00b204e9800998ecf8427e" in iocs["md5"]
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in iocs["sha1"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in iocs["sha256"]
+    assert "45[.]131[.]66[.]106" in iocs["ips"]
+    assert "evil-tracker[.]top" in iocs["domains"]
+    # Verify ignored domains are not in IOCs
+    assert not any("github" in d for d in iocs["domains"])
+
+
+async def test_local_rule_drafting_adapter() -> None:
+    adapter = LocalRuleDraftingAdapter()
+    sample_text = """
+    Critical RCE in Apache Tomcat CVE-2026-99999 with CVSS 9.8.
+    An unauthenticated attacker can execute arbitrary code by sending crafted requests.
+    """
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Apache Tomcat Vulnerability",
+        raw_text=sample_text,
+        paragraphs=[sample_text.strip()],
+    )
+
+    vuln_data = await adapter.draft_vulnerability(
+        article,
+        severity=Severity.CRITICAL,
+        qualifier_sentence="Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc.",
+        date_str="0509202601",
+    )
+    assert vuln_data.date_str == "0509202601"
+    assert vuln_data.severity == Severity.CRITICAL
+    assert len(vuln_data.cve_list) >= 1
+    assert vuln_data.cve_list[0].cve_id == "CVE-2026-99999"
+    assert vuln_data.cve_list[0].cvss == "9.8"
+
+    mal_data = await adapter.draft_malware(
+        article,
+        severity=Severity.HIGH,
+        date_str="0509202601",
+    )
+    assert mal_data.date_str == "0509202601"
+    assert mal_data.severity == Severity.HIGH
+    assert len(mal_data.analysis_paragraphs) >= 1
+
+
+def test_sanitize_filename() -> None:
+    assert sanitize_filename('test/file:name*with?bad"chars|') == "test_file_name_with_bad_chars_"
+
+
+def test_render_vulnerability_report() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    assert template_path.is_file(), f"Template missing: {template_path}"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_file = Path(tmp_dir) / "output_vuln.docx"
+        data = VulnerabilityReportData(
+            report_id="MTI-0509202601",
+            date_str="0509202601",
+            title="lỗ hổng thực thi mã từ xa trên Langflow",
+            severity=Severity.CRITICAL,
+            products="Langflow",
+            summary="Khai thác lỗ hổng thành công cho phép tin tặc thực thi mã từ xa.",
+            qualifier_sentence="Lỗ hổng đã có mã khai thác được công bố trên không gian mạng.",
+            cve_list=[
+                CveItem(
+                    cve_id="CVE-2026-33017",
+                    name="thực thi mã từ xa",
+                    product="Langflow",
+                    cvss="9.3",
+                    detail_paragraphs=["Chi tiết kỹ thuật 1.", "Chi tiết kỹ thuật 2."],
+                    attack_scenarios=["Bước 1: Khai thác.", "Bước 2: RCE."],
+                )
+            ],
+            conditions_list=["Điều kiện 1: Có public flow."],
+            versions_list=["Langflow từ 1.8.2 trở xuống."],
+            recommendations_list=["Cập nhật lên 1.9.0 trở lên."],
+            reference_urls=["https://nvd.nist.gov/vuln/detail/CVE-2026-33017"],
+        )
+        res = render_vulnerability_report(data, template_path, out_file)
+        assert res.exists()
+        assert res.stat().st_size > 10_000
+
+        # Check that document contains expected texts
+        doc = docx.Document(str(res))
+        full_text = "\n".join(p.text for p in doc.paragraphs)
+        assert "[MTI-0509202601]" in full_text
+        assert "CVE-2026-33017" in full_text
+        assert "Langflow" in full_text
+        assert "Nghiêm trọng" in full_text
+        # Assert no leftover jinja tags
+        assert "{{" not in full_text
+        assert "{%" not in full_text
+
+
+def test_render_malware_report() -> None:
+    template_path = _TEMPLATES_DIR / "malware_template.docx"
+    assert template_path.is_file(), f"Template missing: {template_path}"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_file = Path(tmp_dir) / "output_malware.docx"
+        data = MalwareReportData(
+            report_id="MTI-0509202601",
+            date_str="0509202601",
+            name="chiến dịch phát tán mã độc JADEPUFFER",
+            severity=Severity.HIGH,
+            summary="Mã độc tấn công tống tiền tự động.",
+            default_malware_sentence="Sau khi xâm nhập, mã độc thu thập dữ liệu nhạy cảm.",
+            region="Toàn cầu",
+            analysis_paragraphs=[
+                "Đoạn văn phân tích thứ nhất.",
+                "Đoạn văn phân tích thứ hai.",
+            ],
+            md5_list=["d41d8cd98f00b204e9800998ecf8427e"],
+            sha1_list=["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+            sha256_list=["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+            domains_list=["c2-malicious[.]org"],
+            ips_list=["45[.]131[.]66[.]106"],
+            recommendations="Khuyến cáo cách ly máy nhiễm.",
+        )
+        res = render_malware_report(data, template_path, out_file)
+        assert res.exists()
+        assert res.stat().st_size > 10_000
+
+        doc = docx.Document(str(res))
+        full_text = "\n".join(p.text for p in doc.paragraphs)
+        assert "[MTI-0509202601]" in full_text
+        assert "JADEPUFFER" in full_text
+        assert "Cao" in full_text
+        assert "45[.]131[.]66[.]106" in full_text
+        assert "{{" not in full_text
+        assert "{%" not in full_text

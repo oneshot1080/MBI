@@ -193,9 +193,7 @@ def serialize_rules(data: dict[str, Any]) -> str:
     return str(toml.dumps(data))
 
 
-def update_catalog(
-    data: dict[str, Any], catalog_name: str, items: list[str]
-) -> dict[str, Any]:
+def update_catalog(data: dict[str, Any], catalog_name: str, items: list[str]) -> dict[str, Any]:
     """Update or replace a catalog list in the rules document."""
     clean_name = catalog_name.strip()
     if not clean_name:
@@ -210,9 +208,7 @@ def update_catalog(
     return new_data
 
 
-def add_catalog_item(
-    data: dict[str, Any], catalog_name: str, item: str
-) -> dict[str, Any]:
+def add_catalog_item(data: dict[str, Any], catalog_name: str, item: str) -> dict[str, Any]:
     """Add a single item to a catalog if not already present."""
     clean_item = item.strip()
     if not clean_item:
@@ -223,4 +219,3 @@ def add_catalog_item(
         return data
     updated = list(current) + [clean_item]
     return update_catalog(data, catalog_name, updated)
-

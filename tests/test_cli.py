@@ -569,4 +569,3 @@ def test_cli_run_with_unknown_profile(cli) -> None:
     exit_code = main(["run", "--profile", "unknown_profile_abc"], deps)
     assert exit_code != 0
     assert "unknown channel profile" in stderr.getvalue()
-

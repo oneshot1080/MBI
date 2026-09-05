@@ -134,9 +134,7 @@ def resolve_channel_value(
     return raw
 
 
-def resolve_profile_config_path(
-    profile: ChannelProfile, config_root: Path | None = None
-) -> Path:
+def resolve_profile_config_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the absolute or configuration-relative path to a profile's entrypoint TOML."""
     root = config_root or _CONFIG_DIR
     target = Path(profile.config_file)
@@ -145,9 +143,7 @@ def resolve_profile_config_path(
     return root / target
 
 
-def resolve_profile_ruleset_path(
-    profile: ChannelProfile, config_root: Path | None = None
-) -> Path:
+def resolve_profile_ruleset_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the path to a profile's ruleset TOML file."""
     root = config_root or _CONFIG_DIR
     target = Path(profile.ruleset_file)
@@ -191,9 +187,7 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
         return list(DEFAULT_PROFILES)
 
 
-def get_profile(
-    profile_id: str, storage_path: Path | None = None
-) -> ChannelProfile | None:
+def get_profile(profile_id: str, storage_path: Path | None = None) -> ChannelProfile | None:
     """Look up a specific channel profile by case-insensitive ID."""
     clean_id = profile_id.strip().lower()
     for p in load_profiles(storage_path):
@@ -202,9 +196,7 @@ def get_profile(
     return None
 
 
-def save_profiles(
-    profiles: Sequence[ChannelProfile], storage_path: Path | None = None
-) -> None:
+def save_profiles(profiles: Sequence[ChannelProfile], storage_path: Path | None = None) -> None:
     """Atomically write the profiles list to the JSON storage file."""
     path = storage_path or _DEFAULT_STORAGE_PATH
     payload = {"profiles": [asdict(p) for p in profiles]}
@@ -214,9 +206,7 @@ def save_profiles(
     temp_path.replace(path)
 
 
-def upsert_profile(
-    profile: ChannelProfile, storage_path: Path | None = None
-) -> None:
+def upsert_profile(profile: ChannelProfile, storage_path: Path | None = None) -> None:
     """Insert or update a profile in persistent storage."""
     existing = list(load_profiles(storage_path))
     idx = next((i for i, p in enumerate(existing) if p.id.lower() == profile.id.lower()), None)
@@ -227,9 +217,7 @@ def upsert_profile(
     save_profiles(existing, storage_path)
 
 
-def delete_profile(
-    profile_id: str, storage_path: Path | None = None
-) -> bool:
+def delete_profile(profile_id: str, storage_path: Path | None = None) -> bool:
     """Delete a profile if it is not one of the immutable core defaults."""
     clean_id = profile_id.strip().lower()
     if clean_id in {"mti", "sni"}:

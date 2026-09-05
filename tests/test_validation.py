@@ -368,5 +368,3 @@ def test_synthesis_normalizes_uppercase_priority(schema_dir: Path) -> None:
         allowed_priorities={"critical", "high", "medium", "low"},
     )
     assert result.findings[0].priority == "high"
-
-

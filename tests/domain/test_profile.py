@@ -1,4 +1,4 @@
-﻿"""Tests for the domain ChannelProfile model."""
+"""Tests for the domain ChannelProfile model."""
 
 from __future__ import annotations
 

@@ -126,7 +126,9 @@ if updated_params:
 else:
     proposed_content = original_content
 
-with st.expander("📄 Bản thảo TOML & Khác biệt đã thẩm định (Xem trước / Nâng cao)", expanded=False):
+with st.expander(
+    "📄 Bản thảo TOML & Khác biệt đã thẩm định (Xem trước / Nâng cao)", expanded=False
+):
     content = st.text_area(
         "TOML member",
         value=proposed_content,

@@ -312,10 +312,15 @@ def build_profile_application(
     if profile is None:
         raise ConfigError(f"unknown channel profile: {profile_id}")
     config_path = resolve_profile_config_path(profile, root)
+    resolved_state_dir = (
+        state_dir
+        if state_dir is not None
+        else (Path(environ["MTI_STATE_DIR"]) if "MTI_STATE_DIR" in environ else None)
+    )
     return build_application(
         config_path,
         environ,
-        state_dir=state_dir,
+        state_dir=resolved_state_dir,
         registry=registry,
         profile=profile,
     )

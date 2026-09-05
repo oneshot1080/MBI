@@ -116,7 +116,7 @@ sync_dependencies() {
     runtime_dir=$1
     rm -rf "$runtime_dir"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
     chmod -R a+rX "$runtime_dir"
@@ -771,8 +771,9 @@ ensure_admin_layout() {
     [ ! -d "$STATE_DIR/sni" ] || chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
     [ ! -f "$STATE_DIR/sni/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
     [ ! -f "$STATE_DIR/sni/state.json" ] || chmod 0640 "$STATE_DIR/sni/state.json"* 2>/dev/null || :
-    [ ! -d "$STATE_DIR/reports" ] || chmod 0750 "$STATE_DIR/reports" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/reports" ] || chmod 0775 "$STATE_DIR/reports" 2>/dev/null || :
     [ ! -d "$STATE_DIR/reports" ] || chmod 0640 "$STATE_DIR/reports"/* 2>/dev/null || :
+    install -d -o "$ADMIN_USER" -g "$SERVICE_USER" -m 0775 "$STATE_DIR/reports/generated" 2>/dev/null || :
     [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0750 "$STATE_DIR/sni/reports" 2>/dev/null || :
     [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0640 "$STATE_DIR/sni/reports"/* 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"

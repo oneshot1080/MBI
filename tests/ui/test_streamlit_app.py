@@ -207,7 +207,6 @@ def test_config_bundle_parameter_inputs_render_and_update() -> None:
     assert 'mode = "realtime"' in toml_area.value
 
 
-
 def test_config_bundle_renders_fixed_preview_success_before_activation(
     monkeypatch: object,
 ) -> None:

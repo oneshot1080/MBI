@@ -18,6 +18,8 @@ state/
 !mti_digest/adapters/state/
 !mti_digest/adapters/state/**
 reports/
+!templates/reports/
+!templates/reports/**
 runs/
 *.jsonl
 app.log

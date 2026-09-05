@@ -25,13 +25,17 @@ profile_keys = list(profile_map.keys())
 selected_profile_id = st.radio(
     "Chọn Channel Profile:",
     options=profile_keys,
-    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})" if pid in profile_map else pid,
+    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})"
+    if pid in profile_map
+    else pid,
     horizontal=True,
     key="incidents_profile_selector",
 )
 selected_profile = profile_map.get(selected_profile_id)
-is_sni = (selected_profile_id == "sni")
-current_config_path = resolve_profile_config_path(selected_profile) if selected_profile else _CONFIG_PATH
+is_sni = selected_profile_id == "sni"
+current_config_path = (
+    resolve_profile_config_path(selected_profile) if selected_profile else _CONFIG_PATH
+)
 
 # 1. Telemetry summary: Info Source & Vendor status for selected profile
 telemetry = get_source_and_vendor_status(profile_id=selected_profile_id)
@@ -45,7 +49,9 @@ st.text(
 c1, c2 = st.columns(2)
 with c1:
     st.text(f"Kênh nguồn: {telemetry['source_type'].upper()} ({telemetry['source_channel']})")
-    st.text(f"Checkpoint: #{telemetry['source_checkpoint']} (Cập nhật: {telemetry.get('source_checkpoint_time', 'N/A')})")
+    st.text(
+        f"Checkpoint: #{telemetry['source_checkpoint']} (Cập nhật: {telemetry.get('source_checkpoint_time', 'N/A')})"
+    )
 with c2:
     st.text(f"Tổng số sự việc: {telemetry['total_incidents']}")
     st.text(f"Tổng số quan sát: {telemetry.get('total_observations', 0)}")
@@ -60,11 +66,15 @@ if st.button(
     help=doc_help("incidents.status"),
 ):
     with st.spinner("Loading incident status..."):
-        render_result(run_cli(["incident-status", "--config", str(current_config_path), "--limit", "50"]))
+        render_result(
+            run_cli(["incident-status", "--config", str(current_config_path), "--limit", "50"])
+        )
 
 # 3. Incident feed and direct source visualizer
 st.subheader("Incident Feed")
-cards = load_incident_cards(source_channel=telemetry.get("source_channel"), profile_id=selected_profile_id)
+cards = load_incident_cards(
+    source_channel=telemetry.get("source_channel"), profile_id=selected_profile_id
+)
 
 if not cards:
     st.info("No incidents recorded in the operational database.")
@@ -78,7 +88,9 @@ else:
                     "Mức độ": c.severity,
                     "Mã sự cố": c.incident_id,
                     "Loại sự cố": c.event_type,
-                    "Dịch vụ MB": ", ".join(c.affected_products[:3]) if c.affected_products else "-",
+                    "Dịch vụ MB": ", ".join(c.affected_products[:3])
+                    if c.affected_products
+                    else "-",
                     "Hiện tượng / Mã lỗi": ", ".join(c.targets[:3]) if c.targets else "-",
                     "Link nguồn": c.source_url
                     or (f"Message #{c.source_message_id}" if c.source_message_id else "-"),
@@ -140,5 +152,3 @@ else:
                 st.text("Bằng chứng trích xuất:")
                 for ev in card.evidence_summary:
                     st.text(f"- {ev}")
-
-

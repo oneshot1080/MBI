@@ -287,4 +287,3 @@ technology_vendors = ["Microsoft", "Oracle"]
 
     with pytest.raises(RuleValidationError):
         update_catalog(doc5, "", ["Item"])
-

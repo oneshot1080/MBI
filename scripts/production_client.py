@@ -36,4 +36,3 @@ def load_profile_application(
         storage_path=storage_path,
         base_dir=base_dir,
     )
-

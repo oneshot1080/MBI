@@ -158,6 +158,3 @@ def test_parse_and_update_rules_toml_with_array_of_tables() -> None:
     parsed = config_bundle.tomllib.loads(updated)
     assert parsed["rules"]["priorities"]["critical"] == 120
     assert parsed["rules"]["entries"][0]["priority"] == "critical"
-
-
-

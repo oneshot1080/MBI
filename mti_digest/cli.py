@@ -481,7 +481,9 @@ def _print_status(deps: CliDependencies, state_dir: Path) -> None:
     if checkpoint == "uninitialized":
         try:
             payload = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict) and isinstance(payload.get("last_processed_message_id"), int):
+            if isinstance(payload, dict) and isinstance(
+                payload.get("last_processed_message_id"), int
+            ):
                 checkpoint = str(payload["last_processed_message_id"])
         except (OSError, json.JSONDecodeError):
             pass

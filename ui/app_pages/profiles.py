@@ -229,7 +229,9 @@ with tab_source:
     with c1:
         st.text(f"Loại nguồn tin (Adapter): {profile.source_type.upper()}")
         st.text(f"Kênh nguồn tin: {metrics['effective_source_channel']}")
-        st.text(f"Kênh đích nhận cảnh báo: {metrics.get('effective_destination_chat', profile.destination_chat)}")
+        st.text(
+            f"Kênh đích nhận cảnh báo: {metrics.get('effective_destination_chat', profile.destination_chat)}"
+        )
 
     with c2:
         st.text(f"Vị trí Checkpoint hiện tại: {metrics['checkpoint']}")
@@ -467,9 +469,7 @@ with tab_catalogs:
                 else:
                     try:
                         new_items = [
-                            line.strip()
-                            for line in edited_bulk.splitlines()
-                            if line.strip()
+                            line.strip() for line in edited_bulk.splitlines() if line.strip()
                         ]
                         updated_doc = rules_manager.update_catalog(
                             rules_doc,

@@ -21,7 +21,9 @@ profile_keys = list(profile_map.keys())
 selected_profile_id = st.radio(
     "Chọn Channel Profile:",
     options=profile_keys,
-    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})" if pid in profile_map else pid,
+    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})"
+    if pid in profile_map
+    else pid,
     horizontal=True,
     key="reports_profile_selector",
 )
@@ -63,17 +65,25 @@ with tab_manifests:
 
         st.subheader("Chi tiết Run Manifest")
         for chosen_run in runs[:15]:
-            run_title = f"[{chosen_run.status.upper()}] {chosen_run.run_id} — {chosen_run.started_at}"
+            run_title = (
+                f"[{chosen_run.status.upper()}] {chosen_run.run_id} — {chosen_run.started_at}"
+            )
             with st.expander(run_title):
                 st.text(f"Run ID: {chosen_run.run_id} | Trạng thái: {chosen_run.status}")
-                st.text(f"Thời gian bắt đầu: {chosen_run.started_at} | Hoàn tất: {chosen_run.completed_at}")
-                st.text(f"Số tin nhắn quét: {chosen_run.message_count} (Dải tin: {chosen_run.message_range})")
+                st.text(
+                    f"Thời gian bắt đầu: {chosen_run.started_at} | Hoàn tất: {chosen_run.completed_at}"
+                )
+                st.text(
+                    f"Số tin nhắn quét: {chosen_run.message_count} (Dải tin: {chosen_run.message_range})"
+                )
                 st.text(f"Giao nhận Telegram: {chosen_run.delivery_receipt}")
                 if chosen_run.artifact_id:
                     st.text(f"Artifact ID / File: {chosen_run.artifact_id}")
                 if chosen_run.error_category:
                     st.error("Phiên chạy ghi nhận lỗi kỹ thuật hoặc gián đoạn.")
-                    st.text(f"Chi tiết lỗi: [{chosen_run.error_category}] {chosen_run.error_detail}")
+                    st.text(
+                        f"Chi tiết lỗi: [{chosen_run.error_category}] {chosen_run.error_detail}"
+                    )
                 st.json(chosen_run.raw_payload)
 
 # Tab 2: Stored Reports

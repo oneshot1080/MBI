@@ -125,14 +125,8 @@ def test_format_checkpoint_timestamp() -> None:
     assert format_checkpoint_timestamp(None) == "None"
     assert format_checkpoint_timestamp("None") == "None"
     assert format_checkpoint_timestamp("") == "None"
-    assert (
-        format_checkpoint_timestamp("2026-09-05T00:58:39.123456Z")
-        == "2026-09-05 00:58:39"
-    )
-    assert (
-        format_checkpoint_timestamp("2026-09-05T08:15:30+07:00")
-        == "2026-09-05 08:15:30"
-    )
+    assert format_checkpoint_timestamp("2026-09-05T00:58:39.123456Z") == "2026-09-05 00:58:39"
+    assert format_checkpoint_timestamp("2026-09-05T08:15:30+07:00") == "2026-09-05 08:15:30"
 
 
 def test_get_profile_metrics_with_state_json(tmp_path: Path, monkeypatch: object) -> None:
@@ -159,9 +153,7 @@ def test_get_profile_metrics_with_sqlite(tmp_path: Path, monkeypatch: object) ->
     conn.execute(
         "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY, message_id INTEGER, updated_at TEXT)"
     )
-    conn.execute(
-        "INSERT INTO checkpoint VALUES (1, 68000, '2026-09-05T01:00:00Z')"
-    )
+    conn.execute("INSERT INTO checkpoint VALUES (1, 68000, '2026-09-05T01:00:00Z')")
     conn.commit()
     conn.close()
 
@@ -183,9 +175,7 @@ def test_get_profile_metrics_with_sni_subdir_sqlite(tmp_path: Path, monkeypatch:
     conn.execute(
         "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY, message_id INTEGER, updated_at TEXT)"
     )
-    conn.execute(
-        "INSERT INTO checkpoint VALUES (1, 199575, '2026-09-05T05:10:00Z')"
-    )
+    conn.execute("INSERT INTO checkpoint VALUES (1, 199575, '2026-09-05T05:10:00Z')")
     conn.commit()
     conn.close()
 
@@ -194,5 +184,3 @@ def test_get_profile_metrics_with_sni_subdir_sqlite(tmp_path: Path, monkeypatch:
     metrics = get_profile_metrics(sni)
     assert metrics["checkpoint"] == "#199575"
     assert metrics["checkpoint_time"] == "2026-09-05 05:10:00"
-
-

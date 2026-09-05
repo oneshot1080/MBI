@@ -1,4 +1,4 @@
-﻿"""Unit tests for configuration profiles repository and resolvers."""
+"""Unit tests for configuration profiles repository and resolvers."""
 
 from __future__ import annotations
 

@@ -32,6 +32,13 @@ pages = st.navigation(
             st.Page("app_pages/operations.py", title="Operations", icon=":material/play_arrow:"),
             st.Page("app_pages/maintenance.py", title="Maintenance", icon=":material/handyman:"),
         ],
+        "Generate Report": [
+            st.Page(
+                "app_pages/generate_report.py",
+                title="Create alert report",
+                icon=":material/edit_document:",
+            ),
+        ],
         "Learn": [
             st.Page("app_pages/docs.py", title="Docs", icon=":material/menu_book:"),
         ],

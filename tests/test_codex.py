@@ -74,4 +74,3 @@ def test_normalize_extraction_reconciles_matched_without_rule_ids():
     assert accounts[2]["message_id"] == 103
     assert accounts[2]["disposition"] == "matched"
     assert accounts[2]["matched_rule_ids"] == ["valid-rule"]
-

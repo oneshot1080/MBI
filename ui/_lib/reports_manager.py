@@ -54,7 +54,9 @@ def _resolve_database_path(profile_id: str = "mti") -> Path:
             state_dir / "sni-state.sqlite",
             state_dir / "mti-state.sqlite",
         ]
-        return next((p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite")
+        return next(
+            (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+        )
     return state_dir / "mti-state.sqlite"
 
 

@@ -29,7 +29,9 @@ for col, prof in zip(cols, profiles):
             st.text(f"Miền: {prof.domain}")
             telem = get_source_and_vendor_status(profile_id=prof.id)
             st.text(f"Checkpoint: #{telem['source_checkpoint']}")
-            st.text(f"Sự việc: {telem['total_incidents']} | Quan sát: {telem['total_observations']}")
+            st.text(
+                f"Sự việc: {telem['total_incidents']} | Quan sát: {telem['total_observations']}"
+            )
             st.text(f"Kênh: {telem['source_channel']}")
             st.text(f"AI: {telem['analyzer_vendor']} ({telem['analyzer_model']})")
 
@@ -43,5 +45,3 @@ if st.button(
 ):
     with st.spinner("Checking service status..."):
         render_result(run_cli(["status", "--config", _CONFIG_PATH]))
-
-

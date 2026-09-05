@@ -77,9 +77,7 @@ def _inspect_ruleset_metrics(rule_path: Path) -> dict[str, int]:
         entries = rules_block.get("entries", [])
         result["rules_count"] = len(entries)
         result["enabled_rules"] = sum(1 for r in entries if r.get("enabled", True))
-        result["critical_rules"] = sum(
-            1 for r in entries if r.get("priority") == "critical"
-        )
+        result["critical_rules"] = sum(1 for r in entries if r.get("priority") == "critical")
         result["high_rules"] = sum(1 for r in entries if r.get("priority") == "high")
         result["catalogs_count"] = len(rules_block.get("catalogs", {}))
     except Exception:

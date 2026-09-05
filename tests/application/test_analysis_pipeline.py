@@ -151,4 +151,3 @@ async def test_extract_preserves_observations_in_chunk_results(tmp_path: Path) -
     assert len(result.observations) == 2
     assert result.observations[0].message_id == 101
     assert result.observations[1].message_id == 102
-
