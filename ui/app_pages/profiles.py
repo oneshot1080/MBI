@@ -57,11 +57,11 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
             )
             new_source_channel = st.text_input(
                 "Kênh nguồn (Channel handle, ID, URL hoặc ${ENV_VAR})",
-                value="${CUSTOM_SOURCE_CHANNEL}",
+                value="@my_channel",
             )
             new_destination = st.text_input(
                 "Kênh nhận báo cáo (Destination chat / webhook)",
-                value="${CUSTOM_DESTINATION_CHAT}",
+                value="@my_alert_group",
             )
 
         with col2:
@@ -206,9 +206,8 @@ with tab_source:
 
     c1, c2 = st.columns(2)
     with c1:
-        st.text(f"Loại nguồn tin (Adapter): {profile.source_type}")
-        st.text(f"Kênh nguồn cấu hình: {profile.source_channel}")
-        st.text(f"Giá trị thực tế: {metrics['effective_source_channel']}")
+        st.text(f"Loại nguồn tin (Adapter): {profile.source_type.upper()}")
+        st.text(f"Kênh nguồn tin: {metrics['effective_source_channel']}")
         st.text(f"Kênh đích nhận cảnh báo: {metrics.get('effective_destination_chat', profile.destination_chat)}")
 
     with c2:
@@ -445,8 +444,10 @@ with tab_schedule:
                 else 4,
             )
         with c2:
-            edit_source_chan = st.text_input("Kênh nguồn", value=profile.source_channel)
-            edit_dest_chat = st.text_input("Kênh nhận cảnh báo", value=profile.destination_chat)
+            resolved_source = metrics.get("effective_source_channel") or profile.source_channel
+            resolved_dest = metrics.get("effective_destination_chat") or profile.destination_chat
+            edit_source_chan = st.text_input("Kênh nguồn", value=resolved_source)
+            edit_dest_chat = st.text_input("Kênh nhận cảnh báo", value=resolved_dest)
 
         confirm_save_profile = st.checkbox("Xác nhận cập nhật thông tin hồ sơ kênh này")
         submit_save_profile = st.form_submit_button("Lưu thông tin hồ sơ kênh")
