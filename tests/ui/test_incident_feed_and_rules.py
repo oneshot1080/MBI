@@ -466,3 +466,217 @@ technology_vendors = ["Microsoft", "Oracle"]
 
     with pytest.raises(RuleValidationError):
         update_catalog(doc5, "", ["Item"])
+
+
+def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify SNI profile never falls back to MTI operational database."""
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    monkeypatch.setenv("MTI_STATE_DIR", str(state_dir))
+
+    # Create MTI database with an incident
+    mti_db = state_dir / "mti-state.sqlite"
+    conn_mti = sqlite3.connect(mti_db)
+    cur_mti = conn_mti.cursor()
+    cur_mti.execute(
+        """
+        CREATE TABLE incidents(
+            incident_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            identity_json TEXT NOT NULL,
+            current_facts_json TEXT NOT NULL
+        )
+        """
+    )
+    cur_mti.execute(
+        """
+        CREATE TABLE observations(
+            message_id INTEGER PRIMARY KEY,
+            incident_id TEXT,
+            features_json TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            audit_json TEXT NOT NULL
+        )
+        """
+    )
+    cur_mti.execute(
+        """
+        CREATE TABLE incident_revisions(
+            revision_id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            material_facts_json TEXT NOT NULL,
+            source_message_id INTEGER NOT NULL
+        )
+        """
+    )
+    cur_mti.execute(
+        """
+        CREATE TABLE checkpoint(
+            singleton INTEGER PRIMARY KEY,
+            message_id INTEGER,
+            updated_at TEXT
+        )
+        """
+    )
+    cur_mti.execute("INSERT INTO checkpoint VALUES (1, 9999, '2026-09-05T12:00:00Z')")
+    cur_mti.execute(
+        "INSERT INTO incidents VALUES ('inc-mti-1', 'attack', '2026-09-05T10:00:00Z', '2026-09-05T10:00:00Z', '[]', '[]')"
+    )
+    conn_mti.commit()
+    conn_mti.close()
+
+    # 1. When SNI db does not exist, SNI MUST NOT see MTI's incident
+    cards_sni = load_incident_cards(profile_id="sni")
+    assert cards_sni == []
+
+    # 2. Telemetry for SNI MUST NOT see MTI's checkpoint or incident count
+    from ui._lib.incident_feed import get_source_and_vendor_status
+
+    tele_sni = get_source_and_vendor_status(profile_id="sni")
+    assert tele_sni["total_incidents"] == 0
+    assert tele_sni["source_checkpoint"] == "None"
+
+    # 3. Now create SNI database in state_dir / 'sni' / 'mti-state.sqlite'
+    sni_dir = state_dir / "sni"
+    sni_dir.mkdir()
+    sni_db = sni_dir / "mti-state.sqlite"
+    conn_sni = sqlite3.connect(sni_db)
+    cur_sni = conn_sni.cursor()
+    cur_sni.execute(
+        """
+        CREATE TABLE incidents(
+            incident_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            identity_json TEXT NOT NULL,
+            current_facts_json TEXT NOT NULL
+        )
+        """
+    )
+    cur_sni.execute(
+        """
+        CREATE TABLE observations(
+            message_id INTEGER PRIMARY KEY,
+            incident_id TEXT,
+            features_json TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            audit_json TEXT NOT NULL
+        )
+        """
+    )
+    cur_sni.execute(
+        """
+        CREATE TABLE incident_revisions(
+            revision_id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            material_facts_json TEXT NOT NULL,
+            source_message_id INTEGER NOT NULL
+        )
+        """
+    )
+    cur_sni.execute(
+        """
+        CREATE TABLE checkpoint(
+            singleton INTEGER PRIMARY KEY,
+            message_id INTEGER,
+            updated_at TEXT
+        )
+        """
+    )
+    cur_sni.execute("INSERT INTO checkpoint VALUES (1, 12345, '2026-09-05T15:00:00Z')")
+    cur_sni.execute(
+        "INSERT INTO incidents VALUES ('inc-sni-1', 'generic', '2026-09-05T14:00:00Z', '2026-09-05T14:00:00Z', '[]', '[{\"type\": \"banking_service\", \"value\": \"App MBBank\"}]')"
+    )
+    conn_sni.commit()
+    conn_sni.close()
+
+    # Now SNI should see its own incident and checkpoint, NOT MTI's
+    cards_sni_after = load_incident_cards(profile_id="sni")
+    assert len(cards_sni_after) == 1
+    assert cards_sni_after[0].incident_id == "inc-sni-1"
+    assert cards_sni_after[0].summary is not None
+    assert "an toàn thông tin" not in cards_sni_after[0].summary
+    assert "tấn công mạng" not in cards_sni_after[0].summary
+    assert "bảo mật" not in cards_sni_after[0].summary
+    assert "App MBBank" in cards_sni_after[0].summary
+
+    tele_sni_after = get_source_and_vendor_status(profile_id="sni")
+    assert tele_sni_after["total_incidents"] == 1
+    assert tele_sni_after["source_checkpoint"] == "#12345"
+
+
+def test_sni_fallback_summary_domain_wording() -> None:
+    """Verify fallback summary uses CSKH / service quality phrasing for SNI."""
+    from ui._lib.incident_feed import _build_fallback_summary
+
+    # 1. SNI with product and target
+    s1 = _build_fallback_summary(
+        "error",
+        threat_actor=None,
+        targets=["lỗi chuyển tiền 247"],
+        cves=[],
+        products=["App MBBank"],
+        is_sni=True,
+    )
+    assert "App MBBank" in s1
+    assert "lỗi chuyển tiền 247" in s1
+    assert "an toàn thông tin" not in s1
+    assert "bảo mật" not in s1
+
+    # 2. SNI with only product
+    s2 = _build_fallback_summary(
+        "slowdown",
+        threat_actor=None,
+        targets=[],
+        cves=[],
+        products=["VietQR"],
+        is_sni=True,
+    )
+    assert "VietQR" in s2
+    assert "sự cố hoặc phản ánh gián đoạn" in s2
+    assert "tấn công" not in s2
+
+    # 3. SNI generic fallback
+    s3 = _build_fallback_summary(
+        "generic",
+        threat_actor=None,
+        targets=[],
+        cves=[],
+        products=[],
+        is_sni=True,
+    )
+    assert "chất lượng dịch vụ MB Bank" in s3
+    assert "an toàn thông tin" not in s3
+
+
+def test_profiles_and_reports_isolation(tmp_path: Path) -> None:
+    """Verify profiles_manager and reports_manager isolate paths between profiles."""
+    from ui._lib.profiles_manager import _inspect_checkpoint_metrics
+    from ui._lib.reports_manager import _resolve_database_path, _resolve_reports_dir
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    # Only MTI db exists
+    mti_db = state_dir / "mti-state.sqlite"
+    mti_db.touch()
+
+    # SNI should NOT resolve to mti-state.sqlite
+    sni_db = _resolve_database_path(profile_id="sni")
+    # Even if default fallback path is returned when nonexistent, candidate check doesn't choose mti-state.sqlite
+    assert sni_db.name == "mti-state.sqlite"
+    assert "sni" in str(sni_db)
+
+    # Checkpoint inspection for SNI when SNI db doesn't exist should return Chưa có
+    chk, chk_time = _inspect_checkpoint_metrics("sni", state_dir)
+    assert chk == "Chưa có"
+    assert chk_time == "None"
+
+    # Reports dir for SNI should be sni/reports
+    sni_reports = _resolve_reports_dir(profile_id="sni")
+    assert "sni" in str(sni_reports)
+

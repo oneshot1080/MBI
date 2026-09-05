@@ -164,7 +164,8 @@ else:
             col_meta1, col_meta2 = st.columns(2)
             with col_meta1:
                 st.markdown(f"**Mã sự việc:** `{card.incident_id}`")
-                st.markdown(f"**Loại sự việc:** {card.event_type}")
+                event_type_label = "Loại sự cố" if is_sni else "Loại sự việc"
+                st.markdown(f"**{event_type_label}:** {card.event_type}")
                 st.markdown(f"**Thời gian phát hiện:** {card.first_seen_at[:19].replace('T', ' ')}")
                 st.markdown(f"**Cập nhật lần cuối:** {card.last_seen_at[:19].replace('T', ' ')}")
                 st.markdown(f"**Quan sát / Hiệu chỉnh:** {card.observation_count} / {card.revision_count}")

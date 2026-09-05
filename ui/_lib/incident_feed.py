@@ -334,6 +334,15 @@ def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[st
         "leak",
         "affected_banks",
         "impact",
+        "service_incident",
+        "customer_feedback",
+        "outage",
+        "incident",
+        "error",
+        "complaint",
+        "issue",
+        "observation",
+        "service",
     )
 
     for f in facts:
@@ -357,13 +366,33 @@ def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[st
     return candidate_sentences
 
 
+def _build_sni_summary(
+    event_type: str,
+    targets: list[str],
+    products: list[str],
+) -> str:
+    prod_str = ", ".join(products[:2])
+    tgt_str = ", ".join(targets[:2])
+    if prod_str and tgt_str:
+        return f"Dịch vụ {prod_str} ghi nhận phản ánh {tgt_str}."
+    if prod_str:
+        return f"Dịch vụ {prod_str} ghi nhận sự cố hoặc phản ánh gián đoạn dịch vụ."
+    if tgt_str:
+        return f"Ghi nhận phản ánh chất lượng dịch vụ / sự cố liên quan đến {tgt_str}."
+    return f"Ghi nhận phản ánh chất lượng dịch vụ MB Bank thuộc loại {event_type}."
+
+
 def _build_fallback_summary(
     event_type: str,
     threat_actor: str | None,
     targets: list[str],
     cves: list[str],
     products: list[str],
+    is_sni: bool = False,
 ) -> str:
+    if is_sni:
+        return _build_sni_summary(event_type, targets, products)
+
     ev_lower = event_type.lower()
     cve_str = ", ".join(cves[:2])
     prod_str = ", ".join(products[:2])
@@ -401,6 +430,7 @@ def _derive_quick_summary(
     targets: list[str],
     cves: list[str],
     products: list[str],
+    is_sni: bool = False,
 ) -> str:
     """Produce 1-2 concise, high-value summary sentences about the incident."""
     candidate_sentences = _extract_candidate_summary_sentences(facts)
@@ -418,7 +448,9 @@ def _derive_quick_summary(
             summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
         return summary_text
 
-    return _build_fallback_summary(event_type, threat_actor, targets, cves, products)
+    return _build_fallback_summary(
+        event_type, threat_actor, targets, cves, products, is_sni=is_sni
+    )
 
 
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
@@ -515,14 +547,14 @@ def load_incident_cards(
     """
     if database_path is None:
         state_dir = resolve_state_dir("", os.environ)
-        if profile_id == "sni":
+        if profile_id != "mti":
             candidate_dbs = [
-                state_dir / "sni" / "mti-state.sqlite",
-                state_dir / "sni-state.sqlite",
-                state_dir / "mti-state.sqlite",
+                state_dir / profile_id / "mti-state.sqlite",
+                state_dir / f"{profile_id}-state.sqlite",
             ]
             database_path = next(
-                (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+                (p for p in candidate_dbs if p.exists()),
+                state_dir / profile_id / "mti-state.sqlite",
             )
         else:
             database_path = state_dir / "mti-state.sqlite"
@@ -551,6 +583,7 @@ def load_incident_cards(
         )
         rows = cursor.fetchall()
 
+        is_sni = profile_id == "sni"
         cards: list[IncidentCard] = []
         for row in rows:
             inc_id = str(row[0])
@@ -570,7 +603,7 @@ def load_incident_cards(
             direct_url = format_source_url(source_channel, msg_id, canon_url)
             severity = _derive_severity(event_type, facts)
             summary = _derive_quick_summary(
-                event_type, facts, threat_actor, targets, cves, products
+                event_type, facts, threat_actor, targets, cves, products, is_sni=is_sni
             )
 
             cards.append(
@@ -711,14 +744,14 @@ def get_source_and_vendor_status(
             result["analyzer_binary"] = codex.get("binary", "")
 
         state_dir = resolve_state_dir("", os.environ)
-        if profile_id == "sni":
+        if profile_id != "mti":
             candidate_dbs = [
-                state_dir / "sni" / "mti-state.sqlite",
-                state_dir / "sni-state.sqlite",
-                state_dir / "mti-state.sqlite",
+                state_dir / profile_id / "mti-state.sqlite",
+                state_dir / f"{profile_id}-state.sqlite",
             ]
             target_db = next(
-                (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+                (p for p in candidate_dbs if p.exists()),
+                state_dir / profile_id / "mti-state.sqlite",
             )
         else:
             target_db = state_dir / "mti-state.sqlite"
@@ -732,14 +765,15 @@ def get_source_and_vendor_status(
         # Fallback to state.json if SQLite checkpoint is None
         if result["source_checkpoint"] == "None":
             candidate_jsons = []
-            if profile_id == "sni":
+            if profile_id != "mti":
                 candidate_jsons.extend(
                     [
-                        state_dir / "sni" / "state.json",
-                        state_dir / "state_sni.json",
+                        state_dir / profile_id / "state.json",
+                        state_dir / f"state_{profile_id}.json",
                     ]
                 )
-            candidate_jsons.append(state_dir / "state.json")
+            else:
+                candidate_jsons.append(state_dir / "state.json")
             for json_path in candidate_jsons:
                 f_chk, f_chk_time = _inspect_state_json_checkpoint(json_path)
                 if f_chk != "None":

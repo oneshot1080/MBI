@@ -142,7 +142,8 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
     if profile_id != "mti":
         candidate_dbs.append(state_dir / profile_id / "mti-state.sqlite")
         candidate_dbs.append(state_dir / f"{profile_id}-state.sqlite")
-    candidate_dbs.append(state_dir / "mti-state.sqlite")
+    else:
+        candidate_dbs.append(state_dir / "mti-state.sqlite")
 
     for db_file in candidate_dbs:
         res = _query_sqlite_checkpoint(db_file)
@@ -153,7 +154,8 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
     if profile_id != "mti":
         candidate_jsons.append(state_dir / profile_id / "state.json")
         candidate_jsons.append(state_dir / f"state_{profile_id}.json")
-    candidate_jsons.append(state_dir / "state.json")
+    else:
+        candidate_jsons.append(state_dir / "state.json")
 
     for state_json in candidate_jsons:
         res = _read_state_json_checkpoint(state_json)

@@ -87,7 +87,8 @@ ensure_layout() {
     if ! id "$SERVICE_USER" >/dev/null 2>&1; then
         useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work" "$STATE_DIR/sni" "$STATE_DIR/sni/work" "$STATE_DIR/sni/reports"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work" "$STATE_DIR/sni" "$STATE_DIR/sni/work" "$STATE_DIR/sni/reports"
+    chmod g+s "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mti-digest
 }

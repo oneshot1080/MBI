@@ -48,14 +48,13 @@ class ReportFile:
 def _resolve_database_path(profile_id: str = "mti") -> Path:
     """Resolve SQLite database path for a given profile."""
     state_dir = resolve_state_dir("", os.environ)
-    if profile_id == "sni":
+    if profile_id != "mti":
         candidate_dbs = [
-            state_dir / "sni" / "mti-state.sqlite",
-            state_dir / "sni-state.sqlite",
-            state_dir / "mti-state.sqlite",
+            state_dir / profile_id / "mti-state.sqlite",
+            state_dir / f"{profile_id}-state.sqlite",
         ]
         return next(
-            (p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite"
+            (p for p in candidate_dbs if p.exists()), state_dir / profile_id / "mti-state.sqlite"
         )
     return state_dir / "mti-state.sqlite"
 
@@ -63,10 +62,8 @@ def _resolve_database_path(profile_id: str = "mti") -> Path:
 def _resolve_reports_dir(profile_id: str = "mti") -> Path:
     """Resolve reports directory for a given profile."""
     state_dir = resolve_state_dir("", os.environ)
-    if profile_id == "sni":
-        cand = state_dir / "sni" / "reports"
-        if cand.is_dir():
-            return cand
+    if profile_id != "mti":
+        return state_dir / profile_id / "reports"
     return state_dir / "reports"
 
 
