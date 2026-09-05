@@ -159,7 +159,7 @@ else:
 
         with st.expander(detail_header):
             if card.summary:
-                st.info(f"**Tóm tắt sự việc:** {card.summary}", icon="ℹ️")
+                st.markdown(f"ℹ️ **Tóm tắt sự việc:** {card.summary}")
 
             col_meta1, col_meta2 = st.columns(2)
             with col_meta1:
