@@ -1,10 +1,10 @@
 config_version = 2
 includes = [
   "service.toml",
-  "runtime.toml",
+  "runtime_sni.toml",
   "components.toml",
   "pipeline.toml",
-  "providers.toml",
+  "providers_sni.toml",
   "sni_service_rules.toml",
   "resilience.toml",
   "retention.toml",

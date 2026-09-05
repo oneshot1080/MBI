@@ -304,12 +304,14 @@ def build_profile_application(
     storage_path: Path | None = None,
     state_dir: Path | None = None,
     registry: ComponentRegistry | None = None,
+    base_dir: Path | None = None,
 ) -> Application:
     """Resolve a ChannelProfile by ID, load its config bundle, and assemble the application."""
+    root = config_root if config_root is not None else base_dir
     profile = get_profile(profile_id, storage_path)
     if profile is None:
         raise ConfigError(f"unknown channel profile: {profile_id}")
-    config_path = resolve_profile_config_path(profile, config_root)
+    config_path = resolve_profile_config_path(profile, root)
     return build_application(
         config_path,
         environ,

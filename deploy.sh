@@ -87,7 +87,7 @@ ensure_layout() {
     if ! id "$SERVICE_USER" >/dev/null 2>&1; then
         useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work" "$STATE_DIR/sni" "$STATE_DIR/sni/work" "$STATE_DIR/sni/reports"
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mti-digest
 }
@@ -542,7 +542,61 @@ sample() {
         run_as_service_user env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" "$MTI_CODEX_BIN" login status
         run_as_service_user env HOME="$STATE_DIR" CODEX_HOME="$CODEX_HOME" timeout 30 "$MTI_CODEX_BIN" exec \
             --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox read-only \
-            --cd "$STATE_DIR/work" 'Reply with exactly: OK'
+            --cd "$STATE_DIR/work" 'Reply with exactly: OK' < /dev/null
+        return
+    fi
+    if [ "$limit" = "env-check" ]; then
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import os
+from pathlib import Path
+env_file = Path('$ENV_FILE')
+env = {}
+if env_file.is_file():
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            k, v = line.split('=', 1)
+            env[k.strip()] = v.strip().strip('\"\'')
+for key in [
+    'MTI_API_ID', 'MTI_API_HASH', 'MTI_SOURCE_SESSION', 'MTI_BOT_TOKEN', 'MTI_CODEX_BIN',
+    'MTI_SOURCE_CHANNEL', 'MTI_DESTINATION_CHAT',
+    'SNI_SOURCE_CHANNEL', 'SNI_DESTINATION_CHAT'
+]:
+    val = env.get(key) or os.environ.get(key)
+    masked = 'SET' if val else 'MISSING'
+    if val and ('CHANNEL' in key or 'CHAT' in key or 'BIN' in key):
+        masked = f'SET ({val})'
+    print(f'{key}: {masked}')
+"
+        return
+    fi
+    if [ "$limit" = "unread" ]; then
+        target_profile=${2:-mti}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import asyncio
+import os
+import sys
+from pathlib import Path
+from scripts.export_unread_mti import load_environment
+from scripts.production_client import load_profile_application
+
+profile_id = sys.argv[1]
+dotenv_path = Path('$ENV_FILE')
+env = load_environment(dotenv_path, os.environ)
+app = load_profile_application(profile_id, env)
+async def check():
+    records = await app.unread_messages()
+    print(f'PROFILE={profile_id} UNREAD_COUNT={len(records)}')
+    if records:
+        ids = [m.id for m in records]
+        print(f'MIN_ID={min(ids)} MAX_ID={max(ids)} FIRST_3_IDS={ids[:3]} LAST_3_IDS={ids[-3:]}')
+asyncio.run(check())
+" "$target_profile"
+        return
+    fi
+    if [ "$limit" = "dry-run" ]; then
+        target_profile=${2:-mti}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile" --dry-run
         return
     fi
     if [ "$limit" = "rebase" ]; then
@@ -561,7 +615,8 @@ sample() {
         return
     fi
     if [ "$limit" = "run" ]; then
-        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --config "$RUNTIME_DIR/config/production.toml"
+        target_profile=${2:-mti}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile"
         return
     fi
     if [ "$limit" = "ids" ]; then

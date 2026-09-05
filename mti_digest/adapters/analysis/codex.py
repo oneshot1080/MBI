@@ -98,7 +98,22 @@ class CodexCliAnalyzer:
             self._write_json(schema_path, self._schema(stage, expected_ids))
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
-        prompt = (self._prompts / f"{stage}.md").read_text(encoding="utf-8").strip()
+        prompt_file = self._prompts / f"{stage}.md"
+        catalogs = policy.get("catalogs") if isinstance(policy, Mapping) else None
+        rules = policy.get("rules") if isinstance(policy, Mapping) else None
+        if isinstance(catalogs, Mapping) and "banking_services" in catalogs:
+            sni_candidate = self._prompts / f"{stage}_sni.md"
+            if sni_candidate.is_file():
+                prompt_file = sni_candidate
+        elif isinstance(rules, (list, tuple)):
+            if any(
+                isinstance(r, Mapping) and str(r.get("id", "")).startswith("service-")
+                for r in rules
+            ):
+                sni_candidate = self._prompts / f"{stage}_sni.md"
+                if sni_candidate.is_file():
+                    prompt_file = sni_candidate
+        prompt = prompt_file.read_text(encoding="utf-8").strip()
         command = (
             self._config.providers.codex.binary.as_posix(),
             "exec",

@@ -1,0 +1,14 @@
+﻿# ==============================================================================
+# @title: Cấu hình Thư mục Môi trường Thực thi Kênh SNI (Runtime Directories)
+# @description: Khai báo các đường dẫn thư mục lưu trữ trạng thái, checkpoint và báo cáo riêng biệt cho kênh SNI.
+# ==============================================================================
+
+[runtime]
+# @doc: Thư mục gốc lưu trữ trạng thái bền vững của kênh SNI.
+state_directory = "/var/lib/mti-digest/sni"
+
+# @doc: Thư mục lưu các file xử lý trung gian tạm thời của kênh SNI.
+work_directory = "/var/lib/mti-digest/sni/work"
+
+# @doc: Thư mục lưu trữ các bản báo cáo markdown đã kết xuất của kênh SNI.
+report_directory = "/var/lib/mti-digest/sni/reports"
