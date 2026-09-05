@@ -681,15 +681,22 @@ for prof in ['mti', 'sni']:
         stat -c 'env_dir: mode=%a u=%u g=%g' "$ADMIN_ENV_DIR" || :
         chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0640 "$ADMIN_ENV_FILE" 2>/dev/null || :
-        chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" "$CODEX_HOME" 2>/dev/null || :
+        chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
         chmod 0660 "$STATE_DIR/mti-state.sqlite"* "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
         chmod 0660 "$STATE_DIR"/*.session* "$STATE_DIR/sni"/*.session* 2>/dev/null || :
-        chmod -R g+rwX "$CODEX_HOME" 2>/dev/null || :
-        chmod -R g+rwX "$STATE_DIR/reports" 2>/dev/null || :
-        chmod -R g+rwX "$STATE_DIR/sni/reports" 2>/dev/null || :
-        chmod -R g+rwX "$STATE_DIR/work" 2>/dev/null || :
-        chmod -R g+rwX "$STATE_DIR/sni/work" 2>/dev/null || :
-        install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0755 "/home/$ADMIN_USER" 2>/dev/null || :
+        service_codex="$STATE_DIR/codex-runtime"
+        admin_codex="$STATE_DIR/codex-admin"
+        chmod 0770 "$service_codex" 2>/dev/null || :
+        chmod -R g+rwX "$service_codex" 2>/dev/null || :
+        chmod -R g+rwX "$STATE_DIR/reports" "$STATE_DIR/sni/reports" "$STATE_DIR/work" "$STATE_DIR/sni/work" 2>/dev/null || :
+        install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0750 "/home/$ADMIN_USER" 2>/dev/null || :
+        install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0700 "$admin_codex" 2>/dev/null || :
+        if [ -f "$service_codex/auth.json" ]; then
+            rm -f "$admin_codex/auth.json" 2>/dev/null || :
+            ln -sf "$service_codex/auth.json" "$admin_codex/auth.json" 2>/dev/null || :
+            chown -h "$ADMIN_USER:$ADMIN_USER" "$admin_codex/auth.json" 2>/dev/null || :
+        fi
+        chown -R "$ADMIN_USER:$ADMIN_USER" "$admin_codex" 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
 from io import StringIO
@@ -874,18 +881,21 @@ ensure_admin_layout() {
     chmod -R g+rwX "$STATE_DIR/work" "$STATE_DIR/sni/work" 2>/dev/null || :
 
     # Codex runtime directories
-    if [ -d "$CODEX_HOME" ]; then
-        chown -R "$SERVICE_USER:$SERVICE_USER" "$CODEX_HOME" 2>/dev/null || :
-        chmod -R u+rwX,g+rwX "$CODEX_HOME" 2>/dev/null || :
-        chmod g+s "$CODEX_HOME" 2>/dev/null || :
+    service_codex="$STATE_DIR/codex-runtime"
+    if [ -d "$service_codex" ]; then
+        chown -R "$SERVICE_USER:$SERVICE_USER" "$service_codex" 2>/dev/null || :
+        chmod -R u+rwX,g+rwX "$service_codex" 2>/dev/null || :
+        chmod g+s "$service_codex" 2>/dev/null || :
     fi
 
     admin_codex="$STATE_DIR/codex-admin"
     install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0700 "$admin_codex" 2>/dev/null || :
-    if [ -f "$CODEX_HOME/auth.json" ]; then
-        ln -sf "$CODEX_HOME/auth.json" "$admin_codex/auth.json" 2>/dev/null || :
+    if [ -f "$service_codex/auth.json" ]; then
+        rm -f "$admin_codex/auth.json" 2>/dev/null || :
+        ln -sf "$service_codex/auth.json" "$admin_codex/auth.json" 2>/dev/null || :
         chown -h "$ADMIN_USER:$ADMIN_USER" "$admin_codex/auth.json" 2>/dev/null || :
     fi
+    chown -R "$ADMIN_USER:$ADMIN_USER" "$admin_codex" 2>/dev/null || :
 
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
