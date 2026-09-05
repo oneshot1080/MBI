@@ -683,6 +683,8 @@ for prof in ['mti', 'sni']:
         stat -c 'env_dir: mode=%a u=%u g=%g' "$ADMIN_ENV_DIR" || :
         chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0640 "$ADMIN_ENV_FILE" 2>/dev/null || :
+        chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/mti-state.sqlite"* "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
 from io import StringIO
