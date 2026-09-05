@@ -209,7 +209,7 @@ with tab_source:
         st.text(f"Loại nguồn tin (Adapter): {profile.source_type}")
         st.text(f"Kênh nguồn cấu hình: {profile.source_channel}")
         st.text(f"Giá trị thực tế: {metrics['effective_source_channel']}")
-        st.text(f"Kênh đích nhận cảnh báo: {profile.destination_chat}")
+        st.text(f"Kênh đích nhận cảnh báo: {metrics.get('effective_destination_chat', profile.destination_chat)}")
 
     with c2:
         st.text(f"Vị trí Checkpoint hiện tại: {metrics['checkpoint']}")

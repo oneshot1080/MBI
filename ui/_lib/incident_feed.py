@@ -159,6 +159,18 @@ def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None,
     return msg_id, canon_url
 
 
+def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:
+    """Safely open SQLite database in read-only mode, with robust fallback."""
+    try:
+        return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    except Exception:
+        pass
+    try:
+        return sqlite3.connect(str(path.resolve()))
+    except Exception:
+        return None
+
+
 def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
@@ -175,8 +187,11 @@ def load_incident_cards(
     if not database_path.exists():
         return []
 
+    conn = _connect_sqlite_ro(database_path)
+    if not conn:
+        return []
+
     try:
-        conn = sqlite3.connect(f"file:{database_path.resolve()}?mode=ro", uri=True)
         cursor = conn.cursor()
 
         cursor.execute(
@@ -233,6 +248,65 @@ def load_incident_cards(
         return []
 
 
+def _inspect_db_metrics(db_file: Path) -> tuple[str, str, int, int]:
+    """Retrieve checkpoint, checkpoint_time, total_incidents, total_observations from SQLite."""
+    chk, chk_time, total_inc, total_obs = "None", "None", 0, 0
+    if not db_file.exists():
+        return chk, chk_time, total_inc, total_obs
+
+    conn = _connect_sqlite_ro(db_file)
+    if not conn:
+        return chk, chk_time, total_inc, total_obs
+
+    try:
+        c = conn.cursor()
+        try:
+            row = c.execute(
+                "SELECT message_id, updated_at FROM checkpoint WHERE singleton = 1"
+            ).fetchone()
+            if row and row[0] is not None:
+                from ui._lib.profiles_manager import format_checkpoint_timestamp
+
+                chk = str(row[0])
+                if row[1]:
+                    chk_time = format_checkpoint_timestamp(str(row[1]))
+        except Exception:
+            pass
+        try:
+            row = c.execute("SELECT COUNT(1) FROM incidents").fetchone()
+            if row:
+                total_inc = int(row[0])
+        except Exception:
+            pass
+        try:
+            row = c.execute("SELECT COUNT(1) FROM observations").fetchone()
+            if row:
+                total_obs = int(row[0])
+        except Exception:
+            pass
+    finally:
+        conn.close()
+
+    return chk, chk_time, total_inc, total_obs
+
+
+def _inspect_state_json_checkpoint(state_json: Path) -> tuple[str, str]:
+    """Read checkpoint and timestamp from state.json."""
+    if not state_json.exists():
+        return "None", "None"
+    try:
+        from ui._lib.profiles_manager import format_checkpoint_timestamp
+
+        data = json.loads(state_json.read_text(encoding="utf-8"))
+        mid = data.get("last_processed_message_id")
+        ts = data.get("updated_at")
+        chk = str(mid) if mid is not None else "None"
+        chk_time = format_checkpoint_timestamp(str(ts)) if ts else "None"
+        return chk, chk_time
+    except Exception:
+        return "None", "None"
+
+
 def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, Any]:
     """Extract current info source and vendor telemetry for dashboard cards."""
     if config_root is None:
@@ -266,43 +340,27 @@ def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, A
             providers = prov_data.get("providers", {})
             tg = providers.get("telegram", {})
             raw_channel = tg.get("source_channel", "")
-            if raw_channel.startswith("${") and raw_channel.endswith("}"):
-                env_key = raw_channel[2:-1]
-                result["source_channel"] = os.environ.get(env_key, raw_channel)
-            else:
-                result["source_channel"] = raw_channel or "Configured"
+            from ui._lib.profiles_manager import resolve_channel_value
+
+            result["source_channel"] = resolve_channel_value(raw_channel, "mti")
 
             codex = providers.get("codex", {})
             result["analyzer_model"] = codex.get("model", "gpt-5.6-luna")
             result["analyzer_binary"] = codex.get("binary", "")
 
         state_dir = resolve_state_dir("", os.environ)
-        db_file = state_dir / "mti-state.sqlite"
-        if db_file.exists():
-            conn = sqlite3.connect(f"file:{db_file.resolve()}?mode=ro", uri=True)
-            c = conn.cursor()
-            try:
-                row = c.execute(
-                    "SELECT message_id, updated_at FROM checkpoint WHERE singleton = 1"
-                ).fetchone()
-                if row:
-                    result["source_checkpoint"] = str(row[0])
-                    result["source_checkpoint_time"] = str(row[1])
-            except Exception:
-                pass
-            try:
-                row = c.execute("SELECT COUNT(1) FROM incidents").fetchone()
-                if row:
-                    result["total_incidents"] = int(row[0])
-            except Exception:
-                pass
-            try:
-                row = c.execute("SELECT COUNT(1) FROM observations").fetchone()
-                if row:
-                    result["total_observations"] = int(row[0])
-            except Exception:
-                pass
-            conn.close()
+        chk, chk_time, total_inc, total_obs = _inspect_db_metrics(state_dir / "mti-state.sqlite")
+        result["source_checkpoint"] = chk
+        result["source_checkpoint_time"] = chk_time
+        result["total_incidents"] = total_inc
+        result["total_observations"] = total_obs
+
+        # Fallback to state.json if SQLite checkpoint is None
+        if result["source_checkpoint"] == "None":
+            f_chk, f_chk_time = _inspect_state_json_checkpoint(state_dir / "state.json")
+            if f_chk != "None":
+                result["source_checkpoint"] = f_chk
+                result["source_checkpoint_time"] = f_chk_time
     except Exception:
         pass
 

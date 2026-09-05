@@ -171,10 +171,172 @@ def delete_profile(profile_id: str, storage_path: Path | None = None) -> bool:
     return True
 
 
+def read_env_var_from_system_files(key: str) -> str | None:
+    """Attempt to read a specific environment variable from standard system env files."""
+    candidates = [
+        Path("/etc/mti-admin/mti-admin.env"),
+        Path("/etc/mti-digest/mti-digest.env"),
+    ]
+    for env_path in candidates:
+        if env_path.is_file():
+            try:
+                for line in env_path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        if k.strip() == key:
+                            cleaned = v.strip().strip("'\"")
+                            if cleaned:
+                                return cleaned
+            except Exception:
+                pass
+    return None
+
+
+def resolve_channel_value(raw_channel: str, profile_id: str = "") -> str:
+    """Resolve an environment variable template or return a friendly fallback."""
+    if not raw_channel:
+        return "Chưa cấu hình"
+    if raw_channel.startswith("${") and raw_channel.endswith("}"):
+        env_key = raw_channel[2:-1]
+        val = os.environ.get(env_key)
+        if val and val.strip():
+            return val.strip()
+
+        file_val = read_env_var_from_system_files(env_key)
+        if file_val and file_val.strip():
+            return file_val.strip()
+
+        # Friendly fallback if env var is not set on current machine
+        if "MTI" in env_key or profile_id == "mti":
+            return "Telegram Intel Feed"
+        if "SNI" in env_key or profile_id == "sni":
+            return "Telegram Service Feed"
+        return f"Kênh {profile_id.upper()}" if profile_id else raw_channel
+    return raw_channel
+
+
+def format_checkpoint_timestamp(ts: str | None) -> str:
+    """Format ISO timestamp into clean YYYY-MM-DD HH:MM:SS format."""
+    if not ts or ts == "None":
+        return "None"
+    cleaned = str(ts).replace("T", " ").rstrip("Z")
+    if "+" in cleaned:
+        cleaned = cleaned.split("+")[0]
+    if "." in cleaned:
+        cleaned = cleaned.split(".")[0]
+    return cleaned.strip()
+
+
+def _inspect_ruleset_metrics(rule_path: Path) -> dict[str, int]:
+    """Parse ruleset TOML file and return summary counts."""
+    result = {
+        "rules_count": 0,
+        "enabled_rules": 0,
+        "critical_rules": 0,
+        "high_rules": 0,
+        "catalogs_count": 0,
+    }
+    if not rule_path.is_file():
+        return result
+    try:
+        import tomllib
+
+        parsed = tomllib.loads(rule_path.read_text(encoding="utf-8"))
+        rules_block = parsed.get("rules", {})
+        entries = rules_block.get("entries", [])
+        result["rules_count"] = len(entries)
+        result["enabled_rules"] = sum(1 for r in entries if r.get("enabled", True))
+        result["critical_rules"] = sum(
+            1 for r in entries if r.get("priority") == "critical"
+        )
+        result["high_rules"] = sum(1 for r in entries if r.get("priority") == "high")
+        result["catalogs_count"] = len(rules_block.get("catalogs", {}))
+    except Exception:
+        pass
+    return result
+
+
+def _query_sqlite_checkpoint(db_file: Path) -> tuple[str, str] | None:
+    """Read checkpoint singleton row from SQLite if available."""
+    if not db_file.exists():
+        return None
+    try:
+        conn = None
+        try:
+            conn = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)
+        except Exception:
+            try:
+                conn = sqlite3.connect(str(db_file.resolve()))
+            except Exception:
+                conn = None
+        if not conn:
+            return None
+        try:
+            c = conn.cursor()
+            row = c.execute(
+                "SELECT message_id, updated_at FROM checkpoint WHERE singleton = 1"
+            ).fetchone()
+            if row and row[0] is not None:
+                chk = f"#{row[0]}"
+                chk_time = format_checkpoint_timestamp(str(row[1])) if row[1] else "None"
+                return chk, chk_time
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return None
+
+
+def _read_state_json_checkpoint(state_json: Path) -> tuple[str, str] | None:
+    """Read last_processed_message_id and timestamp from state.json."""
+    if not state_json.exists():
+        return None
+    try:
+        data = json.loads(state_json.read_text(encoding="utf-8"))
+        mid = data.get("last_processed_message_id")
+        ts = data.get("updated_at")
+        if mid is not None:
+            chk = f"#{mid}"
+            chk_time = format_checkpoint_timestamp(str(ts)) if ts else "None"
+            return chk, chk_time
+    except Exception:
+        pass
+    return None
+
+
+def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, str]:
+    """Retrieve (checkpoint, checkpoint_time) from SQLite or state.json."""
+    candidate_dbs = []
+    if profile_id != "mti":
+        candidate_dbs.append(state_dir / f"{profile_id}-state.sqlite")
+    candidate_dbs.append(state_dir / "mti-state.sqlite")
+
+    for db_file in candidate_dbs:
+        res = _query_sqlite_checkpoint(db_file)
+        if res is not None:
+            return res
+
+    candidate_jsons = []
+    if profile_id != "mti":
+        candidate_jsons.append(state_dir / f"state_{profile_id}.json")
+    candidate_jsons.append(state_dir / "state.json")
+
+    for state_json in candidate_jsons:
+        res = _read_state_json_checkpoint(state_json)
+        if res is not None:
+            return res
+
+    return "Chưa có", "None"
+
+
 def get_profile_metrics(profile: ChannelProfile, root_dir: Path | None = None) -> dict[str, Any]:
     """Inspect metrics and telemetry for a specific channel profile."""
     project_root = root_dir or Path(__file__).resolve().parents[2]
     config_dir = project_root / "config"
+    state_dir = resolve_state_dir("", os.environ)
 
     metrics: dict[str, Any] = {
         "rules_count": 0,
@@ -187,63 +349,23 @@ def get_profile_metrics(profile: ChannelProfile, root_dir: Path | None = None) -
         "extract_prompt_exists": False,
         "synthesize_prompt_exists": False,
         "config_file_exists": False,
-        "effective_source_channel": profile.source_channel,
+        "effective_source_channel": resolve_channel_value(profile.source_channel, profile.id),
+        "effective_destination_chat": resolve_channel_value(profile.destination_chat, profile.id),
     }
 
-    # Resolve environment variable in source_channel if present
-    raw_channel = profile.source_channel
-    if raw_channel.startswith("${") and raw_channel.endswith("}"):
-        env_key = raw_channel[2:-1]
-        metrics["effective_source_channel"] = os.environ.get(env_key, raw_channel)
-
-    # Check prompts
     if profile.extract_prompt:
-        extract_file = project_root / profile.extract_prompt
-        metrics["extract_prompt_exists"] = extract_file.exists()
+        metrics["extract_prompt_exists"] = (project_root / profile.extract_prompt).exists()
     if profile.synthesize_prompt:
-        synth_file = project_root / profile.synthesize_prompt
-        metrics["synthesize_prompt_exists"] = synth_file.exists()
-
-    # Check config file
+        metrics["synthesize_prompt_exists"] = (project_root / profile.synthesize_prompt).exists()
     if profile.config_file:
-        cfg_file = config_dir / profile.config_file
-        metrics["config_file_exists"] = cfg_file.exists()
+        metrics["config_file_exists"] = (config_dir / profile.config_file).exists()
 
-    # Inspect ruleset TOML
     if profile.ruleset_file:
-        rule_path = config_dir / profile.ruleset_file
-        if rule_path.exists():
-            try:
-                import tomllib
+        rule_stats = _inspect_ruleset_metrics(config_dir / profile.ruleset_file)
+        metrics.update(rule_stats)
 
-                parsed = tomllib.loads(rule_path.read_text(encoding="utf-8"))
-                rules_block = parsed.get("rules", {})
-                entries = rules_block.get("entries", [])
-                metrics["rules_count"] = len(entries)
-                metrics["enabled_rules"] = sum(1 for r in entries if r.get("enabled", True))
-                metrics["critical_rules"] = sum(
-                    1 for r in entries if r.get("priority") == "critical"
-                )
-                metrics["high_rules"] = sum(1 for r in entries if r.get("priority") == "high")
-                metrics["catalogs_count"] = len(rules_block.get("catalogs", {}))
-            except Exception:
-                pass
-
-    # Inspect checkpoint from SQLite DB
-    try:
-        state_dir = resolve_state_dir("", os.environ)
-        db_file = state_dir / "mti-state.sqlite"
-        if db_file.exists():
-            conn = sqlite3.connect(f"file:{db_file.resolve()}?mode=ro", uri=True)
-            c = conn.cursor()
-            row = c.execute(
-                "SELECT message_id, updated_at FROM checkpoint WHERE singleton = 1"
-            ).fetchone()
-            if row:
-                metrics["checkpoint"] = f"#{row[0]}"
-                metrics["checkpoint_time"] = str(row[1])
-            conn.close()
-    except Exception:
-        pass
+    chk, chk_time = _inspect_checkpoint_metrics(profile.id, state_dir)
+    metrics["checkpoint"] = chk
+    metrics["checkpoint_time"] = chk_time
 
     return metrics

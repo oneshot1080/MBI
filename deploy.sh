@@ -556,6 +556,8 @@ sample() {
     if [ "$limit" = "reset" ]; then
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/reset_checkpoint_to_latest.py" \
             --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE"
+        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0640 "$STATE_DIR/state.json"* 2>/dev/null || :
         return
     fi
     if [ "$limit" = "run" ]; then
@@ -586,6 +588,8 @@ ensure_admin_layout() {
     fi
     usermod -aG "$SERVICE_USER" "$ADMIN_USER" 2>/dev/null || addgroup "$ADMIN_USER" "$SERVICE_USER" 2>/dev/null || :
     [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
+    [ ! -f "$STATE_DIR/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+    [ ! -f "$STATE_DIR/state.json" ] || chmod 0640 "$STATE_DIR/state.json"* 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"
@@ -729,6 +733,21 @@ install_admin() {
     else
         if ! grep -q "STREAMLIT_SERVER_BASE_URL_PATH" "$ADMIN_ENV_FILE" 2>/dev/null; then
             printf 'STREAMLIT_SERVER_BASE_URL_PATH=%s\n' "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" >> "$ADMIN_ENV_FILE"
+        fi
+    fi
+    if [ -f "$ENV_FILE" ]; then
+        for var_name in MTI_SOURCE_CHANNEL MTI_DESTINATION_CHAT; do
+            if ! grep -q "^${var_name}=" "$ADMIN_ENV_FILE" 2>/dev/null; then
+                val=$(grep -E "^[[:space:]]*${var_name}=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | tr -d '"'\''')
+                if [ -n "$val" ]; then
+                    printf '%s=%s\n' "$var_name" "$val" >> "$ADMIN_ENV_FILE"
+                fi
+            fi
+        done
+    fi
+    if [ -n "${MTI_SOURCE_CHANNEL:-}" ]; then
+        if ! grep -q "^MTI_SOURCE_CHANNEL=" "$ADMIN_ENV_FILE" 2>/dev/null; then
+            printf 'MTI_SOURCE_CHANNEL=%s\n' "$MTI_SOURCE_CHANNEL" >> "$ADMIN_ENV_FILE"
         fi
     fi
     install_admin_wrapper
