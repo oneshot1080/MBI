@@ -192,8 +192,9 @@ def validate_synthesis(
     findings = _objects(payload, "findings")
     _validate_known_rules(findings, enabled_rule_ids)
     if allowed_priorities is not None:
+        normalized_allowed = {p.casefold() for p in allowed_priorities}
         invalid = sorted(
-            {_string(finding, "priority") for finding in findings} - allowed_priorities
+            {_string(finding, "priority").casefold() for finding in findings} - normalized_allowed
         )
         if invalid:
             _raise(f"unknown priority: {', '.join(invalid)}")
@@ -273,7 +274,7 @@ def _finding(
     confidence = value["confidence"]
     return Finding(
         _string(value, "rule_id"),
-        _string(value, "priority"),
+        _string(value, "priority").casefold(),
         _string(value, "summary"),
         _strings(value, "evidence"),
         refs,

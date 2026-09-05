@@ -356,3 +356,17 @@ def test_extraction_handles_freeform_event_time_gracefully(schema_dir: Path) -> 
     result = validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
     assert result.observations[0].event_time is None
 
+
+def test_synthesis_normalizes_uppercase_priority(schema_dir: Path) -> None:
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    payload["findings"][0]["priority"] = "HIGH"
+    result = validate_synthesis(
+        payload,
+        {1},
+        {"vulnerability-high"},
+        schema_dir,
+        allowed_priorities={"critical", "high", "medium", "low"},
+    )
+    assert result.findings[0].priority == "high"
+
+

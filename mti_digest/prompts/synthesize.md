@@ -9,7 +9,7 @@ NGUYÊN TẮC BÁO CÁO CỐT LÕI — TỔNG HỢP THEO SỰ VIỆC (INCIDENT-C
 - KHUYẾN NGHỊ (`recommended_actions`): Đưa ra các biện pháp xử lý, vá lỗi, rà soát IoC hoặc phòng ngừa cụ thể cho sự việc.
 
 Hạch toán đầy đủ mọi input message ID vào `message_accounts` dưới dạng một object có key là từng message ID, và gán disposition là `processed` (đã được phân tích và gộp vào sự việc) hoặc `excluded` (đã loại trừ).
-Chỉ sử dụng rule IDs và bằng chứng được cung cấp; không duyệt web và ghi rõ các điểm chưa được kiểm chứng vào `uncertainty`. Mỗi finding phải có đủ: `rule_id`, `matched_rule_ids`, `priority` (CRITICAL, HIGH, MEDIUM, LOW), `confidence`, `summary`, `evidence`, `uncertainty`, `recommended_actions`, cùng các trường cấu trúc `cves`, `cvss`, `exploitation_status`, `affected_products`, `platforms`, `regions`, `targets`, `malware_or_actor`. Dùng mảng rỗng `[]` hoặc `null` cho các trường không có dữ liệu hỗ trợ.
+Chỉ sử dụng rule IDs và bằng chứng được cung cấp; không duyệt web và ghi rõ các điểm chưa được kiểm chứng vào `uncertainty`. Mỗi finding phải có đủ: `rule_id`, `matched_rule_ids`, `priority` (critical, high, medium, low - viết thường toàn bộ chữ cái), `confidence`, `summary`, `evidence`, `uncertainty`, `recommended_actions`, cùng các trường cấu trúc `cves`, `cvss`, `exploitation_status`, `affected_products`, `platforms`, `regions`, `targets`, `malware_or_actor`. Dùng mảng rỗng `[]` hoặc `null` cho các trường không có dữ liệu hỗ trợ.
 
 Giữ lại các sự việc an ninh mạng nhạy cảm cao phù hợp với quy tắc (RCE/LPE, nhà cung cấp công nghệ, công nghệ ngân hàng). Không loại bỏ sự việc chỉ vì thiếu điểm số CVSS hoặc thiếu PoC công khai; thay vào đó hãy ghi nhận các thông tin còn thiếu vào `uncertainty`.
 
