@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -146,50 +147,168 @@ def _parse_facts_payload(facts_raw: str) -> list[dict[str, Any]]:
         return []
 
 
+_CVE_REGEX = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+
+_PRODUCT_FACT_TYPES = (
+    "product",
+    "vendor",
+    "platform",
+    "banking_service",
+    "service",
+    "dịch vụ",
+    "hệ thống",
+    "affected_product",
+    "affected_products",
+    "affected_system",
+    "affected_systems",
+    "software",
+    "technology",
+    "app",
+    "application",
+    "target_product",
+    "vendors_products",
+    "vendor_product",
+    "affected_service",
+    "package",
+    "component",
+    "module",
+)
+
+_TARGET_FACT_TYPES = (
+    "target",
+    "victim",
+    "sector",
+    "channel",
+    "kênh",
+    "organization",
+    "company",
+    "institution",
+    "affected_organization",
+)
+
+_THREAT_ACTOR_FACT_TYPES = (
+    "threat_actor",
+    "actor",
+    "attacker",
+    "group",
+    "apt",
+    "ransomware_group",
+)
+
+
+def _scan_cves(text: str, add_cve_fn: Any) -> None:
+    for match in _CVE_REGEX.findall(text):
+        add_cve_fn(match)
+
+
+def _extract_from_features(
+    features_list: list[dict[str, Any]],
+    add_cve_fn: Any,
+    add_product_fn: Any,
+    add_target_fn: Any,
+) -> str | None:
+    found_actor: str | None = None
+    for feat in features_list:
+        for ident in feat.get("identifiers", []):
+            if isinstance(ident, str):
+                _scan_cves(ident, add_cve_fn)
+        for vp in feat.get("vendors_products", []):
+            if isinstance(vp, str):
+                add_product_fn(vp)
+        if not found_actor:
+            for act in feat.get("actors", []):
+                if isinstance(act, str) and act.strip():
+                    found_actor = act.strip()
+                    break
+        for vic in feat.get("victims", []):
+            if isinstance(vic, str):
+                add_target_fn(vic)
+        for obs_fact in feat.get("facts", []):
+            if isinstance(obs_fact, dict):
+                fval = str(obs_fact.get("value", ""))
+                _scan_cves(fval, add_cve_fn)
+                ftype = str(obs_fact.get("type", "")).lower()
+                if any(pt in ftype for pt in _PRODUCT_FACT_TYPES):
+                    add_product_fn(fval)
+    return found_actor
+
+
+def _extract_from_identity(identity_keys: list[str], add_cve_fn: Any) -> str | None:
+    found_actor: str | None = None
+    for item in identity_keys:
+        if isinstance(item, str):
+            _scan_cves(item, add_cve_fn)
+            if not found_actor and not _CVE_REGEX.match(item.strip()) and len(item.split()) <= 4:
+                found_actor = item.strip()
+    return found_actor
+
+
+def _extract_from_facts(
+    facts: list[dict[str, Any]],
+    add_cve_fn: Any,
+    add_product_fn: Any,
+    add_target_fn: Any,
+    evidence_list: list[str],
+) -> str | None:
+    found_actor: str | None = None
+    for f in facts:
+        ftype = str(f.get("type", "")).lower()
+        val = str(f.get("value", "")).strip()
+        ev_items = f.get("evidence", [])
+        if isinstance(ev_items, list):
+            for e in ev_items:
+                e_str = str(e).strip()
+                if e_str:
+                    evidence_list.append(e_str)
+                    _scan_cves(e_str, add_cve_fn)
+
+        _scan_cves(val, add_cve_fn)
+
+        if ftype in ("cve", "vulnerability_id"):
+            add_cve_fn(val)
+        elif any(at in ftype for at in _THREAT_ACTOR_FACT_TYPES) and not found_actor and val:
+            found_actor = val
+        elif any(tt in ftype for tt in _TARGET_FACT_TYPES) and val:
+            add_target_fn(val)
+        elif any(pt in ftype for pt in _PRODUCT_FACT_TYPES) and val:
+            add_product_fn(val)
+        elif ftype in ("error_code", "mã lỗi", "lỗi", "issue") and val:
+            add_target_fn(val)
+    return found_actor
+
+
 def _extract_incident_entities(
     facts: list[dict[str, Any]],
+    identity_keys: list[str] | None = None,
+    features_list: list[dict[str, Any]] | None = None,
 ) -> tuple[str | None, list[str], list[str], list[str], list[str]]:
-    threat_actor: str | None = None
     targets: list[str] = []
     cves: list[str] = []
     products: list[str] = []
     evidence_list: list[str] = []
 
-    for f in facts:
-        ftype = str(f.get("type", "")).lower()
-        val = str(f.get("value", ""))
-        ev_items = f.get("evidence", [])
-        if isinstance(ev_items, list):
-            evidence_list.extend(str(e) for e in ev_items if e)
+    def _add_cve(val: str) -> None:
+        clean = val.strip().upper()
+        if _CVE_REGEX.match(clean) and clean not in cves:
+            cves.append(clean)
 
-        if ftype in ("threat_actor", "actor", "attacker") and not threat_actor and val:
-            threat_actor = val
-        elif (
-            ftype in ("target", "victim", "sector", "channel", "kênh")
-            and val
-            and val not in targets
-        ):
-            targets.append(val)
-        elif ftype in ("cve", "vulnerability_id") and val and val not in cves:
-            cves.append(val)
-        elif (
-            ftype
-            in (
-                "product",
-                "vendor",
-                "platform",
-                "banking_service",
-                "service",
-                "dịch vụ",
-                "hệ thống",
-            )
-            and val
-            and val not in products
-        ):
-            products.append(val)
-        elif ftype in ("error_code", "mã lỗi", "lỗi", "issue") and val and val not in targets:
-            targets.append(val)
+    def _add_product(val: str) -> None:
+        clean = val.strip()
+        if clean and len(clean) <= 100:
+            if not any(clean.lower() == p.lower() for p in products):
+                products.append(clean)
 
+    def _add_target(val: str) -> None:
+        clean = val.strip()
+        if clean and len(clean) <= 120:
+            if not any(clean.lower() == t.lower() for t in targets):
+                targets.append(clean)
+
+    actor_feat = _extract_from_features(features_list or [], _add_cve, _add_product, _add_target)
+    actor_id = _extract_from_identity(identity_keys or [], _add_cve)
+    actor_facts = _extract_from_facts(facts, _add_cve, _add_product, _add_target, evidence_list)
+
+    threat_actor = actor_facts or actor_feat or actor_id
     return threat_actor, targets, cves, products, evidence_list
 
 
@@ -319,6 +438,41 @@ def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None,
     return msg_id, canon_url
 
 
+def _parse_identity_payload(identity_raw: str) -> list[str]:
+    if not identity_raw:
+        return []
+    try:
+        parsed = json.loads(identity_raw)
+        return [str(item) for item in parsed] if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _query_observation_features(cursor: sqlite3.Cursor, inc_id: str) -> list[dict[str, Any]]:
+    try:
+        cursor.execute(
+            """
+            SELECT features_json
+            FROM observations
+            WHERE incident_id = ?
+            ORDER BY message_id DESC
+            """,
+            (inc_id,),
+        )
+        features = []
+        for r in cursor.fetchall():
+            if r[0]:
+                try:
+                    data = json.loads(r[0])
+                    if isinstance(data, dict):
+                        features.append(data)
+                except Exception:
+                    pass
+        return features
+    except Exception:
+        return []
+
+
 def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:
     """Safely open SQLite database in read-only mode, with robust fallback."""
     try:
@@ -403,11 +557,15 @@ def load_incident_cards(
             event_type = str(row[1])
             first_seen = str(row[2])
             last_seen = str(row[3])
+            identity_keys = _parse_identity_payload(str(row[4]))
             facts = _parse_facts_payload(str(row[5]))
             obs_count = int(row[6]) if row[6] is not None else 0
             rev_count = int(row[7]) if row[7] is not None else 0
 
-            threat_actor, targets, cves, products, evidence_list = _extract_incident_entities(facts)
+            obs_features = _query_observation_features(cursor, inc_id)
+            threat_actor, targets, cves, products, evidence_list = _extract_incident_entities(
+                facts, identity_keys=identity_keys, features_list=obs_features
+            )
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
             severity = _derive_severity(event_type, facts)

@@ -256,6 +256,113 @@ def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:
     assert [c.incident_id for c in cards] == ["inc-crit", "inc-high", "inc-med"]
 
 
+def test_load_incident_cards_extracts_cves_and_products_from_features_and_text(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "test-cve-extract.sqlite"
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        CREATE TABLE incidents(
+            incident_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            identity_json TEXT NOT NULL,
+            current_facts_json TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE observations(
+            message_id INTEGER PRIMARY KEY,
+            incident_id TEXT,
+            features_json TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            audit_json TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE incident_revisions(
+            revision_id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            material_facts_json TEXT NOT NULL,
+            source_message_id INTEGER NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE incident_sources(
+            incident_id TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            canonical_url TEXT,
+            source_role TEXT NOT NULL,
+            PRIMARY KEY(incident_id, message_id)
+        )
+        """
+    )
+
+    cur.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "inc-cve-1",
+            "vulnerability",
+            "2026-09-05T10:00:00Z",
+            "2026-09-05T10:00:00Z",
+            json.dumps(["CVE-2024-38077"]),
+            json.dumps([
+                {
+                    "type": "vulnerability_description",
+                    "value": "Phát hiện lỗ hổng nghiêm trọng CVE-2024-38077 cho phép RCE",
+                    "claim_status": "confirmed",
+                    "evidence": ["Khai thác CVE-2024-38077 trong Windows RDP"],
+                },
+                {
+                    "type": "affected_product",
+                    "value": "Windows Server 2022",
+                    "claim_status": "confirmed",
+                    "evidence": ["Windows Server 2022 affected"],
+                },
+            ]),
+        ),
+    )
+
+    cur.execute(
+        "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+        (
+            5001,
+            "inc-cve-1",
+            json.dumps({
+                "identifiers": ["CVE-2024-38077"],
+                "vendors_products": ["Windows Remote Desktop Gateway"],
+                "actors": ["Storm-0501"],
+                "victims": ["Enterprise Networks"],
+            }),
+            "new_incident",
+            "{}",
+        ),
+    )
+
+    conn.commit()
+    conn.close()
+
+    cards = load_incident_cards(db_path)
+    assert len(cards) == 1
+    card = cards[0]
+    assert "CVE-2024-38077" in card.cves
+    assert (
+        "Windows Remote Desktop Gateway" in card.affected_products
+        or "Windows Server 2022" in card.affected_products
+    )
+    assert card.threat_actor == "Storm-0501"
+
+
 def test_rules_manager_crud() -> None:
     sample_toml = """
 [rules]
