@@ -81,70 +81,97 @@ if not cards:
 else:
     table_data = []
     for c in cards:
+        time_str = c.last_seen_at[:16].replace("T", " ")
         if is_sni:
             table_data.append(
                 {
-                    "Thời gian": c.last_seen_at[:19].replace("T", " "),
+                    "Thời gian": time_str,
                     "Mức độ": c.severity,
-                    "Mã sự cố": c.incident_id,
-                    "Loại sự cố": c.event_type,
+                    "Tóm tắt sự việc": c.summary or "-",
                     "Dịch vụ MB": ", ".join(c.affected_products[:3])
                     if c.affected_products
                     else "-",
-                    "Tóm tắt sự việc": c.summary or "-",
+                    "Loại sự cố": c.event_type,
                 }
             )
         else:
             table_data.append(
                 {
-                    "Thời gian": c.last_seen_at[:19].replace("T", " "),
+                    "Thời gian": time_str,
                     "Mức độ": c.severity,
-                    "Sự việc ID": c.incident_id,
+                    "Tóm tắt sự việc": c.summary or "-",
                     "Loại sự việc": c.event_type,
                     "Thủ phạm": c.threat_actor or "-",
                     "CVE": ", ".join(c.cves) if c.cves else "-",
                     "Sản phẩm": ", ".join(c.affected_products[:3]) if c.affected_products else "-",
-                    "Tóm tắt sự việc": c.summary or "-",
                 }
             )
 
     st.dataframe(
         table_data,
         column_config={
+            "Thời gian": st.column_config.TextColumn("Thời gian", width="small"),
+            "Mức độ": st.column_config.TextColumn("Mức độ", width="small"),
             "Tóm tắt sự việc": st.column_config.TextColumn(
                 "Tóm tắt sự việc",
                 help="Tóm tắt nhanh diễn biến sự việc",
                 width="large",
-            )
+            ),
+            "Loại sự việc": st.column_config.TextColumn("Loại sự việc", width="small"),
+            "Thủ phạm": st.column_config.TextColumn("Thủ phạm", width="small"),
+            "CVE": st.column_config.TextColumn("CVE", width="small"),
+            "Sản phẩm": st.column_config.TextColumn("Sản phẩm", width="medium"),
+            "Dịch vụ MB": st.column_config.TextColumn("Dịch vụ MB", width="medium"),
+            "Loại sự cố": st.column_config.TextColumn("Loại sự cố", width="small"),
         },
         use_container_width=True,
+        hide_index=True,
     )
 
+    st.subheader("Chi tiết sự việc & Đối chiếu nguồn")
+    sev_emojis = {
+        "CRITICAL": "🔴",
+        "HIGH": "🟠",
+        "MEDIUM": "🟡",
+        "LOW": "🔵",
+    }
     for card in cards[:20]:
-        detail_header = f"[{card.severity}] {card.incident_id} — {card.event_type}"
+        emoji = sev_emojis.get(card.severity, "⚪")
+        summary_title = card.summary or card.event_type
+        if len(summary_title) > 90:
+            summary_title = summary_title[:87] + "..."
+        detail_header = f"{emoji} [{card.severity}] {summary_title}"
         if is_sni and card.affected_products:
             detail_header += f" ({', '.join(card.affected_products[:2])})"
+
         with st.expander(detail_header):
             if card.summary:
-                st.markdown(f"**Tóm tắt sự việc:** {card.summary}")
-            st.text(f"Thời gian phát hiện: {card.first_seen_at}")
-            st.text(f"Cập nhật lần cuối: {card.last_seen_at}")
-            st.text(f"Quan sát: {card.observation_count} | Hiệu chỉnh: {card.revision_count}")
-            if is_sni:
-                if card.affected_products:
-                    st.text(f"Dịch vụ MB ảnh hưởng: {', '.join(card.affected_products)}")
-                if card.targets:
-                    st.text(f"Hiện tượng / Kênh / Mã lỗi: {', '.join(card.targets)}")
-            else:
-                if card.threat_actor:
-                    st.text(f"Thủ phạm / Threat Actor: {card.threat_actor}")
-                if card.cves:
-                    st.text(f"Mã CVE: {', '.join(card.cves)}")
-                if card.affected_products:
-                    st.text(f"Sản phẩm: {', '.join(card.affected_products)}")
-                if card.targets:
-                    st.text(f"Mục tiêu: {', '.join(card.targets)}")
+                st.info(f"**Tóm tắt sự việc:** {card.summary}", icon="ℹ️")
+
+            col_meta1, col_meta2 = st.columns(2)
+            with col_meta1:
+                st.markdown(f"**Mã sự việc:** `{card.incident_id}`")
+                st.markdown(f"**Loại sự việc:** {card.event_type}")
+                st.markdown(f"**Thời gian phát hiện:** {card.first_seen_at[:19].replace('T', ' ')}")
+                st.markdown(f"**Cập nhật lần cuối:** {card.last_seen_at[:19].replace('T', ' ')}")
+                st.markdown(f"**Quan sát / Hiệu chỉnh:** {card.observation_count} / {card.revision_count}")
+            with col_meta2:
+                if is_sni:
+                    if card.affected_products:
+                        st.markdown(f"**Dịch vụ MB:** {', '.join(card.affected_products)}")
+                    if card.targets:
+                        st.markdown(f"**Hiện tượng / Mã lỗi:** {', '.join(card.targets)}")
+                else:
+                    if card.threat_actor:
+                        st.markdown(f"**Thủ phạm:** {card.threat_actor}")
+                    if card.cves:
+                        st.markdown(f"**Mã CVE:** `{', '.join(card.cves)}`")
+                    if card.affected_products:
+                        st.markdown(f"**Sản phẩm:** {', '.join(card.affected_products)}")
+                    if card.targets:
+                        st.markdown(f"**Mục tiêu:** {', '.join(card.targets)}")
+
             if card.source_url:
                 st.markdown(f"🔗 **Link tin nhắn gốc:** [{card.source_url}]({card.source_url})")
             elif card.source_message_id:
-                st.text(f"Source Message ID: #{card.source_message_id}")
+                st.markdown(f"**Source Message ID:** `#{card.source_message_id}`")

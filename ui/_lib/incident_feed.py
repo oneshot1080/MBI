@@ -244,12 +244,18 @@ def _derive_quick_summary(
                     candidate_sentences.append(val)
 
     if candidate_sentences:
-        selected = candidate_sentences[:2]
-        formatted = []
-        for s in selected:
-            s_clean = s.rstrip(".")
-            formatted.append(f"{s_clean}.")
-        return " ".join(formatted)
+        first = candidate_sentences[0].rstrip(".")
+        if len(first) >= 50 or len(candidate_sentences) == 1:
+            summary_text = f"{first}."
+        else:
+            second = candidate_sentences[1].rstrip(".")
+            if len(first) + len(second) <= 150:
+                summary_text = f"{first}. {second}."
+            else:
+                summary_text = f"{first}."
+        if len(summary_text) > 180:
+            summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
+        return summary_text
 
     ev_lower = event_type.lower()
     cve_str = ", ".join(cves[:2])
