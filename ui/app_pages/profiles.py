@@ -20,7 +20,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_DIR = _PROJECT_ROOT / "config"
 
 _CATALOG_FRIENDLY_NAMES: dict[str, str] = {
-    "technology_vendors": "Hãng công nghệ (Technology Vendors)",
+    "technology_vendors": "Hãng công nghệ & An ninh mạng (Technology Vendors)",
+    "payment_partners": "Đối tác thanh toán & Vendors liên kết (Payment Partners)",
     "popular_products": "Sản phẩm phần mềm (Popular Products)",
     "enterprise_platforms": "Nền tảng doanh nghiệp (Enterprise Platforms)",
     "banking_technology": "Công nghệ ngân hàng lõi (Banking Technology)",
@@ -206,10 +207,11 @@ with st.container(border=True):
 st.divider()
 
 # TABS FOR INDIVIDUAL CHANNEL MANAGEMENT
-tab_source, tab_ai, tab_rules, tab_schedule, tab_incidents = st.tabs(
+tab_source, tab_ai, tab_catalogs, tab_rules, tab_schedule, tab_incidents = st.tabs(
     [
         "Nguồn tin & Checkpoint",
         "Mô hình AI & Prompts",
+        "Vendors & Thực thể giám sát",
         "Bộ quy tắc nghiệp vụ",
         "Cấu hình & Lập lịch",
         "Nhật ký sự việc",
@@ -330,7 +332,168 @@ with tab_ai:
                         st.error("Could not save prompt file.")
                         st.text(f"Error detail: {err}")
 
-# TAB 3: BỘ QUY TẮC NGHIỆP VỤ
+# LOAD RULESET & CATALOGS FOR SELECTED PROFILE
+rule_path = _CONFIG_DIR / profile.ruleset_file
+rule_load_error = False
+rule_content = ""
+rules_doc: dict[str, Any] = {}
+rules_list: list[dict[str, Any]] = []
+catalogs: dict[str, list[str]] = {}
+priorities: list[str] = ["critical", "high", "medium", "low"]
+
+if not rule_path.exists():
+    rule_load_error = True
+else:
+    rule_content = rule_path.read_text(encoding="utf-8")
+    if not is_safe_config_text(rule_content, environ):
+        rule_load_error = True
+    else:
+        rules_doc = rules_manager.load_rules_doc(rule_content)
+        rules_list = rules_manager.get_rules(rules_doc)
+        catalogs = rules_manager.get_catalogs(rules_doc)
+        priorities = rules_manager.get_priorities(rules_doc)
+
+# TAB 3: VENDORS & THỰC THỂ GIÁM SÁT
+with tab_catalogs:
+    st.subheader("Thực thể & Vendors giám sát (Catalogs)")
+    st.write(
+        f"Mỗi kênh giám sát (**{profile.name}**) sở hữu bộ danh mục Vendors và từ khoá thực thể riêng biệt "
+        "được cấu hình để phát hiện và phân loại sự kiện đặc thù cho kênh này."
+    )
+
+    if rule_load_error:
+        st.error("Could not load security rules.")
+    elif not catalogs:
+        st.info("No security rules configured.")
+    else:
+        c1_cat, c2_cat = st.columns(2)
+        with c1_cat:
+            st.write(f"**Tổng số danh mục:** {len(catalogs)} nhóm thực thể")
+        with c2_cat:
+            total_kws = sum(len(v) for v in catalogs.values())
+            st.write(f"**Tổng số từ khoá / Vendors:** {total_kws} thực thể")
+
+        catalog_keys = list(catalogs.keys())
+        cat_labels = [
+            f"{_CATALOG_FRIENDLY_NAMES.get(k, k)} ({len(catalogs[k])} mục) — [{k}]"
+            for k in catalog_keys
+        ]
+        selected_cat_label = st.selectbox(
+            "Chọn danh mục thực thể cần xem hoặc chỉnh sửa",
+            cat_labels,
+            key=f"cat_select_{profile.id}",
+        )
+        selected_cat_key = catalog_keys[cat_labels.index(selected_cat_label)]
+        current_items = catalogs[selected_cat_key]
+
+        st.write(f"**Danh mục:** `{selected_cat_key}` ({len(current_items)} từ khoá)")
+
+        filter_kw = st.text_input(
+            "Tìm kiếm từ khoá trong danh mục",
+            key=f"filter_kw_{profile.id}_{selected_cat_key}",
+        )
+        matched_items = (
+            [it for it in current_items if filter_kw.strip().lower() in it.lower()]
+            if filter_kw.strip()
+            else current_items
+        )
+
+        with st.container(border=True):
+            st.write(f"Danh sách từ khoá ({len(matched_items)} / {len(current_items)} mục):")
+            if matched_items:
+                st.write(" • ".join(f"`{it}`" for it in matched_items))
+            else:
+                st.text("Không tìm thấy từ khoá phù hợp với bộ lọc.")
+
+        with st.expander("➕ Thêm từ khoá / Vendor mới vào danh mục này"):
+            with st.form(f"add_cat_item_form_{profile.id}_{selected_cat_key}"):
+                new_item_val = st.text_input(
+                    "Tên thực thể / Vendor mới (ví dụ: Palo Alto, Napas, MB App...)",
+                    key=f"new_item_input_{profile.id}_{selected_cat_key}",
+                )
+                confirm_add_item = st.checkbox(
+                    "Xác nhận thêm từ khoá này vào danh mục giám sát của kênh",
+                    key=f"confirm_add_item_{profile.id}_{selected_cat_key}",
+                )
+                submit_add_item = st.form_submit_button("Thêm vào danh mục")
+
+            if submit_add_item:
+                if not confirm_add_item:
+                    st.warning("Vui lòng xác nhận trước khi lưu.")
+                elif not new_item_val.strip():
+                    st.error("Rule ID và mô tả không được để trống.")
+                else:
+                    try:
+                        updated_doc = rules_manager.add_catalog_item(
+                            rules_doc,
+                            catalog_name=selected_cat_key,
+                            item=new_item_val.strip(),
+                        )
+                        serialized = rules_manager.serialize_rules(updated_doc)
+                        if not is_safe_config_text(serialized, environ):
+                            st.error("Configuration content cannot be displayed.")
+                        else:
+                            checkout_lib.save_config_change(
+                                _PROJECT_ROOT,
+                                profile.ruleset_file,
+                                serialized,
+                                environ,
+                                entrypoint=profile.config_file,
+                            )
+                            st.success("Configuration change was committed successfully.")
+                            st.rerun()
+                    except Exception as err:
+                        st.error("Configuration validation failed.")
+                        st.text(f"Error detail: {err}")
+
+        with st.expander("📝 Biên tập danh mục hàng loạt (Bulk edit)"):
+            bulk_text = "\n".join(current_items)
+            edited_bulk = st.text_area(
+                "Danh sách từ khoá (mỗi dòng một thực thể / vendor)",
+                value=bulk_text,
+                height=200,
+                key=f"bulk_editor_{profile.id}_{selected_cat_key}",
+            )
+            with st.form(f"save_bulk_cat_form_{profile.id}_{selected_cat_key}"):
+                confirm_bulk = st.checkbox(
+                    "Xác nhận cập nhật toàn bộ danh mục từ khoá này",
+                    key=f"confirm_bulk_{profile.id}_{selected_cat_key}",
+                )
+                submit_bulk = st.form_submit_button("Lưu thay đổi danh mục hàng loạt")
+
+            if submit_bulk:
+                if not confirm_bulk:
+                    st.warning("Vui lòng xác nhận trước khi lưu.")
+                else:
+                    try:
+                        new_items = [
+                            line.strip()
+                            for line in edited_bulk.splitlines()
+                            if line.strip()
+                        ]
+                        updated_doc = rules_manager.update_catalog(
+                            rules_doc,
+                            catalog_name=selected_cat_key,
+                            items=new_items,
+                        )
+                        serialized = rules_manager.serialize_rules(updated_doc)
+                        if not is_safe_config_text(serialized, environ):
+                            st.error("Configuration content cannot be displayed.")
+                        else:
+                            checkout_lib.save_config_change(
+                                _PROJECT_ROOT,
+                                profile.ruleset_file,
+                                serialized,
+                                environ,
+                                entrypoint=profile.config_file,
+                            )
+                            st.success("Configuration change was committed successfully.")
+                            st.rerun()
+                    except Exception as err:
+                        st.error("Configuration validation failed.")
+                        st.text(f"Error detail: {err}")
+
+# TAB 4: BỘ QUY TẮC NGHIỆP VỤ
 with tab_rules:
     st.subheader("Bộ quy tắc nghiệp vụ")
     st.write(
@@ -338,236 +501,94 @@ with tab_rules:
         f"Tổng số: {metrics['rules_count']} rules ({metrics['enabled_rules']} enabled)"
     )
 
-    rule_path = _CONFIG_DIR / profile.ruleset_file
-    if not rule_path.exists():
+    if rule_load_error:
         st.error("Could not load security rules.")
     else:
-        rule_content = rule_path.read_text(encoding="utf-8")
-        if not is_safe_config_text(rule_content, environ):
-            st.error("Configuration content cannot be displayed.")
-        else:
-            rules_doc = rules_manager.load_rules_doc(rule_content)
-            rules_list = rules_manager.get_rules(rules_doc)
-            catalogs = rules_manager.get_catalogs(rules_doc)
-            priorities = rules_manager.get_priorities(rules_doc)
+        subtab_list, subtab_add = st.tabs(
+            [
+                "Danh sách quy tắc",
+                "Thêm quy tắc mới cho kênh này",
+            ]
+        )
 
-            subtab_list, subtab_catalogs, subtab_add = st.tabs(
-                [
-                    "Danh sách quy tắc",
-                    "Thực thể & Vendors giám sát (Catalogs)",
-                    "Thêm quy tắc mới cho kênh này",
-                ]
+        with subtab_list:
+            filter_priority = st.selectbox(
+                "Lọc theo mức độ ưu tiên",
+                ["Tất cả"] + priorities,
+                key=f"rules_prio_filter_{profile.id}",
             )
+            filtered_rules = [
+                r
+                for r in rules_list
+                if filter_priority == "Tất cả" or r.get("priority") == filter_priority
+            ]
 
-            with subtab_list:
-                filter_priority = st.selectbox(
-                    "Lọc theo mức độ ưu tiên",
-                    ["Tất cả"] + priorities,
-                    key=f"rules_prio_filter_{profile.id}",
-                )
-                filtered_rules = [
-                    r
-                    for r in rules_list
-                    if filter_priority == "Tất cả" or r.get("priority") == filter_priority
-                ]
+            st.write(f"Hiển thị {len(filtered_rules)} / {len(rules_list)} quy tắc:")
+            for r in filtered_rules:
+                r_id = r.get("id", "")
+                r_prio = r.get("priority", "medium")
+                r_enabled = r.get("enabled", True)
+                r_desc = r.get("description", "")
+                r_crit = r.get("criteria", {})
 
-                st.write(f"Hiển thị {len(filtered_rules)} / {len(rules_list)} quy tắc:")
-                for r in filtered_rules:
-                    r_id = r.get("id", "")
-                    r_prio = r.get("priority", "medium")
-                    r_enabled = r.get("enabled", True)
-                    r_desc = r.get("description", "")
-                    r_crit = r.get("criteria", {})
+                status_str = "Enabled" if r_enabled else "Disabled"
+                with st.expander(f"[{r_prio.upper()}] {r_id} — {status_str}"):
+                    st.text(f"Mô tả: {r_desc}")
+                    if r_crit:
+                        st.text("Tiêu chí phát hiện:")
+                        for k, v in r_crit.items():
+                            if isinstance(v, list):
+                                st.text(f"- {k}: {', '.join(str(item) for item in v)}")
+                            else:
+                                st.text(f"- {k}: {v}")
 
-                    status_str = "Enabled" if r_enabled else "Disabled"
-                    with st.expander(f"[{r_prio.upper()}] {r_id} — {status_str}"):
-                        st.text(f"Mô tả: {r_desc}")
-                        if r_crit:
-                            st.text("Tiêu chí phát hiện:")
-                            for k, v in r_crit.items():
-                                if isinstance(v, list):
-                                    st.text(f"- {k}: {', '.join(str(item) for item in v)}")
-                                else:
-                                    st.text(f"- {k}: {v}")
+        with subtab_add:
+            st.subheader("Thêm quy tắc mới cho kênh")
+            st.text(f"Bộ quy tắc mục tiêu: {profile.ruleset_file}")
+            with st.form(f"add_rule_form_{profile.id}"):
+                new_rule_id = st.text_input("Rule ID (ví dụ: api-latency-critical)")
+                new_rule_prio = st.selectbox("Mức độ ưu tiên", priorities)
+                new_rule_desc = st.text_area("Mô tả quy tắc")
+                new_rule_impact = st.text_input("Từ khoá tác động (cách nhau dấu phẩy)")
+                confirm_add_rule = st.checkbox("Xác nhận lưu quy tắc vào bộ quy tắc của kênh")
+                submit_add_rule = st.form_submit_button("Lưu quy tắc mới")
 
-            with subtab_catalogs:
-                st.subheader("Thực thể & Vendors giám sát (Catalogs)")
-                st.write(
-                    "Vendors và Catalogs là danh mục các từ khoá thực thể (hãng công nghệ, "
-                    "sản phẩm, nền tảng, dịch vụ ngân hàng, kênh giao dịch...) được hệ thống theo dõi "
-                    "để phát hiện và phân loại sự kiện khi quét tin tức từ kênh này."
-                )
-
-                if not catalogs:
-                    st.info("No security rules configured.")
+            if submit_add_rule:
+                if not confirm_add_rule:
+                    st.warning("Vui lòng xác nhận trước khi lưu.")
+                elif not new_rule_id.strip() or not new_rule_desc.strip():
+                    st.error("Rule ID và mô tả không được để trống.")
                 else:
-                    catalog_keys = list(catalogs.keys())
-                    cat_labels = [
-                        f"{_CATALOG_FRIENDLY_NAMES.get(k, k)} ({len(catalogs[k])} mục) — [{k}]"
-                        for k in catalog_keys
-                    ]
-                    selected_cat_label = st.selectbox(
-                        "Chọn danh mục thực thể cần xem hoặc chỉnh sửa",
-                        cat_labels,
-                        key=f"cat_select_{profile.id}",
-                    )
-                    selected_cat_key = catalog_keys[cat_labels.index(selected_cat_label)]
-                    current_items = catalogs[selected_cat_key]
-
-                    st.write(f"**Danh mục:** `{selected_cat_key}` ({len(current_items)} từ khoá)")
-
-                    filter_kw = st.text_input(
-                        "Tìm kiếm từ khoá trong danh mục",
-                        key=f"filter_kw_{profile.id}_{selected_cat_key}",
-                    )
-                    matched_items = (
-                        [it for it in current_items if filter_kw.strip().lower() in it.lower()]
-                        if filter_kw.strip()
-                        else current_items
-                    )
-
-                    with st.container(border=True):
-                        st.write(f"Danh sách từ khoá ({len(matched_items)} / {len(current_items)} mục):")
-                        if matched_items:
-                            st.write(" • ".join(f"`{it}`" for it in matched_items))
-                        else:
-                            st.text("Không tìm thấy từ khoá phù hợp với bộ lọc.")
-
-                    with st.expander("➕ Thêm từ khoá / Vendor mới vào danh mục này"):
-                        with st.form(f"add_cat_item_form_{profile.id}_{selected_cat_key}"):
-                            new_item_val = st.text_input(
-                                "Tên thực thể / Vendor mới (ví dụ: Palo Alto, Napas, MB App...)",
-                                key=f"new_item_input_{profile.id}_{selected_cat_key}",
-                            )
-                            confirm_add_item = st.checkbox(
-                                "Xác nhận thêm từ khoá này vào danh mục giám sát của kênh",
-                                key=f"confirm_add_item_{profile.id}_{selected_cat_key}",
-                            )
-                            submit_add_item = st.form_submit_button("Thêm vào danh mục")
-
-                        if submit_add_item:
-                            if not confirm_add_item:
-                                st.warning("Vui lòng xác nhận trước khi lưu.")
-                            elif not new_item_val.strip():
-                                st.error("Rule ID và mô tả không được để trống.")
-                            else:
-                                try:
-                                    updated_doc = rules_manager.add_catalog_item(
-                                        rules_doc,
-                                        catalog_name=selected_cat_key,
-                                        item=new_item_val.strip(),
-                                    )
-                                    serialized = rules_manager.serialize_rules(updated_doc)
-                                    if not is_safe_config_text(serialized, environ):
-                                        st.error("Configuration content cannot be displayed.")
-                                    else:
-                                        checkout_lib.save_config_change(
-                                            _PROJECT_ROOT,
-                                            profile.ruleset_file,
-                                            serialized,
-                                            environ,
-                                            entrypoint=profile.config_file,
-                                        )
-                                        st.success("Configuration change was committed successfully.")
-                                        st.rerun()
-                                except Exception as err:
-                                    st.error("Configuration validation failed.")
-                                    st.text(f"Error detail: {err}")
-
-                    with st.expander("📝 Biên tập danh mục hàng loạt (Bulk edit)"):
-                        bulk_text = "\n".join(current_items)
-                        edited_bulk = st.text_area(
-                            "Danh sách từ khoá (mỗi dòng một thực thể / vendor)",
-                            value=bulk_text,
-                            height=200,
-                            key=f"bulk_editor_{profile.id}_{selected_cat_key}",
+                    try:
+                        criteria_dict: dict[str, Any] = {}
+                        if new_rule_impact.strip():
+                            criteria_dict["impact_terms"] = [
+                                t.strip() for t in new_rule_impact.split(",") if t.strip()
+                            ]
+                        updated_doc = rules_manager.add_rule(
+                            rules_doc,
+                            rule_id=new_rule_id.strip(),
+                            priority=new_rule_prio,
+                            description=new_rule_desc.strip(),
+                            enabled=True,
+                            criteria=criteria_dict,
                         )
-                        with st.form(f"save_bulk_cat_form_{profile.id}_{selected_cat_key}"):
-                            confirm_bulk = st.checkbox(
-                                "Xác nhận cập nhật toàn bộ danh mục từ khoá này",
-                                key=f"confirm_bulk_{profile.id}_{selected_cat_key}",
+                        serialized = rules_manager.serialize_rules(updated_doc)
+                        if not is_safe_config_text(serialized, environ):
+                            st.error("Configuration content cannot be displayed.")
+                        else:
+                            checkout_lib.save_config_change(
+                                _PROJECT_ROOT,
+                                profile.ruleset_file,
+                                serialized,
+                                environ,
+                                entrypoint=profile.config_file,
                             )
-                            submit_bulk = st.form_submit_button("Lưu thay đổi danh mục hàng loạt")
-
-                        if submit_bulk:
-                            if not confirm_bulk:
-                                st.warning("Vui lòng xác nhận trước khi lưu.")
-                            else:
-                                try:
-                                    new_items = [
-                                        line.strip()
-                                        for line in edited_bulk.splitlines()
-                                        if line.strip()
-                                    ]
-                                    updated_doc = rules_manager.update_catalog(
-                                        rules_doc,
-                                        catalog_name=selected_cat_key,
-                                        items=new_items,
-                                    )
-                                    serialized = rules_manager.serialize_rules(updated_doc)
-                                    if not is_safe_config_text(serialized, environ):
-                                        st.error("Configuration content cannot be displayed.")
-                                    else:
-                                        checkout_lib.save_config_change(
-                                            _PROJECT_ROOT,
-                                            profile.ruleset_file,
-                                            serialized,
-                                            environ,
-                                            entrypoint=profile.config_file,
-                                        )
-                                        st.success("Configuration change was committed successfully.")
-                                        st.rerun()
-                                except Exception as err:
-                                    st.error("Configuration validation failed.")
-                                    st.text(f"Error detail: {err}")
-
-            with subtab_add:
-                st.subheader("Thêm quy tắc mới cho kênh")
-                st.text(f"Bộ quy tắc mục tiêu: {profile.ruleset_file}")
-                with st.form(f"add_rule_form_{profile.id}"):
-                    new_rule_id = st.text_input("Rule ID (ví dụ: api-latency-critical)")
-                    new_rule_prio = st.selectbox("Mức độ ưu tiên", priorities)
-                    new_rule_desc = st.text_area("Mô tả quy tắc")
-                    new_rule_impact = st.text_input("Từ khoá tác động (cách nhau dấu phẩy)")
-                    confirm_add_rule = st.checkbox("Xác nhận lưu quy tắc vào bộ quy tắc của kênh")
-                    submit_add_rule = st.form_submit_button("Lưu quy tắc mới")
-
-                if submit_add_rule:
-                    if not confirm_add_rule:
-                        st.warning("Vui lòng xác nhận trước khi lưu.")
-                    elif not new_rule_id.strip() or not new_rule_desc.strip():
-                        st.error("Rule ID và mô tả không được để trống.")
-                    else:
-                        try:
-                            criteria_dict: dict[str, Any] = {}
-                            if new_rule_impact.strip():
-                                criteria_dict["impact_terms"] = [
-                                    t.strip() for t in new_rule_impact.split(",") if t.strip()
-                                ]
-                            updated_doc = rules_manager.add_rule(
-                                rules_doc,
-                                rule_id=new_rule_id.strip(),
-                                priority=new_rule_prio,
-                                description=new_rule_desc.strip(),
-                                enabled=True,
-                                criteria=criteria_dict,
-                            )
-                            serialized = rules_manager.serialize_rules(updated_doc)
-                            if not is_safe_config_text(serialized, environ):
-                                st.error("Configuration content cannot be displayed.")
-                            else:
-                                checkout_lib.save_config_change(
-                                    _PROJECT_ROOT,
-                                    profile.ruleset_file,
-                                    serialized,
-                                    environ,
-                                    entrypoint=profile.config_file,
-                                )
-                                st.success("Configuration change was committed successfully.")
-                                st.rerun()
-                        except Exception as err:
-                            st.error("Configuration validation failed.")
-                            st.text(f"Error detail: {err}")
+                            st.success("Configuration change was committed successfully.")
+                            st.rerun()
+                    except Exception as err:
+                        st.error("Configuration validation failed.")
+                        st.text(f"Error detail: {err}")
 
 # TAB 4: CẤU HÌNH & LẬP LỊCH
 with tab_schedule:

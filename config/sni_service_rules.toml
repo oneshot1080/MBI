@@ -24,6 +24,9 @@ service_evidence = "require-user-complaint-and-timestamp"
 cvss_min = [0.0, 10.0]
 
 [rules.catalogs]
+# @doc: Danh mục đối tác thanh toán & Vendors liên kết cần giám sát (NAPAS, VNPay, MoMo, ZaloPay, Viettel, VNPT, Vietcombank...).
+payment_partners = ["NAPAS", "VNPay", "Vietcombank", "BIDV", "VietinBank", "Agribank", "MoMo", "ZaloPay", "ShopeePay", "Viettel", "VNPT", "Mobifone", "FPT Telecom"]
+
 # @doc: Danh mục thực thể các sản phẩm/dịch vụ ngân hàng (Internet Banking, MB Bank App, Chuyển tiền 247...).
 banking_services = ["Internet Banking", "MB Bank App", "Chuyển tiền 247", "Thanh toán QR", "Ví điện tử", "Thẻ tín dụng", "Thẻ ghi nợ", "Tiết kiệm online", "Thanh toán hoá đơn", "Nạp tiền điện thoại", "Vay trực tuyến", "Dịch vụ tài khoản"]
 
@@ -60,7 +63,7 @@ priority = "high"
 description = "Sự cố giao dịch tài chính (bị trừ tiền nhưng chưa nhận, kẹt tiền chuyển khoản 247, lỗi sinh mã OTP)."
 [rules.entries.criteria]
 impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
-product_catalogs = ["banking_services"]
+product_catalogs = ["banking_services", "payment_partners"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
