@@ -676,6 +676,12 @@ for prof in ['mti', 'sni']:
         return
     fi
     if [ "$limit" = "test-ops" ]; then
+        touch "$RUNTIME_DIR/admin-audit.jsonl"
+        chown "$ADMIN_USER:$SERVICE_USER" "$RUNTIME_DIR/admin-audit.jsonl"
+        chmod 0660 "$RUNTIME_DIR/admin-audit.jsonl"
+        chmod 0775 "$RUNTIME_DIR"
+        stat -c 'env_dir: mode=%a u=%u g=%g' "$ADMIN_ENV_DIR" || :
+        stat -c 'env_file: mode=%a u=%u g=%g' "$ADMIN_ENV_FILE" || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
 from pathlib import Path
