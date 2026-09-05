@@ -685,10 +685,19 @@ for prof in ['mti', 'sni']:
         chmod 0640 "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
         chmod 0660 "$STATE_DIR/mti-state.sqlite"* "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0775 "$STATE_DIR/reports" "$STATE_DIR/sni/reports" 2>/dev/null || :
+        touch "$STATE_DIR/run.lock" 2>/dev/null || :
+        chown "$SERVICE_USER:$SERVICE_USER" "$STATE_DIR/run.lock" 2>/dev/null || :
+        chmod 0660 "$STATE_DIR/run.lock" 2>/dev/null || :
+        chmod 0750 "$CODEX_HOME" 2>/dev/null || :
+        chmod 0640 "$CODEX_HOME/auth.json"* 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
 from io import StringIO
 from pathlib import Path
+
+os.environ['CODEX_HOME'] = '$CODEX_HOME'
+os.environ['HOME'] = '$STATE_DIR'
 
 for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
     p = Path(env_f)
