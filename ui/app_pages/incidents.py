@@ -79,14 +79,33 @@ cards = load_incident_cards(
 if not cards:
     st.info("No incidents recorded in the operational database.")
 else:
+    sev_emojis = {
+        "CRITICAL": "🔴",
+        "HIGH": "🟠",
+        "MEDIUM": "🟡",
+        "LOW": "🔵",
+    }
+
+    crit_cnt = sum(1 for c in cards if c.severity == "CRITICAL")
+    high_cnt = sum(1 for c in cards if c.severity == "HIGH")
+    med_cnt = sum(1 for c in cards if c.severity == "MEDIUM")
+    low_cnt = len(cards) - crit_cnt - high_cnt - med_cnt
+
+    ms1, ms2, ms3, ms4 = st.columns(4)
+    ms1.metric("🔴 Critical", crit_cnt)
+    ms2.metric("🟠 High", high_cnt)
+    ms3.metric("🟡 Medium", med_cnt)
+    ms4.metric("🔵 Low / Khác", low_cnt)
+
     table_data = []
     for c in cards:
         time_str = c.last_seen_at[:16].replace("T", " ")
+        sev_label = f"{sev_emojis.get(c.severity, '⚪')} {c.severity}"
         if is_sni:
             table_data.append(
                 {
                     "Thời gian": time_str,
-                    "Mức độ": c.severity,
+                    "Mức độ": sev_label,
                     "Tóm tắt sự việc": c.summary or "-",
                     "Dịch vụ MB": ", ".join(c.affected_products[:3])
                     if c.affected_products
@@ -98,7 +117,7 @@ else:
             table_data.append(
                 {
                     "Thời gian": time_str,
-                    "Mức độ": c.severity,
+                    "Mức độ": sev_label,
                     "Tóm tắt sự việc": c.summary or "-",
                     "Loại sự việc": c.event_type,
                     "Thủ phạm": c.threat_actor or "-",
@@ -129,12 +148,6 @@ else:
     )
 
     st.subheader("Chi tiết sự việc & Đối chiếu nguồn")
-    sev_emojis = {
-        "CRITICAL": "🔴",
-        "HIGH": "🟠",
-        "MEDIUM": "🟡",
-        "LOW": "🔵",
-    }
     for card in cards[:20]:
         emoji = sev_emojis.get(card.severity, "⚪")
         summary_title = card.summary or card.event_type

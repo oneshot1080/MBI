@@ -185,6 +185,77 @@ def test_load_incident_cards_with_database(tmp_path: Path) -> None:
     assert "CVE-2026-1234" in card.summary and "Exchange Server" in card.summary
 
 
+def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-severity-order.sqlite"
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        CREATE TABLE incidents(
+            incident_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            identity_json TEXT NOT NULL,
+            current_facts_json TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE observations(
+            message_id INTEGER PRIMARY KEY,
+            incident_id TEXT,
+            features_json TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            audit_json TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE incident_revisions(
+            revision_id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            material_facts_json TEXT NOT NULL,
+            source_message_id INTEGER NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE incident_sources(
+            incident_id TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            canonical_url TEXT,
+            source_role TEXT NOT NULL,
+            PRIMARY KEY(incident_id, message_id)
+        )
+        """
+    )
+
+    # Insert 3 incidents: MEDIUM (newest), CRITICAL (oldest), HIGH (middle)
+    cur.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-med", "general_note", "2026-09-03T10:00:00Z", "2026-09-03T10:00:00Z", "[]", "[]"),
+    )
+    cur.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-crit", "vulnerability_rce", "2026-09-01T10:00:00Z", "2026-09-01T10:00:00Z", "[]", "[]"),
+    )
+    cur.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-high", "malware_campaign", "2026-09-02T10:00:00Z", "2026-09-02T10:00:00Z", "[]", "[]"),
+    )
+    conn.commit()
+    conn.close()
+
+    cards = load_incident_cards(db_path)
+    assert [c.severity for c in cards] == ["CRITICAL", "HIGH", "MEDIUM"]
+    assert [c.incident_id for c in cards] == ["inc-crit", "inc-high", "inc-med"]
+
+
 def test_rules_manager_crud() -> None:
     sample_toml = """
 [rules]

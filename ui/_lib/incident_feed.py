@@ -193,15 +193,7 @@ def _extract_incident_entities(
     return threat_actor, targets, cves, products, evidence_list
 
 
-def _derive_quick_summary(
-    event_type: str,
-    facts: list[dict[str, Any]],
-    threat_actor: str | None,
-    targets: list[str],
-    cves: list[str],
-    products: list[str],
-) -> str:
-    """Produce 1-2 concise, high-value summary sentences about the incident."""
+def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[str]:
     candidate_sentences: list[str] = []
     preferred_types = (
         "targeting",
@@ -243,20 +235,16 @@ def _derive_quick_summary(
                 if val not in candidate_sentences:
                     candidate_sentences.append(val)
 
-    if candidate_sentences:
-        first = candidate_sentences[0].rstrip(".")
-        if len(first) >= 50 or len(candidate_sentences) == 1:
-            summary_text = f"{first}."
-        else:
-            second = candidate_sentences[1].rstrip(".")
-            if len(first) + len(second) <= 150:
-                summary_text = f"{first}. {second}."
-            else:
-                summary_text = f"{first}."
-        if len(summary_text) > 180:
-            summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
-        return summary_text
+    return candidate_sentences
 
+
+def _build_fallback_summary(
+    event_type: str,
+    threat_actor: str | None,
+    targets: list[str],
+    cves: list[str],
+    products: list[str],
+) -> str:
     ev_lower = event_type.lower()
     cve_str = ", ".join(cves[:2])
     prod_str = ", ".join(products[:2])
@@ -285,6 +273,33 @@ def _derive_quick_summary(
         return f"Ghi nhận sự việc an toàn thông tin liên quan đến {prod_str}."
 
     return f"Ghi nhận sự việc an toàn thông tin thuộc loại {event_type}."
+
+
+def _derive_quick_summary(
+    event_type: str,
+    facts: list[dict[str, Any]],
+    threat_actor: str | None,
+    targets: list[str],
+    cves: list[str],
+    products: list[str],
+) -> str:
+    """Produce 1-2 concise, high-value summary sentences about the incident."""
+    candidate_sentences = _extract_candidate_summary_sentences(facts)
+    if candidate_sentences:
+        first = candidate_sentences[0].rstrip(".")
+        if len(first) >= 50 or len(candidate_sentences) == 1:
+            summary_text = f"{first}."
+        else:
+            second = candidate_sentences[1].rstrip(".")
+            if len(first) + len(second) <= 150:
+                summary_text = f"{first}. {second}."
+            else:
+                summary_text = f"{first}."
+        if len(summary_text) > 180:
+            summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
+        return summary_text
+
+    return _build_fallback_summary(event_type, threat_actor, targets, cves, products)
 
 
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
@@ -318,6 +333,20 @@ def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:
         return sqlite3.connect(str(path.resolve()))
     except Exception:
         return None
+
+
+SEVERITY_ORDER: dict[str, int] = {
+    "CRITICAL": 0,
+    "HIGH": 1,
+    "MEDIUM": 2,
+    "LOW": 3,
+    "INFO": 4,
+}
+
+
+def severity_rank(sev: str) -> int:
+    """Return numeric rank for severity sorting (lower is more critical)."""
+    return SEVERITY_ORDER.get(sev.strip().upper(), 99)
 
 
 def load_incident_cards(
@@ -405,6 +434,11 @@ def load_incident_cards(
                     summary=summary,
                 )
             )
+
+        # Sort by severity descending: CRITICAL -> HIGH -> MEDIUM -> LOW
+        # Stable sort preserves the last_seen_at DESC order within each severity level
+        cards.sort(key=lambda c: c.last_seen_at, reverse=True)
+        cards.sort(key=lambda c: severity_rank(c.severity))
 
         conn.close()
         return cards
