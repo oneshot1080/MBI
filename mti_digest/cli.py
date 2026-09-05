@@ -473,20 +473,11 @@ def _print_status(deps: CliDependencies, state_dir: Path) -> None:
     sqlite_path = state_dir / _SQLITE_STATE_FILENAME
     checkpoint = "uninitialized"
     if sqlite_path.is_file():
-        try:
-            import sqlite3
+        from mti_digest.adapters.state.sqlite_store import read_checkpoint_message_id
 
-            conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro&immutable=1", uri=True)
-            try:
-                row = conn.execute(
-                    "SELECT message_id FROM checkpoint WHERE singleton = 1"
-                ).fetchone()
-                if row and row[0] is not None:
-                    checkpoint = str(row[0])
-            finally:
-                conn.close()
-        except Exception:
-            pass
+        val = read_checkpoint_message_id(sqlite_path)
+        if val is not None:
+            checkpoint = str(val)
     if checkpoint == "uninitialized":
         try:
             payload = json.loads(state_path.read_text(encoding="utf-8"))

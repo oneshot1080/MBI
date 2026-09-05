@@ -740,6 +740,20 @@ def _read_session(database: Path) -> Iterator[sqlite3.Connection]:
         yield connection
 
 
+def read_checkpoint_message_id(database: Path) -> int | None:
+    """Return the stored checkpoint message ID, if any."""
+    if not database.is_file():
+        return None
+    try:
+        with _read_session(database) as connection:
+            row = connection.execute(
+                "SELECT message_id FROM checkpoint WHERE singleton = 1"
+            ).fetchone()
+        return int(row[0]) if row is not None and row[0] is not None else None
+    except Exception:
+        return None
+
+
 def read_observation_decision(database: Path, message_id: int) -> str | None:
     """Return the stored decision kind for one observation, if any."""
     try:
@@ -1048,6 +1062,7 @@ __all__ = [
     "clamp_audit_limit",
     "explain_observation",
     "list_incident_status",
+    "read_checkpoint_message_id",
     "read_incident_detail",
     "read_observation_decision",
     "read_outbox_counts",

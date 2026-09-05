@@ -771,6 +771,10 @@ ensure_admin_layout() {
     [ ! -d "$STATE_DIR/sni" ] || chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
     [ ! -f "$STATE_DIR/sni/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
     [ ! -f "$STATE_DIR/sni/state.json" ] || chmod 0640 "$STATE_DIR/sni/state.json"* 2>/dev/null || :
+    [ ! -d "$STATE_DIR/reports" ] || chmod 0750 "$STATE_DIR/reports" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/reports" ] || chmod 0640 "$STATE_DIR/reports"/* 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0750 "$STATE_DIR/sni/reports" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0640 "$STATE_DIR/sni/reports"/* 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"
