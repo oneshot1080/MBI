@@ -570,6 +570,29 @@ for key in [
 "
         return
     fi
+    if [ "$limit" = "dialogs" ]; then
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import asyncio
+import os
+from pathlib import Path
+from telethon import TelegramClient
+from scripts.export_unread_mti import load_environment
+
+dotenv_path = Path('$ENV_FILE')
+env = load_environment(dotenv_path, os.environ)
+api_id = int(env['MTI_API_ID'])
+api_hash = env['MTI_API_HASH']
+session = env['MTI_SOURCE_SESSION']
+
+async def check():
+    async with TelegramClient(session, api_id, api_hash) as client:
+        dialogs = await client.get_dialogs(limit=50)
+        for d in dialogs:
+            print(f'ID: {d.id} | Unread: {d.unread_count} | Title: {d.name}')
+asyncio.run(check())
+"
+        return
+    fi
     if [ "$limit" = "unread" ]; then
         target_profile=${2:-mti}
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
