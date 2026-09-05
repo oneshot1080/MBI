@@ -553,6 +553,11 @@ sample() {
             --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE" --limit "$replay_limit"
         return
     fi
+    if [ "$limit" = "reset" ]; then
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$CHECKOUT_DIR/scripts/reset_checkpoint_to_latest.py" \
+            --config "$RUNTIME_DIR/config/production.toml" --env-file "$ENV_FILE"
+        return
+    fi
     if [ "$limit" = "run" ]; then
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --config "$RUNTIME_DIR/config/production.toml"
         return

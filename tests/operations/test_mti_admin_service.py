@@ -58,8 +58,8 @@ def test_admin_sudoers_policy_is_least_privilege() -> None:
     assert "mti-admin" in sudoers
     assert "/usr/local/libexec/mti-admin-privileged" in sudoers
 
-    # Must enumerate exactly the approved actions: sync, start-triggered, start-realtime, status
-    expected_actions = {"sync", "start-triggered", "start-realtime", "status"}
+    # Must enumerate exactly the approved actions: sync, start-triggered, start-realtime, status, reset-checkpoint
+    expected_actions = {"sync", "start-triggered", "start-realtime", "status", "reset-checkpoint"}
     for action in expected_actions:
         assert f"/usr/local/libexec/mti-admin-privileged {action}" in sudoers
 

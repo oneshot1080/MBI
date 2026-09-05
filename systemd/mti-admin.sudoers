@@ -6,3 +6,4 @@ mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged sync
 mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged start-triggered
 mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged start-realtime
 mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged status
+mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged reset-checkpoint

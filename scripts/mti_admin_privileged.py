@@ -7,12 +7,15 @@ import subprocess
 import sys
 from collections.abc import Collection, Sequence
 
-ALLOWED_ACTIONS = frozenset({"sync", "start-triggered", "start-realtime", "status"})
+ALLOWED_ACTIONS = frozenset(
+    {"sync", "start-triggered", "start-realtime", "status", "reset-checkpoint"}
+)
 _COMMANDS = {
     "sync": ("/home/user/SNI/deploy.sh", "sync"),
     "start-triggered": ("systemctl", "start", "mti-digest.service"),
     "start-realtime": ("systemctl", "start", "mti-digest-realtime.service"),
     "status": ("/home/user/SNI/deploy.sh", "check"),
+    "reset-checkpoint": ("/home/user/SNI/deploy.sh", "sample", "reset"),
 }
 
 

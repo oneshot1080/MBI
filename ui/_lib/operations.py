@@ -189,14 +189,7 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
         "reset-checkpoint": OperationSpec(
             "reset-checkpoint",
             "Reset checkpoint to latest unread",
-            (
-                sys.executable,
-                "scripts/reset_checkpoint_to_latest.py",
-                "--config",
-                "config/production.toml",
-                "--env-file",
-                ".env",
-            ),
+            (*_PRIVILEGED_PREFIX, "reset-checkpoint"),
             "Moves checkpoint forward to the newest unread message on the source channel, skipping accumulated backlog.",
             OperationRisk.CHECKPOINT_CHANGE,
             True,
