@@ -719,6 +719,18 @@ for key in ['status', 'validate', 'probe-delivery', 'run-dry', 'run', 'bootstrap
             print(f'CLI stdout: {stdout.getvalue().strip()}')
         if stderr.getvalue():
             print(f'CLI stderr: {stderr.getvalue().strip()}')
+        if code != 0:
+            try:
+                import argparse
+                from mti_digest.cli import _dispatch_application_command, _parser, _resolve_cli_paths
+                parser = _parser()
+                args = parser.parse_args(list(spec.argv))
+                _, conf_p = _resolve_cli_paths(args, parser)
+                app = deps.load_application(conf_p, deps.environ)
+                _dispatch_application_command(spec.argv[0], app, args, deps)
+            except Exception as ex:
+                print(f'RAW EXCEPTION FOR {key}: {type(ex)} {ex}')
+                traceback.print_exc()
     else:
         res = operations_lib.execute_registered_operation(checkout, key, confirmed=True)
         print(f'Result for {key}: {res}')
