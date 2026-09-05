@@ -131,7 +131,7 @@ class CodexCliAnalyzer:
             str(result_path),
             "--cd",
             str(artifacts),
-            f"{prompt}\n\nRead input JSON from input.json and rules from rules.json.",
+            f"{prompt}\n\nĐọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. (Read input JSON from input.json and rules from rules.json.)",
         )
         try:
             process = cast(
