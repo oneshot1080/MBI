@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from difflib import unified_diff
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -13,9 +14,10 @@ from ui._lib import checkout as checkout_lib
 from ui._lib import operations as operations_lib
 from ui._lib.config_bundle import (
     declared_members,
-    get_bundle_file_doc,
     is_safe_config_text,
+    parse_toml_doc,
     read_bundle_file,
+    update_toml_parameters,
 )
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.docs import doc_help
@@ -48,40 +50,108 @@ if not safe_original_content:
     st.error("Configuration content cannot be displayed.")
     st.stop()
 
-doc = get_bundle_file_doc(member)
-if doc:
-    with st.expander(f"Mô tả & Diễn giải cấu hình ({member})", expanded=True):
-        st.write(f"**Chức năng tổng thể:** {doc['summary']}")
-        st.write("**Diễn giải từng dòng / tham số quản lý:**")
-        for param, desc in doc["parameters"]:
-            st.write(f"- `{param}`: {desc}")
+doc_struct = parse_toml_doc(original_content, member)
 
+with st.container(border=True):
+    st.write(f"### {doc_struct.title}")
+    if doc_struct.summary:
+        st.write(f"**Vai trò quản lý:** {doc_struct.summary}")
 
-content = st.text_area(
-    "TOML member",
-    value=original_content,
-    height=360,
-    help=doc_help("config_bundle.content"),
-)
-if is_safe_config_text(content, environ):
-    difference = "\n".join(
-        unified_diff(
-            original_content.splitlines(),
-            content.splitlines(),
-            fromfile="current",
-            tofile="proposed",
-            lineterm="",
+updated_params: dict[str, Any] = {}
+
+if doc_struct.parameters:
+    with st.expander("⚙️ Chỉnh sửa từng thông số cấu hình", expanded=True):
+        st.caption(
+            "Chỉnh sửa giá trị trực tiếp dưới từng phần diễn giải. Danh sách có thể chỉnh sửa từng ô riêng biệt."
         )
-    )
-    st.text_area(
-        "Validated difference",
-        value=redact_text(difference, environ),
-        height=220,
-        disabled=True,
-        help=doc_help("config_bundle.diff"),
-    )
+        for param in doc_struct.parameters:
+            with st.container(border=True):
+                st.write(f"**`{param.key}`**")
+                if param.doc:
+                    st.write(f"*{param.doc}*")
+
+                if param.value_type == "list":
+                    items = list(param.value) if isinstance(param.value, list) else []
+                    new_items: list[Any] = []
+                    if items:
+                        cols = st.columns(2)
+                        for idx, itm in enumerate(items):
+                            with cols[idx % 2]:
+                                val_input = st.text_input(
+                                    f"{param.key} [{idx + 1}]",
+                                    value=str(itm),
+                                    key=f"p_{member}_{param.key}_{idx}",
+                                )
+                                if val_input.strip():
+                                    new_items.append(val_input.strip())
+
+                    new_extra = st.text_input(
+                        f"➕ Thêm mục mới vào {param.name}",
+                        value="",
+                        key=f"p_{member}_{param.key}_new",
+                    )
+                    if new_extra.strip():
+                        new_items.append(new_extra.strip())
+
+                    if new_items != [str(x) for x in items]:
+                        updated_params[param.key] = new_items
+                else:
+                    curr_val_str = str(param.value) if param.value is not None else ""
+                    val_str = st.text_input(
+                        f"Giá trị cho {param.key}",
+                        value=curr_val_str,
+                        key=f"p_{member}_{param.key}",
+                    )
+                    clean_str = val_str.strip()
+                    if param.value_type == "int":
+                        try:
+                            updated_val: Any = int(clean_str)
+                        except ValueError:
+                            updated_val = param.value
+                    elif param.value_type == "float":
+                        try:
+                            updated_val = float(clean_str)
+                        except ValueError:
+                            updated_val = param.value
+                    elif param.value_type == "bool":
+                        updated_val = clean_str.lower() in ("true", "1", "yes")
+                    else:
+                        updated_val = clean_str
+
+                    if updated_val != param.value:
+                        updated_params[param.key] = updated_val
+
+if updated_params:
+    proposed_content = update_toml_parameters(original_content, updated_params)
 else:
-    st.error("Configuration content cannot be displayed.")
+    proposed_content = original_content
+
+with st.expander("📄 Bản thảo TOML & Khác biệt đã thẩm định (Xem trước / Nâng cao)", expanded=False):
+    content = st.text_area(
+        "TOML member",
+        value=proposed_content,
+        height=320,
+        help=doc_help("config_bundle.content"),
+    )
+    if is_safe_config_text(content, environ):
+        difference = "\n".join(
+            unified_diff(
+                original_content.splitlines(),
+                content.splitlines(),
+                fromfile="current",
+                tofile="proposed",
+                lineterm="",
+            )
+        )
+        st.text_area(
+            "Validated difference",
+            value=redact_text(difference, environ),
+            height=200,
+            disabled=True,
+            help=doc_help("config_bundle.diff"),
+        )
+    else:
+        st.error("Configuration content cannot be displayed.")
 
 if st.button("Validate proposed change", help=doc_help("config_bundle.validate")):
     try:

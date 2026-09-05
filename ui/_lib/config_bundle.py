@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -150,8 +152,239 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
 }
 
 
-def get_bundle_file_doc(name: str) -> dict[str, Any] | None:
+@dataclass(frozen=True, slots=True)
+class TomlParamDoc:
+    """Metadata and documentation for a single parameter in a TOML file."""
+
+    key: str
+    section: str
+    name: str
+    doc: str
+    value: Any
+    value_type: str
+    raw_value: str
+
+
+@dataclass(frozen=True, slots=True)
+class TomlDocStructure:
+    """File-level documentation and parsed parameter breakdown extracted from TOML doc comments."""
+
+    title: str
+    summary: str
+    parameters: tuple[TomlParamDoc, ...]
+
+
+def format_toml_value(val: Any) -> str:
+    """Serialize a Python value to clean TOML literal syntax."""
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, str):
+        escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(val, list):
+        items = [format_toml_value(it) for it in val]
+        return f"[{', '.join(items)}]"
+    if isinstance(val, dict):
+        items = [f"{k} = {format_toml_value(v)}" for k, v in val.items()]
+        return f"{{{', '.join(items)}}}"
+    return str(val)
+
+
+def _parse_doc_tag(stripped: str) -> tuple[str, str] | None:
+    """Extract tag name and payload from structured doc comment line."""
+    if stripped.startswith("# @title:"):
+        return "title", stripped[len("# @title:") :].strip()
+    if stripped.startswith("# @doc:file"):
+        return "title", stripped[len("# @doc:file") :].strip()
+    if stripped.startswith("# @description:"):
+        return "summary", stripped[len("# @description:") :].strip()
+    if stripped.startswith("# @summary:"):
+        return "summary", stripped[len("# @summary:") :].strip()
+    if stripped.startswith("# @doc:summary"):
+        return "summary", stripped[len("# @doc:summary") :].strip()
+    if stripped.startswith("# @doc:"):
+        return "doc", stripped[len("# @doc:") :].strip()
+    return None
+
+
+def _consume_multiline_value(lines: list[str], start_idx: int, initial_val: str) -> tuple[str, int]:
+    """Collect multiline array/table value and return the combined string and final line index."""
+    val_lines = [initial_val]
+    idx = start_idx
+    if initial_val.startswith("[") and not initial_val.endswith("]"):
+        open_brackets = initial_val.count("[") - initial_val.count("]")
+        while idx + 1 < len(lines) and open_brackets > 0:
+            idx += 1
+            next_line = lines[idx].strip()
+            val_lines.append(next_line)
+            open_brackets += next_line.count("[") - next_line.count("]")
+    return " ".join(val_lines), idx
+
+
+def _parse_toml_value_and_type(raw_val_str: str, fallback_raw: str) -> tuple[Any, str]:
+    """Parse raw TOML string into Python object and type label."""
+    try:
+        parsed_dict = tomllib.loads(f"v = {raw_val_str}")
+        parsed_val = parsed_dict.get("v")
+    except Exception:
+        parsed_val = fallback_raw
+
+    if isinstance(parsed_val, bool):
+        val_type = "bool"
+    elif isinstance(parsed_val, int):
+        val_type = "int"
+    elif isinstance(parsed_val, float):
+        val_type = "float"
+    elif isinstance(parsed_val, list):
+        val_type = "list"
+    elif isinstance(parsed_val, dict):
+        val_type = "dict"
+    else:
+        val_type = "str"
+    return parsed_val, val_type
+
+
+def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
+    """Dynamically parse structured doc comments (# @title, # @description, # @doc) from TOML."""
+    title = ""
+    summary = ""
+    parameters: list[TomlParamDoc] = []
+
+    fallback_info = BUNDLE_DOCS.get(filename, {})
+    fallback_params: dict[str, str] = {
+        str(k): str(d) for k, d in fallback_info.get("parameters", [])
+    }
+
+    current_section = ""
+    pending_docs: list[str] = []
+
+    lines = content.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+
+        tag_info = _parse_doc_tag(stripped)
+        if tag_info:
+            tag, val = tag_info
+            if tag == "title":
+                title = val
+            elif tag == "summary":
+                summary = (summary + " " + val).strip() if summary else val
+            elif tag == "doc":
+                pending_docs.append(val)
+            i += 1
+            continue
+
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sec_match = re.match(r"^\[+([A-Za-z0-9_.\-]+)\]+$", stripped)
+            if sec_match:
+                current_section = sec_match.group(1)
+            i += 1
+            continue
+
+        kv_match = re.match(r"^([A-Za-z0-9_\-]+)\s*=\s*(.*)$", stripped)
+        if kv_match:
+            key_name = kv_match.group(1)
+            rest = kv_match.group(2).strip()
+            raw_val_str, i = _consume_multiline_value(lines, i, rest)
+            parsed_val, val_type = _parse_toml_value_and_type(raw_val_str, rest)
+
+            full_key = f"{current_section}.{key_name}" if current_section else key_name
+            doc_text = " ".join(pending_docs) if pending_docs else fallback_params.get(full_key, "")
+            pending_docs = []
+
+            parameters.append(
+                TomlParamDoc(
+                    key=full_key,
+                    section=current_section,
+                    name=key_name,
+                    doc=doc_text,
+                    value=parsed_val,
+                    value_type=val_type,
+                    raw_value=raw_val_str,
+                )
+            )
+            i += 1
+            continue
+
+        if not stripped.startswith("#"):
+            pending_docs = []
+
+        i += 1
+
+    final_title = title or str(fallback_info.get("title", filename))
+    final_summary = summary or str(fallback_info.get("summary", ""))
+
+    return TomlDocStructure(
+        title=final_title,
+        summary=final_summary,
+        parameters=tuple(parameters),
+    )
+
+
+def update_toml_parameters(content: str, updated_params: dict[str, Any]) -> str:
+    """Update TOML parameter values in-place while preserving comments and layout."""
+    lines = content.splitlines()
+    output_lines: list[str] = []
+    current_section = ""
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+
+        sec_match = re.match(r"^\[+([A-Za-z0-9_.\-]+)\]+$", stripped)
+        if sec_match:
+            current_section = sec_match.group(1)
+            output_lines.append(line)
+            i += 1
+            continue
+
+        kv_match = re.match(r"^(\s*)([A-Za-z0-9_\-]+)\s*=\s*(.*)$", line)
+        if kv_match:
+            indent = kv_match.group(1)
+            key_name = kv_match.group(2)
+            val_part = kv_match.group(3).strip()
+
+            skip_count = 0
+            if val_part.startswith("[") and not val_part.endswith("]"):
+                open_brackets = val_part.count("[") - val_part.count("]")
+                while i + skip_count + 1 < len(lines) and open_brackets > 0:
+                    skip_count += 1
+                    next_line = lines[i + skip_count].strip()
+                    open_brackets += next_line.count("[") - next_line.count("]")
+
+            full_key = f"{current_section}.{key_name}" if current_section else key_name
+
+            if full_key in updated_params or key_name in updated_params:
+                new_val = updated_params.get(full_key, updated_params.get(key_name))
+                formatted_val = format_toml_value(new_val)
+                output_lines.append(f"{indent}{key_name} = {formatted_val}")
+                i += 1 + skip_count
+                continue
+            else:
+                for k in range(1 + skip_count):
+                    output_lines.append(lines[i + k])
+                i += 1 + skip_count
+                continue
+
+        output_lines.append(line)
+        i += 1
+
+    return "\n".join(output_lines) + ("\n" if content.endswith("\n") else "")
+
+
+def get_bundle_file_doc(name: str, content: str | None = None) -> dict[str, Any] | None:
     """Return the structured purpose and parameter breakdown for a bundle member."""
+    if content:
+        doc_struct = parse_toml_doc(content, name)
+        return {
+            "title": doc_struct.title,
+            "summary": doc_struct.summary,
+            "parameters": [(p.key, p.doc) for p in doc_struct.parameters],
+        }
     return BUNDLE_DOCS.get(name)
 
 _DEFAULT_STATE_ROOT = Path("/var/lib/mti-digest")

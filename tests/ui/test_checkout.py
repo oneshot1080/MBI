@@ -28,6 +28,7 @@ def _git(checkout: Path, *args: str) -> str:
         shell=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     return completed.stdout
 

@@ -89,3 +89,46 @@ def test_bundle_file_docs_cover_all_bundle_files() -> None:
         for param, explanation in doc["parameters"]:
             assert param and explanation
 
+
+def test_parse_toml_doc_extracts_comments_and_parameters() -> None:
+    root = Path(__file__).resolve().parents[2]
+    service_content = (root / "config" / "service.toml").read_text(encoding="utf-8")
+    doc_struct = config_bundle.parse_toml_doc(service_content, "service.toml")
+    assert "Lập lịch" in doc_struct.title
+    assert "Triggered" in doc_struct.summary
+    param_keys = [p.key for p in doc_struct.parameters]
+    assert "service.mode" in param_keys
+    assert "service.active_days" in param_keys
+    assert "service.trigger.every_minutes" in param_keys
+
+    mode_param = next(p for p in doc_struct.parameters if p.key == "service.mode")
+    assert "triggered" in mode_param.doc
+
+    days_param = next(p for p in doc_struct.parameters if p.key == "service.active_days")
+    assert days_param.value_type == "list"
+    assert "monday" in days_param.value
+
+
+def test_update_toml_parameters_preserves_comments_and_structure() -> None:
+    root = Path(__file__).resolve().parents[2]
+    service_content = (root / "config" / "service.toml").read_text(encoding="utf-8")
+    updated = config_bundle.update_toml_parameters(
+        service_content,
+        {
+            "service.mode": "realtime",
+            "service.active_days": ["monday", "tuesday", "saturday"],
+            "service.trigger.every_minutes": 30,
+        },
+    )
+    assert "# @title:" in updated
+    assert "# @doc:" in updated
+    assert 'mode = "realtime"' in updated
+    assert "every_minutes = 30" in updated
+    assert '["monday", "tuesday", "saturday"]' in updated
+
+    parsed = config_bundle.tomllib.loads(updated)
+    assert parsed["service"]["mode"] == "realtime"
+    assert parsed["service"]["trigger"]["every_minutes"] == 30
+    assert parsed["service"]["active_days"] == ["monday", "tuesday", "saturday"]
+
+

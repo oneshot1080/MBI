@@ -1,4 +1,15 @@
+# ==============================================================================
+# @title: Cấu hình Thư mục Môi trường Thực thi (Runtime Directories)
+# @description: Khai báo các đường dẫn thư mục lưu trữ trạng thái hoạt động, dữ liệu làm việc tạm thời, checkpoint và thư mục lưu trữ các báo cáo / manifest đã xuất bản.
+# ==============================================================================
+
 [runtime]
+# @doc: Thư mục gốc lưu trữ trạng thái bền vững của hệ thống (SQLite database state.sqlite, file state.json, audit log...).
 state_directory = "/var/lib/mti-digest"
+
+# @doc: Thư mục lưu các file xử lý trung gian, file nháp tạm thời trong quá trình pipeline thực thi.
 work_directory = "/var/lib/mti-digest/work"
+
+# @doc: Thư mục lưu trữ các bản báo cáo markdown đã kết xuất và manifest kiểm toán sau mỗi đợt chạy.
 report_directory = "/var/lib/mti-digest/reports"
+

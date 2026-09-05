@@ -1,11 +1,31 @@
+# ==============================================================================
+# @title: Cấu hình Kết nối & Xác thực Dịch vụ Ngoại vi (External Providers)
+# @description: Quản lý thông số kỹ thuật và biến môi trường xác thực cho các dịch vụ bên ngoài, bao gồm Telegram User Client (MTProto), Telegram Bot API và đường dẫn nhị phân/mô hình AI engine.
+# ==============================================================================
+
 [providers.telegram]
+# @doc: ID ứng dụng Telegram client (lấy từ my.telegram.org qua biến môi trường ${MTI_API_ID}).
 api_id = "${MTI_API_ID}"
+
+# @doc: Chuỗi Hash bí mật của Telegram client (qua biến môi trường ${MTI_API_HASH}).
 api_hash = "${MTI_API_HASH}"
+
+# @doc: Chuỗi phiên đăng nhập (session string) của tài khoản User đọc tin tức (qua biến môi trường ${MTI_SOURCE_SESSION}).
 session = "${MTI_SOURCE_SESSION}"
+
+# @doc: Tên username hoặc ID kênh Telegram nguồn cần lắng nghe (qua biến môi trường ${MTI_SOURCE_CHANNEL}).
 source_channel = "${MTI_SOURCE_CHANNEL}"
+
+# @doc: Token xác thực của Telegram Bot dùng để gửi báo cáo đầu ra (qua biến môi trường ${MTI_BOT_TOKEN}).
 bot_token = "${MTI_BOT_TOKEN}"
+
+# @doc: ID hoặc username nhóm chat/kênh Telegram nhận báo cáo và cảnh báo (qua biến môi trường ${MTI_DESTINATION_CHAT}).
 destination_chat = "${MTI_DESTINATION_CHAT}"
 
 [providers.codex]
+# @doc: Đường dẫn tới file thực thi nhị phân của Codex/LLM CLI runner (qua biến môi trường ${MTI_CODEX_BIN}).
 binary = "${MTI_CODEX_BIN}"
+
+# @doc: Tên mô hình AI được chỉ định sử dụng để phân tích tin tức (ví dụ: 'gpt-5.6-luna').
 model = "gpt-5.6-luna"
+

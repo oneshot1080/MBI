@@ -245,6 +245,7 @@ def _git(checkout: Path, *arguments: str) -> str:
         shell=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     return completed.stdout
 

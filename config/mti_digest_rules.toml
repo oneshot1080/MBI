@@ -1,28 +1,59 @@
+# ==============================================================================
+# @title: Bộ quy tắc nghiệp vụ An ninh mạng MTI (Cybersecurity Ruleset & Catalogs)
+# @description: Quy tắc nghiệp vụ an ninh mạng cho kênh MTI Security, chứa danh mục các thực thể/hãng công nghệ cần theo dõi (vendors, platforms, products), chính sách điểm CVSS, trọng số mức ưu tiên và các quy tắc phát hiện lỗ hổng/mã độc.
+# ==============================================================================
+
 [rules]
 
 [rules.priorities]
+# @doc: Trọng số số học mức độ ưu tiên Khẩn cấp (Critical).
 critical = 100
+# @doc: Trọng số số học mức độ ưu tiên Cao (High).
 high = 80
+# @doc: Trọng số số học mức độ ưu tiên Trung bình (Medium).
 medium = 50
+# @doc: Trọng số số học mức độ ưu tiên Thấp (Low).
 low = 20
 
 [rules.evidence_policy]
+# @doc: Chính sách yêu cầu bằng chứng đối với mã độc mới ('require-source-and-behavior' yêu cầu có nguồn tin cậy và mô tả hành vi).
 malware_novelty = "require-source-and-behavior"
 
 [rules.numeric_ranges]
+# @doc: Dải giá trị điểm số đánh giá lỗ hổng CVSS hợp lệ (từ 0.0 đến 10.0).
 cvss_min = [0.0, 10.0]
 
 [rules.catalogs]
+# @doc: Danh mục thực thể các sản phẩm phần mềm, hệ điều hành phổ biến cần giám sát (Windows, Linux, iOS, Chrome...).
 popular_products = ["Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Keycloak", "CyberArk", "Citrix"]
+
+# @doc: Danh mục thực thể các nền tảng doanh nghiệp trọng yếu (Kubernetes, Docker, vSphere, Oracle, SQL Server...).
 enterprise_platforms = ["Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Windows Server", "Active Directory", "Microsoft Entra ID", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "OpenSSL", "OpenSSH", "Apache HTTP Server", "Apache Tomcat", "nginx", "Microsoft IIS", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Ping Identity", "Keycloak", "CyberArk", "Citrix", "F5 BIG-IP", "Cloudflare"]
+
+# @doc: Danh mục thực thể các hãng công nghệ lớn cần giám sát (Microsoft, Cisco, Oracle, Fortinet, Palo Alto, Google...).
 technology_vendors = ["Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm"]
+
+# @doc: Danh mục thực thể các giải pháp công nghệ ngân hàng lõi & thanh toán (SWIFT, ISO 20022, Temenos, Finacle, HSM...).
 banking_technology = ["SWIFT", "ISO 20022", "Temenos Transact", "Temenos", "Oracle FLEXCUBE", "Finacle", "FIS", "Fiserv", "Jack Henry", "Mambu", "Thought Machine", "T24", "IBM MQ", "Apache Kafka", "MuleSoft", "Kong", "Apigee", "Thales HSM", "Utimaco HSM", "Entrust", "nCipher", "PCI DSS", "EMV", "3-D Secure", "Visa", "Mastercard", "ATM", "POS", "payment gateway", "payment switch", "card management", "core banking", "digital banking", "mobile banking", "open banking", "banking API", "fraud detection"]
+
+# @doc: Danh mục thực thể các quốc gia khu vực Châu Á - Đông Nam Á cần ưu tiên cảnh báo.
 asia_sea_countries = ["Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste"]
+
+# @doc: Từ khoá thực thể mục tiêu ngân hàng, tổ chức tài chính.
 banking_targets = ["banks", "financial institutions"]
+
+# @doc: Nền tảng di động Android.
 android_platforms = ["Android"]
+
+# @doc: Mục tiêu ví điện tử.
 e_wallet_targets = ["e-wallets", "mobile wallets"]
+
+# @doc: Mục tiêu định danh điện tử.
 e_id_targets = ["e-ID", "digital identity"]
+
+# @doc: Mục tiêu cổng dịch vụ công trực tuyến.
 public_service_targets = ["government portals", "public services"]
+
 
 [[rules.entries]]
 id = "vulnerability-high"

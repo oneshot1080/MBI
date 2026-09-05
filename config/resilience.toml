@@ -1,5 +1,18 @@
+# ==============================================================================
+# @title: Cấu hình Cơ chế Chịu lỗi & Thử lại (Fault Tolerance & Retry Policy)
+# @description: Thiết lập thời gian chờ tối đa và số lần thử lại tự động khi gọi AI CLI và gửi tin qua Telegram API, đảm bảo pipeline vận hành bền bỉ khi mạng chập chờn hoặc API bị chậm.
+# ==============================================================================
+
 [resilience]
+# @doc: Thời gian tối đa (giây) chờ tiến trình AI CLI thực thi trước khi ngắt kết nối (mặc định: 600 giây = 10 phút).
 codex_timeout_seconds = 600
+
+# @doc: Số lần thử lại tối đa nếu tiến trình AI CLI gặp lỗi thoát hoặc timeout (mặc định: 1 lần).
 codex_max_attempts = 1
+
+# @doc: Số lần thử lại tối đa khi gửi tin nhắn báo cáo qua Telegram API thất bại (mặc định: 3 lần).
 delivery_max_attempts = 3
+
+# @doc: Thời gian chờ (giây) giữa các lần thử lại gửi tin nhắn qua Telegram (mặc định: 2.0 giây).
 delivery_retry_delay_seconds = 2.0
+

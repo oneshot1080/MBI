@@ -193,6 +193,21 @@ def test_config_bundle_renders_only_controlled_editor_inputs() -> None:
     ]
 
 
+def test_config_bundle_parameter_inputs_render_and_update() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/config_bundle.py").run()
+    assert not app.exception
+    assert any("Giá trị cho service.mode" in item.label for item in app.text_input)
+    assert any("service.active_days [1]" in item.label for item in app.text_input)
+
+    mode_input = next(item for item in app.text_input if item.label == "Giá trị cho service.mode")
+    mode_input.set_value("realtime").run()
+    assert not app.exception
+    toml_area = next(item for item in app.text_area if item.label == "TOML member")
+    assert 'mode = "realtime"' in toml_area.value
+
+
+
 def test_config_bundle_renders_fixed_preview_success_before_activation(
     monkeypatch: object,
 ) -> None:
