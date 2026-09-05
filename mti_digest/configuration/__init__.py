@@ -19,10 +19,26 @@ from .models import (
     TelegramProviderConfig,
     TriggerSchedule,
 )
+from .profiles import (
+    DEFAULT_PROFILES,
+    ChannelProfile,
+    delete_profile,
+    get_profile,
+    get_profiles_storage_path,
+    load_profiles,
+    read_env_var_from_system_files,
+    resolve_channel_value,
+    resolve_profile_config_path,
+    resolve_profile_ruleset_path,
+    save_profiles,
+    upsert_profile,
+)
 
 __all__ = [
+    "ChannelProfile",
     "CodexProviderConfig",
     "ComponentConfig",
+    "DEFAULT_PROFILES",
     "IncidentMode",
     "IncidentPolicyConfig",
     "PipelineConfig",
@@ -37,5 +53,15 @@ __all__ = [
     "ServiceConfig",
     "TelegramProviderConfig",
     "TriggerSchedule",
+    "delete_profile",
+    "get_profile",
+    "get_profiles_storage_path",
     "load_production_config",
+    "load_profiles",
+    "read_env_var_from_system_files",
+    "resolve_channel_value",
+    "resolve_profile_config_path",
+    "resolve_profile_ruleset_path",
+    "save_profiles",
+    "upsert_profile",
 ]

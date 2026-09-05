@@ -36,6 +36,10 @@ from mti_digest.composition.registry import (
 )
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
+from mti_digest.configuration.profiles import (
+    get_profile,
+    resolve_profile_config_path,
+)
 from mti_digest.domain.models import (
     AnalysisPolicy,
     AnalysisRule,
@@ -47,7 +51,8 @@ from mti_digest.domain.models import (
     ReportContext,
     RunOutcome,
 )
-from mti_digest.errors import StateError
+from mti_digest.domain.profile import ChannelProfile
+from mti_digest.errors import ConfigError, StateError
 from mti_digest.runtime.dispatch import DispatchPolicy
 from mti_digest.runtime.realtime import RealtimeRuntime
 
@@ -66,6 +71,17 @@ class Application:
     _dispatch_policy_builder: Callable[[ProductionConfig], DispatchPolicy]
     _state_dir: Path
     _operational_store: OperationalStore | None = None
+    _profile: ChannelProfile | None = None
+
+    @property
+    def profile(self) -> ChannelProfile | None:
+        """The associated channel profile, if built from or bound to one."""
+        return self._profile
+
+    @property
+    def profile_id(self) -> str:
+        """The profile ID string, defaulting to 'mti'."""
+        return self._profile.id if self._profile is not None else "mti"
 
     async def bootstrap(self) -> Checkpoint:
         existing = self._repositories.checkpoints.load()
@@ -232,7 +248,11 @@ class ApplicationFactory:
         self._registry = registry
         self._state_dir = state_dir
 
-    def create(self, config: ProductionConfig) -> Application:
+    def create(
+        self,
+        config: ProductionConfig,
+        profile: ChannelProfile | None = None,
+    ) -> Application:
         repositories = self._registry.state_stores.resolve(config.components.state_store)(
             self._state_dir
         )
@@ -256,6 +276,7 @@ class ApplicationFactory:
                 config.service.realtime.dispatch_policy
             ),
             _state_dir=self._state_dir,
+            _profile=profile,
         )
 
 
@@ -265,13 +286,37 @@ def build_application(
     *,
     state_dir: Path | None = None,
     registry: ComponentRegistry | None = None,
+    profile: ChannelProfile | None = None,
 ) -> Application:
     """Load one bundle and assemble its graph through an explicitly-owned registry."""
     config = load_production_config(config_path, environ)
     return ApplicationFactory(
         registry or create_builtin_registry(),
         state_dir if state_dir is not None else config.runtime.state_directory,
-    ).create(config)
+    ).create(config, profile=profile)
+
+
+def build_profile_application(
+    profile_id: str,
+    environ: Mapping[str, str],
+    *,
+    config_root: Path | None = None,
+    storage_path: Path | None = None,
+    state_dir: Path | None = None,
+    registry: ComponentRegistry | None = None,
+) -> Application:
+    """Resolve a ChannelProfile by ID, load its config bundle, and assemble the application."""
+    profile = get_profile(profile_id, storage_path)
+    if profile is None:
+        raise ConfigError(f"unknown channel profile: {profile_id}")
+    config_path = resolve_profile_config_path(profile, config_root)
+    return build_application(
+        config_path,
+        environ,
+        state_dir=state_dir,
+        registry=registry,
+        profile=profile,
+    )
 
 
 def _analysis_policy(config: ProductionConfig) -> AnalysisPolicy:
@@ -306,4 +351,4 @@ def _json_value(value: object) -> JsonValue:
     raise ValueError(f"unsupported configured JSON value: {type(value).__name__}")
 
 
-__all__ = ["Application", "ApplicationFactory", "build_application"]
+__all__ = ["Application", "ApplicationFactory", "build_application", "build_profile_application"]

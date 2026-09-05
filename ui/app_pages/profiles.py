@@ -631,16 +631,26 @@ with tab_schedule:
         if not confirm_save_profile:
             st.warning("Vui lòng xác nhận trước khi lưu.")
         else:
-            profile.name = edit_name.strip()
-            profile.domain = edit_domain.strip()
-            profile.description = edit_desc.strip()
-            profile.status = edit_status
-            profile.schedule_active_hours = edit_hours.strip()
-            profile.schedule_interval_minutes = int(edit_interval_choice)
-            profile.source_channel = edit_source_chan.strip()
-            profile.destination_chat = edit_dest_chat.strip()
+            updated_profile = ChannelProfile(
+                id=profile.id,
+                name=edit_name.strip(),
+                domain=edit_domain.strip(),
+                description=edit_desc.strip(),
+                status=edit_status,
+                source_type=profile.source_type,
+                source_channel=edit_source_chan.strip(),
+                destination_chat=edit_dest_chat.strip(),
+                analyzer_vendor=profile.analyzer_vendor,
+                analyzer_model=profile.analyzer_model,
+                extract_prompt=profile.extract_prompt,
+                synthesize_prompt=profile.synthesize_prompt,
+                ruleset_file=profile.ruleset_file,
+                config_file=profile.config_file,
+                schedule_active_hours=edit_hours.strip(),
+                schedule_interval_minutes=int(edit_interval_choice),
+            )
 
-            profiles_manager.upsert_profile(profile)
+            profiles_manager.upsert_profile(updated_profile)
             st.success("Configuration change was committed successfully.")
             st.rerun()
 

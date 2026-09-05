@@ -1,0 +1,56 @@
+"""Domain entity representing an isolated monitoring channel profile."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelProfile:
+    """Provider-neutral representation of a configured monitoring profile."""
+
+    id: str
+    name: str
+    domain: str
+    description: str
+    status: str
+    source_type: str
+    source_channel: str
+    destination_chat: str
+    analyzer_vendor: str
+    analyzer_model: str
+    extract_prompt: str
+    synthesize_prompt: str
+    ruleset_file: str
+    config_file: str
+    schedule_active_hours: str
+    schedule_interval_minutes: int
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the profile to a serializable dictionary."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ChannelProfile:
+        """Construct a ChannelProfile from a dictionary/mapping with safe fallbacks."""
+        return cls(
+            id=str(data.get("id", "")).strip(),
+            name=str(data.get("name", "")).strip(),
+            domain=str(data.get("domain", "")).strip(),
+            description=str(data.get("description", "")).strip(),
+            status=str(data.get("status", "Active")).strip(),
+            source_type=str(data.get("source_type", "telegram")).strip(),
+            source_channel=str(data.get("source_channel", "")).strip(),
+            destination_chat=str(data.get("destination_chat", "")).strip(),
+            analyzer_vendor=str(data.get("analyzer_vendor", "codex")).strip(),
+            analyzer_model=str(data.get("analyzer_model", "gpt-5.6-luna")).strip(),
+            extract_prompt=str(data.get("extract_prompt", "")).strip(),
+            synthesize_prompt=str(data.get("synthesize_prompt", "")).strip(),
+            ruleset_file=str(data.get("ruleset_file", "")).strip(),
+            config_file=str(data.get("config_file", "")).strip(),
+            schedule_active_hours=str(data.get("schedule_active_hours", "07:00 - 18:00")).strip(),
+            schedule_interval_minutes=int(data.get("schedule_interval_minutes", 60)),
+        )
+

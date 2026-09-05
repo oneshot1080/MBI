@@ -22,10 +22,15 @@ from mti_digest.application.incident_ports import (
     STATUS_MAX_LIMIT,
     IncidentAuditReader,
 )
-from mti_digest.composition.application import build_application
+from mti_digest.composition.application import build_application, build_profile_application
 from mti_digest.composition.builtins import open_audit_reader, run_state_migration
 from mti_digest.configuration.loader import load_production_config
 from mti_digest.configuration.models import ProductionConfig
+from mti_digest.configuration.profiles import (
+    get_profile,
+    load_profiles,
+    resolve_profile_config_path,
+)
 from mti_digest.deployment.systemd_compiler import SystemdCompiler
 from mti_digest.domain.models import Checkpoint, RunOutcome
 from mti_digest.errors import (
@@ -89,6 +94,9 @@ class CliDependencies:
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     load_config: Callable[[Path, Mapping[str, str]], ProductionConfig] = load_production_config
     load_application: Callable[[Path, Mapping[str, str]], ApplicationOperations] = build_application
+    load_profile_application: Callable[..., ApplicationOperations] | None = (
+        build_profile_application
+    )
     validate_runtime: Callable[[ProductionConfig], None] | None = None
     compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
     migrate_state: Callable[[Path, Path, Path], StateMigrationResult] | None = None
@@ -97,22 +105,91 @@ class CliDependencies:
     stderr: TextIO = field(default_factory=lambda: sys.stderr)
 
 
+def _handle_profiles_command(dependencies: CliDependencies) -> int:
+    profiles_list = load_profiles()
+    lines = [
+        f"{'ID':<10} {'STATUS':<10} {'DOMAIN':<32} {'RULES':<25} {'CONFIG'}",
+        "-" * 95,
+    ]
+    for p in profiles_list:
+        lines.append(
+            f"{p.id:<10} {p.status:<10} {p.domain:<32} {p.ruleset_file:<25} {p.config_file}"
+        )
+    _write(dependencies.stdout, "\n".join(lines))
+    return EXIT_OK
+
+
+def _resolve_cli_paths(
+    arguments: argparse.Namespace, parser: argparse.ArgumentParser
+) -> tuple[str | None, Path | None]:
+    profile_id: str | None = getattr(arguments, "profile", None)
+    command: str = arguments.command
+    config_path: Path | None = None
+    if profile_id:
+        profile_obj = get_profile(profile_id)
+        if profile_obj is None:
+            raise ConfigError(f"unknown channel profile: {profile_id}")
+        config_path = resolve_profile_config_path(profile_obj)
+    elif getattr(arguments, "config", None) is not None:
+        config_path = Path(arguments.config)
+    elif command in ("status", "incident-status", "incident-show", "incident-explain"):
+        config_path = None
+    else:
+        parser.error("either --config or --profile is required")
+    return profile_id, config_path
+
+
+def _dispatch_application_command(
+    command: str,
+    application: ApplicationOperations,
+    arguments: argparse.Namespace,
+    dependencies: CliDependencies,
+) -> None:
+    if command == "validate":
+        (dependencies.validate_runtime or _validate_runtime)(application.config)
+        _write(dependencies.stdout, "configuration valid")
+    elif command == "bootstrap":
+        checkpoint = asyncio.run(application.bootstrap())
+        _write(
+            dependencies.stdout,
+            f"bootstrap complete: checkpoint {checkpoint.last_processed_message_id}",
+        )
+    elif command == "probe-delivery":
+        asyncio.run(application.probe())
+        _write(dependencies.stdout, "delivery probe complete")
+    elif command == "realtime":
+        if application.config.service.mode != "realtime":
+            raise ConfigError("realtime command requires service.mode = 'realtime'")
+        asyncio.run(_run_realtime(application))
+    else:
+        outcome = asyncio.run(application.run(dry_run=arguments.dry_run))
+        if outcome.status != "no_new_messages":
+            _write(dependencies.stdout, f"run {outcome.status}: {outcome.run_id}")
+
+
 def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None) -> int:
     dependencies = deps or CliDependencies()
     parser = _parser()
     try:
         arguments = parser.parse_args(argv)
         command = arguments.command
+
+        if command == "profiles":
+            return _handle_profiles_command(dependencies)
+
+        profile_id, config_path = _resolve_cli_paths(arguments, parser)
+
         if command == "status":
             state_dir = _state_dir(dependencies.environ)
-            if arguments.config is not None:
-                config = dependencies.load_config(Path(arguments.config), dependencies.environ)
+            if config_path is not None:
+                config = dependencies.load_config(config_path, dependencies.environ)
                 state_dir = config.runtime.state_directory
             _print_status(dependencies, state_dir)
             return EXIT_OK
         if command in ("incident-status", "incident-show", "incident-explain"):
-            return _run_incident_command(dependencies, arguments)
-        config_path = Path(arguments.config)
+            return _run_incident_command(dependencies, arguments, config_path=config_path)
+
+        assert config_path is not None
         if command == "compile-deployment":
             config = dependencies.load_config(config_path, dependencies.environ)
             (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
@@ -130,27 +207,12 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             )
             return EXIT_OK
 
-        application = dependencies.load_application(config_path, dependencies.environ)
-        if command == "validate":
-            (dependencies.validate_runtime or _validate_runtime)(application.config)
-            _write(dependencies.stdout, "configuration valid")
-        elif command == "bootstrap":
-            checkpoint = asyncio.run(application.bootstrap())
-            _write(
-                dependencies.stdout,
-                f"bootstrap complete: checkpoint {checkpoint.last_processed_message_id}",
-            )
-        elif command == "probe-delivery":
-            asyncio.run(application.probe())
-            _write(dependencies.stdout, "delivery probe complete")
-        elif command == "realtime":
-            if application.config.service.mode != "realtime":
-                raise ConfigError("realtime command requires service.mode = 'realtime'")
-            asyncio.run(_run_realtime(application))
+        if profile_id and dependencies.load_profile_application is not None:
+            application = dependencies.load_profile_application(profile_id, dependencies.environ)
         else:
-            outcome = asyncio.run(application.run(dry_run=arguments.dry_run))
-            if outcome.status != "no_new_messages":
-                _write(dependencies.stdout, f"run {outcome.status}: {outcome.run_id}")
+            application = dependencies.load_application(config_path, dependencies.environ)
+
+        _dispatch_application_command(command, application, arguments, dependencies)
         return EXIT_OK
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 1
@@ -193,17 +255,27 @@ def _parser() -> argparse.ArgumentParser:
         ("migrate-state", "import validated legacy filesystem state into sqlite"),
         ("realtime", "run realtime monitoring with catch-up and graceful flush"),
         ("status", "show local state and latest manifest"),
+        ("profiles", "list all configured channel profiles and their statuses"),
         ("incident-status", "list recent incidents without raw message text"),
         ("incident-show", "show one incident by exact incident id"),
         ("incident-explain", "explain one observation decision by exact message id"),
     ):
         command = subcommands.add_parser(name, help=help_text)
+        if name == "profiles":
+            continue
         if name in ("status", "incident-status", "incident-show", "incident-explain"):
             command.add_argument(
                 "--config",
                 type=Path,
                 required=False,
                 help="optional production config used to locate state",
+            )
+            command.add_argument(
+                "--profile",
+                "-p",
+                type=str,
+                required=False,
+                help="channel profile ID to target (e.g. mti, sni)",
             )
             command.add_argument(
                 "--state-db",
@@ -213,7 +285,14 @@ def _parser() -> argparse.ArgumentParser:
             )
         else:
             command.add_argument(
-                "--config", type=Path, required=True, help="production config entrypoint"
+                "--config", type=Path, required=False, help="production config entrypoint"
+            )
+            command.add_argument(
+                "--profile",
+                "-p",
+                type=str,
+                required=False,
+                help="channel profile ID to target (e.g. mti, sni)",
             )
         if name == "compile-deployment":
             command.add_argument(
@@ -296,9 +375,11 @@ def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
         raise
 
 
-def _run_incident_command(deps: CliDependencies, arguments: argparse.Namespace) -> int:
+def _run_incident_command(
+    deps: CliDependencies, arguments: argparse.Namespace, config_path: Path | None = None
+) -> int:
     """Dispatch read-only incident audit commands without touching runtime state."""
-    database = _audit_database(deps, arguments)
+    database = _audit_database(deps, arguments, config_path=config_path)
     reader = (deps.open_audit_reader or open_audit_reader)(database)
     command = arguments.command
     if command == "incident-status":
@@ -310,13 +391,17 @@ def _run_incident_command(deps: CliDependencies, arguments: argparse.Namespace) 
     return EXIT_OK
 
 
-def _audit_database(deps: CliDependencies, arguments: argparse.Namespace) -> Path:
+def _audit_database(
+    deps: CliDependencies, arguments: argparse.Namespace, config_path: Path | None = None
+) -> Path:
     state_db = getattr(arguments, "state_db", None)
     if state_db is not None:
         return Path(state_db)
-    config = getattr(arguments, "config", None)
-    if config is not None:
-        loaded = deps.load_config(Path(config), deps.environ)
+    target_config = config_path or (
+        Path(arguments.config) if getattr(arguments, "config", None) is not None else None
+    )
+    if target_config is not None:
+        loaded = deps.load_config(target_config, deps.environ)
         return loaded.runtime.state_directory / _SQLITE_STATE_FILENAME
     return _state_dir(deps.environ) / _SQLITE_STATE_FILENAME
 

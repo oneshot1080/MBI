@@ -9,213 +9,41 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from mti_digest.configuration.profiles import (
+    DEFAULT_PROFILES,
+    delete_profile,
+    get_profile,
+    get_profiles_storage_path,
+    load_profiles,
+    read_env_var_from_system_files,
+    resolve_channel_value,
+    resolve_profile_config_path,
+    resolve_profile_ruleset_path,
+    save_profiles,
+    upsert_profile,
+)
+from mti_digest.domain.profile import ChannelProfile
 from ui._lib.config_bundle import resolve_state_dir
 
-_DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
-_PROFILES_FILE_NAME = "channel_profiles.json"
-
-
-@dataclass
-class ChannelProfile:
-    """Configuration and state model for a distinct monitoring channel."""
-
-    id: str
-    name: str
-    domain: str
-    description: str
-    status: str
-    source_type: str
-    source_channel: str
-    destination_chat: str
-    analyzer_vendor: str
-    analyzer_model: str
-    extract_prompt: str
-    synthesize_prompt: str
-    ruleset_file: str
-    config_file: str
-    schedule_active_hours: str
-    schedule_interval_minutes: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> ChannelProfile:
-        return cls(
-            id=str(data.get("id", "")).strip(),
-            name=str(data.get("name", "")).strip(),
-            domain=str(data.get("domain", "")).strip(),
-            description=str(data.get("description", "")).strip(),
-            status=str(data.get("status", "Active")).strip(),
-            source_type=str(data.get("source_type", "telegram")).strip(),
-            source_channel=str(data.get("source_channel", "")).strip(),
-            destination_chat=str(data.get("destination_chat", "")).strip(),
-            analyzer_vendor=str(data.get("analyzer_vendor", "codex")).strip(),
-            analyzer_model=str(data.get("analyzer_model", "gpt-5.6-luna")).strip(),
-            extract_prompt=str(data.get("extract_prompt", "")).strip(),
-            synthesize_prompt=str(data.get("synthesize_prompt", "")).strip(),
-            ruleset_file=str(data.get("ruleset_file", "")).strip(),
-            config_file=str(data.get("config_file", "")).strip(),
-            schedule_active_hours=str(data.get("schedule_active_hours", "07:00 - 18:00")).strip(),
-            schedule_interval_minutes=int(data.get("schedule_interval_minutes", 60)),
-        )
-
-
-DEFAULT_PROFILES: list[ChannelProfile] = [
-    ChannelProfile(
-        id="mti",
-        name="MTI — An ninh mạng & Mã độc",
-        domain="Cyber Threat Intelligence",
-        description="Giám sát tin tặc, lỗ hổng CVE, mã độc APT, và các chiến dịch tấn công nhắm vào hạ tầng ngân hàng.",
-        status="Active",
-        source_type="telegram",
-        source_channel="${MTI_SOURCE_CHANNEL}",
-        destination_chat="${MTI_DESTINATION_CHAT}",
-        analyzer_vendor="codex",
-        analyzer_model="gpt-5.6-luna",
-        extract_prompt="mti_digest/prompts/extract.md",
-        synthesize_prompt="mti_digest/prompts/synthesize.md",
-        ruleset_file="mti_digest_rules.toml",
-        config_file="production.toml",
-        schedule_active_hours="07:00 - 18:00",
-        schedule_interval_minutes=60,
-    ),
-    ChannelProfile(
-        id="sni",
-        name="SNI — Chất lượng dịch vụ & CSKH",
-        domain="Service Quality & CSKH",
-        description="Giám sát sự cố dịch vụ MB Bank, lỗi chuyển tiền 247, gián đoạn kết nối Mobile App và khiếu nại CSKH.",
-        status="Active",
-        source_type="telegram",
-        source_channel="${SNI_SOURCE_CHANNEL}",
-        destination_chat="${SNI_DESTINATION_CHAT}",
-        analyzer_vendor="codex",
-        analyzer_model="gpt-5.6-luna",
-        extract_prompt="mti_digest/prompts/extract_sni.md",
-        synthesize_prompt="mti_digest/prompts/synthesize_sni.md",
-        ruleset_file="sni_service_rules.toml",
-        config_file="production_sni.toml",
-        schedule_active_hours="08:00 - 19:00",
-        schedule_interval_minutes=10,
-    ),
+__all__ = [
+    "ChannelProfile",
+    "DEFAULT_PROFILES",
+    "delete_profile",
+    "format_checkpoint_timestamp",
+    "get_profile",
+    "get_profile_metrics",
+    "get_profiles_storage_path",
+    "load_profiles",
+    "read_env_var_from_system_files",
+    "resolve_channel_value",
+    "resolve_profile_config_path",
+    "resolve_profile_ruleset_path",
+    "save_profiles",
+    "upsert_profile",
 ]
-
-
-def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
-    """Resolve the storage JSON file for channel profiles."""
-    dir_path = base_dir or _DEFAULT_CONFIG_DIR
-    return dir_path / _PROFILES_FILE_NAME
-
-
-def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
-    """Load channel profiles from disk, falling back to default definitions."""
-    target = storage_path or get_profiles_storage_path()
-    if not target.exists():
-        return [ChannelProfile.from_dict(p.to_dict()) for p in DEFAULT_PROFILES]
-
-    try:
-        raw_text = target.read_text(encoding="utf-8")
-        parsed = json.loads(raw_text)
-        profile_items = parsed.get("profiles", [])
-        if not isinstance(profile_items, list) or not profile_items:
-            return [ChannelProfile.from_dict(p.to_dict()) for p in DEFAULT_PROFILES]
-        return [ChannelProfile.from_dict(item) for item in profile_items]
-    except Exception:
-        return [ChannelProfile.from_dict(p.to_dict()) for p in DEFAULT_PROFILES]
-
-
-def save_profiles(profiles: list[ChannelProfile], storage_path: Path | None = None) -> None:
-    """Save channel profiles to storage."""
-    target = storage_path or get_profiles_storage_path()
-    payload = {"profiles": [p.to_dict() for p in profiles]}
-    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-def get_profile(profile_id: str, storage_path: Path | None = None) -> ChannelProfile | None:
-    """Find a channel profile by unique ID."""
-    for p in load_profiles(storage_path):
-        if p.id == profile_id:
-            return p
-    return None
-
-
-def upsert_profile(profile: ChannelProfile, storage_path: Path | None = None) -> None:
-    """Insert or update a channel profile in storage."""
-    profiles = load_profiles(storage_path)
-    updated = False
-    new_list: list[ChannelProfile] = []
-    for p in profiles:
-        if p.id == profile.id:
-            new_list.append(profile)
-            updated = True
-        else:
-            new_list.append(p)
-    if not updated:
-        new_list.append(profile)
-    save_profiles(new_list, storage_path)
-
-
-def delete_profile(profile_id: str, storage_path: Path | None = None) -> bool:
-    """Delete a channel profile by ID. Default profiles mti and sni cannot be deleted."""
-    if profile_id in ("mti", "sni"):
-        return False
-    profiles = load_profiles(storage_path)
-    filtered = [p for p in profiles if p.id != profile_id]
-    if len(filtered) == len(profiles):
-        return False
-    save_profiles(filtered, storage_path)
-    return True
-
-
-def read_env_var_from_system_files(key: str) -> str | None:
-    """Attempt to read a specific environment variable from standard system env files."""
-    candidates = [
-        Path("/etc/mti-admin/mti-admin.env"),
-        Path("/etc/mti-digest/mti-digest.env"),
-    ]
-    for env_path in candidates:
-        if env_path.is_file():
-            try:
-                for line in env_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if "=" in line:
-                        k, v = line.split("=", 1)
-                        if k.strip() == key:
-                            cleaned = v.strip().strip("'\"")
-                            if cleaned:
-                                return cleaned
-            except Exception:
-                pass
-    return None
-
-
-def resolve_channel_value(raw_channel: str, profile_id: str = "") -> str:
-    """Resolve an environment variable template or return a friendly fallback."""
-    if not raw_channel:
-        return "Chưa cấu hình"
-    if raw_channel.startswith("${") and raw_channel.endswith("}"):
-        env_key = raw_channel[2:-1]
-        val = os.environ.get(env_key)
-        if val and val.strip():
-            return val.strip()
-
-        file_val = read_env_var_from_system_files(env_key)
-        if file_val and file_val.strip():
-            return file_val.strip()
-
-        # Friendly fallback if env var is not set on current machine
-        if "MTI" in env_key or profile_id == "mti":
-            return "Telegram Intel Feed"
-        if "SNI" in env_key or profile_id == "sni":
-            return "Telegram Service Feed"
-        return f"Kênh {profile_id.upper()}" if profile_id else raw_channel
-    return raw_channel
 
 
 def format_checkpoint_timestamp(ts: str | None) -> str:

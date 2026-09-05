@@ -520,3 +520,53 @@ def test_check_codex_auth_accepts_temporary_upstream_usage_limit(
     schema = tmp_path / "schema.json"
     schema.write_text("{}", encoding="utf-8")
     _check_codex_auth("codex", "gpt-5.6-luna", schema, 30)
+
+
+def test_cli_profiles_subcommand(cli) -> None:
+    deps, _application, _load_application, _load_config, stdout, _stderr = cli
+    assert main(["profiles"], deps) == 0
+    output = stdout.getvalue()
+    assert "ID" in output
+    assert "mti" in output
+    assert "sni" in output
+
+
+def test_cli_run_with_profile_flag(cli) -> None:
+    deps, application, _load_application, _load_config, _stdout, stderr = cli
+    load_profile_app = Mock(return_value=application)
+    profile_deps = CliDependencies(
+        environ=deps.environ,
+        load_config=deps.load_config,
+        load_application=deps.load_application,
+        load_profile_application=load_profile_app,
+        stdout=deps.stdout,
+        stderr=deps.stderr,
+    )
+    code = main(["run", "--dry-run", "--profile", "mti"], profile_deps)
+    assert code == 0, stderr.getvalue()
+    load_profile_app.assert_called_once_with("mti", deps.environ)
+    application.run.assert_awaited_once_with(dry_run=True)
+
+
+def test_cli_run_with_profile_flag_falls_back_to_load_application(cli) -> None:
+    deps, application, load_application, _load_config, _stdout, stderr = cli
+    fallback_deps = CliDependencies(
+        environ=deps.environ,
+        load_config=deps.load_config,
+        load_application=load_application,
+        load_profile_application=None,
+        stdout=deps.stdout,
+        stderr=deps.stderr,
+    )
+    code = main(["run", "--dry-run", "--profile", "mti"], fallback_deps)
+    assert code == 0, stderr.getvalue()
+    load_application.assert_called_once()
+    application.run.assert_awaited_once_with(dry_run=True)
+
+
+def test_cli_run_with_unknown_profile(cli) -> None:
+    deps, _application, _load_application, _load_config, _stdout, stderr = cli
+    exit_code = main(["run", "--profile", "unknown_profile_abc"], deps)
+    assert exit_code != 0
+    assert "unknown channel profile" in stderr.getvalue()
+

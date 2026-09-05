@@ -14,6 +14,7 @@ from mti_digest.domain.incidents import (
     IncidentDecision,
     ObservationFeatures,
 )
+from mti_digest.domain.profile import ChannelProfile as ChannelProfile
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
