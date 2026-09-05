@@ -660,15 +660,24 @@ for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-s
         print(f'{p}: NOT FOUND')
 "
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
-from ui._lib.incident_feed import get_source_and_vendor_status, load_incident_cards, _connect_sqlite_ro
-from pathlib import Path
-print('--- RUNNING AS MTI-ADMIN ---')
-for prof in ['mti', 'sni']:
-    print(f'prof={prof} tele={get_source_and_vendor_status(profile_id=prof)}')
-    cards = load_incident_cards(profile_id=prof)
-    print(f'prof={prof} cards_count={len(cards)}')
-    for c in cards[:3]:
-        print(f'  card: {c.incident_id} | {c.event_type} | {c.severity}')
+import sqlite3, os
+for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-state.sqlite']:
+    print(f'Checking {p}:')
+    try:
+        conn = sqlite3.connect(p)
+        print('  direct connect OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
+    except Exception as e:
+        print('  direct connect ERROR:', type(e), e)
+    try:
+        conn = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
+        print('  mode=ro OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
+    except Exception as e:
+        print('  mode=ro ERROR:', type(e), e)
+    try:
+        conn = sqlite3.connect(f'file:{p}?mode=ro&immutable=1', uri=True)
+        print('  immutable=1 OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
+    except Exception as e:
+        print('  immutable=1 ERROR:', type(e), e)
 "
         return
     fi
