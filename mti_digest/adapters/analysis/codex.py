@@ -203,11 +203,29 @@ class CodexCliAnalyzer:
 
     @staticmethod
     def _normalize_extraction(payload: JsonObject) -> JsonObject:
-        accounts = payload.get("accounts")
-        if not isinstance(accounts, Mapping):
+        raw_accounts = payload.get("accounts")
+        if isinstance(raw_accounts, Mapping):
+            account_items = list(raw_accounts.values())
+        elif isinstance(raw_accounts, list):
+            account_items = raw_accounts
+        else:
             return payload
         normalized = dict(payload)
-        normalized["accounts"] = list(accounts.values())
+        normalized_accounts = []
+        for account in account_items:
+            if isinstance(account, Mapping):
+                acc = dict(account)
+                disp = acc.get("disposition")
+                rules = acc.get("matched_rule_ids")
+                if disp == "matched" and not rules:
+                    acc["disposition"] = "excluded"
+                    acc["matched_rule_ids"] = []
+                elif disp in ("excluded", "duplicate") and rules:
+                    acc["matched_rule_ids"] = []
+                normalized_accounts.append(acc)
+            else:
+                normalized_accounts.append(account)
+        normalized["accounts"] = normalized_accounts
         return normalized
 
     @staticmethod

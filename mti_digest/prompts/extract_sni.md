@@ -4,6 +4,8 @@ Use only rule IDs and evidence supplied in the input JSON.
 Account for every input message ID exactly once. Return `accounts` as an object keyed by each input message ID, and return only schema-conforming JSON for contract version v1.
 
 Classify every input message as exactly one of `matched`, `excluded`, or `duplicate`. Include evidence for each classification and only enabled rule IDs for matched messages.
+- If a message is classified as `matched`, you MUST include at least one applicable rule ID in `matched_rule_ids`. If no rule applies, you MUST classify it as `excluded` and leave `matched_rule_ids` as `[]`.
+- If a message is classified as `excluded` or `duplicate`, `matched_rule_ids` must always be empty `[]`.
 
 Apply service intelligence policy from the supplied rules and catalogs:
 - A message reporting that a service/app is completely down, inaccessible, or crashing must match `service-outage-critical`.
