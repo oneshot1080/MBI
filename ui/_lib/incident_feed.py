@@ -70,7 +70,7 @@ def _derive_severity(event_type: str, facts: list[dict[str, Any]]) -> str:
     has_high = False
 
     ev_lower = event_type.lower()
-    if any(k in ev_lower for k in ("rce", "critical", "zero-day", "root", "bypass")):
+    if any(k in ev_lower for k in ("rce", "critical", "zero-day", "root", "bypass", "outage", "gián đoạn", "ngừng trệ", "đình trệ")):
         return "CRITICAL"
 
     for fact in facts:
@@ -91,15 +91,15 @@ def _derive_severity(event_type: str, facts: list[dict[str, Any]]) -> str:
             except Exception:
                 pass
         if any(
-            k in val for k in ("rce", "remote code execution", "critical", "elevation of privilege")
+            k in val for k in ("rce", "remote code execution", "critical", "elevation of privilege", "outage", "sập hệ thống", "mất kết nối")
         ):
             has_critical = True
-        elif any(k in val for k in ("high", "exploit in the wild", "active exploitation")):
+        elif any(k in val for k in ("high", "exploit in the wild", "active exploitation", "lỗi chuyển tiền", "treo app")):
             has_high = True
 
     if has_critical:
         return "CRITICAL"
-    if has_high or any(k in ev_lower for k in ("vulnerability", "malware", "high")):
+    if has_high or any(k in ev_lower for k in ("vulnerability", "malware", "high", "sự cố", "lỗi")):
         return "HIGH"
     return "MEDIUM"
 
@@ -132,14 +132,17 @@ def _extract_incident_entities(
 
         if ftype in ("threat_actor", "actor", "attacker") and not threat_actor and val:
             threat_actor = val
-        elif ftype in ("target", "victim", "sector") and val and val not in targets:
+        elif ftype in ("target", "victim", "sector", "channel", "kênh") and val and val not in targets:
             targets.append(val)
         elif ftype in ("cve", "vulnerability_id") and val and val not in cves:
             cves.append(val)
-        elif ftype in ("product", "vendor", "platform") and val and val not in products:
+        elif ftype in ("product", "vendor", "platform", "banking_service", "service", "dịch vụ", "hệ thống") and val and val not in products:
             products.append(val)
+        elif ftype in ("error_code", "mã lỗi", "lỗi", "issue") and val and val not in targets:
+            targets.append(val)
 
     return threat_actor, targets, cves, products, evidence_list
+
 
 
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
@@ -175,6 +178,7 @@ def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
     limit: int = 50,
+    profile_id: str = "mti",
 ) -> list[IncidentCard]:
     """Safely query incidents and build cards with clickable source links.
 
@@ -182,7 +186,15 @@ def load_incident_cards(
     """
     if database_path is None:
         state_dir = resolve_state_dir("", os.environ)
-        database_path = state_dir / "mti-state.sqlite"
+        if profile_id == "sni":
+            candidate_dbs = [
+                state_dir / "sni" / "mti-state.sqlite",
+                state_dir / "sni-state.sqlite",
+                state_dir / "mti-state.sqlite",
+            ]
+            database_path = next((p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite")
+        else:
+            database_path = state_dir / "mti-state.sqlite"
 
     if not database_path.exists():
         return []
@@ -307,7 +319,10 @@ def _inspect_state_json_checkpoint(state_json: Path) -> tuple[str, str]:
         return "None", "None"
 
 
-def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, Any]:
+def get_source_and_vendor_status(
+    config_root: Path | None = None,
+    profile_id: str = "mti",
+) -> dict[str, Any]:
     """Extract current info source and vendor telemetry for dashboard cards."""
     if config_root is None:
         config_root = _DEFAULT_CONFIG_PATH.parent
@@ -334,7 +349,10 @@ def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, A
             result["source_type"] = components.get("source", "telegram")
             result["analyzer_vendor"] = components.get("analyzer", "codex")
 
-        prov_file = config_root / "providers.toml"
+        prov_name = "providers_sni.toml" if profile_id == "sni" else "providers.toml"
+        prov_file = config_root / prov_name
+        if not prov_file.exists():
+            prov_file = config_root / "providers.toml"
         if prov_file.exists():
             prov_data = tomllib.loads(prov_file.read_text(encoding="utf-8"))
             providers = prov_data.get("providers", {})
@@ -342,14 +360,24 @@ def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, A
             raw_channel = tg.get("source_channel", "")
             from ui._lib.profiles_manager import resolve_channel_value
 
-            result["source_channel"] = resolve_channel_value(raw_channel, "mti")
+            result["source_channel"] = resolve_channel_value(raw_channel, profile_id)
 
             codex = providers.get("codex", {})
             result["analyzer_model"] = codex.get("model", "gpt-5.6-luna")
             result["analyzer_binary"] = codex.get("binary", "")
 
         state_dir = resolve_state_dir("", os.environ)
-        chk, chk_time, total_inc, total_obs = _inspect_db_metrics(state_dir / "mti-state.sqlite")
+        if profile_id == "sni":
+            candidate_dbs = [
+                state_dir / "sni" / "mti-state.sqlite",
+                state_dir / "sni-state.sqlite",
+                state_dir / "mti-state.sqlite",
+            ]
+            target_db = next((p for p in candidate_dbs if p.exists()), state_dir / "sni" / "mti-state.sqlite")
+        else:
+            target_db = state_dir / "mti-state.sqlite"
+
+        chk, chk_time, total_inc, total_obs = _inspect_db_metrics(target_db)
         result["source_checkpoint"] = chk
         result["source_checkpoint_time"] = chk_time
         result["total_incidents"] = total_inc
@@ -357,11 +385,21 @@ def get_source_and_vendor_status(config_root: Path | None = None) -> dict[str, A
 
         # Fallback to state.json if SQLite checkpoint is None
         if result["source_checkpoint"] == "None":
-            f_chk, f_chk_time = _inspect_state_json_checkpoint(state_dir / "state.json")
-            if f_chk != "None":
-                result["source_checkpoint"] = f_chk
-                result["source_checkpoint_time"] = f_chk_time
+            candidate_jsons = []
+            if profile_id == "sni":
+                candidate_jsons.extend([
+                    state_dir / "sni" / "state.json",
+                    state_dir / "state_sni.json",
+                ])
+            candidate_jsons.append(state_dir / "state.json")
+            for json_path in candidate_jsons:
+                f_chk, f_chk_time = _inspect_state_json_checkpoint(json_path)
+                if f_chk != "None":
+                    result["source_checkpoint"] = f_chk
+                    result["source_checkpoint_time"] = f_chk_time
+                    break
     except Exception:
         pass
 
     return result
+
