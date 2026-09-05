@@ -636,7 +636,31 @@ asyncio.run(check())
 " "$target_profile"
         return
     fi
+    if [ "$limit" = "inspect-db" ]; then
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import sqlite3, os
+for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-state.sqlite']:
+    if os.path.exists(p):
+        st = os.stat(p)
+        print(f'{p}: mode={oct(st.st_mode)} uid={st.st_uid} gid={st.st_gid}')
+        conn = sqlite3.connect(p)
+        tables = [r[0] for r in conn.execute('SELECT name FROM sqlite_master WHERE type=\"table\"')]
+        print('  tables:', tables)
+        if 'incidents' in tables:
+            print('  incidents:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
+            for inc in conn.execute('SELECT incident_id, event_type, first_seen_at FROM incidents LIMIT 5'):
+                print('    inc:', inc)
+        if 'observations' in tables:
+            print('  observations:', conn.execute('SELECT count(1) FROM observations').fetchone()[0])
+        if 'checkpoint' in tables:
+            print('  checkpoint:', conn.execute('SELECT message_id FROM checkpoint').fetchone())
+    else:
+        print(f'{p}: NOT FOUND')
+"
+        return
+    fi
     if [ "$limit" = "dry-run" ]; then
+
         target_profile=${2:-mti}
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile" --dry-run
         return
