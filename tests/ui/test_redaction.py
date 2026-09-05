@@ -122,6 +122,12 @@ def test_ui_sources_exclude_raw_and_dynamic_streamlit_values() -> None:
             assert "st.selectbox(" in contents
             assert "st.text_area(" in contents
             assert "is_safe_config_text" in contents
+        elif source.name == "profiles.py":
+            assert "st.markdown(" not in contents
+            assert "st.selectbox(" in contents
+            assert "st.text_area(" in contents
+            assert "st.text_input(" in contents
+            assert "is_safe_config_text" in contents
         else:
             assert "st.markdown(" not in contents
             assert "st.selectbox(" not in contents

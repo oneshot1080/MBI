@@ -27,6 +27,7 @@ pages = st.navigation(
             ),
         ],
         "Control": [
+            st.Page("app_pages/profiles.py", title="Channel profiles", icon=":material/hub:"),
             st.Page("app_pages/config_bundle.py", title="Config bundle", icon=":material/tune:"),
             st.Page("app_pages/rules.py", title="Security rules", icon=":material/rule:"),
             st.Page(

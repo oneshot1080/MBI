@@ -31,6 +31,7 @@ def test_entry_loads_without_exception() -> None:
         "app_pages/overview.py",
         "app_pages/incidents.py",
         "app_pages/reports.py",
+        "app_pages/profiles.py",
         "app_pages/config_bundle.py",
         "app_pages/rules.py",
         "app_pages/prompts.py",
@@ -250,3 +251,11 @@ def test_config_bundle_hides_unexpected_initialization_failures(
     assert all(
         "secret output" not in message and "C:/private" not in message for message in messages
     )
+
+
+def test_profiles_page_elements() -> None:
+    app = _app().run()
+    app.switch_page("app_pages/profiles.py").run()
+    assert not app.exception
+    assert "Channel profiles" in [item.value for item in app.header]
+    assert any("Chọn kênh giám sát" in item.label for item in app.selectbox)
