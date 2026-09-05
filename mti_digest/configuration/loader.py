@@ -50,14 +50,14 @@ _RESPONSIBILITIES = {
     "retention",
     "incidents",
 }
-_ENV_ALLOWLIST = {
-    "providers.telegram.api_id": "MTI_API_ID",
-    "providers.telegram.api_hash": "MTI_API_HASH",
-    "providers.telegram.session": "MTI_SOURCE_SESSION",
-    "providers.telegram.source_channel": "MTI_SOURCE_CHANNEL",
-    "providers.telegram.bot_token": "MTI_BOT_TOKEN",
-    "providers.telegram.destination_chat": "MTI_DESTINATION_CHAT",
-    "providers.codex.binary": "MTI_CODEX_BIN",
+_ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
+    "providers.telegram.api_id": ("MTI_API_ID",),
+    "providers.telegram.api_hash": ("MTI_API_HASH",),
+    "providers.telegram.session": ("MTI_SOURCE_SESSION",),
+    "providers.telegram.source_channel": ("MTI_SOURCE_CHANNEL", "SNI_SOURCE_CHANNEL"),
+    "providers.telegram.bot_token": ("MTI_BOT_TOKEN",),
+    "providers.telegram.destination_chat": ("MTI_DESTINATION_CHAT", "SNI_DESTINATION_CHAT"),
+    "providers.codex.binary": ("MTI_CODEX_BIN",),
 }
 _DAYS = {
     name: index
@@ -142,7 +142,7 @@ def _resolve(value: Any, environment: Mapping[str, str], path: str = "") -> Any:
         match = _ENV.fullmatch(value)
         if not match:
             return value
-        if path not in _ENV_ALLOWLIST or _ENV_ALLOWLIST[path] != match.group(1):
+        if path not in _ENV_ALLOWLIST or match.group(1) not in _ENV_ALLOWLIST[path]:
             raise ConfigValueError(f"{path} interpolation is not allowlisted")
         try:
             return environment[match.group(1)]
