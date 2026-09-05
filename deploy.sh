@@ -681,9 +681,11 @@ for prof in ['mti', 'sni']:
         chmod 0660 "$RUNTIME_DIR/admin-audit.jsonl"
         chmod 0775 "$RUNTIME_DIR"
         stat -c 'env_dir: mode=%a u=%u g=%g' "$ADMIN_ENV_DIR" || :
-        stat -c 'env_file: mode=%a u=%u g=%g' "$ADMIN_ENV_FILE" || :
+        chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
+        chmod 0640 "$ADMIN_ENV_FILE" 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
+from io import StringIO
 from pathlib import Path
 
 for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
@@ -698,19 +700,26 @@ for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
         except Exception as err:
             print(f'Warning loading {env_f}: {err}')
 
+from mti_digest.cli import CliDependencies, main
 from ui._lib import operations as operations_lib
+from ui._lib.operations import operation_spec
 
-print('mti-admin UID:', os.getuid(), 'GID:', os.getgid(), 'GROUPS:', os.getgroups())
-print('Current working dir:', os.getcwd())
 checkout = Path('$RUNTIME_DIR')
 for key in ['status', 'validate', 'probe-delivery', 'run-dry', 'run', 'bootstrap', 'reset-checkpoint']:
     print(f'=== TESTING OPERATION: {key} ===')
-    try:
+    spec = operation_spec(key)
+    stdout, stderr = StringIO(), StringIO()
+    deps = CliDependencies(environ=dict(os.environ), stdout=stdout, stderr=stderr)
+    if spec.executor.value == 'cli':
+        code = main(list(spec.argv), deps=deps)
+        print(f'CLI code: {code}')
+        if stdout.getvalue():
+            print(f'CLI stdout: {stdout.getvalue().strip()}')
+        if stderr.getvalue():
+            print(f'CLI stderr: {stderr.getvalue().strip()}')
+    else:
         res = operations_lib.execute_registered_operation(checkout, key, confirmed=True)
         print(f'Result for {key}: {res}')
-    except Exception as e:
-        print(f'Exception for {key}: {e}')
-        traceback.print_exc()
 "
         return
     fi
