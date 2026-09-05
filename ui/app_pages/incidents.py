@@ -159,33 +159,33 @@ else:
 
         with st.expander(detail_header):
             if card.summary:
-                st.markdown(f"ℹ️ **Tóm tắt sự việc:** {card.summary}")
+                st.text(f"Tóm tắt sự việc: {card.summary}")
 
             col_meta1, col_meta2 = st.columns(2)
             with col_meta1:
-                st.markdown(f"**Mã sự việc:** `{card.incident_id}`")
+                st.text(f"Mã sự việc: {card.incident_id}")
                 event_type_label = "Loại sự cố" if is_sni else "Loại sự việc"
-                st.markdown(f"**{event_type_label}:** {card.event_type}")
-                st.markdown(f"**Thời gian phát hiện:** {card.first_seen_at[:19].replace('T', ' ')}")
-                st.markdown(f"**Cập nhật lần cuối:** {card.last_seen_at[:19].replace('T', ' ')}")
-                st.markdown(f"**Quan sát / Hiệu chỉnh:** {card.observation_count} / {card.revision_count}")
+                st.text(f"{event_type_label}: {card.event_type}")
+                st.text(f"Thời gian phát hiện: {card.first_seen_at[:19].replace('T', ' ')}")
+                st.text(f"Cập nhật lần cuối: {card.last_seen_at[:19].replace('T', ' ')}")
+                st.text(f"Quan sát / Hiệu chỉnh: {card.observation_count} / {card.revision_count}")
             with col_meta2:
                 if is_sni:
                     if card.affected_products:
-                        st.markdown(f"**Dịch vụ MB:** {', '.join(card.affected_products)}")
+                        st.text(f"Dịch vụ MB: {', '.join(card.affected_products)}")
                     if card.targets:
-                        st.markdown(f"**Hiện tượng / Mã lỗi:** {', '.join(card.targets)}")
+                        st.text(f"Hiện tượng / Mã lỗi: {', '.join(card.targets)}")
                 else:
                     if card.threat_actor:
-                        st.markdown(f"**Thủ phạm:** {card.threat_actor}")
+                        st.text(f"Thủ phạm: {card.threat_actor}")
                     if card.cves:
-                        st.markdown(f"**Mã CVE:** `{', '.join(card.cves)}`")
+                        st.text(f"Mã CVE: {', '.join(card.cves)}")
                     if card.affected_products:
-                        st.markdown(f"**Sản phẩm:** {', '.join(card.affected_products)}")
+                        st.text(f"Sản phẩm: {', '.join(card.affected_products)}")
                     if card.targets:
-                        st.markdown(f"**Mục tiêu:** {', '.join(card.targets)}")
+                        st.text(f"Mục tiêu: {', '.join(card.targets)}")
 
             if card.source_url:
-                st.markdown(f"🔗 **Link tin nhắn gốc:** [{card.source_url}]({card.source_url})")
+                st.text(f"Link tin nhắn gốc: {card.source_url}")
             elif card.source_message_id:
-                st.markdown(f"**Source Message ID:** `#{card.source_message_id}`")
+                st.text(f"Source Message ID: #{card.source_message_id}")

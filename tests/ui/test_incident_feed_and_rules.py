@@ -514,6 +514,17 @@ def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.Monk
     )
     cur_mti.execute(
         """
+        CREATE TABLE incident_sources(
+            incident_id TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            canonical_url TEXT,
+            source_role TEXT NOT NULL,
+            PRIMARY KEY(incident_id, message_id)
+        )
+        """
+    )
+    cur_mti.execute(
+        """
         CREATE TABLE checkpoint(
             singleton INTEGER PRIMARY KEY,
             message_id INTEGER,
@@ -581,6 +592,17 @@ def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.Monk
     )
     cur_sni.execute(
         """
+        CREATE TABLE incident_sources(
+            incident_id TEXT NOT NULL,
+            message_id INTEGER NOT NULL,
+            canonical_url TEXT,
+            source_role TEXT NOT NULL,
+            PRIMARY KEY(incident_id, message_id)
+        )
+        """
+    )
+    cur_sni.execute(
+        """
         CREATE TABLE checkpoint(
             singleton INTEGER PRIMARY KEY,
             message_id INTEGER,
@@ -607,7 +629,7 @@ def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.Monk
 
     tele_sni_after = get_source_and_vendor_status(profile_id="sni")
     assert tele_sni_after["total_incidents"] == 1
-    assert tele_sni_after["source_checkpoint"] == "#12345"
+    assert tele_sni_after["source_checkpoint"] == "12345"
 
 
 def test_sni_fallback_summary_domain_wording() -> None:
