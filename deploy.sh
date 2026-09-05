@@ -675,6 +675,39 @@ for prof in ['mti', 'sni']:
 "
         return
     fi
+    if [ "$limit" = "test-ops" ]; then
+        "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import os, traceback
+from pathlib import Path
+
+for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
+    p = Path(env_f)
+    if p.is_file():
+        try:
+            for line in p.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    k, v = line.split('=', 1)
+                    os.environ[k.strip()] = v.strip().strip('\"\'')
+        except Exception as err:
+            print(f'Warning loading {env_f}: {err}')
+
+from ui._lib import operations as operations_lib
+
+print('mti-admin UID:', os.getuid(), 'GID:', os.getgid(), 'GROUPS:', os.getgroups())
+print('Current working dir:', os.getcwd())
+checkout = Path('$RUNTIME_DIR')
+for key in ['status', 'validate', 'probe-delivery', 'run-dry', 'run', 'bootstrap', 'reset-checkpoint']:
+    print(f'=== TESTING OPERATION: {key} ===')
+    try:
+        res = operations_lib.execute_registered_operation(checkout, key, confirmed=True)
+        print(f'Result for {key}: {res}')
+    except Exception as e:
+        print(f'Exception for {key}: {e}')
+        traceback.print_exc()
+"
+        return
+    fi
     if [ "$limit" = "dry-run" ]; then
 
         target_profile=${2:-mti}
