@@ -504,10 +504,11 @@ with tab_rules:
     if rule_load_error:
         st.error("Could not load security rules.")
     else:
-        subtab_list, subtab_add = st.tabs(
+        subtab_list, subtab_add, subtab_edit_delete = st.tabs(
             [
                 "Danh sách quy tắc",
                 "Thêm quy tắc mới cho kênh này",
+                "Chỉnh sửa / Xoá quy tắc",
             ]
         )
 
@@ -534,6 +535,9 @@ with tab_rules:
                 status_str = "Enabled" if r_enabled else "Disabled"
                 with st.expander(f"[{r_prio.upper()}] {r_id} — {status_str}"):
                     st.text(f"Mô tả: {r_desc}")
+                    st.text(
+                        f"Trạng thái: {'Hoạt động (Enabled)' if r_enabled else 'Đang tắt (Disabled)'}"
+                    )
                     if r_crit:
                         st.text("Tiêu chí phát hiện:")
                         for k, v in r_crit.items():
@@ -542,15 +546,52 @@ with tab_rules:
                             else:
                                 st.text(f"- {k}: {v}")
 
+                    toggle_action_label = (
+                        "Tắt quy tắc (Disable)" if r_enabled else "Bật quy tắc (Enable)"
+                    )
+                    if st.button(
+                        toggle_action_label, key=f"quick_toggle_rule_{profile.id}_{r_id}"
+                    ):
+                        try:
+                            updated_doc = rules_manager.toggle_rule(
+                                rules_doc, r_id, not r_enabled
+                            )
+                            serialized = rules_manager.serialize_rules(updated_doc)
+                            if not is_safe_config_text(serialized, environ):
+                                st.error("Configuration content cannot be displayed.")
+                            else:
+                                checkout_lib.save_config_change(
+                                    _PROJECT_ROOT,
+                                    profile.ruleset_file,
+                                    serialized,
+                                    environ,
+                                    entrypoint=profile.config_file,
+                                )
+                                st.success("Configuration change was committed successfully.")
+                                st.rerun()
+                        except Exception as err:
+                            st.error("Configuration validation failed.")
+                            st.text(f"Error detail: {err}")
+
         with subtab_add:
             st.subheader("Thêm quy tắc mới cho kênh")
             st.text(f"Bộ quy tắc mục tiêu: {profile.ruleset_file}")
             with st.form(f"add_rule_form_{profile.id}"):
                 new_rule_id = st.text_input("Rule ID (ví dụ: api-latency-critical)")
-                new_rule_prio = st.selectbox("Mức độ ưu tiên", priorities)
-                new_rule_desc = st.text_area("Mô tả quy tắc")
-                new_rule_impact = st.text_input("Từ khoá tác động (cách nhau dấu phẩy)")
-                confirm_add_rule = st.checkbox("Xác nhận lưu quy tắc vào bộ quy tắc của kênh")
+                new_rule_prio = st.selectbox(
+                    "Mức độ ưu tiên", priorities, key=f"add_prio_{profile.id}"
+                )
+                new_rule_enabled = st.checkbox(
+                    "Kích hoạt ngay (Enabled)", value=True, key=f"add_en_{profile.id}"
+                )
+                new_rule_desc = st.text_area("Mô tả quy tắc", key=f"add_desc_{profile.id}")
+                new_rule_impact = st.text_input(
+                    "Từ khoá tác động (cách nhau dấu phẩy)", key=f"add_impact_{profile.id}"
+                )
+                confirm_add_rule = st.checkbox(
+                    "Xác nhận lưu quy tắc vào bộ quy tắc của kênh",
+                    key=f"confirm_add_{profile.id}",
+                )
                 submit_add_rule = st.form_submit_button("Lưu quy tắc mới")
 
             if submit_add_rule:
@@ -570,7 +611,7 @@ with tab_rules:
                             rule_id=new_rule_id.strip(),
                             priority=new_rule_prio,
                             description=new_rule_desc.strip(),
-                            enabled=True,
+                            enabled=new_rule_enabled,
                             criteria=criteria_dict,
                         )
                         serialized = rules_manager.serialize_rules(updated_doc)
@@ -589,6 +630,147 @@ with tab_rules:
                     except Exception as err:
                         st.error("Configuration validation failed.")
                         st.text(f"Error detail: {err}")
+
+        with subtab_edit_delete:
+            st.subheader("Chỉnh sửa hoặc Xoá quy tắc của kênh")
+            rule_ids = [r.get("id", "") for r in rules_list if r.get("id")]
+            if not rule_ids:
+                st.info("Kênh này chưa có quy tắc nào để chỉnh sửa.")
+            else:
+                selected_rule_id = st.selectbox(
+                    "Chọn quy tắc cần thao tác",
+                    rule_ids,
+                    key=f"edit_rule_select_{profile.id}",
+                )
+                target_rule = rules_manager.get_rule_by_id(rules_doc, selected_rule_id) or {}
+                target_crit = target_rule.get("criteria", {})
+
+                with st.form(f"edit_rule_form_{profile.id}"):
+                    st.write(f"Đang chỉnh sửa quy tắc: **{selected_rule_id}**")
+                    curr_prio = target_rule.get("priority", "medium")
+                    edit_prio = st.selectbox(
+                        "Mức độ ưu tiên (Priority)",
+                        priorities,
+                        index=priorities.index(curr_prio) if curr_prio in priorities else 0,
+                        key=f"edit_prio_{profile.id}",
+                    )
+                    edit_enabled = st.checkbox(
+                        "Trạng thái kích hoạt (Enabled / Disabled)",
+                        value=bool(target_rule.get("enabled", True)),
+                        key=f"edit_en_{profile.id}",
+                    )
+                    edit_desc = st.text_area(
+                        "Mô tả quy tắc (Description)",
+                        value=target_rule.get("description", ""),
+                        key=f"edit_desc_{profile.id}",
+                    )
+                    curr_impact = target_crit.get("impact_terms", [])
+                    curr_impact_str = (
+                        ", ".join(curr_impact)
+                        if isinstance(curr_impact, list)
+                        else str(curr_impact)
+                    )
+                    edit_impact = st.text_input(
+                        "Từ khoá tác động (cách nhau dấu phẩy)",
+                        value=curr_impact_str,
+                        key=f"edit_impact_{profile.id}",
+                    )
+                    curr_cvss = str(target_crit.get("cvss_min", ""))
+                    edit_cvss = st.text_input(
+                        "CVSS tối thiểu (tuỳ chọn)",
+                        value=curr_cvss,
+                        key=f"edit_cvss_{profile.id}",
+                    )
+                    confirm_edit = st.checkbox(
+                        "Xác nhận cập nhật quy tắc này",
+                        key=f"confirm_edit_rule_{profile.id}",
+                    )
+                    submit_edit = st.form_submit_button("Lưu thay đổi quy tắc")
+
+                if submit_edit:
+                    if not confirm_edit:
+                        st.warning("Vui lòng xác nhận trước khi lưu.")
+                    elif not edit_desc.strip():
+                        st.error("Rule ID và mô tả không được để trống.")
+                    else:
+                        try:
+                            new_crit = dict(target_crit)
+                            if edit_impact.strip():
+                                new_crit["impact_terms"] = [
+                                    t.strip() for t in edit_impact.split(",") if t.strip()
+                                ]
+                            elif "impact_terms" in new_crit:
+                                del new_crit["impact_terms"]
+
+                            if edit_cvss.strip():
+                                try:
+                                    new_crit["cvss_min"] = float(edit_cvss.strip())
+                                except ValueError:
+                                    pass
+                            elif "cvss_min" in new_crit:
+                                del new_crit["cvss_min"]
+
+                            updated_doc = rules_manager.update_rule(
+                                rules_doc,
+                                rule_id=selected_rule_id,
+                                priority=edit_prio,
+                                description=edit_desc.strip(),
+                                enabled=edit_enabled,
+                                criteria=new_crit,
+                            )
+                            serialized = rules_manager.serialize_rules(updated_doc)
+                            if not is_safe_config_text(serialized, environ):
+                                st.error("Configuration content cannot be displayed.")
+                            else:
+                                checkout_lib.save_config_change(
+                                    _PROJECT_ROOT,
+                                    profile.ruleset_file,
+                                    serialized,
+                                    environ,
+                                    entrypoint=profile.config_file,
+                                )
+                                st.success("Configuration change was committed successfully.")
+                                st.rerun()
+                        except Exception as err:
+                            st.error("Configuration validation failed.")
+                            st.text(f"Error detail: {err}")
+
+                st.divider()
+                st.write("**Xoá quy tắc**")
+                st.text(
+                    f"Hành động này sẽ xoá hoàn toàn quy tắc {selected_rule_id} khỏi bộ quy tắc của kênh."
+                )
+                with st.form(f"delete_rule_form_{profile.id}"):
+                    confirm_delete = st.checkbox(
+                        f"Tôi xác nhận muốn xoá vĩnh viễn quy tắc {selected_rule_id}",
+                        key=f"confirm_delete_rule_{profile.id}",
+                    )
+                    submit_delete = st.form_submit_button("Xoá quy tắc này")
+
+                if submit_delete:
+                    if not confirm_delete:
+                        st.warning("Vui lòng xác nhận trước khi lưu.")
+                    else:
+                        try:
+                            updated_doc = rules_manager.delete_rule(
+                                rules_doc, selected_rule_id
+                            )
+                            serialized = rules_manager.serialize_rules(updated_doc)
+                            if not is_safe_config_text(serialized, environ):
+                                st.error("Configuration content cannot be displayed.")
+                            else:
+                                checkout_lib.save_config_change(
+                                    _PROJECT_ROOT,
+                                    profile.ruleset_file,
+                                    serialized,
+                                    environ,
+                                    entrypoint=profile.config_file,
+                                )
+                                st.success("Configuration change was committed successfully.")
+                                st.rerun()
+                        except Exception as err:
+                            st.error("Configuration validation failed.")
+                            st.text(f"Error detail: {err}")
 
 # TAB 4: CẤU HÌNH & LẬP LỊCH
 with tab_schedule:
