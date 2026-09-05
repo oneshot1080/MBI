@@ -258,6 +258,9 @@ def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
     }
 
     current_section = ""
+    current_array_root = ""
+    current_array_idx = -1
+    array_counts: dict[str, int] = {}
     pending_docs: list[str] = []
 
     lines = content.splitlines()
@@ -278,10 +281,27 @@ def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
             i += 1
             continue
 
+        if stripped.startswith("[[") and stripped.endswith("]]"):
+            array_match = re.match(r"^\[\[([A-Za-z0-9_.\-]+)\]\]$", stripped)
+            if array_match:
+                sec_name = array_match.group(1)
+                array_counts[sec_name] = array_counts.get(sec_name, -1) + 1
+                current_array_root = sec_name
+                current_array_idx = array_counts[sec_name]
+                current_section = f"{sec_name}[{current_array_idx}]"
+            i += 1
+            continue
+
         if stripped.startswith("[") and stripped.endswith("]"):
-            sec_match = re.match(r"^\[+([A-Za-z0-9_.\-]+)\]+$", stripped)
+            sec_match = re.match(r"^\[([A-Za-z0-9_.\-]+)\]$", stripped)
             if sec_match:
-                current_section = sec_match.group(1)
+                sec_name = sec_match.group(1)
+                if current_array_root and sec_name.startswith(current_array_root + "."):
+                    sub = sec_name[len(current_array_root) + 1:]
+                    current_section = f"{current_array_root}[{current_array_idx}].{sub}"
+                else:
+                    current_section = sec_name
+                    current_array_root = ""
             i += 1
             continue
 
@@ -330,14 +350,36 @@ def update_toml_parameters(content: str, updated_params: dict[str, Any]) -> str:
     lines = content.splitlines()
     output_lines: list[str] = []
     current_section = ""
+    current_array_root = ""
+    current_array_idx = -1
+    array_counts: dict[str, int] = {}
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
 
-        sec_match = re.match(r"^\[+([A-Za-z0-9_.\-]+)\]+$", stripped)
-        if sec_match:
-            current_section = sec_match.group(1)
+        if stripped.startswith("[[") and stripped.endswith("]]"):
+            array_match = re.match(r"^\[\[([A-Za-z0-9_.\-]+)\]\]$", stripped)
+            if array_match:
+                sec_name = array_match.group(1)
+                array_counts[sec_name] = array_counts.get(sec_name, -1) + 1
+                current_array_root = sec_name
+                current_array_idx = array_counts[sec_name]
+                current_section = f"{sec_name}[{current_array_idx}]"
+            output_lines.append(line)
+            i += 1
+            continue
+
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sec_match = re.match(r"^\[([A-Za-z0-9_.\-]+)\]$", stripped)
+            if sec_match:
+                sec_name = sec_match.group(1)
+                if current_array_root and sec_name.startswith(current_array_root + "."):
+                    sub = sec_name[len(current_array_root) + 1:]
+                    current_section = f"{current_array_root}[{current_array_idx}].{sub}"
+                else:
+                    current_section = sec_name
+                    current_array_root = ""
             output_lines.append(line)
             i += 1
             continue
@@ -358,8 +400,14 @@ def update_toml_parameters(content: str, updated_params: dict[str, Any]) -> str:
 
             full_key = f"{current_section}.{key_name}" if current_section else key_name
 
-            if full_key in updated_params or key_name in updated_params:
-                new_val = updated_params.get(full_key, updated_params.get(key_name))
+            if full_key in updated_params:
+                new_val = updated_params[full_key]
+                formatted_val = format_toml_value(new_val)
+                output_lines.append(f"{indent}{key_name} = {formatted_val}")
+                i += 1 + skip_count
+                continue
+            elif key_name in updated_params and not current_section:
+                new_val = updated_params[key_name]
                 formatted_val = format_toml_value(new_val)
                 output_lines.append(f"{indent}{key_name} = {formatted_val}")
                 i += 1 + skip_count

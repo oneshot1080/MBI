@@ -132,3 +132,32 @@ def test_update_toml_parameters_preserves_comments_and_structure() -> None:
     assert parsed["service"]["active_days"] == ["monday", "tuesday", "saturday"]
 
 
+def test_parse_and_update_rules_toml_with_array_of_tables() -> None:
+    root = Path(__file__).resolve().parents[2]
+    rules_content = (root / "config" / "mti_digest_rules.toml").read_text(encoding="utf-8")
+    doc_struct = config_bundle.parse_toml_doc(rules_content, "mti_digest_rules.toml")
+
+    keys = [p.key for p in doc_struct.parameters]
+    assert "rules.priorities.critical" in keys
+    assert "rules.catalogs.popular_products" in keys
+    assert "rules.entries[0].id" in keys
+    assert "rules.entries[1].id" in keys
+
+    # Verify each parameter key is unique
+    assert len(keys) == len(set(keys))
+
+    # Test updating both normal section and array-of-tables item
+    updated = config_bundle.update_toml_parameters(
+        rules_content,
+        {
+            "rules.priorities.critical": 120,
+            "rules.entries[0].priority": "critical",
+        },
+    )
+    assert "critical = 120" in updated
+    parsed = config_bundle.tomllib.loads(updated)
+    assert parsed["rules"]["priorities"]["critical"] == 120
+    assert parsed["rules"]["entries"][0]["priority"] == "critical"
+
+
+

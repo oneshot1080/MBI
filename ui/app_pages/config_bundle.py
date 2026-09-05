@@ -64,7 +64,7 @@ if doc_struct.parameters:
         st.caption(
             "Chỉnh sửa giá trị trực tiếp dưới từng phần diễn giải. Danh sách có thể chỉnh sửa từng ô riêng biệt."
         )
-        for param in doc_struct.parameters:
+        for p_idx, param in enumerate(doc_struct.parameters):
             with st.container(border=True):
                 st.write(f"**`{param.key}`**")
                 if param.doc:
@@ -80,7 +80,7 @@ if doc_struct.parameters:
                                 val_input = st.text_input(
                                     f"{param.key} [{idx + 1}]",
                                     value=str(itm),
-                                    key=f"p_{member}_{param.key}_{idx}",
+                                    key=f"p_{member}_{p_idx}_{param.key}_{idx}",
                                 )
                                 if val_input.strip():
                                     new_items.append(val_input.strip())
@@ -88,7 +88,7 @@ if doc_struct.parameters:
                     new_extra = st.text_input(
                         f"➕ Thêm mục mới vào {param.name}",
                         value="",
-                        key=f"p_{member}_{param.key}_new",
+                        key=f"p_{member}_{p_idx}_{param.key}_new",
                     )
                     if new_extra.strip():
                         new_items.append(new_extra.strip())
@@ -100,7 +100,7 @@ if doc_struct.parameters:
                     val_str = st.text_input(
                         f"Giá trị cho {param.key}",
                         value=curr_val_str,
-                        key=f"p_{member}_{param.key}",
+                        key=f"p_{member}_{p_idx}_{param.key}",
                     )
                     clean_str = val_str.strip()
                     if param.value_type == "int":
