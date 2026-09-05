@@ -641,6 +641,47 @@ asyncio.run(check())
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile" --dry-run
         return
     fi
+    if [ "$limit" = "set-checkpoint" ] || [ "$limit" = "init-checkpoint" ]; then
+        target_profile=${2:-sni}
+        ckpt_val=${3:-}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
+import asyncio
+import os
+import sys
+from pathlib import Path
+from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+from mti_digest.domain.models import Checkpoint
+from scripts.export_unread_mti import load_environment
+from scripts.production_client import load_profile_application
+
+profile = sys.argv[1]
+val_arg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+
+state_dir = Path('$STATE_DIR') if profile == 'mti' else Path(f'$STATE_DIR/{profile}')
+state_dir.mkdir(parents=True, exist_ok=True)
+db_path = state_dir / 'mti-state.sqlite'
+store = SQLiteOperationalStore(db_path)
+store.initialize()
+
+if val_arg:
+    val = int(val_arg)
+else:
+    dotenv_path = Path('$ENV_FILE')
+    env = load_environment(dotenv_path, os.environ)
+    app = load_profile_application(profile, env)
+    records = asyncio.run(app.unread_messages())
+    if records:
+        val = min(m.id for m in records) - 1
+    else:
+        val = asyncio.run(app._source.latest_message_id())
+
+store.checkpoints.put(Checkpoint(val))
+print(f'CHECKPOINT_SET profile={profile} checkpoint={val} db={db_path}')
+" "$target_profile" "$ckpt_val"
+        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0640 "$STATE_DIR/$target_profile/mti-state.sqlite"* 2>/dev/null || :
+        return
+    fi
     if [ "$limit" = "rebase" ]; then
         replay_limit=${2:-75}
         case "$replay_limit" in *[!0-9]*|'') die "Replay limit must be a positive integer." ;; esac
