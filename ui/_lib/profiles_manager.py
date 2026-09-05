@@ -142,6 +142,7 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
     """Retrieve (checkpoint, checkpoint_time) from SQLite or state.json."""
     candidate_dbs = []
     if profile_id != "mti":
+        candidate_dbs.append(state_dir / profile_id / "mti-state.sqlite")
         candidate_dbs.append(state_dir / f"{profile_id}-state.sqlite")
     candidate_dbs.append(state_dir / "mti-state.sqlite")
 
@@ -152,6 +153,7 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
 
     candidate_jsons = []
     if profile_id != "mti":
+        candidate_jsons.append(state_dir / profile_id / "state.json")
         candidate_jsons.append(state_dir / f"state_{profile_id}.json")
     candidate_jsons.append(state_dir / "state.json")
 

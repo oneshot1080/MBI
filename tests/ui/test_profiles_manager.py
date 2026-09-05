@@ -171,3 +171,28 @@ def test_get_profile_metrics_with_sqlite(tmp_path: Path, monkeypatch: object) ->
     assert metrics["checkpoint"] == "#68000"
     assert metrics["checkpoint_time"] == "2026-09-05 01:00:00"
 
+
+def test_get_profile_metrics_with_sni_subdir_sqlite(tmp_path: Path, monkeypatch: object) -> None:
+    import sqlite3
+
+    monkeypatch.setenv("MTI_STATE_DIR", str(tmp_path))  # type: ignore[attr-defined]
+    sni_dir = tmp_path / "sni"
+    sni_dir.mkdir()
+    db_file = sni_dir / "mti-state.sqlite"
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY, message_id INTEGER, updated_at TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO checkpoint VALUES (1, 199575, '2026-09-05T05:10:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    sni = get_profile("sni")
+    assert sni is not None
+    metrics = get_profile_metrics(sni)
+    assert metrics["checkpoint"] == "#199575"
+    assert metrics["checkpoint_time"] == "2026-09-05 05:10:00"
+
+
