@@ -686,19 +686,19 @@ for prof in ['mti', 'sni']:
         chmod 0770 "$STATE_DIR" "$STATE_DIR/sni" "$CODEX_HOME" 2>/dev/null || :
         chmod 0660 "$STATE_DIR/mti-state.sqlite"* "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
         chmod 0660 "$STATE_DIR"/*.session* "$STATE_DIR/sni"/*.session* 2>/dev/null || :
-        chmod 0775 "$STATE_DIR/reports" "$STATE_DIR/sni/reports" 2>/dev/null || :
-        chmod 0664 "$STATE_DIR/reports"/* "$STATE_DIR/sni/reports"/* 2>/dev/null || :
-        touch "$STATE_DIR/run.lock" 2>/dev/null || :
-        chown "$SERVICE_USER:$SERVICE_USER" "$STATE_DIR/run.lock" 2>/dev/null || :
-        chmod 0660 "$STATE_DIR/run.lock" 2>/dev/null || :
-        chmod 0660 "$CODEX_HOME"/* 2>/dev/null || :
+        chmod -R g+rwX "$CODEX_HOME" 2>/dev/null || :
+        chmod -R g+rwX "$STATE_DIR/reports" 2>/dev/null || :
+        chmod -R g+rwX "$STATE_DIR/sni/reports" 2>/dev/null || :
+        chmod -R g+rwX "$STATE_DIR/work" 2>/dev/null || :
+        chmod -R g+rwX "$STATE_DIR/sni/work" 2>/dev/null || :
+        install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0755 "/home/$ADMIN_USER" 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os, traceback
 from io import StringIO
 from pathlib import Path
 
 os.environ['CODEX_HOME'] = '$CODEX_HOME'
-os.environ['HOME'] = '$STATE_DIR'
+os.environ['HOME'] = '/home/$ADMIN_USER'
 
 for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
     p = Path(env_f)
