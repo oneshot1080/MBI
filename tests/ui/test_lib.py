@@ -77,3 +77,15 @@ def test_config_content_for_display_rejects_resolved_values() -> None:
 
     assert config_bundle.is_safe_config_text("[service]\nmode = 'triggered'\n", environ)
     assert not config_bundle.is_safe_config_text("token = 'bot-token-secret'\n", environ)
+
+
+def test_bundle_file_docs_cover_all_bundle_files() -> None:
+    for member in config_bundle.BUNDLE_FILES:
+        doc = config_bundle.get_bundle_file_doc(member)
+        assert doc is not None, f"Missing documentation for {member}"
+        assert "title" in doc and doc["title"]
+        assert "summary" in doc and doc["summary"]
+        assert "parameters" in doc and len(doc["parameters"]) > 0
+        for param, explanation in doc["parameters"]:
+            assert param and explanation
+

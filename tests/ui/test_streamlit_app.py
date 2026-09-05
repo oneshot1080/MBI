@@ -33,8 +33,6 @@ def test_entry_loads_without_exception() -> None:
         "app_pages/reports.py",
         "app_pages/profiles.py",
         "app_pages/config_bundle.py",
-        "app_pages/rules.py",
-        "app_pages/prompts.py",
         "app_pages/operations.py",
         "app_pages/maintenance.py",
         "app_pages/docs.py",

@@ -11,7 +11,12 @@ import streamlit as st
 from mti_digest.configuration import loader as config_loader
 from ui._lib import checkout as checkout_lib
 from ui._lib import operations as operations_lib
-from ui._lib.config_bundle import declared_members, is_safe_config_text, read_bundle_file
+from ui._lib.config_bundle import (
+    declared_members,
+    get_bundle_file_doc,
+    is_safe_config_text,
+    read_bundle_file,
+)
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.docs import doc_help
 from ui._lib.output import render_result
@@ -42,6 +47,15 @@ except Exception:
 if not safe_original_content:
     st.error("Configuration content cannot be displayed.")
     st.stop()
+
+doc = get_bundle_file_doc(member)
+if doc:
+    with st.expander(f"Mô tả & Diễn giải cấu hình ({member})", expanded=True):
+        st.write(f"**Chức năng tổng thể:** {doc['summary']}")
+        st.write("**Diễn giải từng dòng / tham số quản lý:**")
+        for param, desc in doc["parameters"]:
+            st.write(f"- `{param}`: {desc}")
+
 
 content = st.text_area(
     "TOML member",

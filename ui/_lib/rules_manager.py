@@ -191,3 +191,36 @@ def delete_rule(data: dict[str, Any], rule_id: str) -> dict[str, Any]:
 def serialize_rules(data: dict[str, Any]) -> str:
     """Serialize the rules data structure back to clean, valid TOML."""
     return str(toml.dumps(data))
+
+
+def update_catalog(
+    data: dict[str, Any], catalog_name: str, items: list[str]
+) -> dict[str, Any]:
+    """Update or replace a catalog list in the rules document."""
+    clean_name = catalog_name.strip()
+    if not clean_name:
+        raise RuleValidationError("Catalog name cannot be empty.")
+    new_data = copy.deepcopy(data)
+    if "rules" not in new_data:
+        new_data["rules"] = {}
+    if "catalogs" not in new_data["rules"]:
+        new_data["rules"]["catalogs"] = {}
+    clean_items = [str(item).strip() for item in items if str(item).strip()]
+    new_data["rules"]["catalogs"][clean_name] = clean_items
+    return new_data
+
+
+def add_catalog_item(
+    data: dict[str, Any], catalog_name: str, item: str
+) -> dict[str, Any]:
+    """Add a single item to a catalog if not already present."""
+    clean_item = item.strip()
+    if not clean_item:
+        raise RuleValidationError("Catalog item cannot be empty.")
+    catalogs = get_catalogs(data)
+    current = catalogs.get(catalog_name, [])
+    if clean_item in current:
+        return data
+    updated = list(current) + [clean_item]
+    return update_catalog(data, catalog_name, updated)
+

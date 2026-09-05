@@ -11,6 +11,7 @@ import pytest
 from ui._lib.incident_feed import format_source_url, load_incident_cards
 from ui._lib.rules_manager import (
     RuleValidationError,
+    add_catalog_item,
     add_rule,
     delete_rule,
     get_catalogs,
@@ -20,6 +21,7 @@ from ui._lib.rules_manager import (
     load_rules_doc,
     serialize_rules,
     toggle_rule,
+    update_catalog,
     update_rule,
 )
 
@@ -251,3 +253,38 @@ cvss_min = 7.0
     doc_reloaded = load_rules_doc(serialized)
     assert len(get_rules(doc_reloaded)) == 1
     assert get_rule_by_id(doc_reloaded, "rule-2")["priority"] == "critical"
+
+
+def test_rules_manager_catalog_crud() -> None:
+    sample_toml = """
+[rules]
+[rules.catalogs]
+technology_vendors = ["Microsoft", "Oracle"]
+"""
+    doc = load_rules_doc(sample_toml)
+    catalogs = get_catalogs(doc)
+    assert catalogs["technology_vendors"] == ["Microsoft", "Oracle"]
+
+    # Add new item
+    doc2 = add_catalog_item(doc, "technology_vendors", "Cisco")
+    assert "Cisco" in get_catalogs(doc2)["technology_vendors"]
+
+    # Duplicate add is idempotent
+    doc3 = add_catalog_item(doc2, "technology_vendors", "Cisco")
+    assert get_catalogs(doc3)["technology_vendors"] == ["Microsoft", "Oracle", "Cisco"]
+
+    # Update whole catalog
+    doc4 = update_catalog(doc3, "technology_vendors", ["Google", "Amazon"])
+    assert get_catalogs(doc4)["technology_vendors"] == ["Google", "Amazon"]
+
+    # Add to brand new catalog
+    doc5 = add_catalog_item(doc4, "banking_services", "Internet Banking")
+    assert get_catalogs(doc5)["banking_services"] == ["Internet Banking"]
+
+    # Validation errors
+    with pytest.raises(RuleValidationError):
+        add_catalog_item(doc5, "banking_services", "  ")
+
+    with pytest.raises(RuleValidationError):
+        update_catalog(doc5, "", ["Item"])
+
