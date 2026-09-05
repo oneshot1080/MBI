@@ -94,12 +94,15 @@ def _query_sqlite_checkpoint(db_file: Path) -> tuple[str, str] | None:
     try:
         conn = None
         try:
-            conn = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)
+            conn = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
         except Exception:
             try:
-                conn = sqlite3.connect(str(db_file.resolve()))
+                conn = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)
             except Exception:
-                conn = None
+                try:
+                    conn = sqlite3.connect(str(db_file.resolve()))
+                except Exception:
+                    conn = None
         if not conn:
             return None
         try:

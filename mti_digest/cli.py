@@ -470,13 +470,30 @@ def _print_incident_explain(
 
 def _print_status(deps: CliDependencies, state_dir: Path) -> None:
     state_path = state_dir / "state.json"
+    sqlite_path = state_dir / _SQLITE_STATE_FILENAME
     checkpoint = "uninitialized"
-    try:
-        payload = json.loads(state_path.read_text(encoding="utf-8"))
-        if isinstance(payload, dict) and isinstance(payload.get("last_processed_message_id"), int):
-            checkpoint = str(payload["last_processed_message_id"])
-    except (OSError, json.JSONDecodeError):
-        pass
+    if sqlite_path.is_file():
+        try:
+            import sqlite3
+
+            conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro&immutable=1", uri=True)
+            try:
+                row = conn.execute(
+                    "SELECT message_id FROM checkpoint WHERE singleton = 1"
+                ).fetchone()
+                if row and row[0] is not None:
+                    checkpoint = str(row[0])
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    if checkpoint == "uninitialized":
+        try:
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict) and isinstance(payload.get("last_processed_message_id"), int):
+                checkpoint = str(payload["last_processed_message_id"])
+        except (OSError, json.JSONDecodeError):
+            pass
     manifests = _manifests(state_dir)
     latest = _latest_manifest(manifests)
     successful = _latest_success(manifests)

@@ -720,9 +720,12 @@ def _open_read_only(database: Path) -> sqlite3.Connection:
     if not database.is_file():
         raise StateError(f"operational store database is missing: {database}")
     try:
-        connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
-    except sqlite3.Error as error:
-        raise _raise_state_error("audit read", error) from error
+        connection = sqlite3.connect(f"file:{database}?mode=ro&immutable=1", uri=True)
+    except sqlite3.Error:
+        try:
+            connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+        except sqlite3.Error as error:
+            raise _raise_state_error("audit read", error) from error
     try:
         connection.execute("PRAGMA foreign_keys = ON")
     except sqlite3.Error:

@@ -659,25 +659,19 @@ for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-s
     else:
         print(f'{p}: NOT FOUND')
 "
+        chmod 0750 "$STATE_DIR" 2>/dev/null || :
+        chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
+        chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
+        chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
         "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
-import sqlite3, os
-for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-state.sqlite']:
-    print(f'Checking {p}:')
-    try:
-        conn = sqlite3.connect(p)
-        print('  direct connect OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
-    except Exception as e:
-        print('  direct connect ERROR:', type(e), e)
-    try:
-        conn = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
-        print('  mode=ro OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
-    except Exception as e:
-        print('  mode=ro ERROR:', type(e), e)
-    try:
-        conn = sqlite3.connect(f'file:{p}?mode=ro&immutable=1', uri=True)
-        print('  immutable=1 OK! count:', conn.execute('SELECT count(1) FROM incidents').fetchone()[0])
-    except Exception as e:
-        print('  immutable=1 ERROR:', type(e), e)
+from ui._lib.incident_feed import get_source_and_vendor_status, load_incident_cards
+print('--- AS MTI-ADMIN ---')
+for prof in ['mti', 'sni']:
+    tele = get_source_and_vendor_status(profile_id=prof)
+    cards = load_incident_cards(profile_id=prof)
+    print(f'[{prof.upper()}] Checkpoint: #{tele[\"source_checkpoint\"]} | Incidents: {tele[\"total_incidents\"]} | Cards: {len(cards)}')
+    for c in cards[:2]:
+        print(f'  Card: {c.incident_id} | {c.event_type} | {c.severity} | {c.first_seen_at}')
 "
         return
     fi
@@ -774,6 +768,9 @@ ensure_admin_layout() {
     [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
     [ ! -f "$STATE_DIR/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
     [ ! -f "$STATE_DIR/state.json" ] || chmod 0640 "$STATE_DIR/state.json"* 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni" ] || chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
+    [ ! -f "$STATE_DIR/sni/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
+    [ ! -f "$STATE_DIR/sni/state.json" ] || chmod 0640 "$STATE_DIR/sni/state.json"* 2>/dev/null || :
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"

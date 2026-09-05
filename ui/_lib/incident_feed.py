@@ -165,6 +165,10 @@ def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None,
 def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:
     """Safely open SQLite database in read-only mode, with robust fallback."""
     try:
+        return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    except Exception:
+        pass
+    try:
         return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     except Exception:
         pass
