@@ -32,6 +32,7 @@ class IncidentCard:
     evidence_summary: tuple[str, ...]
     source_message_id: int | None
     source_url: str | None
+    summary: str = ""
 
 
 def format_source_url(
@@ -192,6 +193,94 @@ def _extract_incident_entities(
     return threat_actor, targets, cves, products, evidence_list
 
 
+def _derive_quick_summary(
+    event_type: str,
+    facts: list[dict[str, Any]],
+    threat_actor: str | None,
+    targets: list[str],
+    cves: list[str],
+    products: list[str],
+) -> str:
+    """Produce 1-2 concise, high-value summary sentences about the incident."""
+    candidate_sentences: list[str] = []
+    preferred_types = (
+        "targeting",
+        "summary",
+        "description",
+        "incident_description",
+        "attack",
+        "vulnerability",
+        "exploit",
+        "exploitation",
+        "service_outage",
+        "incident_count",
+        "website_defacement",
+        "risk",
+        "telemetry",
+        "threat",
+        "malware",
+        "data_breach",
+        "leak",
+        "affected_banks",
+        "impact",
+    )
+
+    for f in facts:
+        ftype = str(f.get("type", "")).lower()
+        val = str(f.get("value", "")).strip()
+        if not val:
+            continue
+        if ftype in ("cve", "threat_actor", "actor", "attacker") and len(val.split()) <= 3:
+            continue
+        if any(pt in ftype for pt in preferred_types) and len(val) >= 20:
+            if val not in candidate_sentences:
+                candidate_sentences.append(val)
+
+    if not candidate_sentences:
+        for f in facts:
+            val = str(f.get("value", "")).strip()
+            if len(val) >= 30 and len(val.split()) >= 5:
+                if val not in candidate_sentences:
+                    candidate_sentences.append(val)
+
+    if candidate_sentences:
+        selected = candidate_sentences[:2]
+        formatted = []
+        for s in selected:
+            s_clean = s.rstrip(".")
+            formatted.append(f"{s_clean}.")
+        return " ".join(formatted)
+
+    ev_lower = event_type.lower()
+    cve_str = ", ".join(cves[:2])
+    prod_str = ", ".join(products[:2])
+    tgt_str = ", ".join(targets[:2])
+
+    if cve_str and prod_str:
+        if threat_actor:
+            return f"Lỗ hổng mới {cve_str} trên {prod_str} bị nhóm {threat_actor} khai thác."
+        return f"Lỗ hổng mới {cve_str} ảnh hưởng đến {prod_str}."
+    if cve_str:
+        if threat_actor:
+            return f"Lỗ hổng mới {cve_str} bị nhóm {threat_actor} khai thác."
+        return f"Phát hiện lỗ hổng bảo mật mới {cve_str}."
+    if threat_actor and tgt_str:
+        target_info = f" ({prod_str})" if prod_str else ""
+        return f"Công ty/Tổ chức {tgt_str}{target_info} bị nhóm {threat_actor} tấn công."
+    if threat_actor:
+        target_info = f" nhắm vào {prod_str}" if prod_str else ""
+        return f"Phát hiện hoạt động tấn công mạng từ nhóm {threat_actor}{target_info}."
+    if tgt_str:
+        prod_info = f" ({prod_str})" if prod_str else ""
+        return f"Ghi nhận sự việc bảo mật nhắm vào {tgt_str}{prod_info}."
+    if prod_str:
+        if any(k in ev_lower for k in ("outage", "error", "sự cố", "lỗi")):
+            return f"Dịch vụ {prod_str} ghi nhận sự cố hoặc phản ánh gián đoạn."
+        return f"Ghi nhận sự việc an toàn thông tin liên quan đến {prod_str}."
+
+    return f"Ghi nhận sự việc an toàn thông tin thuộc loại {event_type}."
+
+
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
     cursor.execute(
         """
@@ -287,6 +376,9 @@ def load_incident_cards(
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
             severity = _derive_severity(event_type, facts)
+            summary = _derive_quick_summary(
+                event_type, facts, threat_actor, targets, cves, products
+            )
 
             cards.append(
                 IncidentCard(
@@ -304,6 +396,7 @@ def load_incident_cards(
                     evidence_summary=tuple(evidence_list[:5]),
                     source_message_id=msg_id,
                     source_url=direct_url,
+                    summary=summary,
                 )
             )
 

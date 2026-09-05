@@ -91,9 +91,7 @@ else:
                     "Dịch vụ MB": ", ".join(c.affected_products[:3])
                     if c.affected_products
                     else "-",
-                    "Hiện tượng / Mã lỗi": ", ".join(c.targets[:3]) if c.targets else "-",
-                    "Link nguồn": c.source_url
-                    or (f"Message #{c.source_message_id}" if c.source_message_id else "-"),
+                    "Tóm tắt sự việc": c.summary or "-",
                 }
             )
         else:
@@ -106,17 +104,17 @@ else:
                     "Thủ phạm": c.threat_actor or "-",
                     "CVE": ", ".join(c.cves) if c.cves else "-",
                     "Sản phẩm": ", ".join(c.affected_products[:3]) if c.affected_products else "-",
-                    "Link nguồn": c.source_url
-                    or (f"Message #{c.source_message_id}" if c.source_message_id else "-"),
+                    "Tóm tắt sự việc": c.summary or "-",
                 }
             )
 
     st.dataframe(
         table_data,
         column_config={
-            "Link nguồn": st.column_config.LinkColumn(
-                "Link nguồn",
-                help="Bấm để đối chiếu trực tiếp tin nhắn gốc trên kênh nguồn",
+            "Tóm tắt sự việc": st.column_config.TextColumn(
+                "Tóm tắt sự việc",
+                help="Tóm tắt nhanh diễn biến sự việc",
+                width="large",
             )
         },
         use_container_width=True,
@@ -127,6 +125,8 @@ else:
         if is_sni and card.affected_products:
             detail_header += f" ({', '.join(card.affected_products[:2])})"
         with st.expander(detail_header):
+            if card.summary:
+                st.markdown(f"**Tóm tắt sự việc:** {card.summary}")
             st.text(f"Thời gian phát hiện: {card.first_seen_at}")
             st.text(f"Cập nhật lần cuối: {card.last_seen_at}")
             st.text(f"Quan sát: {card.observation_count} | Hiệu chỉnh: {card.revision_count}")
@@ -145,10 +145,6 @@ else:
                 if card.targets:
                     st.text(f"Mục tiêu: {', '.join(card.targets)}")
             if card.source_url:
-                st.text(f"Link nguồn: {card.source_url}")
+                st.markdown(f"🔗 **Link tin nhắn gốc:** [{card.source_url}]({card.source_url})")
             elif card.source_message_id:
                 st.text(f"Source Message ID: #{card.source_message_id}")
-            if card.evidence_summary:
-                st.text("Bằng chứng trích xuất:")
-                for ev in card.evidence_summary:
-                    st.text(f"- {ev}")
