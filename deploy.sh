@@ -545,6 +545,25 @@ sample() {
             --cd "$STATE_DIR/work" 'Reply with exactly: OK' < /dev/null
         return
     fi
+    if [ "$limit" = "configure-sni-env" ]; then
+        sni_source=${2:--1002650089296}
+        sni_dest=${3:-***REMOVED***}
+        for target_env in "$ENV_FILE" "$ADMIN_ENV_FILE"; do
+            [ -f "$target_env" ] || continue
+            if ! grep -q "^SNI_SOURCE_CHANNEL=" "$target_env" 2>/dev/null; then
+                printf 'SNI_SOURCE_CHANNEL=%s\n' "$sni_source" >> "$target_env"
+            else
+                sed -i "s/^SNI_SOURCE_CHANNEL=.*/SNI_SOURCE_CHANNEL=$sni_source/" "$target_env"
+            fi
+            if ! grep -q "^SNI_DESTINATION_CHAT=" "$target_env" 2>/dev/null; then
+                printf 'SNI_DESTINATION_CHAT=%s\n' "$sni_dest" >> "$target_env"
+            else
+                sed -i "s/^SNI_DESTINATION_CHAT=.*/SNI_DESTINATION_CHAT=$sni_dest/" "$target_env"
+            fi
+        done
+        printf '%s\n' "SNI environment configured: SOURCE=$sni_source DEST=$sni_dest"
+        return
+    fi
     if [ "$limit" = "env-check" ]; then
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import os
@@ -814,7 +833,7 @@ install_admin() {
         fi
     fi
     if [ -f "$ENV_FILE" ]; then
-        for var_name in MTI_SOURCE_CHANNEL MTI_DESTINATION_CHAT; do
+        for var_name in MTI_SOURCE_CHANNEL MTI_DESTINATION_CHAT SNI_SOURCE_CHANNEL SNI_DESTINATION_CHAT; do
             if ! grep -q "^${var_name}=" "$ADMIN_ENV_FILE" 2>/dev/null; then
                 val=$(grep -E "^[[:space:]]*${var_name}=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | tr -d '"'\''')
                 if [ -n "$val" ]; then
