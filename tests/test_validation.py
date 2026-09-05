@@ -346,3 +346,13 @@ def test_extraction_rejects_fact_without_message_evidence(schema_dir: Path) -> N
     payload["accounts"][0]["observation"] = observation
     with pytest.raises(ValidationError, match="evidence"):
         validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
+
+
+def test_extraction_handles_freeform_event_time_gracefully(schema_dir: Path) -> None:
+    payload = extraction_payload(message_id=42)
+    observation = _observation_payload()
+    observation["event_time"] = "cuối năm 2024"
+    payload["accounts"][0]["observation"] = observation
+    result = validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
+    assert result.observations[0].event_time is None
+

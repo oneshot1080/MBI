@@ -14,3 +14,4 @@ Apply service intelligence policy from the supplied rules and catalogs:
 
 Do not invent an impact, sentiment, or service relevance not supported by the source text.
 Every fact must cite direct quotes/evidence from its own message; omit facts without direct evidence.
+If the observation has an event_time, it must be an ISO-8601 UTC timestamp string (e.g. '2026-09-05T00:00:00Z') or null. Never use natural language phrases for event_time.

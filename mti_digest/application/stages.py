@@ -167,11 +167,11 @@ def _parse_event_time(candidate: object) -> datetime | None:
     if candidate is None:
         return None
     if not isinstance(candidate, str) or not candidate.strip():
-        raise ValidationError("event_time must be an ISO timestamp or null")
+        return None
     try:
         parsed = datetime.fromisoformat(candidate.strip().replace("Z", "+00:00"))
-    except ValueError as error:
-        raise ValidationError(f"invalid event_time: {candidate!r}") from error
+    except ValueError:
+        return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
