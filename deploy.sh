@@ -697,7 +697,7 @@ import os, traceback
 from io import StringIO
 from pathlib import Path
 
-os.environ['CODEX_HOME'] = '$CODEX_HOME'
+os.environ['CODEX_HOME'] = '$STATE_DIR/codex-admin'
 os.environ['HOME'] = '/home/$ADMIN_USER'
 
 for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
@@ -837,17 +837,58 @@ ensure_admin_layout() {
         adduser -S -D -G "$ADMIN_USER" -h "/home/$ADMIN_USER" -s /usr/sbin/nologin "$ADMIN_USER" 2>/dev/null || :
     fi
     usermod -aG "$SERVICE_USER" "$ADMIN_USER" 2>/dev/null || addgroup "$ADMIN_USER" "$SERVICE_USER" 2>/dev/null || :
-    [ ! -d "$STATE_DIR" ] || chmod 0750 "$STATE_DIR" 2>/dev/null || :
-    [ ! -f "$STATE_DIR/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/mti-state.sqlite"* 2>/dev/null || :
-    [ ! -f "$STATE_DIR/state.json" ] || chmod 0640 "$STATE_DIR/state.json"* 2>/dev/null || :
-    [ ! -d "$STATE_DIR/sni" ] || chmod 0750 "$STATE_DIR/sni" 2>/dev/null || :
-    [ ! -f "$STATE_DIR/sni/mti-state.sqlite" ] || chmod 0640 "$STATE_DIR/sni/mti-state.sqlite"* 2>/dev/null || :
-    [ ! -f "$STATE_DIR/sni/state.json" ] || chmod 0640 "$STATE_DIR/sni/state.json"* 2>/dev/null || :
+    install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0750 "/home/$ADMIN_USER" 2>/dev/null || :
+
+    # Runtime and audit log permissions
+    for r_dir in "$RUNTIME_DIR" "$STAGED_RUNTIME_DIR"; do
+        if [ -d "$r_dir" ]; then
+            chmod 0775 "$r_dir" 2>/dev/null || :
+            touch "$r_dir/admin-audit.jsonl" 2>/dev/null || :
+            chown "$ADMIN_USER:$SERVICE_USER" "$r_dir/admin-audit.jsonl" 2>/dev/null || :
+            chmod 0660 "$r_dir/admin-audit.jsonl" 2>/dev/null || :
+        fi
+    done
+
+    # State directories with group write and setgid
+    [ ! -d "$STATE_DIR" ] || chmod 0770 "$STATE_DIR" 2>/dev/null || :
+    [ ! -d "$STATE_DIR" ] || chmod g+s "$STATE_DIR" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni" ] || chmod 0770 "$STATE_DIR/sni" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni" ] || chmod g+s "$STATE_DIR/sni" 2>/dev/null || :
+
+    # SQLite state and session files
+    chmod 0660 "$STATE_DIR"/mti-state.sqlite* "$STATE_DIR/sni"/mti-state.sqlite* 2>/dev/null || :
+    chmod 0660 "$STATE_DIR"/state.json* "$STATE_DIR/sni"/state.json* 2>/dev/null || :
+    chmod 0660 "$STATE_DIR"/*.session* "$STATE_DIR/sni"/*.session* 2>/dev/null || :
+
+    # Run locks
+    touch "$STATE_DIR/run.lock" "$STATE_DIR/sni/run.lock" 2>/dev/null || :
+    chown "$SERVICE_USER:$SERVICE_USER" "$STATE_DIR/run.lock" "$STATE_DIR/sni/run.lock" 2>/dev/null || :
+    chmod 0660 "$STATE_DIR/run.lock" "$STATE_DIR/sni/run.lock" 2>/dev/null || :
+
+    # Reports and work directories
     [ ! -d "$STATE_DIR/reports" ] || chmod 0775 "$STATE_DIR/reports" 2>/dev/null || :
-    [ ! -d "$STATE_DIR/reports" ] || chmod 0640 "$STATE_DIR/reports"/* 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0775 "$STATE_DIR/sni/reports" 2>/dev/null || :
+    chmod -R g+rwX "$STATE_DIR/reports" "$STATE_DIR/sni/reports" 2>/dev/null || :
     install -d -o "$ADMIN_USER" -g "$SERVICE_USER" -m 0775 "$STATE_DIR/reports/generated" 2>/dev/null || :
-    [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0750 "$STATE_DIR/sni/reports" 2>/dev/null || :
-    [ ! -d "$STATE_DIR/sni/reports" ] || chmod 0640 "$STATE_DIR/sni/reports"/* 2>/dev/null || :
+
+    [ ! -d "$STATE_DIR/work" ] || chmod 0775 "$STATE_DIR/work" 2>/dev/null || :
+    [ ! -d "$STATE_DIR/sni/work" ] || chmod 0775 "$STATE_DIR/sni/work" 2>/dev/null || :
+    chmod -R g+rwX "$STATE_DIR/work" "$STATE_DIR/sni/work" 2>/dev/null || :
+
+    # Codex runtime directories
+    if [ -d "$CODEX_HOME" ]; then
+        chown -R "$SERVICE_USER:$SERVICE_USER" "$CODEX_HOME" 2>/dev/null || :
+        chmod -R u+rwX,g+rwX "$CODEX_HOME" 2>/dev/null || :
+        chmod g+s "$CODEX_HOME" 2>/dev/null || :
+    fi
+
+    admin_codex="$STATE_DIR/codex-admin"
+    install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 0700 "$admin_codex" 2>/dev/null || :
+    if [ -f "$CODEX_HOME/auth.json" ]; then
+        ln -sf "$CODEX_HOME/auth.json" "$admin_codex/auth.json" 2>/dev/null || :
+        chown -h "$ADMIN_USER:$ADMIN_USER" "$admin_codex/auth.json" 2>/dev/null || :
+    fi
+
     install -d -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || install -d "$ADMIN_ENV_DIR"
     chown "root:$ADMIN_USER" "$ADMIN_ENV_DIR" 2>/dev/null || :
     install -d -m 0755 "$LIBEXEC_DIR"
@@ -984,13 +1025,16 @@ install_admin() {
     validate_admin_tailscale_ip
     ensure_admin_layout
     if [ ! -f "$ADMIN_ENV_FILE" ]; then
-        printf 'MTI_ADMIN_TAILSCALE_IP=%s\nSTREAMLIT_SERVER_BASE_URL_PATH=%s\n' \
-            "$MTI_ADMIN_TAILSCALE_IP" "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" > "$ADMIN_ENV_FILE"
+        printf 'MTI_ADMIN_TAILSCALE_IP=%s\nSTREAMLIT_SERVER_BASE_URL_PATH=%s\nCODEX_HOME=%s\n' \
+            "$MTI_ADMIN_TAILSCALE_IP" "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" "$STATE_DIR/codex-admin" > "$ADMIN_ENV_FILE"
         chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0640 "$ADMIN_ENV_FILE"
     else
         if ! grep -q "STREAMLIT_SERVER_BASE_URL_PATH" "$ADMIN_ENV_FILE" 2>/dev/null; then
             printf 'STREAMLIT_SERVER_BASE_URL_PATH=%s\n' "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" >> "$ADMIN_ENV_FILE"
+        fi
+        if ! grep -q "^CODEX_HOME=" "$ADMIN_ENV_FILE" 2>/dev/null; then
+            printf 'CODEX_HOME=%s\n' "$STATE_DIR/codex-admin" >> "$ADMIN_ENV_FILE"
         fi
     fi
     if [ -f "$ENV_FILE" ]; then
