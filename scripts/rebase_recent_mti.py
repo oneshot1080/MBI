@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.errors import StateError  # noqa: E402
+from mbi.errors import StateError  # noqa: E402
 from scripts.export_unread_mti import load_environment  # noqa: E402
 from scripts.production_client import load_application  # noqa: E402
 

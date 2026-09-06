@@ -349,7 +349,7 @@ def test_deploy_sqlite_migration_phases_run_between_stop_and_start(tmp_path: Pat
 def test_deploy_check_uses_configured_status_contract() -> None:
     deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
     check_body = deploy.split("check() {", 1)[1].split("\n}", 1)[0]
-    status_line = next(line for line in check_body.splitlines() if "-m mti_digest status" in line)
+    status_line = next(line for line in check_body.splitlines() if "-m mbi status" in line)
 
     assert '--config "$RUNTIME_DIR/config/production.toml"' in status_line
 

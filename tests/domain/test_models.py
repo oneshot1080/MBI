@@ -7,7 +7,7 @@ from types import MappingProxyType
 
 import pytest
 
-from mti_digest.domain.models import (
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     Checkpoint,
@@ -50,7 +50,7 @@ def test_domain_values_are_frozen_and_preserve_run_data() -> None:
 
 
 def test_domain_message_is_implemented_in_the_domain_module() -> None:
-    assert Message.__module__ == "mti_digest.domain.models"
+    assert Message.__module__ == "mbi.domain.models"
 
 
 def test_delivery_receipt_captures_the_two_delivery_identifiers() -> None:

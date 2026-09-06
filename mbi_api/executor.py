@@ -9,8 +9,8 @@ import subprocess
 import sys
 from typing import Any
 
-from mti_digest.cli import CliDependencies, main as cli_main
-from mti_digest.configuration.profiles import get_profile, resolve_profile_config_path
+from mbi.cli import CliDependencies, main as cli_main
+from mbi.configuration.profiles import get_profile, resolve_profile_config_path
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.operations import (
     OPERATION_REGISTRY,

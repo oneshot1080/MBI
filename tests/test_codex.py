@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.adapters.analysis.codex import RetryingAnalysisBackend
-from mti_digest.application.analysis_pipeline import ExtractionCall
-from mti_digest.application.stages import MessageChunk
-from mti_digest.domain.models import AnalysisPolicy
-from mti_digest.errors import AnalysisError
+from mbi.adapters.analysis.codex import RetryingAnalysisBackend
+from mbi.application.analysis_pipeline import ExtractionCall
+from mbi.application.stages import MessageChunk
+from mbi.domain.models import AnalysisPolicy
+from mbi.errors import AnalysisError
 
 
 @pytest.mark.asyncio
@@ -40,7 +40,7 @@ async def test_retry_policy_retries_transport_failure_without_owning_validation(
 
 
 def test_normalize_extraction_reconciles_matched_without_rule_ids():
-    from mti_digest.adapters.analysis.codex import CodexCliAnalyzer
+    from mbi.adapters.analysis.codex import CodexCliAnalyzer
 
     payload = {
         "accounts": {

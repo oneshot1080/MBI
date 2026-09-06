@@ -9,7 +9,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mti_digest.configuration.profiles import get_profile, load_profiles
+from mbi.configuration.profiles import get_profile, load_profiles
 from ui._lib.config_bundle import resolve_state_dir
 from ui._lib.incident_feed import get_source_and_vendor_status
 from ui._lib.profiles_manager import get_profile_metrics

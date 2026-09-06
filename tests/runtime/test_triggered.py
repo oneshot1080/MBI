@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from mti_digest.runtime.triggered import TriggeredRuntime
+from mbi.runtime.triggered import TriggeredRuntime
 
 
 @pytest.mark.asyncio

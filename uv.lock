@@ -813,7 +813,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mti-digest"
+name = "mb-intelligence"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

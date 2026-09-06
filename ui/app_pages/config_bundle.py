@@ -9,7 +9,7 @@ from typing import Any
 
 import streamlit as st
 
-from mti_digest.configuration import loader as config_loader
+from mbi.configuration import loader as config_loader
 from ui._lib import checkout as checkout_lib
 from ui._lib import operations as operations_lib
 from ui._lib.config_bundle import (

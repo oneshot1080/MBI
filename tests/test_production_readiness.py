@@ -71,8 +71,8 @@ def test_readiness_fails_when_sqlite_schema_is_not_current(tmp_path: Path) -> No
 def test_readiness_passes_for_current_schema_and_reports_outbox_counts(
     tmp_path: Path,
 ) -> None:
-    from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-    from mti_digest.domain.incidents import DeliveryOutboxItem
+    from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+    from mbi.domain.incidents import DeliveryOutboxItem
 
     database = tmp_path / "mti-state.sqlite"
     store = SQLiteOperationalStore(database)

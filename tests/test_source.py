@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mti_digest.adapters.source.telegram import TelegramMessageSource
-from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.domain.models import Checkpoint
-from mti_digest.errors import SourceError
+from mbi.adapters.source.telegram import TelegramMessageSource
+from mbi.configuration.models import TelegramProviderConfig
+from mbi.domain.models import Checkpoint
+from mbi.errors import SourceError
 
 
 def config(channel: str = "mti_source") -> TelegramProviderConfig:

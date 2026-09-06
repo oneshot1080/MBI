@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mti_digest.application.stages import canonical_message_json, chunk_messages
-from mti_digest.domain.models import Message
+from mbi.application.stages import canonical_message_json, chunk_messages
+from mbi.domain.models import Message
 
 
 def message(message_id: int, text: str = "message") -> Message:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import get_type_hints
 
-from mti_digest.application.analysis_pipeline import AnalysisBackend
+from mbi.application.analysis_pipeline import AnalysisBackend
 
 
 def test_analysis_backend_contract_exposes_raw_provider_operations_only() -> None:
@@ -18,7 +18,7 @@ def test_codex_adapter_never_sees_incident_candidates() -> None:
     from pathlib import Path
 
     source = (
-        Path(__file__).parents[2] / "mti_digest" / "adapters" / "analysis" / "codex.py"
+        Path(__file__).parents[2] / "mbi" / "adapters" / "analysis" / "codex.py"
     ).read_text(encoding="utf-8")
 
     assert "incident" not in source.casefold()

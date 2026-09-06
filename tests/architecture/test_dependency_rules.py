@@ -20,7 +20,24 @@ LEGACY_MODULES = frozenset(
         "config.py",
     }
 )
-LEGACY_IMPORTS = frozenset(f"mti_digest.{module.removesuffix('.py')}" for module in LEGACY_MODULES)
+LEGACY_IMPORTS = frozenset(f"mbi.{module.removesuffix('.py')}" for module in LEGACY_MODULES)
+
+
+def _tracked_python_and_toml_text() -> str:
+    paths = (
+        path
+        for path in (*ROOT.rglob("*.py"), *ROOT.rglob("*.toml"))
+        if path != Path(__file__)
+    )
+    return "\n".join(path.read_text(encoding="utf-8") for path in paths)
+
+
+def test_platform_uses_mbi_package_name() -> None:
+    assert not (ROOT / "mti_digest").exists()
+    assert (ROOT / "mbi" / "__main__.py").is_file()
+    tracked = _tracked_python_and_toml_text()
+    assert "from mti_digest" not in tracked
+    assert "import mti_digest" not in tracked
 
 
 def _imports(path: Path) -> set[str]:
@@ -47,13 +64,13 @@ def _literal_dynamic_imports(path: Path) -> set[str]:
 
 
 def test_legacy_modules_are_absent_from_the_production_package() -> None:
-    assert not {path.name for path in (ROOT / "mti_digest").glob("*.py")} & LEGACY_MODULES
-    assert not (ROOT / "mti_digest" / "adapters" / "processing").exists()
+    assert not {path.name for path in (ROOT / "mbi").glob("*.py")} & LEGACY_MODULES
+    assert not (ROOT / "mbi" / "adapters" / "processing").exists()
 
 
 def test_package_and_operational_scripts_do_not_import_legacy_modules() -> None:
     production_paths = [
-        *(ROOT / "mti_digest").rglob("*.py"),
+        *(ROOT / "mbi").rglob("*.py"),
         *(ROOT / "scripts").glob("*.py"),
     ]
     violations = {
@@ -70,8 +87,8 @@ def test_domain_and_application_do_not_depend_on_adapters() -> None:
     violations = [
         str(path)
         for package in ("domain", "application")
-        for path in (ROOT / "mti_digest" / package).rglob("*.py")
-        if any(name.startswith("mti_digest.adapters") for name in _imports(path))
+        for path in (ROOT / "mbi" / package).rglob("*.py")
+        if any(name.startswith("mbi.adapters") for name in _imports(path))
     ]
     assert violations == []
 
@@ -80,7 +97,7 @@ def test_domain_and_application_do_not_import_sqlite3() -> None:
     violations = [
         str(path)
         for package in ("domain", "application")
-        for path in (ROOT / "mti_digest" / package).rglob("*.py")
+        for path in (ROOT / "mbi" / package).rglob("*.py")
         if any(name == "sqlite3" or name.startswith("sqlite3.") for name in _imports(path))
     ]
     assert violations == []
@@ -90,8 +107,8 @@ def test_sql_stays_inside_the_state_adapter_package() -> None:
     sql_markers = ("SELECT ", "INSERT ", "UPDATE ", "DELETE FROM", "CREATE TABLE")
     violations = {
         str(path.relative_to(ROOT))
-        for path in (ROOT / "mti_digest").rglob("*.py")
-        if not path.is_relative_to(ROOT / "mti_digest" / "adapters" / "state")
+        for path in (ROOT / "mbi").rglob("*.py")
+        if not path.is_relative_to(ROOT / "mbi" / "adapters" / "state")
         and any(marker in path.read_text(encoding="utf-8") for marker in sql_markers)
     }
     assert violations == set()
@@ -100,8 +117,8 @@ def test_sql_stays_inside_the_state_adapter_package() -> None:
 def test_only_the_composition_root_selects_concrete_adapters() -> None:
     violations = [
         str(path)
-        for path in (ROOT / "mti_digest").rglob("*.py")
+        for path in (ROOT / "mbi").rglob("*.py")
         if path.parts[-2] not in {"composition", "adapters"}
-        and any(name.startswith("mti_digest.adapters") for name in _imports(path))
+        and any(name.startswith("mbi.adapters") for name in _imports(path))
     ]
     assert violations == []

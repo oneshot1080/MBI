@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from mti_digest.adapters.source.telegram import TelegramMessageSource
-from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.domain.models import Checkpoint, Message
+from mbi.adapters.source.telegram import TelegramMessageSource
+from mbi.configuration.models import TelegramProviderConfig
+from mbi.domain.models import Checkpoint, Message
 
 
 def config(channel: str = "mti_source") -> TelegramProviderConfig:

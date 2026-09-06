@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from mti_digest.adapters.state.checkpoint import FilesystemCheckpointRepository
-from mti_digest.domain.models import Checkpoint
+from mbi.adapters.state.checkpoint import FilesystemCheckpointRepository
+from mbi.domain.models import Checkpoint
 
 
 def test_state_adapter_maps_existing_state_to_checkpoint(tmp_path) -> None:

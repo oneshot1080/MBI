@@ -20,9 +20,9 @@ from typing import Any
 
 import pytest
 
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.cli import CliDependencies, main
-from mti_digest.domain.incidents import (
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.cli import CliDependencies, main
+from mbi.domain.incidents import (
     Incident,
     IncidentDecision,
     Observation,
@@ -148,7 +148,7 @@ def test_readiness_fails_when_sqlite_schema_is_not_current(tmp_path: Path) -> No
 
 
 def test_observation_records_real_decision_kind_instead_of_unassigned(tmp_path: Path) -> None:
-    from mti_digest.adapters.state.sqlite_store import read_observation_decision
+    from mbi.adapters.state.sqlite_store import read_observation_decision
 
     path = tmp_path / _MTI_STATE_FILENAME
     store = SQLiteOperationalStore(path)
@@ -227,7 +227,7 @@ def test_incident_commands_are_read_only(cli: _Cli, tmp_path: Path) -> None:
 
 
 def test_readiness_reports_outbox_counts_without_sending(tmp_path: Path) -> None:
-    from mti_digest.domain.incidents import DeliveryOutboxItem
+    from mbi.domain.incidents import DeliveryOutboxItem
 
     path = tmp_path / _MTI_STATE_FILENAME
     store = SQLiteOperationalStore(path)

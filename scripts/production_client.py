@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from mti_digest.composition.application import (
+from mbi.composition.application import (
     Application,
     ApplicationFactory,
     build_profile_application,
 )
-from mti_digest.composition.builtins import create_builtin_registry
-from mti_digest.configuration import load_production_config
+from mbi.composition.builtins import create_builtin_registry
+from mbi.configuration import load_production_config
 
 
 def load_application(config_path: Path, environ: Mapping[str, str]) -> Application:

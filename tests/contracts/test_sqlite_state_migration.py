@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 from filelock import FileLock
 
-from mti_digest.adapters.state import sqlite_migration
-from mti_digest.adapters.state.sqlite_migration import migrate_filesystem_state
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.domain.models import Checkpoint
-from mti_digest.errors import StateError
+from mbi.adapters.state import sqlite_migration
+from mbi.adapters.state.sqlite_migration import migrate_filesystem_state
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.domain.models import Checkpoint
+from mbi.errors import StateError
 
 
 def _manifest_payload(run_id: str) -> dict[str, Any]:

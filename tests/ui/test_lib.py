@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mti_digest import cli
+from mbi import cli
 from ui._lib import cli_runner, config_bundle, output, secrets, state_browser
 from ui._lib.contracts import UiOperation, UiResult
 

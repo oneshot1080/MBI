@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from mti_digest.configuration import load_production_config
-from mti_digest.configuration.models import ProductionConfig
-from mti_digest.deployment.systemd_compiler import SystemdCompiler
+from mbi.configuration import load_production_config
+from mbi.configuration.models import ProductionConfig
+from mbi.deployment.systemd_compiler import SystemdCompiler
 
 ROOT = Path(__file__).parents[2]
 
@@ -122,7 +122,7 @@ def test_realtime_plan_exposes_complete_managed_universe_and_timer_controls() ->
 
 
 def test_systemd_compiler_supports_channel_profile_prefix() -> None:
-    from mti_digest.deployment.models import DeploymentPaths
+    from mbi.deployment.models import DeploymentPaths
 
     paths = DeploymentPaths(unit_prefix="sni-digest", profile_id="sni")
     compiler = SystemdCompiler(paths)

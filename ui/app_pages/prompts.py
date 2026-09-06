@@ -16,7 +16,7 @@ from ui._lib.profiles_manager import (
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_PROMPTS_DIR = _PROJECT_ROOT / "mti_digest" / "prompts"
+_PROMPTS_DIR = _PROJECT_ROOT / "mbi" / "prompts"
 
 _PROMPT_MAP: dict[str, Path] = {}
 for p in load_profiles():

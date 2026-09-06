@@ -10,7 +10,7 @@ ROOT = Path(__file__).parents[1]
 QUALITY_COMMANDS = (
     ("uv", "run", "ruff", "check", "."),
     ("uv", "run", "ruff", "format", "--check", "."),
-    ("uv", "run", "mypy", "mti_digest", "scripts", "ui", "mbi_api"),
+    ("uv", "run", "mypy", "mbi", "scripts", "ui", "mbi_api"),
     ("uv", "run", "pytest", "-q"),
 )
 

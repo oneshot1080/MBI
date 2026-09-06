@@ -104,14 +104,14 @@ async def test_recent_sample_delegates_analysis_to_the_composed_application(
 
 def test_scripts_do_not_import_removed_legacy_modules() -> None:
     forbidden = (
-        "mti_digest.config",
-        "mti_digest.source",
-        "mti_digest.codex",
-        "mti_digest.publisher",
-        "mti_digest.report",
-        "mti_digest.state",
-        "mti_digest.pipeline",
-        "mti_digest.models",
+        "mbi.config",
+        "mbi.source",
+        "mbi.codex",
+        "mbi.publisher",
+        "mbi.report",
+        "mbi.state",
+        "mbi.pipeline",
+        "mbi.models",
     )
     for path in Path("scripts").glob("*.py"):
         text = path.read_text(encoding="utf-8")

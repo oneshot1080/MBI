@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from mti_digest.composition.registry import (
+from mbi.composition.registry import (
     ComponentResolutionError,
     DuplicateComponentError,
     NamedRegistry,

@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.application.run_digest import (
+from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.domain.models import (
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,

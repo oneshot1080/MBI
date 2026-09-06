@@ -5,14 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from mti_digest.composition.application import ApplicationFactory
-from mti_digest.composition.builtins import (
+from mbi.composition.application import ApplicationFactory
+from mbi.composition.builtins import (
     SqliteCheckpointStore,
     SqliteRepositories,
     create_builtin_registry,
 )
-from mti_digest.composition.registry import ComponentResolutionError
-from mti_digest.configuration.loader import load_production_config
+from mbi.composition.registry import ComponentResolutionError
+from mbi.configuration.loader import load_production_config
 
 
 def _settings():

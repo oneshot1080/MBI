@@ -5,10 +5,10 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
-from mti_digest.configuration.models import TelegramProviderConfig
-from mti_digest.domain.models import RenderedReport
-from mti_digest.errors import DeliveryError
+from mbi.adapters.publishing.telegram import TelegramReportPublisher
+from mbi.configuration.models import TelegramProviderConfig
+from mbi.domain.models import RenderedReport
+from mbi.errors import DeliveryError
 
 
 @dataclass

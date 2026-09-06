@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from mti_digest.domain.models import ChannelProfile as ExportedChannelProfile
-from mti_digest.domain.profile import ChannelProfile
+from mbi.domain.models import ChannelProfile as ExportedChannelProfile
+from mbi.domain.profile import ChannelProfile
 
 
 def test_channel_profile_instantiation_and_defaults() -> None:

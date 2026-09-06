@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from mti_digest.configuration.profiles import (
+from mbi.configuration.profiles import (
     DEFAULT_PROFILES,
     delete_profile,
     get_profile,
@@ -27,7 +27,7 @@ from mti_digest.configuration.profiles import (
     save_profiles,
     upsert_profile,
 )
-from mti_digest.domain.profile import ChannelProfile
+from mbi.domain.profile import ChannelProfile
 from ui._lib.config_bundle import resolve_state_dir
 
 __all__ = [

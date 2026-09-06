@@ -7,14 +7,14 @@ from unittest.mock import Mock
 import pytest
 from filelock import FileLock
 
-from mti_digest.adapters.state import (
+from mbi.adapters.state import (
     FilesystemCheckpointRepository,
     FilesystemRunLock,
     FilesystemRunManifestRepository,
     StateDurabilityError,
 )
-from mti_digest.domain.models import Checkpoint, RunManifest
-from mti_digest.errors import StateError
+from mbi.domain.models import Checkpoint, RunManifest
+from mbi.errors import StateError
 
 
 def test_bootstrap_is_create_only_and_reads_production_state(tmp_path):
@@ -60,7 +60,7 @@ def test_commit_reports_durability_uncertainty_after_replace(tmp_path, monkeypat
     repository = FilesystemCheckpointRepository(tmp_path)
     repository.bootstrap(10)
     monkeypatch.setattr(
-        "mti_digest.adapters.state._atomic.fsync_parent",
+        "mbi.adapters.state._atomic.fsync_parent",
         Mock(side_effect=OSError("directory sync failure")),
     )
 

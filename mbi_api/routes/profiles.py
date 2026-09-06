@@ -8,13 +8,13 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mti_digest.configuration.profiles import (
+from mbi.configuration.profiles import (
     delete_profile,
     get_profile,
     load_profiles,
     upsert_profile,
 )
-from mti_digest.domain.profile import ChannelProfile
+from mbi.domain.profile import ChannelProfile
 from ui._lib.profiles_manager import get_profile_metrics
 
 

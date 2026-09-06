@@ -745,7 +745,7 @@ def resolve_state_dir(configured: str, environ: Mapping[str, str]) -> Path:
 
 def summarize_config(config_path: Path, environ: Mapping[str, str]) -> dict[str, str]:
     """Load the typed production config and return display-safe summary."""
-    from mti_digest.configuration.loader import load_production_config
+    from mbi.configuration.loader import load_production_config
 
     config = load_production_config(config_path, environ)
     return {

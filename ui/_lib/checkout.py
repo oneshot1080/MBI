@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 from enum import Enum, auto
 from pathlib import Path
 
-from mti_digest.configuration.loader import load_production_config
-from mti_digest.errors import ConfigError as ProductionConfigError
+from mbi.configuration.loader import load_production_config
+from mbi.errors import ConfigError as ProductionConfigError
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.config_bundle import declared_member, declared_members, is_safe_config_text
 

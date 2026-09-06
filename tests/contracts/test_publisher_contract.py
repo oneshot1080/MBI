@@ -1,4 +1,4 @@
-from mti_digest.adapters.publishing.telegram import TelegramReportPublisher
+from mbi.adapters.publishing.telegram import TelegramReportPublisher
 
 
 def test_publisher_is_concrete_adapter_without_legacy_inheritance():

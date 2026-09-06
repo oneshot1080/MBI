@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mti_digest.domain.models import Message
-from mti_digest.runtime.dispatch import (
+from mbi.domain.models import Message
+from mbi.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
 )

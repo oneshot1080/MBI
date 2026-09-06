@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from mti_digest.configuration.loader import load_production_config
-from mti_digest.configuration.models import ProductionConfig
+from mbi.configuration.loader import load_production_config
+from mbi.configuration.models import ProductionConfig
 from ui._lib import operations
 from ui._lib.checkout import ConfigChange
 from ui._lib.contracts import UiOperation, UiResult

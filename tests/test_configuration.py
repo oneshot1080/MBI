@@ -6,10 +6,10 @@ from typing import get_args
 
 import pytest
 
-import mti_digest.configuration as configuration
-from mti_digest.configuration import ProductionConfig, load_production_config
-from mti_digest.configuration.models import IncidentMode, IncidentPolicyConfig
-from mti_digest.errors import ConfigError
+import mbi.configuration as configuration
+from mbi.configuration import ProductionConfig, load_production_config
+from mbi.configuration.models import IncidentMode, IncidentPolicyConfig
+from mbi.errors import ConfigError
 
 
 def _write_config(tmp_path: Path, *includes: tuple[str, str]) -> Path:

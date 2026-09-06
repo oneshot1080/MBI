@@ -4,7 +4,7 @@ ROOT = Path(__file__).parents[2]
 
 
 def test_composition_root_does_not_construct_legacy_production_components() -> None:
-    source = (ROOT / "mti_digest" / "composition" / "application.py").read_text(encoding="utf-8")
+    source = (ROOT / "mbi" / "composition" / "application.py").read_text(encoding="utf-8")
 
     assert "DigestPipeline(" not in source
     assert "StateStore(" not in source
@@ -14,4 +14,4 @@ def test_composition_root_does_not_construct_legacy_production_components() -> N
 
 
 def test_realtime_adapter_does_not_bridge_to_legacy_pipeline() -> None:
-    assert not (ROOT / "mti_digest" / "adapters" / "processing" / "pipeline.py").exists()
+    assert not (ROOT / "mbi" / "adapters" / "processing" / "pipeline.py").exists()

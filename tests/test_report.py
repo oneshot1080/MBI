@@ -1,9 +1,9 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from mti_digest.adapters.report.markdown import MarkdownReportAdapter
-from mti_digest.domain.incidents import IncidentCounts, IncidentDecision, ObservationFact
-from mti_digest.domain.models import (
+from mbi.adapters.report.markdown import MarkdownReportAdapter
+from mbi.domain.incidents import IncidentCounts, IncidentDecision, ObservationFact
+from mbi.domain.models import (
     AnalysisResult,
     DuplicateGroup,
     Finding,

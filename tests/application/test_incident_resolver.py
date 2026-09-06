@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from mti_digest.application.incidents import IncidentResolver
-from mti_digest.configuration.models import IncidentPolicyConfig
-from mti_digest.domain.incidents import (
+from mbi.application.incidents import IncidentResolver
+from mbi.configuration.models import IncidentPolicyConfig
+from mbi.domain.incidents import (
     Incident,
     IncidentMutationPlan,
     ObservationFact,

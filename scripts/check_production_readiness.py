@@ -15,15 +15,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.adapters.state.sqlite_schema import SCHEMA_VERSION  # noqa: E402
-from mti_digest.adapters.state.sqlite_store import (  # noqa: E402
+from mbi.adapters.state.sqlite_schema import SCHEMA_VERSION  # noqa: E402
+from mbi.adapters.state.sqlite_store import (  # noqa: E402
     abandoned_migration_file,
     read_outbox_counts,
     read_schema_version,
     run_integrity_check,
 )
-from mti_digest.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
-from mti_digest.deployment.systemd_compiler import SystemdCompiler  # noqa: E402
+from mbi.configuration import ProductionConfig, load_production_config  # noqa: E402, I001
+from mbi.deployment.systemd_compiler import SystemdCompiler  # noqa: E402
 
 Status = Literal["PASS", "FAIL", "SKIP"]
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -228,7 +228,7 @@ def _check_codex_binary(config: ProductionConfig) -> CheckResult:
 def _run_cli_check(
     name: str, arguments: Sequence[str], config_path: Path, deps: Dependencies
 ) -> CheckResult:
-    command = (sys.executable, "-m", "mti_digest", *arguments, "--config", str(config_path))
+    command = (sys.executable, "-m", "mbi", *arguments, "--config", str(config_path))
     try:
         completed = deps.run_command(command)
     except OSError as error:
@@ -291,7 +291,7 @@ def main(argv: Sequence[str] | None = None, deps: Dependencies | None = None) ->
     arguments = parser.parse_args(argv)
     config_path = arguments.config
     if arguments.profile:
-        from mti_digest.configuration.profiles import get_profile, resolve_profile_config_path
+        from mbi.configuration.profiles import get_profile, resolve_profile_config_path
 
         prof = get_profile(arguments.profile)
         if prof is None:

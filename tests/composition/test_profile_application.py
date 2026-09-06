@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.composition.application import (
+from mbi.composition.application import (
     ApplicationFactory,
     build_profile_application,
 )
-from mti_digest.composition.builtins import create_builtin_registry
-from mti_digest.configuration.loader import load_production_config
-from mti_digest.configuration.profiles import DEFAULT_PROFILES
-from mti_digest.errors import ConfigError
+from mbi.composition.builtins import create_builtin_registry
+from mbi.configuration.loader import load_production_config
+from mbi.configuration.profiles import DEFAULT_PROFILES
+from mbi.errors import ConfigError
 
 ENV = {
     "MTI_API_ID": "1",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mti_digest.configuration.profiles import (
+from mbi.configuration.profiles import (
     DEFAULT_PROFILES,
     ChannelProfile,
     delete_profile,

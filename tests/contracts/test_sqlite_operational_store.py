@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.adapters.state import sqlite_store as sqlite_store_module
-from mti_digest.adapters.state.sqlite_schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.application.incident_ports import (
+from mbi.adapters.state import sqlite_store as sqlite_store_module
+from mbi.adapters.state.sqlite_schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.application.incident_ports import (
     DeliveryOutboxRepository,
     IncidentRepository,
     OperationalStore,
@@ -20,7 +20,7 @@ from mti_digest.application.incident_ports import (
     RunRepository,
     TransactionCheckpointRepository,
 )
-from mti_digest.domain.incidents import (
+from mbi.domain.incidents import (
     DeliveryOutboxItem,
     Incident,
     IncidentRevision,
@@ -28,8 +28,8 @@ from mti_digest.domain.incidents import (
     ObservationFact,
     ObservationFeatures,
 )
-from mti_digest.domain.models import Checkpoint, RunManifest
-from mti_digest.errors import StateError
+from mbi.domain.models import Checkpoint, RunManifest
+from mbi.errors import StateError
 
 
 def _now() -> datetime:

@@ -117,7 +117,7 @@ sync_dependencies() {
     runtime_dir=$1
     rm -rf "$runtime_dir"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/mbi_api" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    cp -a "$CHECKOUT_DIR/mbi" "$CHECKOUT_DIR/mbi_api" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
     chmod -R a+rX "$runtime_dir"
@@ -126,14 +126,14 @@ sync_dependencies() {
 validate_application() {
     runtime_dir=$1
     verify_credentials
-    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest validate --config "$runtime_dir/config/production.toml"
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mbi validate --config "$runtime_dir/config/production.toml"
 }
 
 compile_and_verify_units() {
     runtime_dir=$1
     rm -rf "$STAGED_UNITS_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STAGED_UNITS_DIR"
-    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mti_digest compile-deployment \
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mbi compile-deployment \
         --config "$runtime_dir/config/production.toml" --output "$STAGED_UNITS_DIR"
     "$SYSTEMD_ANALYZE" verify "$STAGED_UNITS_DIR"/*
 }
@@ -168,7 +168,7 @@ migrate_legacy_state() {
         if run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import sys
 from pathlib import Path
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 
 store = SQLiteOperationalStore(Path(sys.argv[1]))
 store.initialize()
@@ -178,7 +178,7 @@ store.checkpoints.load_required()
         fi
         rm -f "$STATE_DIR/mti-state.sqlite"
     fi
-    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest migrate-state \
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi migrate-state \
         --config "$RUNTIME_DIR/config/production.toml" \
         --source "$STATE_DIR" \
         --backup "$BACKUP_ARCHIVE" \
@@ -189,7 +189,7 @@ verify_sqlite_readiness() {
     run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import sys
 from pathlib import Path
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 
 store = SQLiteOperationalStore(Path(sys.argv[1]))
 store.initialize()
@@ -466,7 +466,7 @@ remove_legacy_service() {
 
 bootstrap_if_needed() {
     if [ ! -e "$STATE_DIR/state.json" ]; then
-        run_as_service_user "$PYTHON" -m mti_digest bootstrap --config "$RUNTIME_DIR/config/production.toml"
+        run_as_service_user "$PYTHON" -m mbi bootstrap --config "$RUNTIME_DIR/config/production.toml"
     fi
 }
 
@@ -506,11 +506,11 @@ check() {
     require_command "$SYSTEMD_ANALYZE"
     require_service_runner
     load_environment
-    run_as_service_user "$PYTHON" -m mti_digest status --config "$RUNTIME_DIR/config/production.toml"
+    run_as_service_user "$PYTHON" -m mbi status --config "$RUNTIME_DIR/config/production.toml"
     check_units=$STATE_DIR/check.units.$$
     rm -rf "$check_units"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$check_units"
-    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest compile-deployment \
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi compile-deployment \
         --config "$RUNTIME_DIR/config/production.toml" --output "$check_units"
     "$SYSTEMD_ANALYZE" verify "$check_units"/*
     for unit_file in "$check_units"/*; do
@@ -534,7 +534,7 @@ sample() {
     verify_credentials
     limit=$1
     if [ "$limit" = "cancel" ]; then
-        pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample|python -m mti_digest run|reports/.runs/mti-' || true)
+        pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample|python -m mbi run|reports/.runs/mti-' || true)
         [ -z "$pids" ] || kill $pids
         printf '%s\n' "MTI analysis cancellation requested"
         return
@@ -718,7 +718,7 @@ for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
         except Exception as err:
             print(f'Warning loading {env_f}: {err}')
 
-from mti_digest.cli import CliDependencies, main
+from mbi.cli import CliDependencies, main
 from ui._lib import operations as operations_lib
 from ui._lib.operations import operation_spec
 
@@ -738,7 +738,7 @@ for key in ['status', 'validate', 'probe-delivery', 'run-dry', 'run', 'bootstrap
         if code != 0:
             try:
                 import argparse
-                from mti_digest.cli import _dispatch_application_command, _parser, _resolve_cli_paths
+                from mbi.cli import _dispatch_application_command, _parser, _resolve_cli_paths
                 parser = _parser()
                 args = parser.parse_args(list(spec.argv))
                 _, conf_p = _resolve_cli_paths(args, parser)
@@ -756,7 +756,7 @@ for key in ['status', 'validate', 'probe-delivery', 'run-dry', 'run', 'bootstrap
     if [ "$limit" = "dry-run" ]; then
 
         target_profile=${2:-mti}
-        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile" --dry-run
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi run --profile "$target_profile" --dry-run
         return
     fi
     if [ "$limit" = "set-checkpoint" ] || [ "$limit" = "init-checkpoint" ]; then
@@ -767,8 +767,8 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.domain.models import Checkpoint
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.domain.models import Checkpoint
 from scripts.export_unread_mti import load_environment
 from scripts.production_client import load_profile_application
 
@@ -817,7 +817,7 @@ print(f'CHECKPOINT_SET profile={profile} checkpoint={val} db={db_path}')
     fi
     if [ "$limit" = "run" ]; then
         target_profile=${2:-mti}
-        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mti_digest run --profile "$target_profile"
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi run --profile "$target_profile"
         return
     fi
     if [ "$limit" = "ids" ]; then

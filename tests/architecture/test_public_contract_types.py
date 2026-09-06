@@ -7,8 +7,8 @@ from collections.abc import Iterable
 from dataclasses import fields
 from typing import Any, get_args, get_origin, get_type_hints
 
-from mti_digest.application import ports
-from mti_digest.composition.application import Application, ApplicationFactory
+from mbi.application import ports
+from mbi.composition.application import Application, ApplicationFactory
 
 
 def _annotation_name(annotation: object) -> str | None:

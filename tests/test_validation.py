@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.application.stages import validate_extraction, validate_synthesis
-from mti_digest.errors import ValidationError
+from mbi.application.stages import validate_extraction, validate_synthesis
+from mbi.errors import ValidationError
 
 
 @pytest.fixture
 def schema_dir() -> Path:
-    return Path(__file__).parents[1] / "mti_digest" / "schemas"
+    return Path(__file__).parents[1] / "mbi" / "schemas"
 
 
 def _default_observation(*, message_id: int = 1) -> dict[str, object]:

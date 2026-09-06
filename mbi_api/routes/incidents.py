@@ -8,7 +8,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mti_digest.configuration.profiles import get_profile
+from mbi.configuration.profiles import get_profile
 from ui._lib.incident_feed import load_incident_cards
 
 

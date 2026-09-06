@@ -22,20 +22,20 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.adapters.report.markdown import MarkdownReportAdapter
-from mti_digest.adapters.state.sqlite_store import (
+from mbi.adapters.report.markdown import MarkdownReportAdapter
+from mbi.adapters.state.sqlite_store import (
     SQLiteOperationalStore,
     read_observation_decision,
 )
-from mti_digest.application.incidents import IncidentResolver
-from mti_digest.application.run_digest import (
+from mbi.application.incidents import IncidentResolver
+from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.configuration.models import IncidentPolicyConfig
-from mti_digest.domain.incidents import IncidentCounts, ObservationFact, ObservationFeatures
-from mti_digest.domain.models import (
+from mbi.configuration.models import IncidentPolicyConfig
+from mbi.domain.incidents import IncidentCounts, ObservationFact, ObservationFeatures
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
@@ -235,7 +235,7 @@ class Publisher:
         self._next_id = 500
 
     async def publish(self, _report, _path):  # pragma: no cover - legacy path only
-        from mti_digest.domain.models import DeliveryReceipt
+        from mbi.domain.models import DeliveryReceipt
 
         return DeliveryReceipt(1, 2)
 
@@ -400,8 +400,8 @@ async def test_dry_run_stages_no_operational_state(tmp_path: Path) -> None:
 
 def test_audit_reader_factory_lives_in_composition_root(tmp_path: Path) -> None:
     """N3: composition owns the audit reader; cli.py never lazy-loads adapters."""
-    import mti_digest.cli as cli_module
-    from mti_digest.composition.builtins import open_audit_reader
+    import mbi.cli as cli_module
+    from mbi.composition.builtins import open_audit_reader
 
     assert "importlib" not in Path(cli_module.__file__).read_text(encoding="utf-8")
     database = tmp_path / "mti-state.sqlite"

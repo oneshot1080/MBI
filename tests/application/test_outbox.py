@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.application.outbox import OutboxDispatcher
-from mti_digest.application.run_digest import (
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.application.outbox import OutboxDispatcher
+from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.domain.incidents import DeliveryOutboxItem
-from mti_digest.domain.models import (
+from mbi.domain.incidents import DeliveryOutboxItem
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
@@ -24,7 +24,7 @@ from mti_digest.domain.models import (
     Message,
     RenderedReport,
 )
-from mti_digest.errors import DeliveryError
+from mbi.errors import DeliveryError
 
 
 class RecordingPublisher:

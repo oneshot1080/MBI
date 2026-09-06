@@ -22,17 +22,17 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.adapters.report.markdown import MarkdownReportAdapter
-from mti_digest.adapters.state.sqlite_store import SQLiteOperationalStore
-from mti_digest.application.incidents import IncidentResolver
-from mti_digest.application.run_digest import (
+from mbi.adapters.report.markdown import MarkdownReportAdapter
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.application.incidents import IncidentResolver
+from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.configuration.models import IncidentPolicyConfig
-from mti_digest.domain.incidents import ObservationFact, ObservationFeatures
-from mti_digest.domain.models import (
+from mbi.configuration.models import IncidentPolicyConfig
+from mbi.domain.incidents import ObservationFact, ObservationFeatures
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
@@ -139,7 +139,7 @@ class Publisher:
         self._next_id = 500
 
     async def publish(self, _report, _path):
-        from mti_digest.domain.models import DeliveryReceipt
+        from mbi.domain.models import DeliveryReceipt
 
         return DeliveryReceipt(1, 2)
 

@@ -11,7 +11,7 @@ from ui._lib.contracts import UiOperation, UiResult
 
 def run_cli(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> UiResult:
     """Execute an allowlisted CLI operation without exposing its streams."""
-    from mti_digest.cli import CliDependencies, main
+    from mbi.cli import CliDependencies, main
 
     try:
         operation = UiOperation(argv[0])

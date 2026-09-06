@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from mti_digest.configuration import loader as config_loader
-from mti_digest.configuration.loader import load_production_config
-from mti_digest.configuration.models import ProductionConfig
+from mbi.configuration import loader as config_loader
+from mbi.configuration.loader import load_production_config
+from mbi.configuration.models import ProductionConfig
 from ui._lib import checkout as checkout_lib
 from ui._lib import operations
 from ui._lib.checkout import ConfigChange

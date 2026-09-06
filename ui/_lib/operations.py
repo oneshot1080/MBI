@@ -13,8 +13,8 @@ from types import MappingProxyType
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
-from mti_digest.configuration.models import ProductionConfig
-from mti_digest.deployment.systemd_compiler import SystemdCompiler
+from mbi.configuration.models import ProductionConfig
+from mbi.deployment.systemd_compiler import SystemdCompiler
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.checkout import ConfigChange
 from ui._lib.cli_runner import run_cli

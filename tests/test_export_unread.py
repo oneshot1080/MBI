@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from mti_digest.domain.models import Message
-from mti_digest.errors import SourceError
+from mbi.domain.models import Message
+from mbi.errors import SourceError
 from scripts.export_unread_mti import export, load_environment, render_markdown
 
 

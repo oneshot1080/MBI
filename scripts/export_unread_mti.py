@@ -15,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mti_digest.domain.models import Message  # noqa: E402, I001
+from mbi.domain.models import Message  # noqa: E402, I001
 from scripts.production_client import load_application  # noqa: E402, I001
 
 

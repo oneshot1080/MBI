@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
 
-from mti_digest.application.ports import MessageSource, RealtimeMessageSource
-from mti_digest.domain.models import Checkpoint, Message
+from mbi.application.ports import MessageSource, RealtimeMessageSource
+from mbi.domain.models import Checkpoint, Message
 
 
 class FakeBatchSource:

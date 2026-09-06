@@ -13,13 +13,13 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from filelock import FileLock
 
-import mti_digest.cli as cli_module
-from mti_digest.adapters.state.sqlite_migration import MigrationResult
-from mti_digest.cli import CliDependencies, main
-from mti_digest.configuration.loader import load_production_config
-from mti_digest.deployment.models import DeploymentPlan, SystemdUnit
-from mti_digest.domain.models import Checkpoint, RunOutcome
-from mti_digest.errors import (
+import mbi.cli as cli_module
+from mbi.adapters.state.sqlite_migration import MigrationResult
+from mbi.cli import CliDependencies, main
+from mbi.configuration.loader import load_production_config
+from mbi.deployment.models import DeploymentPlan, SystemdUnit
+from mbi.domain.models import Checkpoint, RunOutcome
+from mbi.errors import (
     AnalysisError,
     ConfigError,
     DeliveryError,
@@ -508,7 +508,7 @@ def test_migrate_state_refuses_an_active_run_lock(tmp_path: Path) -> None:
 def test_check_codex_auth_accepts_temporary_upstream_usage_limit(
     monkeypatch, tmp_path: Path
 ) -> None:
-    from mti_digest.cli import _check_codex_auth
+    from mbi.cli import _check_codex_auth
 
     fake_completed = subprocess.CompletedProcess(
         args=["codex", "exec"],

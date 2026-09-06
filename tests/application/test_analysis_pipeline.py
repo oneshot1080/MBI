@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from mti_digest.application.analysis_pipeline import (
+from mbi.application.analysis_pipeline import (
     AnalysisPipeline,
     ExtractionCall,
     SynthesisCall,
 )
-from mti_digest.application.stages import MessageChunk
-from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Message
+from mbi.application.stages import MessageChunk
+from mbi.domain.models import AnalysisPolicy, BatchWindow, Message
 
 
 def _message(message_id: int, text: str = "evidence") -> Message:

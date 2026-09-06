@@ -6,14 +6,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from mti_digest.application.run_digest import RunDigestRequest
-from mti_digest.domain.models import AnalysisPolicy, BatchWindow, Checkpoint, Message, RunOutcome
-from mti_digest.runtime.dispatch import (
+from mbi.application.run_digest import RunDigestRequest
+from mbi.domain.models import AnalysisPolicy, BatchWindow, Checkpoint, Message, RunOutcome
+from mbi.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
 )
-from mti_digest.runtime.realtime import RealtimeRuntime
-from mti_digest.runtime.state_machine import RuntimeState
+from mbi.runtime.realtime import RealtimeRuntime
+from mbi.runtime.state_machine import RuntimeState
 
 
 def _request() -> RunDigestRequest:

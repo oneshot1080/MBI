@@ -7,8 +7,8 @@ from typing import get_args
 
 import pytest
 
-from mti_digest.configuration.models import IncidentPolicyConfig
-from mti_digest.domain.incidents import (
+from mbi.configuration.models import IncidentPolicyConfig
+from mbi.domain.incidents import (
     AuthorityClassification,
     DeliveryOutboxItem,
     Incident,

@@ -10,13 +10,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mti_digest.application.run_digest import (
+from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mti_digest.application.stages import MessageChunk
-from mti_digest.domain.models import (
+from mbi.application.stages import MessageChunk
+from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
     BatchWindow,
@@ -180,7 +180,7 @@ async def test_legacy_path_carries_zero_incident_counts_without_incident_store(
     tmp_path: Path,
 ) -> None:
     """Additive Task 9 defaults: no store means no incident accounting, same delivery."""
-    from mti_digest.domain.incidents import IncidentCounts
+    from mbi.domain.incidents import IncidentCounts
 
     state = State()
     outcome = await RunDigest().execute(_request(tmp_path), _run(tmp_path, state))
