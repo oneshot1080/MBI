@@ -1,6 +1,8 @@
-# MTI Security Digest
+# MBI Multi-Channel Intelligence Platform
 
-MTI Security Digest là dịch vụ đọc tin từ một kênh Telegram nguồn ở chế độ chỉ đọc, phân tích theo bộ rule đã version hoá bằng Codex, tạo báo cáo Markdown có thể kiểm toán và gửi báo cáo tới Telegram đích.
+> Bao gồm các domain profiles tích hợp sẵn: **MTI** (Cybersecurity & Threat Intelligence) và **SNI** (Service & Network Intelligence).
+
+MBI là nền tảng thu thập và phân tích tin tức đa kênh thông minh từ các nguồn kênh Telegram ở chế độ chỉ đọc, phân tích theo bộ rule đã version hoá bằng Codex, tạo báo cáo chuẩn hoá có thể kiểm toán và gửi tới Telegram đích.
 
 Repository này được tổ chức như một **modular monolith theo kiến trúc hexagonal**. Config quyết định thành phần và cách kích hoạt; application core chỉ điều phối các capability thông qua port, không biết Telegram, Codex, filesystem hay systemd được cài đặt như thế nào.
 

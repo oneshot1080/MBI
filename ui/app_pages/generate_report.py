@@ -111,7 +111,7 @@ if current_stage == "input":
         st.write("##### ⚙️ Các thông số xác định (Deterministic Parameters)")
         c1, c2, c3 = st.columns(3)
         today_code = datetime.now().strftime("%d%m%Y01")
-        prefix = chosen_profile_id.upper() if chosen_profile_id else "MTI"
+        prefix = chosen_profile_id.upper() if chosen_profile_id else "MBI"
 
         with c1:
             report_num = st.text_input(
@@ -134,7 +134,7 @@ if current_stage == "input":
         with c3:
             engine_choice = st.selectbox(
                 "AI Drafting Engine",
-                ["Codex CLI (Local / MTI_CODEX_BIN)", "Trích xuất Cục bộ (Regex & Heuristics)"],
+                ["Codex CLI (Local / MBI_CODEX_BIN)", "Trích xuất Cục bộ (Regex & Heuristics)"],
                 index=0,
             )
 
@@ -237,7 +237,14 @@ if current_stage == "input":
             )
             set_state("gen_article", article)
 
-            clean_date_str = report_num.replace("MTI-", "").strip()
+            clean_date_str = (
+                report_num.split("-", 1)[-1].strip() if "-" in report_num else report_num.strip()
+            )
+            report_prefix = (
+                report_num.split("-", 1)[0].strip()
+                if "-" in report_num
+                else (chosen_profile_id.upper() if chosen_profile_id else "MBI")
+            )
             sev_enum = Severity(severity_choice)
             adapter = _get_drafting_adapter(engine_choice)
 
@@ -248,6 +255,7 @@ if current_stage == "input":
                         severity=sev_enum,
                         qualifier_sentence=qualifier_input,
                         date_str=clean_date_str,
+                        report_prefix=report_prefix,
                     )
                 )
                 vuln_draft.report_id = report_num
@@ -258,6 +266,7 @@ if current_stage == "input":
                         article,
                         severity=sev_enum,
                         date_str=clean_date_str,
+                        report_prefix=report_prefix,
                     )
                 )
                 mal_draft.report_id = report_num
@@ -301,7 +310,11 @@ elif current_stage == "preview":
             v_data.report_id = st.text_input(
                 "Số hiệu báo cáo:", value=v_data.report_id, key="v_edit_id"
             )
-            v_data.date_str = v_data.report_id.replace("MTI-", "").strip()
+            v_data.date_str = (
+                v_data.report_id.split("-", 1)[-1].strip()
+                if "-" in v_data.report_id
+                else v_data.report_id.strip()
+            )
             v_data.title = st.text_input(
                 "Tiêu đề cảnh báo (sau cụm 'Cảnh báo về '):",
                 value=v_data.title,
@@ -451,7 +464,11 @@ elif current_stage == "preview":
             m_data.report_id = st.text_input(
                 "Số hiệu báo cáo:", value=m_data.report_id, key="m_edit_id"
             )
-            m_data.date_str = m_data.report_id.replace("MTI-", "").strip()
+            m_data.date_str = (
+                m_data.report_id.split("-", 1)[-1].strip()
+                if "-" in m_data.report_id
+                else m_data.report_id.strip()
+            )
             m_data.name = st.text_input(
                 "Tên chiến dịch / Mã độc (sau cụm 'Cảnh báo về '):",
                 value=m_data.name,

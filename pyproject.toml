@@ -1,7 +1,7 @@
 [project]
 name = "mti-digest"
 version = "0.1.0"
-description = "Scheduled MTI Telegram digest analyzed by Codex"
+description = "MBI — Multi-Channel Intelligence Platform with Codex-driven Analysis (MTI, SNI)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

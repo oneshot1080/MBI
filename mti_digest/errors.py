@@ -1,4 +1,4 @@
-"""Domain errors raised by the MTI digest pipeline."""
+"""Domain errors raised by the MBI digest pipeline."""
 
 
 class DigestError(Exception):

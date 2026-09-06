@@ -1,4 +1,4 @@
-"""Documentation and contextual help page for MTI administration."""
+"""Documentation and contextual help page for MBI administration."""
 
 from __future__ import annotations
 
@@ -7,11 +7,13 @@ import streamlit as st
 from ui._lib.docs import DOCS, doc_help, docs_for, search_docs
 
 st.header("Documentation")
-st.caption("Curated operator onboarding and handbook reference for MTI Security Digest.")
+st.caption(
+    "Curated operator onboarding and handbook reference for MBI Multi-Channel Intelligence Platform."
+)
 
 st.markdown(
     "### Operational Handbook\n"
-    "Welcome to the MTI administration console documentation. "
+    "Welcome to the MBI administration console documentation. "
     "Every displayed parameter and action in this console links to versioned handbook instructions.\n\n"
     "- **Checkpoint**: Checkpoint is the latest durably recorded source position in `state.json`.\n"
     "- **Operating Mode**: System runs in `triggered` (periodic batch) or `realtime` (streaming).\n"

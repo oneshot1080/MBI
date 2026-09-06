@@ -112,8 +112,8 @@ class Application:
             ).run()
 
     async def probe(self) -> None:
-        name = self._profile.name if self._profile else "MTI"
-        file_prefix = self.profile_id if self._profile else "mti"
+        name = self._profile.name if self._profile else "MBI"
+        file_prefix = self.profile_id if self._profile else "mbi"
         report = RenderedReport(
             summary=f"{name} delivery probe: summary and attachment transport check.",
             markdown=f"# {name} Delivery Probe\n\nThis message does not process source content.\n",
@@ -164,7 +164,7 @@ class Application:
         if limit < 1:
             raise StateError("recent sample limit must be positive")
         messages = await self._source.fetch_recent(limit)
-        name = self._profile.name if self._profile else "MTI"
+        name = self._profile.name if self._profile else "MBI"
         if not messages:
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(f"# {name} recent sample\n\nRead: 0 messages\n", encoding="utf-8")
@@ -317,6 +317,9 @@ def build_profile_application(
     config_path = resolve_profile_config_path(profile, root)
     if state_dir is not None:
         resolved_state_dir = state_dir
+    elif "MBI_STATE_DIR" in environ:
+        base_state = Path(environ["MBI_STATE_DIR"])
+        resolved_state_dir = base_state / profile.id if profile.id != "mti" else base_state
     elif "MTI_STATE_DIR" in environ:
         base_state = Path(environ["MTI_STATE_DIR"])
         resolved_state_dir = base_state / profile.id if profile.id != "mti" else base_state

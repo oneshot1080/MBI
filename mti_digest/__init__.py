@@ -1,1 +1,1 @@
-"""MTI Telegram digest package."""
+"""MBI Multi-Channel Intelligence Platform package."""

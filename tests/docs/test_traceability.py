@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 DOCUMENTS = {
     "README.md": (
-        "# MTI Security Digest",
+        "# MBI Multi-Channel Intelligence Platform",
         "## Trạng thái production hiện tại",
         "## Mô hình tư duy trong hai phút",
         "## Các bất biến không được phá vỡ",

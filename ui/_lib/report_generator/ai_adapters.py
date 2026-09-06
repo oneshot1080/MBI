@@ -86,6 +86,7 @@ class ReportDraftingPort(Protocol):
         severity: Severity,
         qualifier_sentence: str,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> VulnerabilityReportData: ...
 
     async def draft_malware(
@@ -94,6 +95,7 @@ class ReportDraftingPort(Protocol):
         *,
         severity: Severity,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> MalwareReportData: ...
 
 
@@ -107,6 +109,7 @@ class LocalRuleDraftingAdapter:
         severity: Severity,
         qualifier_sentence: str,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> VulnerabilityReportData:
         text = article.raw_text
         cve_matches = list(dict.fromkeys(re.findall(r"\bCVE-\d{4}-\d{4,}\b", text, re.IGNORECASE)))
@@ -161,7 +164,7 @@ class LocalRuleDraftingAdapter:
         refs = [article.url] if article.url else []
 
         return VulnerabilityReportData(
-            report_id=f"MTI-{date_str}",
+            report_id=f"{report_prefix}-{date_str}",
             date_str=date_str,
             title=f"lỗ hổng trên {article.title[:60]}",
             severity=severity,
@@ -181,6 +184,7 @@ class LocalRuleDraftingAdapter:
         *,
         severity: Severity,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> MalwareReportData:
         text = article.raw_text
         iocs = extract_iocs(text)
@@ -193,7 +197,7 @@ class LocalRuleDraftingAdapter:
             ]
 
         return MalwareReportData(
-            report_id=f"MTI-{date_str}",
+            report_id=f"{report_prefix}-{date_str}",
             date_str=date_str,
             name=f"chiến dịch phát tán mã độc {article.title[:50]}",
             severity=severity,
@@ -217,7 +221,11 @@ class CodexCliDraftingAdapter:
 
     def __init__(self, binary_path: Path | str | None = None, model: str = "gpt-5.6-luna") -> None:
         self._binary = str(
-            binary_path or os.environ.get("MTI_CODEX_BIN") or shutil.which("codex") or "codex"
+            binary_path
+            or os.environ.get("MBI_CODEX_BIN")
+            or os.environ.get("MTI_CODEX_BIN")
+            or shutil.which("codex")
+            or "codex"
         )
         self._model = model
         self._fallback = LocalRuleDraftingAdapter()
@@ -232,17 +240,26 @@ class CodexCliDraftingAdapter:
         severity: Severity,
         qualifier_sentence: str,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> VulnerabilityReportData:
         if not self.is_available():
             return await self._fallback.draft_vulnerability(
-                article, severity=severity, qualifier_sentence=qualifier_sentence, date_str=date_str
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
             )
 
         prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
         parsed_json = await self._run_codex(prompt_input)
         if not parsed_json:
             return await self._fallback.draft_vulnerability(
-                article, severity=severity, qualifier_sentence=qualifier_sentence, date_str=date_str
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
             )
 
         cve_items: list[CveItem] = []
@@ -250,7 +267,7 @@ class CodexCliDraftingAdapter:
             if isinstance(c, dict):
                 cve_items.append(
                     CveItem(
-                        cve_id=str(c.get("cve_id", "")),
+                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
                         name=str(c.get("name", "")),
                         product=str(c.get("product", "")),
                         cvss=str(c.get("cvss", "")),
@@ -268,7 +285,7 @@ class CodexCliDraftingAdapter:
             ref_urls.insert(0, article.url)
 
         return VulnerabilityReportData(
-            report_id=f"MTI-{date_str}",
+            report_id=f"{report_prefix}-{date_str}",
             date_str=date_str,
             title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
             severity=severity,
@@ -293,14 +310,25 @@ class CodexCliDraftingAdapter:
         *,
         severity: Severity,
         date_str: str,
+        report_prefix: str = "MBI",
     ) -> MalwareReportData:
         if not self.is_available():
-            return await self._fallback.draft_malware(article, severity=severity, date_str=date_str)
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
 
         prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
         parsed_json = await self._run_codex(prompt_input)
         if not parsed_json:
-            return await self._fallback.draft_malware(article, severity=severity, date_str=date_str)
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
 
         iocs = extract_iocs(article.raw_text)
         analysis_paragraphs = [
@@ -308,7 +336,7 @@ class CodexCliDraftingAdapter:
         ]
 
         return MalwareReportData(
-            report_id=f"MTI-{date_str}",
+            report_id=f"{report_prefix}-{date_str}",
             date_str=date_str,
             name=str(parsed_json.get("name", article.title[:50])),
             severity=severity,

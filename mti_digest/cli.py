@@ -243,7 +243,7 @@ async def _run_realtime(application: ApplicationOperations) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mti-digest", description="Scheduled MTI Telegram security digest"
+        prog="mti-digest", description="MBI Multi-Channel Telegram Intelligence Digest"
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
@@ -648,7 +648,7 @@ def _codex_environment() -> dict[str, str]:
 
 
 def _state_dir(environ: Mapping[str, str]) -> Path:
-    return Path(environ.get(_STATE_DIR_ENV, str(_SERVICE_STATE_ROOT)))
+    return Path(environ.get("MBI_STATE_DIR") or environ.get(_STATE_DIR_ENV, str(_SERVICE_STATE_ROOT)))
 
 
 def _is_within_service_state(path: Path, state_dir: Path | None = None) -> bool:
