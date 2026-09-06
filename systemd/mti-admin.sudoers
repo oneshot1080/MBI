@@ -1,9 +1,0 @@
-# Sudoers policy for MTI Admin Console (mti-admin)
-# Allows mti-admin to execute only the fixed privileged wrapper with exact allowlisted actions.
-# Wildcard commands are strictly forbidden.
-
-mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged sync
-mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged start-triggered
-mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged start-realtime
-mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged status
-mti-admin ALL=(root) NOPASSWD: /usr/local/libexec/mti-admin-privileged reset-checkpoint

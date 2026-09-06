@@ -168,16 +168,30 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         if command == "compile-deployment":
             config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
             profile_id = getattr(arguments, "profile", None)
-            if config_path is not None:
-                config = dependencies.load_config(config_path, dependencies.environ)
-            elif profile_id:
-                app = (dependencies.load_profile_application or build_profile_application)(
-                    profile_id, dependencies.environ
-                )
-                config = app.config
+            output_dir = Path(arguments.output)
+            if dependencies.compile_deployment is not None:
+                if config_path is not None:
+                    config = dependencies.load_config(config_path, dependencies.environ)
+                elif profile_id:
+                    app = (dependencies.load_profile_application or build_profile_application)(
+                        profile_id, dependencies.environ
+                    )
+                    config = app.config
+                else:
+                    config = dependencies.load_config(Path("config/production.toml"), dependencies.environ)
+                dependencies.compile_deployment(config, output_dir)
             else:
-                parser.error("either --config or --profile is required")
-            (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
+                config = (
+                    dependencies.load_config(config_path, dependencies.environ)
+                    if config_path is not None
+                    else None
+                )
+                _compile_deployment(
+                    config=config,
+                    output_dir=output_dir,
+                    profile_id=profile_id,
+                    deps=dependencies,
+                )
             _write(dependencies.stdout, "deployment plan compiled")
             return EXIT_OK
 
@@ -350,8 +364,34 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _compile_deployment(config: ProductionConfig, output_dir: Path) -> None:
-    plan = SystemdCompiler().compile(config)
+def _compile_deployment(
+    config: ProductionConfig | ProfileConfig | None,
+    output_dir: Path,
+    profile_id: str | None = None,
+    deps: CliDependencies | None = None,
+) -> None:
+    compiler = SystemdCompiler()
+    environ = deps.environ if deps else os.environ
+    if profile_id:
+        metadata = load_profile(Path("config/profiles"), profile_id)
+        p_config = load_profile_config(Path("config/profiles") / profile_id, environ)
+        plan = compiler.compile_profile(metadata, p_config)
+    elif config is not None:
+        plan = compiler.compile(config)
+    else:
+        profiles = discover_profiles(Path("config/profiles"))
+        pairs = [
+            (p, load_profile_config(Path("config/profiles") / p.id, environ))
+            for p in profiles
+            if p.enabled
+        ]
+        platform_plan = compiler.compile_platform(pairs)
+        plan = DeploymentPlan(
+            units=platform_plan.units,
+            managed=platform_plan.managed,
+            enable=platform_plan.enable,
+            start=platform_plan.start,
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     if any(output_dir.iterdir()):
         raise ConfigError("deployment output directory must be empty")

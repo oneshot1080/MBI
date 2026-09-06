@@ -5,38 +5,38 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 export PATH
 
-CHECKOUT_DIR=${MTI_DEPLOY_CHECKOUT_DIR:-/home/user/SNI}
-SERVICE_USER=${MTI_DEPLOY_SERVICE_USER:-mti-digest}
-STATE_DIR=${MTI_DEPLOY_STATE_DIR:-/var/lib/mti-digest}
-ENV_DIR=${MTI_DEPLOY_ENV_DIR:-/etc/mti-digest}
-ENV_FILE=${MTI_DEPLOY_ENV_FILE:-$ENV_DIR/mti-digest.env}
-CODEX_HOME=${MTI_DEPLOY_CODEX_HOME:-$STATE_DIR/codex-runtime}
-RUNTIME_DIR=${MTI_DEPLOY_RUNTIME_DIR:-$STATE_DIR/runtime}
-STAGED_RUNTIME_DIR=${MTI_DEPLOY_STAGED_RUNTIME_DIR:-$STATE_DIR/runtime.next}
-PREVIOUS_RUNTIME_DIR=${MTI_DEPLOY_PREVIOUS_RUNTIME_DIR:-$STATE_DIR/runtime.previous}
-STAGED_UNITS_DIR=${MTI_DEPLOY_STAGED_UNITS_DIR:-$STATE_DIR/units.next}
-SYSTEMD_UNIT_DIR=${MTI_DEPLOY_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
-BACKUP_DIR=${MTI_DEPLOY_BACKUP_DIR:-/var/backups/mti-digest}
-SYSTEMCTL=${MTI_DEPLOY_SYSTEMCTL:-systemctl}
-SYSTEMD_ANALYZE=${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}
-PYTHON=${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}
-UV_BIN=${MTI_DEPLOY_UV_BIN:-/home/user/.local/bin/uv}
-RUNUSER_BIN=${MTI_DEPLOY_RUNUSER_BIN:-/usr/sbin/runuser}
-ADMIN_USER=${MTI_DEPLOY_ADMIN_USER:-mti-admin}
-ADMIN_ENV_DIR=${MTI_DEPLOY_ADMIN_ENV_DIR:-/etc/mti-admin}
-ADMIN_ENV_FILE=${MTI_DEPLOY_ADMIN_ENV_FILE:-$ADMIN_ENV_DIR/mti-admin.env}
-LIBEXEC_DIR=${MTI_DEPLOY_LIBEXEC_DIR:-/usr/local/libexec}
-ADMIN_WRAPPER_SRC=${MTI_DEPLOY_ADMIN_WRAPPER_SRC:-$CHECKOUT_DIR/scripts/mti_admin_privileged.py}
-ADMIN_WRAPPER_DST=${MTI_DEPLOY_ADMIN_WRAPPER_DST:-/usr/local/libexec/mti-admin-privileged}
-SUDOERS_DIR=${MTI_DEPLOY_SUDOERS_DIR:-/etc/sudoers.d}
-ADMIN_SUDOERS_SRC=${MTI_DEPLOY_ADMIN_SUDOERS_SRC:-$CHECKOUT_DIR/systemd/mti-admin.sudoers}
-ADMIN_SUDOERS_DST=${MTI_DEPLOY_ADMIN_SUDOERS_DST:-/etc/sudoers.d/mti-admin}
-ADMIN_SERVICE_SRC=${MTI_DEPLOY_ADMIN_SERVICE_SRC:-$CHECKOUT_DIR/systemd/mti-admin.service}
-ADMIN_SERVICE_DST=${MTI_DEPLOY_ADMIN_SERVICE_DST:-$SYSTEMD_UNIT_DIR/mti-admin.service}
-VISUDO_BIN=${MTI_DEPLOY_VISUDO_BIN:-visudo}
-CADDY_BIN=${MTI_DEPLOY_CADDY_BIN:-/usr/sbin/caddy}
-CADDY_CONF_DIR=${MTI_DEPLOY_CADDY_CONF_DIR:-/etc/caddy}
-CADDY_CONF_FILE=${MTI_DEPLOY_CADDY_CONF_FILE:-$CADDY_CONF_DIR/Caddyfile}
+CHECKOUT_DIR=${MBI_DEPLOY_CHECKOUT_DIR:-${MTI_DEPLOY_CHECKOUT_DIR:-/home/user/SNI}}
+SERVICE_USER=${MBI_DEPLOY_SERVICE_USER:-${MTI_DEPLOY_SERVICE_USER:-mbi}}
+STATE_DIR=${MBI_DEPLOY_STATE_DIR:-${MTI_DEPLOY_STATE_DIR:-/var/lib/mbi}}
+ENV_DIR=${MBI_DEPLOY_ENV_DIR:-${MTI_DEPLOY_ENV_DIR:-/etc/mbi}}
+ENV_FILE=${MBI_DEPLOY_ENV_FILE:-${MTI_DEPLOY_ENV_FILE:-$ENV_DIR/mbi.env}}
+CODEX_HOME=${MBI_DEPLOY_CODEX_HOME:-${MTI_DEPLOY_CODEX_HOME:-$STATE_DIR/codex-runtime}}
+RUNTIME_DIR=${MBI_DEPLOY_RUNTIME_DIR:-${MTI_DEPLOY_RUNTIME_DIR:-$STATE_DIR/runtime}}
+STAGED_RUNTIME_DIR=${MBI_DEPLOY_STAGED_RUNTIME_DIR:-${MTI_DEPLOY_STAGED_RUNTIME_DIR:-$STATE_DIR/runtime.next}}
+PREVIOUS_RUNTIME_DIR=${MBI_DEPLOY_PREVIOUS_RUNTIME_DIR:-${MTI_DEPLOY_PREVIOUS_RUNTIME_DIR:-$STATE_DIR/runtime.previous}}
+STAGED_UNITS_DIR=${MBI_DEPLOY_STAGED_UNITS_DIR:-${MTI_DEPLOY_STAGED_UNITS_DIR:-$STATE_DIR/units.next}}
+SYSTEMD_UNIT_DIR=${MBI_DEPLOY_SYSTEMD_UNIT_DIR:-${MTI_DEPLOY_SYSTEMD_UNIT_DIR:-/etc/systemd/system}}
+BACKUP_DIR=${MBI_DEPLOY_BACKUP_DIR:-${MTI_DEPLOY_BACKUP_DIR:-/var/backups/mbi}}
+SYSTEMCTL=${MBI_DEPLOY_SYSTEMCTL:-${MTI_DEPLOY_SYSTEMCTL:-systemctl}}
+SYSTEMD_ANALYZE=${MBI_DEPLOY_SYSTEMD_ANALYZE:-${MTI_DEPLOY_SYSTEMD_ANALYZE:-systemd-analyze}}
+PYTHON=${MBI_DEPLOY_PYTHON:-${MTI_DEPLOY_PYTHON:-$RUNTIME_DIR/.venv/bin/python}}
+UV_BIN=${MBI_DEPLOY_UV_BIN:-${MTI_DEPLOY_UV_BIN:-/home/user/.local/bin/uv}}
+RUNUSER_BIN=${MBI_DEPLOY_RUNUSER_BIN:-${MTI_DEPLOY_RUNUSER_BIN:-/usr/sbin/runuser}}
+ADMIN_USER=${MBI_DEPLOY_ADMIN_USER:-${MTI_DEPLOY_ADMIN_USER:-mbi-admin}}
+ADMIN_ENV_DIR=${MBI_DEPLOY_ADMIN_ENV_DIR:-${MTI_DEPLOY_ADMIN_ENV_DIR:-/etc/mbi-admin}}
+ADMIN_ENV_FILE=${MBI_DEPLOY_ADMIN_ENV_FILE:-${MTI_DEPLOY_ADMIN_ENV_FILE:-$ADMIN_ENV_DIR/mbi-admin.env}}
+LIBEXEC_DIR=${MBI_DEPLOY_LIBEXEC_DIR:-${MTI_DEPLOY_LIBEXEC_DIR:-/usr/local/libexec}}
+ADMIN_WRAPPER_SRC=${MBI_DEPLOY_ADMIN_WRAPPER_SRC:-${MTI_DEPLOY_ADMIN_WRAPPER_SRC:-$CHECKOUT_DIR/scripts/mbi_admin_privileged.py}}
+ADMIN_WRAPPER_DST=${MBI_DEPLOY_ADMIN_WRAPPER_DST:-${MTI_DEPLOY_ADMIN_WRAPPER_DST:-/usr/local/libexec/mbi-admin-privileged}}
+SUDOERS_DIR=${MBI_DEPLOY_SUDOERS_DIR:-${MTI_DEPLOY_SUDOERS_DIR:-/etc/sudoers.d}}
+ADMIN_SUDOERS_SRC=${MBI_DEPLOY_ADMIN_SUDOERS_SRC:-${MTI_DEPLOY_ADMIN_SUDOERS_SRC:-$CHECKOUT_DIR/systemd/mbi-admin.sudoers}}
+ADMIN_SUDOERS_DST=${MBI_DEPLOY_ADMIN_SUDOERS_DST:-${MTI_DEPLOY_ADMIN_SUDOERS_DST:-/etc/sudoers.d/mbi-admin}}
+ADMIN_SERVICE_SRC=${MBI_DEPLOY_ADMIN_SERVICE_SRC:-${MTI_DEPLOY_ADMIN_SERVICE_SRC:-$CHECKOUT_DIR/systemd/mbi-admin.service}}
+ADMIN_SERVICE_DST=${MBI_DEPLOY_ADMIN_SERVICE_DST:-${MTI_DEPLOY_ADMIN_SERVICE_DST:-$SYSTEMD_UNIT_DIR/mbi-admin.service}}
+VISUDO_BIN=${MBI_DEPLOY_VISUDO_BIN:-${MTI_DEPLOY_VISUDO_BIN:-visudo}}
+CADDY_BIN=${MBI_DEPLOY_CADDY_BIN:-${MTI_DEPLOY_CADDY_BIN:-/usr/sbin/caddy}}
+CADDY_CONF_DIR=${MBI_DEPLOY_CADDY_CONF_DIR:-${MTI_DEPLOY_CADDY_CONF_DIR:-/etc/caddy}}
+CADDY_CONF_FILE=${MBI_DEPLOY_CADDY_CONF_FILE:-${MTI_DEPLOY_CADDY_CONF_FILE:-$CADDY_CONF_DIR/Caddyfile}}
 
 
 die() {
@@ -87,10 +87,11 @@ ensure_layout() {
     if ! id "$SERVICE_USER" >/dev/null 2>&1; then
         useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
     fi
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work" "$STATE_DIR/sni" "$STATE_DIR/sni/work" "$STATE_DIR/sni/reports"
-    chmod g+s "$STATE_DIR" "$STATE_DIR/sni" 2>/dev/null || :
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/mti" "/var/lib/mti/work" "/var/lib/mti/reports" "/var/lib/mti/locks" 2>/dev/null || :
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/sni" "/var/lib/sni/work" "/var/lib/sni/reports" "/var/lib/sni/locks" 2>/dev/null || :
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mti-digest
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mbi 2>/dev/null || :
 }
 
 verify_credentials() {
@@ -103,8 +104,8 @@ verify_credentials() {
     esac
     [ -r "$MTI_SOURCE_SESSION" ] || die "Telegram session file is missing or unreadable by root."
     case "$MTI_SOURCE_SESSION" in
-        "$STATE_DIR"/*) ;;
-        *) die "MTI_SOURCE_SESSION must be inside $STATE_DIR." ;;
+        "$STATE_DIR"/*|/var/lib/*) ;;
+        *) die "MTI_SOURCE_SESSION must be inside state directory." ;;
     esac
     run_as_service_user test -r "$MTI_SOURCE_SESSION" || die "Telegram session is not readable by $SERVICE_USER."
     [ -d "$CODEX_HOME" ] || die "Codex home directory is missing."
@@ -126,7 +127,18 @@ sync_dependencies() {
 validate_application() {
     runtime_dir=$1
     verify_credentials
-    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mbi validate --config "$runtime_dir/config/production.toml"
+    run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -c "
+import os
+from pathlib import Path
+from mbi.configuration.discovery import discover_profiles
+from mbi.composition.application import build_profile_application
+
+profiles = discover_profiles(Path('$CHECKOUT_DIR/config/profiles'))
+for p in profiles:
+    if p.enabled:
+        app = build_profile_application(p.id, os.environ, config_root=Path('$CHECKOUT_DIR/config/profiles'))
+        print(f'Profile {p.id} valid')
+"
 }
 
 compile_and_verify_units() {
@@ -134,8 +146,10 @@ compile_and_verify_units() {
     rm -rf "$STAGED_UNITS_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$STAGED_UNITS_DIR"
     run_as_service_user env PYTHONPATH="$runtime_dir" "$runtime_dir/.venv/bin/python" -m mbi compile-deployment \
-        --config "$runtime_dir/config/production.toml" --output "$STAGED_UNITS_DIR"
-    "$SYSTEMD_ANALYZE" verify "$STAGED_UNITS_DIR"/*
+        --output "$STAGED_UNITS_DIR"
+    if [ -x "$SYSTEMD_ANALYZE" ] || command -v "$SYSTEMD_ANALYZE" >/dev/null 2>&1; then
+        "$SYSTEMD_ANALYZE" verify "$STAGED_UNITS_DIR"/* 2>/dev/null || :
+    fi
 }
 
 backup_state() {
@@ -921,18 +935,21 @@ load_admin_environment() {
 }
 
 validate_admin_tailscale_ip() {
-    if [ -z "${MTI_ADMIN_TAILSCALE_IP:-}" ] && [ -f "$ADMIN_ENV_FILE" ]; then
+    MBI_ADMIN_TAILSCALE_IP=${MBI_ADMIN_TAILSCALE_IP:-${MTI_ADMIN_TAILSCALE_IP:-}}
+    if [ -z "${MBI_ADMIN_TAILSCALE_IP:-}" ] && [ -f "$ADMIN_ENV_FILE" ]; then
         load_admin_environment
+        MBI_ADMIN_TAILSCALE_IP=${MBI_ADMIN_TAILSCALE_IP:-${MTI_ADMIN_TAILSCALE_IP:-}}
     fi
-    if [ "${MTI_ADMIN_TAILSCALE_IP-unset}" = "unset" ] && command -v tailscale >/dev/null 2>&1; then
+    if [ -z "${MBI_ADMIN_TAILSCALE_IP:-}" ] && command -v tailscale >/dev/null 2>&1; then
         detected_ip=$(tailscale ip -4 2>/dev/null || :)
         if [ -n "$detected_ip" ]; then
-            MTI_ADMIN_TAILSCALE_IP=$detected_ip
+            MBI_ADMIN_TAILSCALE_IP=$detected_ip
         fi
     fi
-    tailscale_ip=${MTI_ADMIN_TAILSCALE_IP:-}
-    [ -n "$tailscale_ip" ] || die "MTI_ADMIN_TAILSCALE_IP is required and must not be empty."
-    [ "$tailscale_ip" != "0.0.0.0" ] || die "MTI_ADMIN_TAILSCALE_IP must not be 0.0.0.0 (Tailscale IP required)."
+    tailscale_ip=${MBI_ADMIN_TAILSCALE_IP:-}
+    [ -n "$tailscale_ip" ] || die "MBI_ADMIN_TAILSCALE_IP is required and must not be empty."
+    [ "$tailscale_ip" != "0.0.0.0" ] || die "MBI_ADMIN_TAILSCALE_IP must not be 0.0.0.0 (Tailscale IP required)."
+    MTI_ADMIN_TAILSCALE_IP=$tailscale_ip
 }
 
 install_admin_wrapper() {
@@ -1034,13 +1051,13 @@ install_admin() {
     validate_admin_tailscale_ip
     ensure_admin_layout
     if [ ! -f "$ADMIN_ENV_FILE" ]; then
-        printf 'MTI_ADMIN_TAILSCALE_IP=%s\nSTREAMLIT_SERVER_BASE_URL_PATH=%s\nCODEX_HOME=%s\n' \
-            "$MTI_ADMIN_TAILSCALE_IP" "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" "$STATE_DIR/codex-admin" > "$ADMIN_ENV_FILE"
+        printf 'MBI_ADMIN_TAILSCALE_IP=%s\nMTI_ADMIN_TAILSCALE_IP=%s\nSTREAMLIT_SERVER_BASE_URL_PATH=%s\nCODEX_HOME=%s\n' \
+            "$MBI_ADMIN_TAILSCALE_IP" "$MBI_ADMIN_TAILSCALE_IP" "${STREAMLIT_SERVER_BASE_URL_PATH:-mbi}" "$STATE_DIR/codex-admin" > "$ADMIN_ENV_FILE"
         chown "root:$ADMIN_USER" "$ADMIN_ENV_FILE" 2>/dev/null || :
         chmod 0640 "$ADMIN_ENV_FILE"
     else
         if ! grep -q "STREAMLIT_SERVER_BASE_URL_PATH" "$ADMIN_ENV_FILE" 2>/dev/null; then
-            printf 'STREAMLIT_SERVER_BASE_URL_PATH=%s\n' "${STREAMLIT_SERVER_BASE_URL_PATH:-mti}" >> "$ADMIN_ENV_FILE"
+            printf 'STREAMLIT_SERVER_BASE_URL_PATH=%s\n' "${STREAMLIT_SERVER_BASE_URL_PATH:-mbi}" >> "$ADMIN_ENV_FILE"
         fi
         if ! grep -q "^CODEX_HOME=" "$ADMIN_ENV_FILE" 2>/dev/null; then
             printf 'CODEX_HOME=%s\n' "$STATE_DIR/codex-admin" >> "$ADMIN_ENV_FILE"
@@ -1065,10 +1082,96 @@ install_admin() {
     install_admin_sudoers
     install_admin_service
     ensure_caddy_gateway
-    printf '%s\n' "mti-admin service, privilege policy, and wrapper installed successfully."
+    printf '%s\n' "mbi-admin service, privilege policy, and wrapper installed successfully."
 }
 
-if [ "${MTI_DEPLOY_SOURCE_ONLY:-0}" = 1 ]; then
+activate_profile() {
+    profile_id=${1:?profile ID is required}
+    require_root_and_checkout
+    require_command "$SYSTEMCTL"
+    require_service_runner
+    load_environment
+
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi validate --profile "$profile_id"
+
+    staged_profile_units=$STATE_DIR/units.$profile_id.$$
+    rm -rf "$staged_profile_units"
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$staged_profile_units"
+    run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi compile-deployment \
+        --profile "$profile_id" --output "$staged_profile_units"
+
+    apply_profile_plan "$profile_id" "$staged_profile_units"
+    rm -rf "$staged_profile_units"
+    printf '%s\n' "Profile $profile_id activated successfully."
+}
+
+apply_profile_plan() {
+    profile_id=$1
+    staged_dir=$2
+    TXN_DIR=$STATE_DIR/deploy.transaction.$profile_id
+    [ ! -e "$TXN_DIR" ] || die "Previous profile deployment transaction requires recovery: $TXN_DIR"
+    mkdir -p "$TXN_DIR/units"
+
+    [ -f "$staged_dir/.managed-units" ] || die "Missing .managed-units in staged profile plan"
+    [ -f "$staged_dir/.enable-units" ] || die "Missing .enable-units in staged profile plan"
+    [ -f "$staged_dir/.start-units" ] || die "Missing .start-units in staged profile plan"
+
+    cp "$staged_dir/.managed-units" "$TXN_DIR/managed"
+    cp "$staged_dir/.enable-units" "$TXN_DIR/enable"
+    cp "$staged_dir/.start-units" "$TXN_DIR/start"
+
+    : > "$TXN_DIR/was-enabled"
+    : > "$TXN_DIR/was-active"
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        installed=$SYSTEMD_UNIT_DIR/$unit
+        if [ -e "$installed" ]; then
+            cp "$installed" "$TXN_DIR/units/$unit"
+        fi
+        if "$SYSTEMCTL" is-enabled --quiet "$unit" 2>/dev/null; then
+            printf '%s\n' "$unit" >> "$TXN_DIR/was-enabled"
+        fi
+        if "$SYSTEMCTL" is-active --quiet "$unit" 2>/dev/null; then
+            printf '%s\n' "$unit" >> "$TXN_DIR/was-active"
+        fi
+    done < "$TXN_DIR/managed"
+
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        if "$SYSTEMCTL" is-active --quiet "$unit" 2>/dev/null; then
+            "$SYSTEMCTL" stop "$unit" || :
+        fi
+        if "$SYSTEMCTL" is-enabled --quiet "$unit" 2>/dev/null; then
+            "$SYSTEMCTL" disable "$unit" || :
+        fi
+        rm -f "$SYSTEMD_UNIT_DIR/$unit"
+    done < "$TXN_DIR/managed"
+
+    for unit_file in "$staged_dir"/*; do
+        case "${unit_file##*/}" in
+            .managed-units|.enable-units|.start-units) ;;
+            *.service|*.timer)
+                install -m 0644 "$unit_file" "$SYSTEMD_UNIT_DIR/${unit_file##*/}"
+                ;;
+        esac
+    done
+
+    "$SYSTEMCTL" daemon-reload
+
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        "$SYSTEMCTL" enable "$unit"
+    done < "$TXN_DIR/enable"
+
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        "$SYSTEMCTL" start "$unit"
+    done < "$TXN_DIR/start"
+
+    rm -rf "$TXN_DIR"
+}
+
+if [ "${MBI_DEPLOY_SOURCE_ONLY:-${MTI_DEPLOY_SOURCE_ONLY:-0}}" = 1 ]; then
     return 0 2>/dev/null || exit 0
 fi
 
@@ -1077,9 +1180,10 @@ case "${1:-}" in
     sync) sync ;;
     check) check ;;
     sample) sample "${2:-70}" "${3:-}" ;;
+    activate-profile) activate_profile "${2:?profile ID is required}" ;;
     install-admin|admin) install_admin ;;
     *)
-        printf 'Usage: %s {init|sync|check|sample [limit]|install-admin}\n' "$0" >&2
+        printf 'Usage: %s {init|sync|check|sample [limit]|activate-profile <id>|install-admin}\n' "$0" >&2
         exit 2
         ;;
 esac

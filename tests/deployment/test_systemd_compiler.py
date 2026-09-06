@@ -1,137 +1,138 @@
-"""Deployment compiler gates for the typed production bundle."""
+"""Deployment compiler tests for profile-first systemd generation."""
 
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import time
 from pathlib import Path
 
-from mbi.configuration import load_production_config
-from mbi.configuration.models import ProductionConfig
+from mbi.configuration.discovery import load_profile
+from mbi.configuration.loader import load_profile_config
+from mbi.configuration.models import ProfileConfig, ServiceSettings
+from mbi.deployment.models import PlatformPaths, ProfileDeploymentSpec
 from mbi.deployment.systemd_compiler import SystemdCompiler
+from mbi.domain.profile import ProfileMetadata
 
 ROOT = Path(__file__).parents[2]
 
+ENV = {
+    "MTI_API_ID": "1",
+    "MTI_API_HASH": "hash",
+    "MTI_SOURCE_SESSION": "session",
+    "MTI_SOURCE_CHANNEL": "source",
+    "MTI_BOT_TOKEN": "token",
+    "MTI_DESTINATION_CHAT": "-1",
+    "MTI_CODEX_BIN": "/usr/local/bin/codex",
+    "SNI_API_ID": "1",
+    "SNI_API_HASH": "hash",
+    "SNI_SOURCE_SESSION": "session",
+    "SNI_SOURCE_CHANNEL": "source",
+    "SNI_BOT_TOKEN": "token",
+    "SNI_DESTINATION_CHAT": "-1",
+    "SNI_CODEX_BIN": "/usr/local/bin/codex",
+}
 
-def _config() -> ProductionConfig:
-    return load_production_config(
-        Path("config/production.toml"),
-        {
-            "MTI_API_ID": "1",
-            "MTI_API_HASH": "hash",
-            "MTI_SOURCE_SESSION": "/var/lib/mti-digest/session",
-            "MTI_SOURCE_CHANNEL": "source",
-            "MTI_BOT_TOKEN": "token",
-            "MTI_DESTINATION_CHAT": "-1",
-            "MTI_CODEX_BIN": "/usr/local/bin/codex",
-        },
+
+def _mti_bundle() -> tuple[ProfileMetadata, ProfileConfig]:
+    metadata = load_profile(ROOT / "config/profiles", "mti")
+    config = load_profile_config(ROOT / "config/profiles/mti", ENV)
+    return metadata, config
+
+
+def _sni_bundle() -> tuple[ProfileMetadata, ProfileConfig]:
+    metadata = load_profile(ROOT / "config/profiles", "sni")
+    config = load_profile_config(ROOT / "config/profiles/sni", ENV)
+    return metadata, config
+
+
+def test_compiler_generates_profile_scoped_units() -> None:
+    compiler = SystemdCompiler()
+    metadata = ProfileMetadata(
+        id="alpha",
+        name="Alpha",
+        domain="Intelligence",
+        description="Alpha profile",
+        enabled=True,
+        config_version=1,
+    )
+    _, mti_config = _mti_bundle()
+    alpha_config = replace(
+        mti_config,
+        metadata=metadata,
+        service=replace(
+            mti_config.service,
+            trigger=replace(mti_config.service.trigger, every_minutes=10),
+        ),
     )
 
-
-def test_checked_in_units_are_exact_production_compiler_output() -> None:
-    plan = SystemdCompiler().compile(_config())
-    expected = {unit.name: unit.content for unit in plan.units}
-    actual_paths = tuple(
-        sorted(
-            path
-            for path in (ROOT / "systemd").iterdir()
-            if path.name not in {"mti-admin.service", "mti-admin.sudoers"}
-        )
-    )
-
-    assert {path.name for path in actual_paths} == set(expected)
-    assert {path.name: path.read_text(encoding="utf-8") for path in actual_paths} == expected
+    plan = compiler.compile_profile(metadata, alpha_config)
+    assert tuple(unit.name for unit in plan.units) == ("mbi-alpha.service", "mbi-alpha.timer")
+    service = plan.unit("mbi-alpha.service").content
+    assert "python -m mbi run --profile alpha" in service
+    assert "CODEX_HOME" not in service
+    assert "User=mbi" in service
+    assert "EnvironmentFile=/etc/mbi/mbi.env" in service
 
 
-def test_triggered_calendar_honours_days_timezone_bounds_and_interval() -> None:
-    config = _config()
-    config = replace(config, service=replace(config.service, mode="triggered"))
-    timer = next(
-        unit.content
-        for unit in SystemdCompiler().compile(config).units
-        if unit.name.endswith(".timer")
-    )
+def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
+    compiler = SystemdCompiler()
+    metadata, config = _mti_bundle()
+    plan = compiler.compile_profile(metadata, config)
+
+    timer = plan.unit("mbi-mti.timer").content
+    assert timer.count("OnCalendar=") == 12
     assert "OnCalendar=Mon..Fri *-*-* 07:00:00 Asia/Ho_Chi_Minh" in timer
     assert "OnCalendar=Mon..Fri *-*-* 18:00:00 Asia/Ho_Chi_Minh" in timer
-    assert timer.count("OnCalendar=") == 12
+    assert "Unit=mbi-mti.service" in timer
 
 
-def test_realtime_compilation_emits_start_stop_and_overnight_units() -> None:
-    config = _config()
-    plan = SystemdCompiler().compile(
-        replace(config, service=replace(config.service, mode="realtime"))
-    )
+def test_sni_schedule_generates_sixty_seven_ten_minute_calendars() -> None:
+    compiler = SystemdCompiler()
+    metadata, config = _sni_bundle()
+    plan = compiler.compile_profile(metadata, config)
+
+    timer = plan.unit("mbi-sni.timer").content
+    assert timer.count("OnCalendar=") == 67
+    assert "OnCalendar=Mon..Fri *-*-* 08:00:00 Asia/Ho_Chi_Minh" in timer
+    assert "OnCalendar=Mon..Fri *-*-* 19:00:00 Asia/Ho_Chi_Minh" in timer
+    assert "Unit=mbi-sni.service" in timer
+
+
+def test_realtime_compilation_emits_profile_scoped_units_without_codex_coupling() -> None:
+    compiler = SystemdCompiler()
+    metadata, config = _mti_bundle()
+    realtime_config = replace(config, service=replace(config.service, mode="realtime"))
+    plan = compiler.compile_profile(metadata, realtime_config)
+
     names = {unit.name for unit in plan.units}
     assert {
-        "mti-digest-realtime.service",
-        "mti-digest-overnight.service",
-        "mti-digest-realtime-stop.service",
-    } <= names
-    realtime = next(
-        unit.content for unit in plan.units if unit.name == "mti-digest-realtime.service"
-    )
+        "mbi-mti-realtime.service",
+        "mbi-mti-overnight.service",
+        "mbi-mti-overnight.timer",
+        "mbi-mti-realtime-start.timer",
+        "mbi-mti-realtime-stop.service",
+        "mbi-mti-realtime-stop.timer",
+    } == names
+
+    realtime = plan.unit("mbi-mti-realtime.service").content
     assert "Restart=on-failure" in realtime
-    assert "CODEX_HOME=/var/lib/mti-digest/codex-runtime" in realtime
+    assert "python -m mbi realtime --profile mti" in realtime
+    assert "CODEX_HOME" not in realtime
 
 
-def test_triggered_plan_exposes_complete_managed_universe_and_controls() -> None:
-    config = _config()
-    plan = SystemdCompiler().compile(
-        replace(config, service=replace(config.service, mode="triggered"))
+def test_compile_platform_aggregates_all_profile_units() -> None:
+    compiler = SystemdCompiler()
+    mti_meta, mti_config = _mti_bundle()
+    sni_meta, sni_config = _sni_bundle()
+
+    platform_plan = compiler.compile_platform(
+        [(mti_meta, mti_config), (sni_meta, sni_config)]
     )
 
-    assert tuple(unit.name for unit in plan.units) == (
-        "mti-digest.service",
-        "mti-digest.timer",
-    )
-    assert plan.managed == (
-        "mti-digest.service",
-        "mti-digest.timer",
-        "mti-digest-realtime.service",
-        "mti-digest-overnight.service",
-        "mti-digest-overnight.timer",
-        "mti-digest-realtime-start.timer",
-        "mti-digest-realtime-stop.service",
-        "mti-digest-realtime-stop.timer",
-    )
-    assert plan.enable == ("mti-digest.timer",)
-    assert plan.start == ("mti-digest.timer",)
-
-
-def test_realtime_plan_exposes_complete_managed_universe_and_timer_controls() -> None:
-    config = _config()
-    plan = SystemdCompiler().compile(
-        replace(config, service=replace(config.service, mode="realtime"))
-    )
-
-    assert plan.managed == (
-        "mti-digest.service",
-        "mti-digest.timer",
-        "mti-digest-realtime.service",
-        "mti-digest-overnight.service",
-        "mti-digest-overnight.timer",
-        "mti-digest-realtime-start.timer",
-        "mti-digest-realtime-stop.service",
-        "mti-digest-realtime-stop.timer",
-    )
-    assert plan.enable == (
-        "mti-digest-overnight.timer",
-        "mti-digest-realtime-start.timer",
-        "mti-digest-realtime-stop.timer",
-    )
-    assert plan.start == plan.enable
-
-
-def test_systemd_compiler_supports_channel_profile_prefix() -> None:
-    from mbi.deployment.models import DeploymentPaths
-
-    paths = DeploymentPaths(unit_prefix="sni-digest", profile_id="sni")
-    compiler = SystemdCompiler(paths)
-    config = replace(_config(), service=replace(_config().service, mode="triggered"))
-    plan = compiler.compile(config)
-    assert tuple(unit.name for unit in plan.units) == ("sni-digest.service", "sni-digest.timer")
-    service = next(u.content for u in plan.units if u.name == "sni-digest.service")
-    assert "Description=sni-digest digest" in service
-    assert "--profile sni" in service
-    timer = next(u.content for u in plan.units if u.name == "sni-digest.timer")
-    assert "Description=sni-digest trigger" in timer
-    assert "Unit=sni-digest.service" in timer
+    names = {unit.name for unit in platform_plan.units}
+    assert "mbi-mti.service" in names
+    assert "mbi-mti.timer" in names
+    assert "mbi-sni.service" in names
+    assert "mbi-sni.timer" in names
+    assert platform_plan.enable == ("mbi-mti.timer", "mbi-sni.timer")
+    assert platform_plan.start == ("mbi-mti.timer", "mbi-sni.timer")

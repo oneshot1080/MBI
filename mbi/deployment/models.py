@@ -7,21 +7,22 @@ from pathlib import PurePosixPath
 
 
 @dataclass(frozen=True, slots=True)
-class DeploymentPaths:
-    """Host locations shared by the compiler, installer and operator runbook."""
+class PlatformPaths:
+    """Host locations shared across profiles, control plane, and systemd units."""
 
-    service_user: str = "mti-digest"
-    service_group: str = "mti-digest"
-    state_root: PurePosixPath = PurePosixPath("/var/lib/mti-digest")
-    environment_file: PurePosixPath = PurePosixPath("/etc/mti-digest/mti-digest.env")
-    runtime_directory: PurePosixPath = PurePosixPath("/var/lib/mti-digest/runtime")
-    work_directory: PurePosixPath = PurePosixPath("/var/lib/mti-digest/work")
-    codex_home: PurePosixPath = PurePosixPath("/var/lib/mti-digest/codex-runtime")
-    python: PurePosixPath = PurePosixPath("/var/lib/mti-digest/runtime/.venv/bin/python")
-    config: PurePosixPath = PurePosixPath("/var/lib/mti-digest/runtime/config/production.toml")
+    service_user: str = "mbi"
+    service_group: str = "mbi"
+    runtime_directory: PurePosixPath = PurePosixPath("/var/lib/mbi/runtime")
+    environment_file: PurePosixPath = PurePosixPath("/etc/mbi/mbi.env")
+    python: PurePosixPath = PurePosixPath("/var/lib/mbi/runtime/.venv/bin/python")
     timeout_start_seconds: int = 3300
-    unit_prefix: str = "mti-digest"
-    profile_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileDeploymentSpec:
+    profile_id: str
+    work_directory: PurePosixPath
+    writable_paths: tuple[PurePosixPath, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,3 +37,24 @@ class DeploymentPlan:
     managed: tuple[str, ...]
     enable: tuple[str, ...]
     start: tuple[str, ...]
+
+    def unit(self, name: str) -> SystemdUnit:
+        for u in self.units:
+            if u.name == name:
+                return u
+        raise KeyError(f"unit {name!r} not found in plan")
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformDeploymentPlan:
+    plans: tuple[DeploymentPlan, ...]
+    units: tuple[SystemdUnit, ...]
+    managed: tuple[str, ...]
+    enable: tuple[str, ...]
+    start: tuple[str, ...]
+
+    def unit(self, name: str) -> SystemdUnit:
+        for u in self.units:
+            if u.name == name:
+                return u
+        raise KeyError(f"unit {name!r} not found in plan")

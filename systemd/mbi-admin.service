@@ -1,0 +1,27 @@
+[Unit]
+Description=MBI Admin Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mbi-admin
+Group=mbi-admin
+SupplementaryGroups=mbi
+WorkingDirectory=/var/lib/mbi/runtime
+EnvironmentFile=/etc/mbi-admin/mbi-admin.env
+EnvironmentFile=-/etc/mbi/mbi.env
+Environment=HOME=/home/mbi-admin
+UMask=0007
+ExecStart=/var/lib/mbi/runtime/.venv/bin/python -m uvicorn mbi_api.app:app --host ${MBI_ADMIN_TAILSCALE_IP} --port 8501 --app-dir /var/lib/mbi/runtime
+Restart=on-failure
+RestartSec=5s
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mbi /etc/systemd/system /var/backups/mbi /var/log/mbi /home/mbi-admin
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

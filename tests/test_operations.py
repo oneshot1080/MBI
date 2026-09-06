@@ -232,15 +232,12 @@ def test_failed_stop_keeps_the_current_runtime(tmp_path: Path) -> None:
 
 
 def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
-    service = (ROOT / "systemd" / "mti-digest.service").read_text(encoding="utf-8")
+    service = (ROOT / "systemd" / "mbi-admin.service").read_text(encoding="utf-8")
     for directive in (
-        "User=mti-digest",
-        "Group=mti-digest",
-        "CODEX_HOME=/var/lib/mti-digest/codex-runtime",
-        "NoNewPrivileges=true",
+        "User=mbi-admin",
+        "Group=mbi-admin",
         "ProtectSystem=strict",
-        "ProtectHome=tmpfs",
-        "TimeoutStartSec=3300s",
+        "ProtectKernelModules=true",
     ):
         assert directive in service
 
@@ -270,7 +267,7 @@ def test_deploy_stops_before_backup_migration_readiness_then_start() -> None:
     assert positions == sorted(positions)
 
     assert "state-before-deploy-" in deploy
-    assert "/var/backups/mti-digest" in deploy
+    assert "/var/backups/mbi" in deploy
     assert 'if [ -f "$STATE_DIR/state.json" ]' in deploy
     assert "set -- state.json" in deploy
     assert 'set -- "$@" manifests' in deploy

@@ -189,6 +189,8 @@ class ProductionConfig:
 
 
 ServiceSettings = ServiceConfig
+TriggerScheduleSettings = TriggerSchedule
+RealtimeScheduleSettings = RealtimeSchedule
 ComponentSettings = ComponentConfig
 PipelineSettings = PipelineConfig
 ResilienceSettings = ResilienceConfig
