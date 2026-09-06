@@ -151,7 +151,9 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
             if not new_rules_toml.exists():
                 tmpl_rules = tmpl_dir / "rules.toml"
                 if tmpl_rules.exists():
-                    new_rules_toml.write_text(tmpl_rules.read_text(encoding="utf-8"), encoding="utf-8")
+                    new_rules_toml.write_text(
+                        tmpl_rules.read_text(encoding="utf-8"), encoding="utf-8"
+                    )
                 else:
                     new_rules_toml.write_text(
                         '[rules]\n[rules.priorities]\ncritical = 100\nhigh = 80\nmedium = 50\nlow = 20\n[rules.evidence_policy]\nmalware_novelty = "require-source-and-behavior"\n[rules.catalogs]\n[[rules.entries]]\nid = "default-rule"\npriority = "high"\ndescription = "Default rule"\nenabled = true\n',
@@ -164,7 +166,10 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
                 if tmpl_ext.exists():
                     new_ext.write_text(tmpl_ext.read_text(encoding="utf-8"), encoding="utf-8")
                 elif (_PROJECT_ROOT / tmpl_p.extract_prompt).exists():
-                    new_ext.write_text((_PROJECT_ROOT / tmpl_p.extract_prompt).read_text(encoding="utf-8"), encoding="utf-8")
+                    new_ext.write_text(
+                        (_PROJECT_ROOT / tmpl_p.extract_prompt).read_text(encoding="utf-8"),
+                        encoding="utf-8",
+                    )
 
             tmpl_synth = tmpl_dir / "prompts" / "synthesize.md"
             new_synth = new_prompts_dir / "synthesize.md"
@@ -172,7 +177,10 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
                 if tmpl_synth.exists():
                     new_synth.write_text(tmpl_synth.read_text(encoding="utf-8"), encoding="utf-8")
                 elif (_PROJECT_ROOT / tmpl_p.synthesize_prompt).exists():
-                    new_synth.write_text((_PROJECT_ROOT / tmpl_p.synthesize_prompt).read_text(encoding="utf-8"), encoding="utf-8")
+                    new_synth.write_text(
+                        (_PROJECT_ROOT / tmpl_p.synthesize_prompt).read_text(encoding="utf-8"),
+                        encoding="utf-8",
+                    )
 
             new_profile = ChannelProfile(
                 id=new_pid,
@@ -579,13 +587,9 @@ with tab_rules:
                     toggle_action_label = (
                         "Tắt quy tắc (Disable)" if r_enabled else "Bật quy tắc (Enable)"
                     )
-                    if st.button(
-                        toggle_action_label, key=f"quick_toggle_rule_{profile.id}_{r_id}"
-                    ):
+                    if st.button(toggle_action_label, key=f"quick_toggle_rule_{profile.id}_{r_id}"):
                         try:
-                            updated_doc = rules_manager.toggle_rule(
-                                rules_doc, r_id, not r_enabled
-                            )
+                            updated_doc = rules_manager.toggle_rule(rules_doc, r_id, not r_enabled)
                             serialized = rules_manager.serialize_rules(updated_doc)
                             if not is_safe_config_text(serialized, environ):
                                 st.error("Configuration content cannot be displayed.")
@@ -782,9 +786,7 @@ with tab_rules:
                         st.warning("Vui lòng xác nhận trước khi lưu.")
                     else:
                         try:
-                            updated_doc = rules_manager.delete_rule(
-                                rules_doc, selected_rule_id
-                            )
+                            updated_doc = rules_manager.delete_rule(rules_doc, selected_rule_id)
                             serialized = rules_manager.serialize_rules(updated_doc)
                             if not is_safe_config_text(serialized, environ):
                                 st.error("Configuration content cannot be displayed.")

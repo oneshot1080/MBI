@@ -61,7 +61,6 @@ def test_get_profile(tmp_path: Path) -> None:
     assert "rules.toml" in mti.ruleset_file
 
 
-
 def test_upsert_and_delete_profile(tmp_path: Path) -> None:
     storage = tmp_path / "channel_profiles.json"
     custom = ChannelProfile(

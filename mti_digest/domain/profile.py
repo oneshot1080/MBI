@@ -102,4 +102,3 @@ class ChannelProfile:
             schedule_active_hours=str(data.get("schedule_active_hours", "07:00 - 18:00")).strip(),
             schedule_interval_minutes=int(data.get("schedule_interval_minutes", 60)),
         )
-

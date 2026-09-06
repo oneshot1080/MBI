@@ -78,7 +78,6 @@ DEFAULT_PROFILES: list[ChannelProfile] = [
 ]
 
 
-
 def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
     """Resolve the storage JSON file for channel profiles."""
     dir_path = base_dir or _CONFIG_DIR
@@ -140,7 +139,11 @@ def resolve_channel_value(
 def resolve_profile_config_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the absolute or configuration-relative path to a profile's entrypoint TOML."""
     root = config_root or _CONFIG_DIR
-    target = Path(profile.config_file) if profile.config_file else Path(f"profiles/{profile.id}/production.toml")
+    target = (
+        Path(profile.config_file)
+        if profile.config_file
+        else Path(f"profiles/{profile.id}/production.toml")
+    )
     if target.is_absolute():
         return target
     candidate = root / target
@@ -155,7 +158,11 @@ def resolve_profile_config_path(profile: ChannelProfile, config_root: Path | Non
 def resolve_profile_ruleset_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the path to a profile's ruleset TOML file."""
     root = config_root or _CONFIG_DIR
-    target = Path(profile.ruleset_file) if profile.ruleset_file else Path(f"profiles/{profile.id}/rules.toml")
+    target = (
+        Path(profile.ruleset_file)
+        if profile.ruleset_file
+        else Path(f"profiles/{profile.id}/rules.toml")
+    )
     if target.is_absolute():
         return target
     candidate = root / target

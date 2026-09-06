@@ -1,5 +1,5 @@
 [Unit]
-Description=MTI Admin Console
+Description=MBI Admin Console
 After=network-online.target
 Wants=network-online.target
 
@@ -14,7 +14,7 @@ EnvironmentFile=-/etc/mti-digest/mti-digest.env
 Environment=HOME=/home/mti-admin
 Environment=CODEX_HOME=/var/lib/mti-digest/codex-admin
 UMask=0007
-ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m streamlit run /var/lib/mti-digest/runtime/ui/streamlit_app.py --server.address=${MTI_ADMIN_TAILSCALE_IP} --server.port=8501
+ExecStart=/var/lib/mti-digest/runtime/.venv/bin/python -m uvicorn mbi_api.app:app --host ${MTI_ADMIN_TAILSCALE_IP} --port 8501 --app-dir /var/lib/mti-digest/runtime
 Restart=on-failure
 RestartSec=5s
 ProtectSystem=strict

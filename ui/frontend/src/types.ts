@@ -1,0 +1,136 @@
+export interface Profile {
+  id: string;
+  name: string;
+  domain: string;
+  status: string;
+  source_channel: string;
+  destination_chat: string;
+  ruleset_file: string;
+  config_file: string;
+  extract_prompt: string;
+  synthesize_prompt: string;
+  description: string;
+  metrics?: ProfileMetrics;
+}
+
+export interface ProfileMetrics {
+  rules_count?: number;
+  critical_rules?: number;
+  high_rules?: number;
+  enabled_rules?: number;
+  catalogs_count?: number;
+  checkpoint?: string;
+  checkpoint_time?: string;
+  extract_prompt_exists?: boolean;
+  synthesize_prompt_exists?: boolean;
+  config_file_exists?: boolean;
+  effective_source_channel?: string;
+  effective_destination_chat?: string;
+}
+
+export interface TelemetryData {
+  active_profile: string;
+  profile_metrics: ProfileMetrics;
+  source_status: string;
+  vendor_status: string;
+  database_status: string;
+  total_incidents: number;
+  profiles_summary: {
+    id: string;
+    name: string;
+    domain: string;
+    status: string;
+    checkpoint?: string;
+    checkpoint_time?: string;
+    rules_count?: number;
+    enabled_rules?: number;
+  }[];
+}
+
+export interface OperationSpec {
+  key: string;
+  label: string;
+  impact: string;
+  risk: 'read-only' | 'external-delivery' | 'checkpoint-change' | 'local-artifact';
+  confirmation_required: boolean;
+  area: 'operations' | 'maintenance';
+  executor: 'cli' | 'script';
+}
+
+export interface JobRecord {
+  id: string;
+  profile_id: string;
+  operation_key: string;
+  operation_name: string;
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  started_at: string;
+  completed_at: string | null;
+  exit_code: number | null;
+  log_output: string;
+  error_message: string | null;
+  metadata?: Record<string, any>;
+}
+
+export interface IncidentCard {
+  incident_id: string;
+  event_type: string;
+  severity: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  observation_count: number;
+  revision_count: number;
+  threat_actor: string | null;
+  targets: string[];
+  cves: string[];
+  affected_products: string[];
+  evidence_summary: string[];
+  source_message_id: number | null;
+  source_url: string | null;
+  summary: string;
+}
+
+export interface RuleEntry {
+  id: string;
+  priority: string;
+  description: string;
+  enabled: boolean;
+  criteria?: Record<string, any>;
+}
+
+export interface RulesData {
+  profile_id: string;
+  file_path: string;
+  rules: RuleEntry[];
+  catalogs: Record<string, string[]>;
+  priorities: string[];
+}
+
+export interface ScrapedArticle {
+  url: string;
+  title: string;
+  raw_text: string;
+  paragraphs: string[];
+  images: {
+    url: string;
+    local_path: string;
+    alt_text: string;
+    width: number;
+    height: number;
+  }[];
+}
+
+export interface ConfigFileInfo {
+  name: string;
+  path: string;
+  exists: boolean;
+  size: number;
+  title: string;
+  summary: string;
+}
+
+export interface DocItem {
+  id: string;
+  path: string;
+  title: string;
+  category: string;
+}

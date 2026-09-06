@@ -46,6 +46,15 @@ CLAUDE.md
 # Worktrees
 worktrees/
 
+# State and Jobs local cache
+.state/
+*.sqlite
+*.sqlite-journal
+
+# Frontend
+ui/frontend/node_modules/
+
 # Re-excluded build artifacts re-included by adapter negations above
 mti_digest/adapters/state/**/__pycache__/
 *.py[cod]
+

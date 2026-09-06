@@ -735,10 +735,10 @@ def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
                     cfg_doc = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
                     for inc in cfg_doc.get("includes", []):
                         if "provider" in str(inc):
-                            cand1 = (cfg_p.parent / str(inc)).resolve()
+                            cand1 = Path(cfg_p.parent / str(inc)).resolve()
                             if cand1.exists():
                                 return cand1
-                            cand2 = (config_root / str(inc)).resolve()
+                            cand2 = Path(config_root / str(inc)).resolve()
                             if cand2.exists():
                                 return cand2
                 except Exception:
@@ -747,7 +747,6 @@ def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
     if cand_mti.exists():
         return cand_mti
     return config_root / "providers.toml"
-
 
 
 def get_source_and_vendor_status(

@@ -1,0 +1,215 @@
+import {
+  ConfigFileInfo,
+  DocItem,
+  IncidentCard,
+  JobRecord,
+  OperationSpec,
+  Profile,
+  RuleEntry,
+  RulesData,
+  ScrapedArticle,
+  TelemetryData,
+} from './types';
+
+const API_BASE = '/api';
+
+async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...options?.headers,
+    },
+    ...options,
+  });
+  if (!res.ok) {
+    let errorMsg = `HTTP ${res.status} ${res.statusText}`;
+    try {
+      const errData = await res.json();
+      if (errData.error) errorMsg = errData.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(errorMsg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  // Profiles
+  async getProfiles(): Promise<Profile[]> {
+    const data = await fetchJson<{ profiles: Profile[] }>(`${API_BASE}/profiles`);
+    return data.profiles;
+  },
+
+  async getProfile(id: string): Promise<Profile> {
+    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${id}`);
+    return data.profile;
+  },
+
+  async createProfile(profile: Partial<Profile>): Promise<Profile> {
+    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles`, {
+      method: 'POST',
+      body: JSON.stringify(profile),
+    });
+    return data.profile;
+  },
+
+  async updateProfile(id: string, profile: Partial<Profile>): Promise<Profile> {
+    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(profile),
+    });
+    return data.profile;
+  },
+
+  async deleteProfile(id: string): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Telemetry
+  async getTelemetry(profileId?: string): Promise<TelemetryData> {
+    const query = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : '';
+    return fetchJson<TelemetryData>(`${API_BASE}/telemetry${query}`);
+  },
+
+  // Operations & Jobs
+  async getOperationSpecs(): Promise<OperationSpec[]> {
+    const data = await fetchJson<{ operations: OperationSpec[] }>(`${API_BASE}/operations/specs`);
+    return data.operations;
+  },
+
+  async runOperation(key: string, profileId: string, confirmed: boolean = false): Promise<JobRecord> {
+    const data = await fetchJson<{ job: JobRecord }>(`${API_BASE}/operations/run`, {
+      method: 'POST',
+      body: JSON.stringify({ key, profile_id: profileId, confirmed }),
+    });
+    return data.job;
+  },
+
+  async getJobs(profileId?: string, limit: number = 30): Promise<JobRecord[]> {
+    const params = new URLSearchParams();
+    if (profileId) params.append('profile_id', profileId);
+    params.append('limit', limit.toString());
+    const data = await fetchJson<{ jobs: JobRecord[] }>(`${API_BASE}/operations/jobs?${params}`);
+    return data.jobs;
+  },
+
+  async getJob(id: string): Promise<JobRecord> {
+    const data = await fetchJson<{ job: JobRecord }>(`${API_BASE}/operations/jobs/${id}`);
+    return data.job;
+  },
+
+  // Incidents
+  async getIncidents(profileId: string = 'mti', limit: number = 50, search?: string, severity?: string): Promise<IncidentCard[]> {
+    const params = new URLSearchParams();
+    params.append('profile_id', profileId);
+    params.append('limit', limit.toString());
+    if (search) params.append('search', search);
+    if (severity) params.append('severity', severity);
+    const data = await fetchJson<{ incidents: IncidentCard[] }>(`${API_BASE}/incidents?${params}`);
+    return data.incidents;
+  },
+
+  // Rules
+  async getRules(profileId: string): Promise<RulesData> {
+    return fetchJson<RulesData>(`${API_BASE}/rules/${profileId}`);
+  },
+
+  async getRawRules(profileId: string): Promise<{ raw_content: string }> {
+    return fetchJson<{ raw_content: string }>(`${API_BASE}/rules/${profileId}/raw`);
+  },
+
+  async saveRawRules(profileId: string, raw_content: string): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/raw`, {
+      method: 'PUT',
+      body: JSON.stringify({ raw_content }),
+    });
+  },
+
+  async addRuleEntry(profileId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry`, {
+      method: 'POST',
+      body: JSON.stringify(rule),
+    });
+  },
+
+  async updateRuleEntry(profileId: string, ruleId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry/${ruleId}`, {
+      method: 'PUT',
+      body: JSON.stringify(rule),
+    });
+  },
+
+  async deleteRuleEntry(profileId: string, ruleId: string): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry/${ruleId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async toggleRuleEntry(profileId: string, ruleId: string, enabled: boolean): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ rule_id: ruleId, enabled }),
+    });
+  },
+
+  // Reports
+  async scrapeContent(url?: string, text?: string): Promise<ScrapedArticle> {
+    return fetchJson<ScrapedArticle>(`${API_BASE}/reports/scrape`, {
+      method: 'POST',
+      body: JSON.stringify({ url, text }),
+    });
+  },
+
+  async draftReport(type: 'vulnerability' | 'malware', text: string, title?: string, url?: string, profileId?: string): Promise<{ type: string; report: any }> {
+    return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
+      method: 'POST',
+      body: JSON.stringify({ type, text, title, url, profile_id: profileId }),
+    });
+  },
+
+  async renderReport(type: 'vulnerability' | 'malware', data: any): Promise<Blob> {
+    const res = await fetch(`${API_BASE}/reports/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, data }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to render report: HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
+
+  // Config
+  async getConfigFiles(): Promise<ConfigFileInfo[]> {
+    const data = await fetchJson<{ files: ConfigFileInfo[] }>(`${API_BASE}/config/files`);
+    return data.files;
+  },
+
+  async getConfigFile(name: string): Promise<{ name: string; path: string; content: string; parsed_doc?: any }> {
+    return fetchJson<{ name: string; path: string; content: string; parsed_doc?: any }>(
+      `${API_BASE}/config/file?name=${encodeURIComponent(name)}`
+    );
+  },
+
+  async updateConfigFile(name: string, content?: string, parameters?: Record<string, any>): Promise<{ message: string }> {
+    return fetchJson<{ message: string }>(`${API_BASE}/config/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, content, parameters }),
+    });
+  },
+
+  // Docs
+  async getDocsList(): Promise<DocItem[]> {
+    const data = await fetchJson<{ docs: DocItem[] }>(`${API_BASE}/docs/list`);
+    return data.docs;
+  },
+
+  async getDocFile(path: string): Promise<{ path: string; title: string; content: string }> {
+    return fetchJson<{ path: string; title: string; content: string }>(
+      `${API_BASE}/docs/file?path=${encodeURIComponent(path)}`
+    );
+  },
+};

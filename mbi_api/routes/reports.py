@@ -1,0 +1,250 @@
+"""Report generation and drafting routes for MBI API."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import os
+from pathlib import Path
+import tempfile
+from typing import Any
+
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+
+from ui._lib.report_generator.ai_adapters import get_available_drafting_adapter
+from ui._lib.report_generator.contracts import (
+    CveItem,
+    ExtractedImage,
+    MalwareReportData,
+    ScrapedArticle,
+    Severity,
+    VulnerabilityReportData,
+)
+from ui._lib.report_generator.docx_renderer import (
+    render_malware_report,
+    render_vulnerability_report,
+    sanitize_filename,
+)
+from ui._lib.report_generator.web_scraper import scrape_article
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_TEMPLATES_DIR = _PROJECT_ROOT / "templates" / "reports"
+
+
+async def scrape_content(request: Request) -> JSONResponse:
+    """Scrape article content from URL or raw text."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    url = body.get("url", "").strip()
+    text = body.get("text", "").strip()
+
+    if url:
+        article = scrape_article(url, is_url=True)
+    elif text:
+        article = scrape_article(text, is_url=False)
+    else:
+        return JSONResponse({"error": "Either 'url' or 'text' is required"}, status_code=400)
+
+    images_data = [
+        {
+            "url": img.url,
+            "local_path": img.local_path,
+            "alt_text": img.alt_text,
+            "width": img.width,
+            "height": img.height,
+        }
+        for img in article.images
+    ]
+
+    return JSONResponse(
+        {
+            "url": article.url,
+            "title": article.title,
+            "raw_text": article.raw_text,
+            "paragraphs": article.paragraphs,
+            "images": images_data,
+        }
+    )
+
+
+async def draft_report(request: Request) -> JSONResponse:
+    """Use configured LLM adapter to draft structured report data."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    report_type = body.get("type", "vulnerability").lower()
+    url = body.get("url", "").strip()
+    raw_text = body.get("text", "").strip()
+    title = body.get("title", "").strip()
+    profile_id = body.get("profile_id", "mti")
+
+    article = ScrapedArticle(
+        url=url,
+        title=title or "Báo cáo phân tích kỹ thuật",
+        raw_text=raw_text,
+        paragraphs=[p.strip() for p in raw_text.split("\n\n") if p.strip()],
+        images=[],
+    )
+
+    from datetime import datetime
+
+    sev_str = body.get("severity", Severity.CRITICAL.value)
+    try:
+        sev_enum = Severity(sev_str)
+    except ValueError:
+        sev_enum = Severity.CRITICAL
+
+    now = datetime.now()
+    date_str = body.get("date_str") or f"ngày {now.day:02d} tháng {now.month:02d} năm {now.year}"
+    report_prefix = (profile_id or "mti").upper()
+    qualifier_sentence = body.get(
+        "qualifier_sentence",
+        "Khai thác thành công lỗ hổng có thể cho phép kẻ tấn công thực thi mã từ xa.",
+    )
+
+    adapter = get_available_drafting_adapter()
+
+    try:
+        result: Any
+        if report_type == "malware":
+            result = await adapter.draft_malware(
+                article,
+                severity=sev_enum,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        else:
+            result = await adapter.draft_vulnerability(
+                article,
+                severity=sev_enum,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+
+        # Convert dataclass to dict
+        data = asdict(result)
+        # Convert Enum values to string
+        if "severity" in data and isinstance(data["severity"], Severity):
+            data["severity"] = data["severity"].value
+        elif "severity" in data and hasattr(data["severity"], "value"):
+            data["severity"] = data["severity"].value
+
+        return JSONResponse({"type": report_type, "report": data})
+    except Exception as exc:
+        return JSONResponse({"error": f"Drafting failed: {exc}"}, status_code=500)
+
+
+async def render_report(request: Request) -> Any:
+    """Render DOCX report from structured data and return file download."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    report_type = body.get("type", "vulnerability").lower()
+    data_dict = body.get("data", {})
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="mbi-render-"))
+
+    if report_type == "malware":
+        template_path = _TEMPLATES_DIR / "malware_template.docx"
+        if not template_path.exists():
+            return JSONResponse({"error": "Malware template not found"}, status_code=500)
+
+        sev_str = data_dict.get("severity", Severity.CRITICAL.value)
+        try:
+            sev = Severity(sev_str)
+        except ValueError:
+            sev = Severity.CRITICAL
+
+        raw_assignments = data_dict.get("image_assignments", {})
+        assignments = {}
+        for k, v in raw_assignments.items():
+            try:
+                assignments[int(k)] = str(v)
+            except (ValueError, TypeError):
+                pass
+
+        malware_data = MalwareReportData(
+            report_id=data_dict.get("report_id", ""),
+            date_str=data_dict.get("date_str", ""),
+            name=data_dict.get("name", "Mã độc mới"),
+            severity=sev,
+            summary=data_dict.get("summary", ""),
+            default_malware_sentence=data_dict.get(
+                "default_malware_sentence",
+                "Sau khi xâm nhập vào hệ thống nạn nhân, mã độc thu thập thông tin nhạy cảm và thực hiện nhiều hành động độc hại khác.",
+            ),
+            region=data_dict.get("region", "Toàn cầu"),
+            analysis_paragraphs=data_dict.get("analysis_paragraphs", []),
+            md5_list=data_dict.get("md5_list", []),
+            sha1_list=data_dict.get("sha1_list", []),
+            sha256_list=data_dict.get("sha256_list", []),
+            domains_list=data_dict.get("domains_list", []),
+            ips_list=data_dict.get("ips_list", []),
+            recommendations=data_dict.get("recommendations", ""),
+            image_assignments=assignments,
+        )
+
+        filename = sanitize_filename(
+            f"{malware_data.report_id}_{malware_data.name}".strip("_") or "malware_report"
+        )
+        out_file = temp_dir / f"{filename}.docx"
+        render_malware_report(malware_data, template_path, out_file)
+
+    else:
+        template_path = _TEMPLATES_DIR / "flaw_template.docx"
+        if not template_path.exists():
+            return JSONResponse({"error": "Vulnerability template not found"}, status_code=500)
+
+        sev_str = data_dict.get("severity", Severity.CRITICAL.value)
+        try:
+            sev = Severity(sev_str)
+        except ValueError:
+            sev = Severity.CRITICAL
+
+        cve_items = []
+        for c in data_dict.get("cve_list", []):
+            cve_items.append(
+                CveItem(
+                    cve_id=c.get("cve_id", ""),
+                    name=c.get("name", ""),
+                    product=c.get("product", ""),
+                    cvss=c.get("cvss", ""),
+                    detail_paragraphs=c.get("detail_paragraphs", []),
+                    attack_scenarios=c.get("attack_scenarios", []),
+                )
+            )
+
+        vuln_data = VulnerabilityReportData(
+            report_id=data_dict.get("report_id", ""),
+            date_str=data_dict.get("date_str", ""),
+            title=data_dict.get("title", "Cảnh báo lỗ hổng bảo mật"),
+            severity=sev,
+            products=data_dict.get("products", ""),
+            summary=data_dict.get("summary", ""),
+            qualifier_sentence=data_dict.get("qualifier_sentence", ""),
+            cve_list=cve_items,
+            conditions_list=data_dict.get("conditions_list", []),
+            versions_list=data_dict.get("versions_list", []),
+            recommendations_list=data_dict.get("recommendations_list", []),
+            reference_urls=data_dict.get("reference_urls", []),
+        )
+
+        filename = sanitize_filename(
+            f"{vuln_data.report_id}_{vuln_data.title}".strip("_") or "vulnerability_report"
+        )
+        out_file = temp_dir / f"{filename}.docx"
+        render_vulnerability_report(vuln_data, template_path, out_file)
+
+    return FileResponse(
+        str(out_file),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{filename}.docx",
+    )

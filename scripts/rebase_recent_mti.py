@@ -54,9 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.config and not args.profile:
         parser.error("either --config or --profile is required")
     try:
-        asyncio.run(
-            rebase(args.config, args.limit, args.env_file, profile_id=args.profile)
-        )
+        asyncio.run(rebase(args.config, args.limit, args.env_file, profile_id=args.profile))
     except Exception as error:
         print(f"rebase failed: {error}", file=sys.stderr)
         return 1

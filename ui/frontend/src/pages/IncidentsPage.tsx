@@ -1,0 +1,229 @@
+import React, { useState } from 'react';
+import {
+  Search,
+  AlertOctagon,
+  ExternalLink,
+  ShieldAlert,
+  Tag,
+  Calendar,
+  Layers,
+  Info,
+} from 'lucide-react';
+import { IncidentCard } from '../types';
+
+interface IncidentsPageProps {
+  incidents: IncidentCard[];
+  activeProfile: string;
+  onSearch: (query: string, severity?: string) => void;
+  isLoading?: boolean;
+}
+
+export const IncidentsPage: React.FC<IncidentsPageProps> = ({
+  incidents,
+  activeProfile,
+  onSearch,
+  isLoading = false,
+}) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('all');
+
+  const handleSearchChange = (val: string) => {
+    setSearchTerm(val);
+    onSearch(val, severityFilter === 'all' ? undefined : severityFilter);
+  };
+
+  const handleSeverityChange = (sev: string) => {
+    setSeverityFilter(sev);
+    onSearch(searchTerm, sev === 'all' ? undefined : sev);
+  };
+
+  const getSeverityBadge = (sev: string) => {
+    const s = sev.toLowerCase();
+    if (s.includes('critical') || s.includes('nghiêm trọng')) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-rose-500/10 text-rose-400 border border-rose-500/30">
+          Critical
+        </span>
+      );
+    }
+    if (s.includes('high') || s.includes('cao')) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/30">
+          High
+        </span>
+      );
+    }
+    if (s.includes('medium') || s.includes('trung bình')) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-500/10 text-sky-400 border border-sky-500/30">
+          Medium
+        </span>
+      );
+    }
+    return (
+      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-700/50 text-slate-300 border border-slate-600/30">
+        {sev}
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header and Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center space-x-2">
+            <h2 className="text-xl font-bold text-white tracking-wide">
+              Dòng Sự Kiện & Tình Báo (Incidents Feed)
+            </h2>
+            <span className="px-2 py-0.5 rounded text-xs font-semibold uppercase bg-sky-500/20 text-sky-400 border border-sky-500/30">
+              {activeProfile.toUpperCase()}
+            </span>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            Tổng hợp các sự cố an ninh trích xuất tự động từ tin nhắn nguồn Telegram.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Tìm CVE, mục tiêu, mã độc..."
+              value={searchTerm}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-64"
+            />
+          </div>
+
+          {/* Severity Filter */}
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
+            {['all', 'critical', 'high', 'medium'].map((s) => (
+              <button
+                key={s}
+                onClick={() => handleSeverityChange(s)}
+                className={`px-2.5 py-1 rounded text-xs font-medium capitalize transition ${
+                  severityFilter === s
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Incidents List */}
+      {incidents.length === 0 ? (
+        <div className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-12 text-center text-slate-500 space-y-2">
+          <Info className="w-8 h-8 mx-auto text-slate-600" />
+          <p className="text-sm">Không tìm thấy sự kiện nào phù hợp với bộ lọc.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {incidents.map((card) => (
+            <div
+              key={card.incident_id}
+              className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition space-y-3.5 shadow-sm"
+            >
+              {/* Card Top Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center space-x-3">
+                  {getSeverityBadge(card.severity)}
+                  <span className="text-sm font-bold text-white tracking-wide">
+                    {card.event_type}
+                  </span>
+                  <span className="text-xs font-mono text-slate-400">
+                    ID: {card.incident_id}
+                  </span>
+                </div>
+
+                <div className="flex items-center space-x-3 text-xs text-slate-400">
+                  <div className="flex items-center space-x-1 font-mono">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>{card.last_seen_at.replace('T', ' ').slice(0, 19)}</span>
+                  </div>
+                  {card.source_url && (
+                    <a
+                      href={card.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 rounded bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/20 transition flex items-center space-x-1"
+                    >
+                      <span>Tin gốc #{card.source_message_id}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Summary */}
+              {card.summary && (
+                <p className="text-xs text-slate-300 leading-relaxed bg-slate-950/40 p-3 rounded-lg border border-slate-800/60">
+                  {card.summary}
+                </p>
+              )}
+
+              {/* Tags Row */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {card.threat_actor && (
+                  <span className="px-2 py-0.5 rounded text-xs bg-rose-500/10 text-rose-300 border border-rose-500/20 font-medium flex items-center space-x-1">
+                    <ShieldAlert className="w-3 h-3" />
+                    <span>Actor: {card.threat_actor}</span>
+                  </span>
+                )}
+
+                {card.cves?.map((cve) => (
+                  <span
+                    key={cve}
+                    className="px-2 py-0.5 rounded text-xs bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono font-semibold"
+                  >
+                    {cve}
+                  </span>
+                ))}
+
+                {card.targets?.map((target) => (
+                  <span
+                    key={target}
+                    className="px-2 py-0.5 rounded text-xs bg-sky-500/10 text-sky-300 border border-sky-500/20 font-sans"
+                  >
+                    Target: {target}
+                  </span>
+                ))}
+
+                {card.affected_products?.map((prod) => (
+                  <span
+                    key={prod}
+                    className="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-sans"
+                  >
+                    Product: {prod}
+                  </span>
+                ))}
+              </div>
+
+              {/* Evidence / Facts List */}
+              {card.evidence_summary && card.evidence_summary.length > 0 && (
+                <div className="text-[11px] text-slate-400 pt-1 space-y-1">
+                  <div className="font-semibold text-slate-400 uppercase tracking-wider text-[10px]">
+                    Bằng chứng & Dữ kiện trích xuất:
+                  </div>
+                  <ul className="list-disc list-inside space-y-0.5 pl-1 text-slate-400">
+                    {card.evidence_summary.map((fact, idx) => (
+                      <li key={idx} className="truncate">
+                        {fact}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

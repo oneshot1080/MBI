@@ -105,7 +105,9 @@ class SystemdCompiler:
         restart = "Restart=on-failure\nRestartSec=30s\n" if realtime else ""
         paths = self._paths
         desc = "MTI digest" if paths.unit_prefix == "mti-digest" else f"{paths.unit_prefix} digest"
-        cmd_arg = f"--profile {paths.profile_id}" if paths.profile_id else f"--config {paths.config}"
+        cmd_arg = (
+            f"--profile {paths.profile_id}" if paths.profile_id else f"--config {paths.config}"
+        )
         content = (
             f"[Unit]\nDescription={desc}\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n"
             f"Type={'simple' if realtime else 'oneshot'}\nUser={paths.service_user}\nGroup={paths.service_group}\n"
@@ -121,7 +123,11 @@ class SystemdCompiler:
 
     def _timer(self, name: str, service: str, calendars: tuple[str, ...]) -> SystemdUnit:
         on_calendar = "".join(f"OnCalendar={calendar}\n" for calendar in calendars)
-        desc = "MTI digest trigger" if self.unit_prefix == "mti-digest" else f"{self.unit_prefix} trigger"
+        desc = (
+            "MTI digest trigger"
+            if self.unit_prefix == "mti-digest"
+            else f"{self.unit_prefix} trigger"
+        )
         return SystemdUnit(
             name,
             f"[Unit]\nDescription={desc}\n\n[Timer]\n{on_calendar}Persistent=true\nAccuracySec=1s\nRandomizedDelaySec=0\nUnit={service}\n\n[Install]\nWantedBy=timers.target\n",

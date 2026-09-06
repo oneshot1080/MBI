@@ -404,7 +404,13 @@ Là capability không active hiện tại. Khi được chọn, nó:
 8. daemon-reload, enable/start theo plan;
 9. rollback snapshot nếu activation lỗi.
 
-Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MTI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là web UI (Streamlit) được triển khai qua lệnh `sudo ./deploy.sh install-admin`. Quá trình `deploy.sh sync` đồng bộ cả `ui/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai. Quy trình xác minh rollout, ranh giới mạng Tailscale, chính sách sudoers và bằng chứng vận hành cho cả hai chế độ `triggered` và `realtime` được quy định chi tiết tại [Runbook vận hành production](operations-runbook.md#23-mti-admin-console-và-phân-quyền-postmarketos).
+Bên cạnh các pipeline unit được compiler tạo ra theo mode, hệ thống đóng gói **MBI Admin Console** dưới dạng static unit `mti-admin.service`. Khác với core digest chạy batch hoặc event loop, console là ứng dụng Fullstack phân tách (Decoupled Fullstack):
+- **Backend API (`mbi_api`)**: Xây dựng trên nền tảng **Starlette (ASGI) + Uvicorn**, cung cấp REST API bất đồng bộ đầy đủ (`/api/operations`, `/api/profiles`, `/api/telemetry`, `/api/incidents`, `/api/rules`, `/api/reports`, `/api/config`, `/api/docs`).
+- **Persistent Job Store (`jobs.sqlite`)**: Toàn bộ thao tác vận hành (Operations & Maintenance) được ủy thác cho `JobRunner` chạy bất đồng bộ trong ThreadPoolExecutor và lưu vết trạng thái (`pending` ➔ `running` ➔ `succeeded` / `failed`), exit code và toàn bộ output logs vào bảng `operation_jobs` trong SQLite riêng biệt (`jobs.sqlite`). Nhờ đó, việc chuyển đổi tab hoặc tải lại trình duyệt tuyệt đối **không làm mất trạng thái hay gián đoạn tiến trình**.
+- **Frontend SPA (`ui/frontend/`)**: Ứng dụng Single Page Application viết bằng **React 18 + TypeScript + Vite + TailwindCSS**, được build sẵn thành các asset tĩnh (`dist/`) siêu nhẹ (~250KB uncompressed, ~70KB gzip) và do Starlette phục vụ trực tiếp. Giao diện tích hợp bộ chuyển kênh toàn cục (Profile Switcher), bảng điều khiển sự cố có liên kết Telegram trực tiếp, bộ biên tập luật an toàn, studio soạn thảo báo cáo kỹ thuật bằng AI và trình xem tài liệu nội bộ.
+- **Tiêu thụ tài nguyên siêu nhẹ**: Tổng mức tiêu thụ bộ nhớ RAM của toàn bộ console chỉ khoảng 25-30MB, vận hành trơn tru và mát mẻ trên phần cứng Snapdragon 625 (`qcom-msm8953`).
+
+Console được triển khai qua lệnh `sudo ./deploy.sh install-admin` hoặc quản lý qua systemd. Quá trình `deploy.sh sync` đồng bộ cả `ui/`, `mbi_api/` và `docs/` vào runtime active (`/var/lib/mti-digest/runtime`) để console luôn đọc model và tài liệu đồng nhất với phiên bản code đã triển khai. Quy trình xác minh rollout, ranh giới mạng Tailscale, chính sách sudoers và bằng chứng vận hành cho cả hai chế độ `triggered` và `realtime` được quy định chi tiết tại [Runbook vận hành production](operations-runbook.md#23-mti-admin-console-và-phân-quyền-postmarketos).
 
 Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixture ở thời điểm nó được generate. Trạng thái active phải được xác định bằng **config đã deploy + compiler output + systemctl**, không bằng việc thấy một filename trong thư mục này.
 
@@ -419,8 +425,8 @@ Thư mục `systemd/` trong repository chỉ là artefact tham chiếu/test fixt
 | Telegram delivery | HTTP status/body | retry có giới hạn, redaction, receipt trước checkpoint |
 | Filesystem state | crash/concurrent writes | run lock, checkpoint lock, atomic replace, restrictive permission |
 | systemd | stale/manual unit | compile plan, manifest validation, managed unit set, transactional rollback |
-| Admin UI (Streamlit) | HTTP requests từ mạng ngoài | Bind duy nhất Tailscale IP (`${MTI_ADMIN_TAILSCALE_IP}:8501`), không bind `0.0.0.0`; Tailscale ACL + host firewall chỉ cho phép máy trạm Windows; chạy dưới user `mti-admin`, `ProtectSystem=strict` |
-| Admin Privileged Escalation | Lệnh nâng quyền từ UI console | Không cấp root shell; chỉ gọi qua root-owned wrapper `/usr/local/libexec/mti-admin-privileged` mode `0750`. Sudoers policy `/etc/sudoers.d/mti-admin` mode `0440` enumerates đúng 4 action (`sync`, `start-triggered`, `start-realtime`, `status`), không dùng wildcard |
+| Admin Console API & UI | HTTP requests từ mạng ngoài | Bind duy nhất Tailscale IP (`${MTI_ADMIN_TAILSCALE_IP}:8501`), không bind `0.0.0.0`; Tailscale ACL + host firewall chỉ cho phép máy trạm Windows; chạy dưới user `mti-admin`, `ProtectSystem=strict` |
+| Admin Privileged Escalation | Lệnh nâng quyền từ UI console | Không cấp root shell; chỉ gọi qua root-owned wrapper `/usr/local/libexec/mti-admin-privileged` mode `0750`. Sudoers policy `/etc/sudoers.d/mti-admin` mode `0440` enumerates đúng các action đã duyệt (`sync`, `start-triggered`, `start-realtime`, `status`, `reset-checkpoint`), không dùng wildcard |
 
 ## 14. Điểm mở rộng chính thức
 

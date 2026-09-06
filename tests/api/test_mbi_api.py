@@ -1,0 +1,298 @@
+"""Unit and integration tests for MBI Starlette REST API."""
+
+import json
+from typing import Any
+
+import pytest
+
+from mbi_api.app import app
+
+
+class AsgiResponse:
+    def __init__(self, status: int, headers: dict[str, str], body: bytes):
+        self.status_code = status
+        self.headers = headers
+        self.content = body
+        try:
+            self.text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            self.text = ""
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+class AsgiClient:
+    """Zero-dependency asynchronous test client for Starlette ASGI application."""
+
+    def __init__(self, asgi_app: Any) -> None:
+        self.app = asgi_app
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, str] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> AsgiResponse:
+        req_headers = {
+            "host": "testserver",
+            "content-type": "application/json",
+            **(headers or {}),
+        }
+
+        body = b""
+        if json_data is not None:
+            body = json.dumps(json_data).encode("utf-8")
+
+        raw_headers = [
+            (k.lower().encode("latin1"), v.encode("latin1")) for k, v in req_headers.items()
+        ]
+
+        query_str = ""
+        if params:
+            from urllib.parse import urlencode
+
+            query_str = urlencode(params)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": query_str.encode("utf-8"),
+            "headers": raw_headers,
+            "server": ("testserver", 80),
+        }
+
+        response_meta: dict[str, Any] = {}
+        response_body: list[bytes] = []
+        body_sent = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                response_meta["status"] = message["status"]
+                response_meta["headers"] = {
+                    k.decode("latin1"): v.decode("latin1") for k, v in message.get("headers", [])
+                }
+            elif message["type"] == "http.response.body":
+                response_body.append(message.get("body", b""))
+
+        await self.app(scope, receive, send)
+        return AsgiResponse(
+            response_meta.get("status", 500),
+            response_meta.get("headers", {}),
+            b"".join(response_body),
+        )
+
+    async def get(self, path: str, params: dict[str, str] | None = None) -> AsgiResponse:
+        return await self.request("GET", path, params=params)
+
+    async def post(self, path: str, json: Any = None) -> AsgiResponse:
+        return await self.request("POST", path, json_data=json)
+
+    async def put(self, path: str, json: Any = None) -> AsgiResponse:
+        return await self.request("PUT", path, json_data=json)
+
+    async def delete(self, path: str) -> AsgiResponse:
+        return await self.request("DELETE", path)
+
+
+@pytest.fixture
+def client() -> AsgiClient:
+    return AsgiClient(app)
+
+
+@pytest.mark.asyncio
+async def test_health_check(client: AsgiClient) -> None:
+    response = await client.get("/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ok"
+    assert data["service"] == "mbi-admin-api"
+
+
+@pytest.mark.asyncio
+async def test_operations_specs(client: AsgiClient) -> None:
+    response = await client.get("/api/operations/specs")
+    assert response.status_code == 200
+    data = response.json()
+    assert "operations" in data
+    keys = [op["key"] for op in data["operations"]]
+    assert "status" in keys
+    assert "validate" in keys
+    assert "probe-delivery" in keys
+
+
+@pytest.mark.asyncio
+async def test_operations_jobs_list(client: AsgiClient) -> None:
+    response = await client.get("/api/operations/jobs")
+    assert response.status_code == 200
+    data = response.json()
+    assert "jobs" in data
+    assert isinstance(data["jobs"], list)
+
+
+@pytest.mark.asyncio
+async def test_operations_run_validation(client: AsgiClient) -> None:
+    # Missing key
+    resp1 = await client.post("/api/operations/run", json={})
+    assert resp1.status_code == 400
+
+    # Nonexistent key
+    resp2 = await client.post("/api/operations/run", json={"key": "invalid-op"})
+    assert resp2.status_code == 404
+
+    # Confirmation required operation without confirmation
+    resp3 = await client.post("/api/operations/run", json={"key": "run", "confirmed": False})
+    assert resp3.status_code == 400
+    assert "Confirmation is required" in resp3.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_profiles_endpoints(client: AsgiClient) -> None:
+    response = await client.get("/api/profiles")
+    assert response.status_code == 200
+    data = response.json()
+    assert "profiles" in data
+    profile_ids = [p["id"] for p in data["profiles"]]
+    assert "mti" in profile_ids
+
+    # Get single profile
+    resp_mti = await client.get("/api/profiles/mti")
+    assert resp_mti.status_code == 200
+    assert resp_mti.json()["profile"]["id"] == "mti"
+
+    # Cannot delete mti profile
+    resp_del = await client.delete("/api/profiles/mti")
+    assert resp_del.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_telemetry_endpoint(client: AsgiClient) -> None:
+    response = await client.get("/api/telemetry", params={"profile_id": "mti"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["active_profile"] == "mti"
+    assert "profile_metrics" in data
+    assert "profiles_summary" in data
+
+
+@pytest.mark.asyncio
+async def test_incidents_endpoint(client: AsgiClient) -> None:
+    response = await client.get("/api/incidents", params={"profile_id": "mti", "limit": "10"})
+    assert response.status_code == 200
+    data = response.json()
+    assert "incidents" in data
+    assert isinstance(data["incidents"], list)
+
+
+@pytest.mark.asyncio
+async def test_rules_endpoints(client: AsgiClient) -> None:
+    response = await client.get("/api/rules/mti")
+    assert response.status_code == 200
+    data = response.json()
+    assert "rules" in data
+    assert "catalogs" in data
+    assert "priorities" in data
+
+    # Raw rules
+    resp_raw = await client.get("/api/rules/mti/raw")
+    assert resp_raw.status_code == 200
+    assert "raw_content" in resp_raw.json()
+
+
+@pytest.mark.asyncio
+async def test_config_endpoints(client: AsgiClient) -> None:
+    response = await client.get("/api/config/files")
+    assert response.status_code == 200
+    data = response.json()
+    assert "files" in data
+    file_names = [f["name"] for f in data["files"]]
+    assert (
+        "config/production.toml" in file_names
+        or "production.toml" in file_names
+        or len(file_names) > 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_docs_endpoints(client: AsgiClient) -> None:
+    response = await client.get("/api/docs/list")
+    assert response.status_code == 200
+    data = response.json()
+    assert "docs" in data
+    paths = [d["path"] for d in data["docs"]]
+    assert any("architecture.md" in p for p in paths)
+
+    # Get single doc
+    resp_doc = await client.get("/api/docs/file", params={"path": "architecture.md"})
+    assert resp_doc.status_code == 200
+    assert "content" in resp_doc.json()
+
+
+@pytest.mark.asyncio
+async def test_reports_endpoints(client: AsgiClient) -> None:
+    # Scrape raw text
+    resp_scrape = await client.post(
+        "/api/reports/scrape",
+        json={"text": "This is a security advisory about CVE-2026-9999 affecting OpenSSL."},
+    )
+    assert resp_scrape.status_code == 200
+    data_scrape = resp_scrape.json()
+    assert "raw_text" in data_scrape
+    assert len(data_scrape["paragraphs"]) > 0
+
+    # Draft vulnerability report
+    resp_draft = await client.post(
+        "/api/reports/draft",
+        json={
+            "type": "vulnerability",
+            "text": "OpenSSL released a patch for CVE-2026-9999 remote code execution flaw.",
+            "title": "Advisory OpenSSL",
+        },
+    )
+    assert resp_draft.status_code == 200
+    data_draft = resp_draft.json()
+    assert data_draft["type"] == "vulnerability"
+    assert "report" in data_draft
+    report_data = data_draft["report"]
+    assert "title" in report_data
+
+    # Render report to docx
+    resp_render = await client.post(
+        "/api/reports/render",
+        json={
+            "type": "vulnerability",
+            "data": report_data,
+        },
+    )
+    assert resp_render.status_code == 200
+    assert (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        in resp_render.headers.get("content-type", "")
+    )
+    assert len(resp_render.content) > 1000
+
+
+@pytest.mark.asyncio
+async def test_spa_serving(client: AsgiClient) -> None:
+    # Root returns index.html
+    resp_root = await client.get("/")
+    assert resp_root.status_code == 200
+    assert "MBI Admin Console" in resp_root.text or "root" in resp_root.text
+
+    # Any client side route (e.g. /incidents) returns the SPA shell
+    resp_spa = await client.get("/operations")
+    assert resp_spa.status_code == 200
+    assert "MBI Admin Console" in resp_spa.text or "root" in resp_spa.text

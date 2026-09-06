@@ -167,7 +167,9 @@ class Application:
         name = self._profile.name if self._profile else "MBI"
         if not messages:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(f"# {name} recent sample\n\nRead: 0 messages\n", encoding="utf-8")
+            output_path.write_text(
+                f"# {name} recent sample\n\nRead: 0 messages\n", encoding="utf-8"
+            )
             return 0
         policy = _analysis_policy(self.config, self.profile)
         run_dir = output_path.parent / ".runs" / "recent-sample"

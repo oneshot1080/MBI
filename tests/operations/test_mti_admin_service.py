@@ -33,7 +33,10 @@ def _shell_path(path: Path) -> str:
 
 def test_admin_service_is_tailscale_bound_and_hardened() -> None:
     unit = (ROOT / "systemd/mti-admin.service").read_text(encoding="utf-8")
-    assert "--server.address=${MTI_ADMIN_TAILSCALE_IP}" in unit
+    assert (
+        "--host ${MTI_ADMIN_TAILSCALE_IP}" in unit
+        or "--server.address=${MTI_ADMIN_TAILSCALE_IP}" in unit
+    )
     assert "User=mti-admin" in unit
     assert "Group=mti-admin" in unit
     assert "SupplementaryGroups=mti-digest" in unit
@@ -46,7 +49,7 @@ def test_admin_service_is_tailscale_bound_and_hardened() -> None:
     assert "RestrictSUIDSGID=true" not in unit  # sudo needs setuid elevation
     assert "0.0.0.0" not in unit
     assert "EnvironmentFile=/etc/mti-admin/mti-admin.env" in unit
-    assert "--server.port=8501" in unit
+    assert "--port 8501" in unit or "--server.port=8501" in unit
     assert "WantedBy=multi-user.target" in unit
 
 

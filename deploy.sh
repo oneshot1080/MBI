@@ -117,7 +117,7 @@ sync_dependencies() {
     runtime_dir=$1
     rm -rf "$runtime_dir"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    cp -a "$CHECKOUT_DIR/mti_digest" "$CHECKOUT_DIR/mbi_api" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
     chmod -R a+rX "$runtime_dir"
@@ -862,7 +862,7 @@ ensure_admin_layout() {
     [ ! -d "$STATE_DIR/sni" ] || chmod g+s "$STATE_DIR/sni" 2>/dev/null || :
 
     # SQLite state and session files
-    chmod 0660 "$STATE_DIR"/mti-state.sqlite* "$STATE_DIR/sni"/mti-state.sqlite* 2>/dev/null || :
+    chmod 0660 "$STATE_DIR"/mti-state.sqlite* "$STATE_DIR/sni"/mti-state.sqlite* "$STATE_DIR"/jobs.sqlite* 2>/dev/null || :
     chmod 0660 "$STATE_DIR"/state.json* "$STATE_DIR/sni"/state.json* 2>/dev/null || :
     chmod 0660 "$STATE_DIR"/*.session* "$STATE_DIR/sni"/*.session* 2>/dev/null || :
 

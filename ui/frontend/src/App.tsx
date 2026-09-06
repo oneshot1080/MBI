@@ -1,0 +1,207 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Header } from './components/Header';
+import { Sidebar, ActiveTab } from './components/Sidebar';
+import { JobModal } from './components/JobModal';
+import { OverviewPage } from './pages/OverviewPage';
+import { OperationsPage } from './pages/OperationsPage';
+import { IncidentsPage } from './pages/IncidentsPage';
+import { RulesPage } from './pages/RulesPage';
+import { ReportGeneratorPage } from './pages/ReportGeneratorPage';
+import { ConfigPage } from './pages/ConfigPage';
+import { DocsPage } from './pages/DocsPage';
+import {
+  IncidentCard,
+  JobRecord,
+  OperationSpec,
+  Profile,
+  RulesData,
+  TelemetryData,
+} from './types';
+import { api } from './api';
+
+export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [activeProfile, setActiveProfile] = useState<string>('mti');
+  const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
+  const [specs, setSpecs] = useState<OperationSpec[]>([]);
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [incidents, setIncidents] = useState<IncidentCard[]>([]);
+  const [rulesData, setRulesData] = useState<RulesData | null>(null);
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [activeJobIdModal, setActiveJobIdModal] = useState<string | null>(null);
+  const [isJobModalOpen, setIsJobModalOpen] = useState(false);
+
+  // Load basic system data
+  const loadInitialData = useCallback(async () => {
+    try {
+      setIsRefreshing(true);
+      const [profilesList, opSpecs, telemetryData, recentJobs] = await Promise.all([
+        api.getProfiles(),
+        api.getOperationSpecs(),
+        api.getTelemetry(activeProfile),
+        api.getJobs(undefined, 30),
+      ]);
+      setProfiles(profilesList);
+      setSpecs(opSpecs);
+      setTelemetry(telemetryData);
+      setJobs(recentJobs);
+    } catch (err) {
+      console.error('Failed to load initial data:', err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [activeProfile]);
+
+  // Load profile specific data (incidents, rules)
+  const loadProfileSpecificData = useCallback(async () => {
+    try {
+      const [incCards, rData, telData, profJobs] = await Promise.all([
+        api.getIncidents(activeProfile, 50),
+        api.getRules(activeProfile).catch(() => null),
+        api.getTelemetry(activeProfile),
+        api.getJobs(activeProfile, 30),
+      ]);
+      setIncidents(incCards);
+      setRulesData(rData);
+      setTelemetry(telData);
+      setJobs(profJobs);
+    } catch (err) {
+      console.error('Failed to load profile specific data:', err);
+    }
+  }, [activeProfile]);
+
+  useEffect(() => {
+    loadInitialData();
+  }, [loadInitialData]);
+
+  useEffect(() => {
+    loadProfileSpecificData();
+  }, [loadProfileSpecificData]);
+
+  // Periodic polling for running jobs
+  useEffect(() => {
+    const hasRunning = jobs.some((j) => j.status === 'running' || j.status === 'pending');
+    if (!hasRunning) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const updatedJobs = await api.getJobs(undefined, 30);
+        setJobs(updatedJobs);
+      } catch {
+        // ignore background poll errors
+      }
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [jobs]);
+
+  const handleRunOperation = async (key: string, confirmed: boolean) => {
+    const job = await api.runOperation(key, activeProfile, confirmed);
+    setActiveJobIdModal(job.id);
+    setIsJobModalOpen(true);
+    // Refresh jobs list
+    const updated = await api.getJobs(undefined, 30);
+    setJobs(updated);
+  };
+
+  const handleSearchIncidents = async (query: string, severity?: string) => {
+    try {
+      const cards = await api.getIncidents(activeProfile, 50, query, severity);
+      setIncidents(cards);
+    } catch (err) {
+      console.error('Failed to search incidents:', err);
+    }
+  };
+
+  const currentProfileObj = profiles.find((p) => p.id === activeProfile) || null;
+  const runningJobsCount = jobs.filter(
+    (j) => j.status === 'running' || j.status === 'pending'
+  ).length;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
+      {/* Top Header */}
+      <Header
+        profiles={profiles}
+        activeProfile={activeProfile}
+        onSelectProfile={(id) => setActiveProfile(id)}
+        runningJobsCount={runningJobsCount}
+        onOpenJobs={() => setIsJobModalOpen(true)}
+        onRefresh={() => {
+          loadInitialData();
+          loadProfileSpecificData();
+        }}
+        isRefreshing={isRefreshing}
+      />
+
+      {/* Main Container */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Navigation Sidebar */}
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          unreadIncidentsCount={incidents.length}
+        />
+
+        {/* Page Content Canvas */}
+        <main className="flex-1 p-6 md:p-8 overflow-y-auto max-h-[calc(100vh-4rem)]">
+          {activeTab === 'overview' && (
+            <OverviewPage
+              telemetry={telemetry}
+              profile={currentProfileObj}
+              onNavigate={setActiveTab}
+              onTriggerQuickOp={(key) => handleRunOperation(key, false)}
+            />
+          )}
+
+          {activeTab === 'operations' && (
+            <OperationsPage
+              specs={specs}
+              jobs={jobs}
+              activeProfile={activeProfile}
+              onRunOperation={handleRunOperation}
+              onViewJobLogs={(id) => {
+                setActiveJobIdModal(id);
+                setIsJobModalOpen(true);
+              }}
+              isRunningAny={runningJobsCount > 0}
+            />
+          )}
+
+          {activeTab === 'incidents' && (
+            <IncidentsPage
+              incidents={incidents}
+              activeProfile={activeProfile}
+              onSearch={handleSearchIncidents}
+            />
+          )}
+
+          {activeTab === 'rules' && (
+            <RulesPage
+              rulesData={rulesData}
+              activeProfile={activeProfile}
+              onRefresh={loadProfileSpecificData}
+            />
+          )}
+
+          {activeTab === 'reports' && (
+            <ReportGeneratorPage activeProfile={activeProfile} />
+          )}
+
+          {activeTab === 'config' && <ConfigPage />}
+
+          {activeTab === 'docs' && <DocsPage />}
+        </main>
+      </div>
+
+      {/* Persistent Jobs Modal / Log Viewer */}
+      <JobModal
+        isOpen={isJobModalOpen}
+        onClose={() => setIsJobModalOpen(false)}
+        jobId={activeJobIdModal}
+      />
+    </div>
+  );
+};

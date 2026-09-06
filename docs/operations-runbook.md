@@ -731,21 +731,22 @@ không sửa `/var/lib/mti-digest/state.json` bằng editor, không restore stat
 
 ## 23. MTI Admin Console và phân quyền postmarketOS
 
-MTI cung cấp giao diện quản trị Streamlit dành riêng cho operator qua Tailnet, chạy trên thiết bị postmarketOS.
+MBI cung cấp giao diện quản trị hiện đại (Decoupled Fullstack: Starlette ASGI API + React SPA) dành riêng cho operator qua Tailnet, chạy trên thiết bị postmarketOS. Toàn bộ thao tác vận hành được thực thi bất đồng bộ trong background task pool và lưu vết liên tục vào SQLite (`/var/lib/mti-digest/jobs.sqlite`). Operator có thể chuyển đổi giữa các tab hoặc làm mới trình duyệt mà không làm mất trạng thái tiến trình hay nhật ký console.
 
 ### 23.1 Topology và ranh giới an toàn
 
 | Thành phần | Đường dẫn / Giá trị | Phân quyền & Ràng buộc |
 | --- | --- | --- |
-| Service unit | `/etc/systemd/system/mti-admin.service` | Chạy dưới user `mti-admin`, `ProtectSystem=strict`, không bật `NoNewPrivileges` (để sudo wrapper hoạt động). |
-| Privileged wrapper | `/usr/local/libexec/mti-admin-privileged` | Root-owned, mode `0750`, chỉ nhận 4 action cố định: `sync`, `start-triggered`, `start-realtime`, `status`. |
+| Service unit | `/etc/systemd/system/mti-admin.service` | Chạy dưới user `mti-admin`, `ProtectSystem=strict`, không bật `NoNewPrivileges` (để sudo wrapper hoạt động). Chạy `uvicorn mbi_api.app:app`. |
+| Privileged wrapper | `/usr/local/libexec/mti-admin-privileged` | Root-owned, mode `0750`, chỉ nhận các action cố định: `sync`, `start-triggered`, `start-realtime`, `status`, `reset-checkpoint`. |
 | Sudoers policy | `/etc/sudoers.d/mti-admin` | Root-owned, mode `0440`, validate qua `visudo -cf`, không dùng wildcard command. |
 | Admin environment | `/etc/mti-admin/mti-admin.env` | Root-owned, mode `0640`, chứa biến `MTI_ADMIN_TAILSCALE_IP`. |
-| Network listener | `${MTI_ADMIN_TAILSCALE_IP}:8501` | Chỉ bind vào Tailscale IP của server; tuyệt đối không bind `0.0.0.0`. |
+| Network listener | `${MTI_ADMIN_TAILSCALE_IP}:8501` | Chỉ bind vào Tailscale IP của server; tuyệt đối không bind `0.0.0.0`. Phục vụ song song REST API `/api/*` và React Single Page Application tĩnh. |
+| Persistent Jobs DB | `/var/lib/mti-digest/jobs.sqlite` | SQLite lưu vết lịch sử tác vụ `operation_jobs`, cô lập hoàn toàn với `mti-state.sqlite`. |
 
 ### 23.2 Cấu hình Tailscale ACL và firewall
 
-Ranh giới xác thực của Admin Console là mạng riêng Tailscale. Không cấu hình username/password trong Streamlit.
+Ranh giới xác thực của Admin Console là mạng riêng Tailscale. Không cấu hình username/password qua HTTP công cộng.
 
 1. **Tailscale ACL:** Cấu hình trong Tailscale Admin Console để chỉ cho phép máy trạm Windows của operator truy cập port 8501 của server:
    ```json

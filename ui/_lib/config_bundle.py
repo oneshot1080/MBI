@@ -37,7 +37,6 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
             ("rules.priorities.low", "Trọng số số học mức độ ưu tiên Thấp (Low)."),
         ],
     },
-
     "service.toml": {
         "title": "Cấu hình Lập lịch & Chế độ Dịch vụ (Service Scheduling & Modes)",
         "summary": "Quản lý chế độ kích hoạt tổng thể của dịch vụ, múi giờ hoạt động, các ngày trong tuần được phép chạy, chu kỳ quét tin định kỳ (Triggered) và các thông số cho chế độ bắt tin thời gian thực (Realtime micro-batching).",
@@ -646,7 +645,6 @@ def get_bundle_file_doc(name: str, content: str | None = None) -> dict[str, Any]
     return BUNDLE_DOCS.get(name) or BUNDLE_DOCS.get(Path(name).name)
 
 
-
 _DEFAULT_STATE_ROOT = Path("/var/lib/mti-digest")
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _CONFIG_ENVIRONMENT_NAMES = (
@@ -726,7 +724,6 @@ def declared_member(config_path: Path, name: str) -> Path:
     if target.is_symlink():
         raise ValueError("configuration member is unsafe")
     return target
-
 
 
 def is_safe_config_text(content: str, environ: Mapping[str, str]) -> bool:

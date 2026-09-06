@@ -611,6 +611,58 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
 4. Quản trị qua UI: Tất cả trang (**Overview**, **Operations**, **Rules**, **Generate Report**, **Prompts**, **Incidents**) tự động hiển thị kênh mới.
 5. Kích hoạt định kỳ: Compile deployment unit riêng qua `python -m mti_digest compile-deployment --output-dir /etc/systemd/system/ --unit-prefix mti-digest-<new_id>`.
 
+## 30c. Recipe: Kiến trúc Fullstack Decoupled (Starlette ASGI API + React SPA)
+
+Để giải quyết triệt để vấn đề mất trạng thái của Streamlit (vốn rerun toàn bộ script khi chuyển tab hoặc reload trang khiến các tiến trình vận hành dài bị gián đoạn hoặc mất dấu log), MBI chuyển sang kiến trúc **Decoupled SPA + Async API**:
+
+### 1. Kiến trúc tổng thể
+- **Backend API (`mbi_api/`)**: Dựng trên `Starlette` và `uvicorn` siêu nhẹ (<30MB RAM trên Snapdragon 625 `qcom-msm8953`), cung cấp REST API cho toàn bộ chức năng quản trị:
+  - `/api/operations`: Quản lý danh mục operation và kích hoạt chạy nền out-of-band.
+  - `/api/profiles`: Quản lý channel profiles (liệt kê, thêm mới, sửa, xóa profile).
+  - `/api/telemetry`: Thu thập checkpoint offset, rule counts, database size, channel health.
+  - `/api/incidents`: Tra cứu incident registry, filter theo severity, CVE, từ khóa và render Telegram link trực tiếp.
+  - `/api/rules`: Đọc/ghi catalog rules (bật/tắt rule tức thời, sửa raw TOML).
+  - `/api/reports`: Cào bài viết web, gọi AI LLM draft báo cáo kỹ thuật và render file `.docx` trả về client.
+  - `/api/config`: Duyệt cây cấu hình và chỉnh sửa file cấu hình production/profile.
+  - `/api/docs`: Đọc tài liệu hệ thống dạng Markdown trực tiếp trong console.
+- **Persistent Job Store (`mbi_api/job_store.py`)**:
+  - Lưu trữ trạng thái tiến trình độc lập vào `jobs.sqlite` (`/var/lib/mti-digest/jobs.sqlite` hoặc local `.state/jobs.sqlite`), tách biệt hoàn toàn khỏi `mti-state.sqlite`.
+  - Thực thi qua Thread Pool nền (`ThreadPoolExecutor`). Khi operator bấm chạy lệnh, đóng tab, reload trang hoặc mất kết nối mạng, tiến trình vẫn chạy bình thường trên server. Khi mở lại, trạng thái và toàn bộ stdout/stderr logs vẫn được bảo toàn nguyên vẹn.
+- **Frontend SPA (`ui/frontend/`)**:
+  - React 18 + TypeScript + Vite + TailwindCSS + Lucide Icons.
+  - Tối ưu cho thiết bị nhúng: Biên dịch thành bundle tĩnh nhẹ (~250KB uncompressed, ~70KB gzipped) tại `ui/frontend/dist/`.
+  - Server Starlette phục vụ trực tiếp `ui/frontend/dist/` qua `StaticFiles` với fallback về `index.html` cho client routing. Thiết bị production (Snapdragon 625) **không cần cài đặt Node.js hay NPM**, chỉ cần Python runtime chạy `uvicorn`.
+
+### 2. Cách thêm một Operation mới vào hệ thống
+1. Mở `mbi_api/routes/operations.py`.
+2. Khai báo thêm spec trong `OPERATION_SPECS`:
+   ```python
+   OperationSpec(
+       id="custom-action",
+       name="Tên hành động",
+       description="Mô tả công việc thực hiện",
+       area="Runtime / Maintenance / ...",
+       risk="safe" | "destructive",
+       command_template=["python", "-m", "mti_digest", "custom-subcommand", "--profile", "{profile_id}"],
+   )
+   ```
+3. Frontend tại trang **Operations** sẽ tự động nhận diện spec mới, hiển thị badge phân loại rủi ro (safe/destructive) và yêu cầu xác thực rủi ro trước khi bấm chạy.
+
+### 3. Quy trình phát triển và kiểm thử UI/API
+1. **Chạy dev backend**: `uv run uvicorn mbi_api.app:app --host 0.0.0.0 --port 8501 --reload`
+2. **Chạy dev frontend (HMR)**:
+   ```bash
+   cd ui/frontend
+   npm run dev  # Vite dev server chạy tại port 5173 và proxy request /api sang port 8501
+   ```
+3. **Biên dịch SPA trước khi commit**:
+   ```bash
+   cd ui/frontend
+   npm run build  # Sinh bundle vào ui/frontend/dist/
+   ```
+4. **Kiểm thử API tự động**:
+   - `uv run pytest tests/api -q`: Chạy bộ 12 integration tests sử dụng in-process `AsgiClient` không phụ thuộc thư viện HTTP ngoài.
+
 ## 31. Ma trận test vừa đủ
 
 | Loại thay đổi | Focused test bắt buộc | Gate bổ sung khi rủi ro cao |

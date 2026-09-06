@@ -158,7 +158,6 @@ def _stage_config_copy(config_dir: Path, staged_dir: Path) -> None:
         shutil.copy2(source, dest)
 
 
-
 def _backup(source: Path, backup_dir: Path) -> Path:
     if not backup_dir.exists():
         backup_dir.mkdir()

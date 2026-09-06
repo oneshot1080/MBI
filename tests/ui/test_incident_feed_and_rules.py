@@ -242,11 +242,25 @@ def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:
     )
     cur.execute(
         "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
-        ("inc-crit", "vulnerability_rce", "2026-09-01T10:00:00Z", "2026-09-01T10:00:00Z", "[]", "[]"),
+        (
+            "inc-crit",
+            "vulnerability_rce",
+            "2026-09-01T10:00:00Z",
+            "2026-09-01T10:00:00Z",
+            "[]",
+            "[]",
+        ),
     )
     cur.execute(
         "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
-        ("inc-high", "malware_campaign", "2026-09-02T10:00:00Z", "2026-09-02T10:00:00Z", "[]", "[]"),
+        (
+            "inc-high",
+            "malware_campaign",
+            "2026-09-02T10:00:00Z",
+            "2026-09-02T10:00:00Z",
+            "[]",
+            "[]",
+        ),
     )
     conn.commit()
     conn.close()
@@ -316,20 +330,22 @@ def test_load_incident_cards_extracts_cves_and_products_from_features_and_text(
             "2026-09-05T10:00:00Z",
             "2026-09-05T10:00:00Z",
             json.dumps(["CVE-2024-38077"]),
-            json.dumps([
-                {
-                    "type": "vulnerability_description",
-                    "value": "Phát hiện lỗ hổng nghiêm trọng CVE-2024-38077 cho phép RCE",
-                    "claim_status": "confirmed",
-                    "evidence": ["Khai thác CVE-2024-38077 trong Windows RDP"],
-                },
-                {
-                    "type": "affected_product",
-                    "value": "Windows Server 2022",
-                    "claim_status": "confirmed",
-                    "evidence": ["Windows Server 2022 affected"],
-                },
-            ]),
+            json.dumps(
+                [
+                    {
+                        "type": "vulnerability_description",
+                        "value": "Phát hiện lỗ hổng nghiêm trọng CVE-2024-38077 cho phép RCE",
+                        "claim_status": "confirmed",
+                        "evidence": ["Khai thác CVE-2024-38077 trong Windows RDP"],
+                    },
+                    {
+                        "type": "affected_product",
+                        "value": "Windows Server 2022",
+                        "claim_status": "confirmed",
+                        "evidence": ["Windows Server 2022 affected"],
+                    },
+                ]
+            ),
         ),
     )
 
@@ -338,12 +354,14 @@ def test_load_incident_cards_extracts_cves_and_products_from_features_and_text(
         (
             5001,
             "inc-cve-1",
-            json.dumps({
-                "identifiers": ["CVE-2024-38077"],
-                "vendors_products": ["Windows Remote Desktop Gateway"],
-                "actors": ["Storm-0501"],
-                "victims": ["Enterprise Networks"],
-            }),
+            json.dumps(
+                {
+                    "identifiers": ["CVE-2024-38077"],
+                    "vendors_products": ["Windows Remote Desktop Gateway"],
+                    "actors": ["Storm-0501"],
+                    "victims": ["Enterprise Networks"],
+                }
+            ),
             "new_incident",
             "{}",
         ),
@@ -701,4 +719,3 @@ def test_profiles_and_reports_isolation(tmp_path: Path) -> None:
     # Reports dir for SNI should be sni/reports
     sni_reports = _resolve_reports_dir(profile_id="sni")
     assert "sni" in str(sni_reports)
-
