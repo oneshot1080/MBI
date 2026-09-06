@@ -76,7 +76,9 @@ def _verify_sqlite_integrity(path: Path) -> None:
 
 def _get_checkpoint(path: Path) -> int:
     with closing(sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)) as conn:
-        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoint'")
+        cursor = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoint'"
+        )
         if not cursor.fetchone():
             return 0
         cursor = conn.execute("SELECT message_id FROM checkpoint WHERE singleton = 1")
@@ -98,6 +100,7 @@ def _get_table_counts(path: Path) -> dict[str, int]:
 
 
 def _resolve_source_database(source_root: Path, profile_id: str) -> Path:
+    candidates: tuple[Path, ...]
     if profile_id == "mti":
         candidates = (
             source_root / "mti-state.sqlite",
@@ -132,6 +135,7 @@ def _resolve_destination_database(destination_root: Path, profile_id: str) -> Pa
 
 
 def _resolve_source_reports(source_root: Path, profile_id: str) -> Path:
+    candidates: tuple[Path, ...]
     if profile_id == "mti":
         candidates = (
             source_root / "reports",
@@ -216,8 +220,7 @@ def _migrate_database(
     if staging_digest != source_digest:
         staging_db.unlink(missing_ok=True)
         raise MigrationError(
-            f"Digest mismatch during migration of {profile_id}: "
-            f"{staging_digest} != {source_digest}"
+            f"Digest mismatch during migration of {profile_id}: {staging_digest} != {source_digest}"
         )
 
     os.replace(staging_db, dest_db)

@@ -12,9 +12,7 @@ from mbi.composition.application import build_profile_application
 def test_bootstrap_builds_the_selected_object_graph(
     profile_root: Path, profile_environment: dict[str, str]
 ) -> None:
-    application = build_profile_application(
-        "alpha", profile_environment, config_root=profile_root
-    )
+    application = build_profile_application("alpha", profile_environment, config_root=profile_root)
 
     assert application.config.components.source == "telegram"
     assert application._state_dir == application.config.runtime.lock_directory
@@ -26,9 +24,7 @@ async def test_reset_checkpoint_to_latest(
     profile_environment: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    application = build_profile_application(
-        "alpha", profile_environment, config_root=profile_root
-    )
+    application = build_profile_application("alpha", profile_environment, config_root=profile_root)
     latest = AsyncMock(return_value=12345)
     monkeypatch.setattr(TelegramMessageSource, "latest_message_id", latest)
 

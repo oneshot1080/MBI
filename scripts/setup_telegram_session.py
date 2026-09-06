@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -18,9 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from telethon import TelegramClient  # noqa: E402
 
-from scripts.production_client import load_application  # noqa: E402
-
-STATE_ROOT = Path("/var/lib/mti-digest")
+from scripts.production_client import load_profile_application  # noqa: E402
 
 
 def _required_environment(name: str) -> str:
@@ -33,36 +32,39 @@ def _required_environment(name: str) -> str:
     return value
 
 
-def _session_path() -> Path:
-    raw_path = Path(_required_environment("MTI_SOURCE_SESSION"))
-    try:
-        session_path = raw_path.resolve(strict=False)
-        session_path.relative_to(STATE_ROOT)
-    except ValueError as error:
-        raise SystemExit("MTI_SOURCE_SESSION must be under /var/lib/mti-digest") from error
-    return session_path
-
-
 def _prepare_parent(path: Path) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
 
 
-async def setup(config_path: Path) -> None:
-    api_id = int(_required_environment("MTI_API_ID"))
-    api_hash = _required_environment("MTI_API_HASH")
-    session_path = _session_path()
+async def setup(profile_id: str) -> None:
+    application = load_profile_application(profile_id, os.environ)
+    telegram_settings = application.config.providers.get("telegram")
+    if not isinstance(telegram_settings, Mapping):
+        raise SystemExit(f"Profile '{profile_id}' does not configure a telegram provider")
+
+    api_id = int(
+        str(
+            telegram_settings.get("api_id") or _required_environment(f"{profile_id.upper()}_API_ID")
+        )
+    )
+    api_hash = str(
+        telegram_settings.get("api_hash") or _required_environment(f"{profile_id.upper()}_API_HASH")
+    )
+    raw_session = str(
+        telegram_settings.get("session")
+        or _required_environment(f"{profile_id.upper()}_SOURCE_SESSION")
+    )
+    session_path = Path(raw_session).resolve(strict=False)
     _prepare_parent(session_path)
 
-    application = load_application(config_path, os.environ)
-    telegram = application.config.providers.telegram
-    if telegram.session.resolve(strict=False) != session_path:
-        raise SystemExit("MTI_SOURCE_SESSION does not match the supplied configuration")
+    source_channel = str(telegram_settings.get("source_channel") or "")
 
     client = TelegramClient(str(session_path), api_id, api_hash)
     try:
         await client.start()
-        await client.get_entity(telegram.source_channel)
+        if source_channel:
+            await client.get_entity(source_channel)
     except Exception:
         raise SystemExit("Telegram authentication or source-channel access failed") from None
     finally:
@@ -71,13 +73,16 @@ async def setup(config_path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Create the MTI Telegram source session")
-    parser.add_argument("--config", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Create the Telegram source session")
+    parser.add_argument("--profile", "-p", type=str, default="mti", help="channel profile ID")
+    parser.add_argument("--config", type=Path, required=False, help="legacy config path")
     args = parser.parse_args(argv)
+
+    profile_id = args.profile or "mti"
 
     import asyncio
 
-    asyncio.run(setup(args.config))
+    asyncio.run(setup(profile_id))
     return 0
 
 

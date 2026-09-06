@@ -7,8 +7,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).parents[2]
 
 
@@ -52,11 +50,7 @@ def test_rollback_refuses_marker_outside_backup_dir(tmp_path: Path) -> None:
         "MBI_DEPLOY_SYSTEMCTL": _shell_path(fake_systemctl),
     }
 
-    cmd = (
-        f'. "{deploy_script}"; '
-        "require_root_and_checkout() { :; }; "
-        "rollback_last_layout"
-    )
+    cmd = f'. "{deploy_script}"; require_root_and_checkout() {{ :; }}; rollback_last_layout'
 
     res = subprocess.run(
         [_shell(), "-c", cmd],
@@ -87,11 +81,7 @@ def test_rollback_refuses_missing_marker(tmp_path: Path) -> None:
         "MBI_DEPLOY_SYSTEMCTL": _shell_path(fake_systemctl),
     }
 
-    cmd = (
-        f'. "{deploy_script}"; '
-        "require_root_and_checkout() { :; }; "
-        "rollback_last_layout"
-    )
+    cmd = f'. "{deploy_script}"; require_root_and_checkout() {{ :; }}; rollback_last_layout'
 
     res = subprocess.run(
         [_shell(), "-c", cmd],
@@ -121,11 +111,7 @@ def test_migrate_layout_refuses_active_units(tmp_path: Path) -> None:
         "MBI_DEPLOY_SYSTEMCTL": _shell_path(fake_systemctl),
     }
 
-    cmd = (
-        f'. "{deploy_script}"; '
-        "require_root_and_checkout() { :; }; "
-        "migrate_layout"
-    )
+    cmd = f'. "{deploy_script}"; require_root_and_checkout() {{ :; }}; migrate_layout'
 
     res = subprocess.run(
         [_shell(), "-c", cmd],

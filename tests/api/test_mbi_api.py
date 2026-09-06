@@ -183,7 +183,9 @@ async def test_operations_run_validation(client: AsgiClient) -> None:
     assert "Profile ID is required" in resp_no_prof.json()["error"]
 
     # Nonexistent key
-    resp2 = await client.post("/api/operations/run", json={"key": "invalid-op", "profile_id": "mti"})
+    resp2 = await client.post(
+        "/api/operations/run", json={"key": "invalid-op", "profile_id": "mti"}
+    )
     assert resp2.status_code == 404
 
     # Confirmation required operation without confirmation
@@ -219,6 +221,7 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
 @pytest.mark.asyncio
 async def test_profile_create_and_delete_lifecycle(client: AsgiClient) -> None:
     import shutil
+
     gamma_dir = Path(__file__).resolve().parents[2] / "config" / "profiles" / "gamma"
     if gamma_dir.exists():
         shutil.rmtree(gamma_dir, ignore_errors=True)

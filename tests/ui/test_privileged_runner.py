@@ -69,4 +69,3 @@ def test_wrapper_propagates_the_fixed_command_exit_status(
     )
 
     assert mbi_admin_privileged.main(["sync"]) == 17
-

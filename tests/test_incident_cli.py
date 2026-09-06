@@ -114,11 +114,18 @@ class _Cli:
     def run(self, argv: list[str]) -> SimpleNamespace:
         stdout, stderr = StringIO(), StringIO()
         deps = CliDependencies(
-            environ={"MTI_STATE_DIR": str(self._state_dir)},
+            environ={"MTI_STATE_DIR": str(self._state_dir), "MBI_STATE_DIR": str(self._state_dir)},
             stdout=stdout,
             stderr=stderr,
         )
-        exit_code = main(argv, deps)
+        cmd = list(argv)
+        if "--profile" not in cmd and (not cmd or cmd[0] not in ("profiles", "--help", "-h")):
+            cmd.extend(["--profile", "mti"])
+        if "--state-db" not in cmd and any(
+            sub in cmd for sub in ("incident-status", "incident-show", "incident-explain", "status")
+        ):
+            cmd.extend(["--state-db", str(self._state_dir / _MTI_STATE_FILENAME)])
+        exit_code = main(cmd, deps)
         return SimpleNamespace(
             exit_code=exit_code, stdout=stdout.getvalue(), stderr=stderr.getvalue()
         )

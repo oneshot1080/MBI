@@ -312,9 +312,7 @@ def build_profile_application(
 ) -> Application:
     """Load and compose exactly one explicitly selected profile."""
     config = load_profile_config(config_root / profile_id, environ)
-    return ApplicationFactory(registry or create_builtin_registry()).create(
-        config.metadata, config
-    )
+    return ApplicationFactory(registry or create_builtin_registry()).create(config.metadata, config)
 
 
 def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> AnalysisPolicy:

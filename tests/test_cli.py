@@ -144,7 +144,9 @@ async def test_realtime_signal_cancels_runtime_and_waits_for_cleanup(monkeypatch
 
 def test_status_reports_uninitialized_for_clean_profile(cli, tmp_path: Path) -> None:
     deps, application, load_application, _load_config, stdout, _stderr = cli
-    application.config = SimpleNamespace(runtime=SimpleNamespace(database=tmp_path / "missing.sqlite"))
+    application.config = SimpleNamespace(
+        runtime=SimpleNamespace(database=tmp_path / "missing.sqlite")
+    )
     assert main(["status", "--profile", "mti"], deps) == 0
     load_application.assert_called_once()
     assert "checkpoint: uninitialized" in stdout.getvalue()
@@ -207,23 +209,23 @@ def test_compile_deployment_writes_units_and_control_manifests(tmp_path: Path) -
         ".enable-units",
         ".managed-units",
         ".start-units",
-        "mti-digest.service",
-        "mti-digest.timer",
+        "mbi-mti.service",
+        "mbi-mti.timer",
     ]
     assert (tmp_path / ".managed-units").read_text(encoding="utf-8") == (
-        "mti-digest.service\n"
-        "mti-digest.timer\n"
-        "mti-digest-realtime.service\n"
-        "mti-digest-overnight.service\n"
-        "mti-digest-overnight.timer\n"
-        "mti-digest-realtime-start.timer\n"
-        "mti-digest-realtime-stop.service\n"
-        "mti-digest-realtime-stop.timer\n"
+        "mbi-mti.service\n"
+        "mbi-mti.timer\n"
+        "mbi-mti-realtime.service\n"
+        "mbi-mti-overnight.service\n"
+        "mbi-mti-overnight.timer\n"
+        "mbi-mti-realtime-start.timer\n"
+        "mbi-mti-realtime-stop.service\n"
+        "mbi-mti-realtime-stop.timer\n"
     )
-    expected_timers = "mti-digest.timer\n"
+    expected_timers = "mbi-mti.timer\n"
     assert (tmp_path / ".enable-units").read_text(encoding="utf-8") == expected_timers
     assert (tmp_path / ".start-units").read_text(encoding="utf-8") == expected_timers
-    assert "[Service]" in (tmp_path / "mti-digest.service").read_text(encoding="utf-8")
+    assert "[Service]" in (tmp_path / "mbi-mti.service").read_text(encoding="utf-8")
     assert not stderr.getvalue()
 
 

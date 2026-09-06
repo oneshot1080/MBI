@@ -30,9 +30,13 @@ def spec_for_profile(
         if db.parent not in (PurePosixPath("/"), PurePosixPath("/var")):
             paths.add(db.parent)
     else:
-        state_dir = PurePosixPath(str(getattr(config.runtime, "state_directory", f"/var/lib/{profile.id}")))
+        state_dir = PurePosixPath(
+            str(getattr(config.runtime, "state_directory", f"/var/lib/{profile.id}"))
+        )
         work = PurePosixPath(str(getattr(config.runtime, "work_directory", state_dir / "work")))
-        reports = PurePosixPath(str(getattr(config.runtime, "report_directory", state_dir / "reports")))
+        reports = PurePosixPath(
+            str(getattr(config.runtime, "report_directory", state_dir / "reports"))
+        )
         paths = {state_dir, work, reports}
     return ProfileDeploymentSpec(
         profile_id=profile.id,

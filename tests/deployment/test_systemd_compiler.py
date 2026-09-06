@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import time
 from pathlib import Path
 
 from mbi.configuration.discovery import load_profile
 from mbi.configuration.loader import load_profile_config
-from mbi.configuration.models import ProfileConfig, ServiceSettings
-from mbi.deployment.models import PlatformPaths, ProfileDeploymentSpec
+from mbi.configuration.models import ProfileConfig
 from mbi.deployment.systemd_compiler import SystemdCompiler
 from mbi.domain.profile import ProfileMetadata
 
@@ -125,9 +123,7 @@ def test_compile_platform_aggregates_all_profile_units() -> None:
     mti_meta, mti_config = _mti_bundle()
     sni_meta, sni_config = _sni_bundle()
 
-    platform_plan = compiler.compile_platform(
-        [(mti_meta, mti_config), (sni_meta, sni_config)]
-    )
+    platform_plan = compiler.compile_platform([(mti_meta, mti_config), (sni_meta, sni_config)])
 
     names = {unit.name for unit in platform_plan.units}
     assert "mbi-mti.service" in names

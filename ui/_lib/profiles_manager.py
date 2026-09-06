@@ -6,20 +6,16 @@ multiple monitoring channels (MTI, SNI, and custom plugins) independently.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from mbi.configuration.discovery import discover_profiles, load_profile
-from mbi.domain.profile import ProfileMetadata
-from mbi.errors import ConfigError
+from mbi.configuration.discovery import discover_profiles
 from ui._lib.config_bundle import resolve_state_dir
-
-from dataclasses import dataclass
 
 
 @dataclass
@@ -61,6 +57,7 @@ class ChannelProfile:
             schedule_active_hours=data.get("schedule_active_hours", "08:00 - 18:00"),
             schedule_interval_minutes=int(data.get("schedule_interval_minutes", 60)),
         )
+
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_DIR = _PROJECT_ROOT / "config"
@@ -430,7 +427,9 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
         if getattr(profile, "extract_prompt", None):
             metrics["extract_prompt_exists"] = (project_root / profile.extract_prompt).exists()
         if getattr(profile, "synthesize_prompt", None):
-            metrics["synthesize_prompt_exists"] = (project_root / profile.synthesize_prompt).exists()
+            metrics["synthesize_prompt_exists"] = (
+                project_root / profile.synthesize_prompt
+            ).exists()
         if getattr(profile, "config_file", None):
             metrics["config_file_exists"] = (config_dir / profile.config_file).exists()
         if getattr(profile, "ruleset_file", None):
@@ -438,9 +437,13 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
             metrics.update(rule_stats)
 
     if getattr(profile, "source_channel", None):
-        metrics["effective_source_channel"] = resolve_channel_value(profile.source_channel, profile_id)
+        metrics["effective_source_channel"] = resolve_channel_value(
+            profile.source_channel, profile_id
+        )
     if getattr(profile, "destination_chat", None):
-        metrics["effective_destination_chat"] = resolve_channel_value(profile.destination_chat, profile_id)
+        metrics["effective_destination_chat"] = resolve_channel_value(
+            profile.destination_chat, profile_id
+        )
 
     chk, chk_time = _inspect_checkpoint_metrics(profile_id, state_dir)
     metrics["checkpoint"] = chk

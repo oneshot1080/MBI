@@ -155,7 +155,9 @@ def _resolve_provider_values(value: Any, environment: Mapping[str, str], path: s
         try:
             return environment[match.group(1)]
         except KeyError as error:
-            raise ConfigValueError(f"{path}: missing environment variable {match.group(1)}") from error
+            raise ConfigValueError(
+                f"{path}: missing environment variable {match.group(1)}"
+            ) from error
     return value
 
 
@@ -177,7 +179,11 @@ def load_production_config(
     config_root = base
     curr = base
     while curr != curr.parent:
-        if (curr / "schema.json").is_file() or (curr / "channel_profiles.json").is_file():
+        if (
+            (curr / "schema.json").is_file()
+            or (curr / "platform.toml").is_file()
+            or (curr / "profiles").is_dir()
+        ):
             config_root = curr
             break
         curr = curr.parent
@@ -383,9 +389,7 @@ def _runtime(raw: Mapping[str, Any]) -> RuntimeConfig:
 
 
 def _profile_runtime(raw: Mapping[str, Any]) -> RuntimeSettings:
-    _unknown(
-        "runtime", raw, {"database", "work_directory", "report_directory", "lock_directory"}
-    )
+    _unknown("runtime", raw, {"database", "work_directory", "report_directory", "lock_directory"})
     return RuntimeSettings(
         Path(_string(raw, "database", "runtime.database")),
         Path(_string(raw, "work_directory", "runtime.work_directory")),
@@ -404,6 +408,17 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
         name: _string(raw, name, f"components.{name}")
         for name in ("source", "analyzer", "renderer", "publisher", "state_store", "report_store")
     }
+    allowed = {
+        "source": {"telegram"},
+        "analyzer": {"codex"},
+        "renderer": {"markdown"},
+        "publisher": {"telegram"},
+        "state_store": {"filesystem", "sqlite"},
+        "report_store": {"filesystem"},
+    }
+    for name, value in values.items():
+        if name in allowed and value not in allowed[name]:
+            raise ConfigValueError(f"components.{name} has unsupported component {value!r}")
     return ComponentConfig(**values)
 
 

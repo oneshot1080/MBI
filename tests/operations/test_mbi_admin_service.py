@@ -33,17 +33,13 @@ def _shell_path(path: Path) -> str:
 
 def test_admin_service_is_tailscale_bound_and_hardened() -> None:
     unit = (ROOT / "systemd/mbi-admin.service").read_text(encoding="utf-8")
-    assert (
-        "--host ${MBI_ADMIN_TAILSCALE_IP}" in unit
-        or "--host ${MTI_ADMIN_TAILSCALE_IP}" in unit
-    )
+    assert "--host ${MBI_ADMIN_TAILSCALE_IP}" in unit or "--host ${MTI_ADMIN_TAILSCALE_IP}" in unit
     assert "User=mbi-admin" in unit
     assert "Group=mbi-admin" in unit
     assert "SupplementaryGroups=mbi" in unit
     assert "ProtectSystem=strict" in unit
     assert (
-        "ReadWritePaths=/var/lib/mbi /etc/systemd/system "
-        "/var/backups/mbi /var/log/mbi" in unit
+        "ReadWritePaths=/var/lib/mbi /etc/systemd/system /var/backups/mbi /var/log/mbi" in unit
         or "ReadWritePaths=/var/lib/mbi" in unit
     )
     assert "NoNewPrivileges=true" not in unit  # sudo needs setuid elevation

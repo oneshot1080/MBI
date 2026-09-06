@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, TextIO
+from typing import Any, Protocol, TextIO
 
 from mbi.application.incident_ports import (
     STATUS_DEFAULT_LIMIT,
@@ -23,10 +23,11 @@ from mbi.application.incident_ports import (
     IncidentAuditReader,
 )
 from mbi.composition.application import build_application, build_profile_application
-from mbi.composition.builtins import run_state_migration
+from mbi.composition.builtins import open_audit_reader, run_state_migration
 from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.configuration.loader import load_production_config, load_profile_config
 from mbi.configuration.models import ProductionConfig, ProfileConfig
+from mbi.deployment.models import DeploymentPlan
 from mbi.deployment.systemd_compiler import SystemdCompiler
 from mbi.domain.models import Checkpoint, RunOutcome
 from mbi.errors import (
@@ -68,7 +69,7 @@ _CODEX_ENV_ALLOWLIST = (
 
 class ApplicationOperations(Protocol):
     @property
-    def config(self) -> ProductionConfig: ...
+    def config(self) -> ProductionConfig | ProfileConfig: ...
 
     async def bootstrap(self) -> Checkpoint: ...
     async def run(self, *, dry_run: bool = False, report_dir: Path | None = None) -> RunOutcome: ...
@@ -89,12 +90,12 @@ class CliDependencies:
 
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     load_config: Callable[[Path, Mapping[str, str]], ProductionConfig] = load_production_config
-    load_application: Callable[[Path, Mapping[str, str]], ApplicationOperations] = build_application
+    load_application: Callable[..., ApplicationOperations] = build_application
     load_profile_application: Callable[..., ApplicationOperations] | None = (
         build_profile_application
     )
-    validate_runtime: Callable[[ProductionConfig], None] | None = None
-    compile_deployment: Callable[[ProductionConfig, Path], None] | None = None
+    validate_runtime: Callable[[Any], None] | None = None
+    compile_deployment: Callable[..., None] | None = None
     migrate_state: Callable[[Path, Path, Path], StateMigrationResult] | None = None
     open_audit_reader: Callable[[Path], IncidentAuditReader] | None = None
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
@@ -112,6 +113,84 @@ def _handle_profiles_command(dependencies: CliDependencies) -> int:
         lines.append(f"{p.id:<10} {status:<10} {p.domain:<32} {p.name}")
     _write(dependencies.stdout, "\n".join(lines))
     return EXIT_OK
+
+
+def _handle_compile_deployment(
+    arguments: argparse.Namespace,
+    dependencies: CliDependencies,
+) -> int:
+    config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
+    profile_id = getattr(arguments, "profile", None)
+    output_dir = Path(arguments.output)
+    if dependencies.compile_deployment is not None:
+        if config_path is not None:
+            config: Any = dependencies.load_config(config_path, dependencies.environ)
+        elif profile_id:
+            app = (dependencies.load_profile_application or build_profile_application)(
+                profile_id, dependencies.environ
+            )
+            config = app.config
+        else:
+            config = dependencies.load_config(Path("config/production.toml"), dependencies.environ)
+        dependencies.compile_deployment(config, output_dir)
+    else:
+        config_obj = (
+            dependencies.load_config(config_path, dependencies.environ)
+            if config_path is not None
+            else None
+        )
+        _compile_deployment(
+            config=config_obj,
+            output_dir=output_dir,
+            profile_id=profile_id,
+            deps=dependencies,
+        )
+    _write(dependencies.stdout, "deployment plan compiled")
+    return EXIT_OK
+
+
+def _handle_migrate_state(
+    arguments: argparse.Namespace,
+    dependencies: CliDependencies,
+) -> int:
+    config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
+    if config_path is not None:
+        dependencies.load_config(config_path, dependencies.environ)
+    result = (dependencies.migrate_state or run_state_migration)(
+        Path(arguments.source), Path(arguments.backup), Path(arguments.output)
+    )
+    _write(
+        dependencies.stdout,
+        f"migration complete: checkpoint {result.checkpoint}, "
+        f"{result.manifest_count} manifests, source hash {result.source_hash}",
+    )
+    return EXIT_OK
+
+
+def _handle_incident_cli(
+    profile_id: str,
+    arguments: argparse.Namespace,
+    dependencies: CliDependencies,
+) -> int:
+    db_path = getattr(arguments, "state_db", None)
+    if db_path is not None:
+        return _run_incident_command(dependencies, arguments, database_path=Path(db_path))
+    try:
+        if dependencies.load_profile_application is not None:
+            application = dependencies.load_profile_application(profile_id, dependencies.environ)
+        elif dependencies.load_application is not None:
+            application = dependencies.load_application(profile_id, dependencies.environ)
+        else:
+            application = build_profile_application(profile_id, dependencies.environ)
+        resolved_db = (
+            application.config.runtime.database
+            if hasattr(application.config, "runtime")
+            and hasattr(application.config.runtime, "database")
+            else None
+        )
+    except Exception:
+        resolved_db = None
+    return _run_incident_command(dependencies, arguments, database_path=resolved_db)
 
 
 def _require_profile(
@@ -164,52 +243,15 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
 
         if command == "profiles":
             return _handle_profiles_command(dependencies)
-
         if command == "compile-deployment":
-            config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
-            profile_id = getattr(arguments, "profile", None)
-            output_dir = Path(arguments.output)
-            if dependencies.compile_deployment is not None:
-                if config_path is not None:
-                    config = dependencies.load_config(config_path, dependencies.environ)
-                elif profile_id:
-                    app = (dependencies.load_profile_application or build_profile_application)(
-                        profile_id, dependencies.environ
-                    )
-                    config = app.config
-                else:
-                    config = dependencies.load_config(Path("config/production.toml"), dependencies.environ)
-                dependencies.compile_deployment(config, output_dir)
-            else:
-                config = (
-                    dependencies.load_config(config_path, dependencies.environ)
-                    if config_path is not None
-                    else None
-                )
-                _compile_deployment(
-                    config=config,
-                    output_dir=output_dir,
-                    profile_id=profile_id,
-                    deps=dependencies,
-                )
-            _write(dependencies.stdout, "deployment plan compiled")
-            return EXIT_OK
-
+            return _handle_compile_deployment(arguments, dependencies)
         if command == "migrate-state":
-            config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
-            if config_path is not None:
-                dependencies.load_config(config_path, dependencies.environ)
-            result = (dependencies.migrate_state or run_state_migration)(
-                Path(arguments.source), Path(arguments.backup), Path(arguments.output)
-            )
-            _write(
-                dependencies.stdout,
-                f"migration complete: checkpoint {result.checkpoint}, "
-                f"{result.manifest_count} manifests, source hash {result.source_hash}",
-            )
-            return EXIT_OK
+            return _handle_migrate_state(arguments, dependencies)
 
         profile_id = _require_profile(arguments, parser, dependencies)
+
+        if command in ("incident-status", "incident-show", "incident-explain"):
+            return _handle_incident_cli(profile_id, arguments, dependencies)
 
         if dependencies.load_profile_application is not None:
             application = dependencies.load_profile_application(profile_id, dependencies.environ)
@@ -221,24 +263,18 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         if command == "status":
             state_dir = (
                 application.config.runtime.database.parent
-                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
+                if hasattr(application.config, "runtime")
+                and hasattr(application.config.runtime, "database")
                 else _state_dir(dependencies.environ)
             )
             db_path = (
                 application.config.runtime.database
-                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
+                if hasattr(application.config, "runtime")
+                and hasattr(application.config.runtime, "database")
                 else None
             )
             _print_status(dependencies, state_dir, database_path=db_path)
             return EXIT_OK
-
-        if command in ("incident-status", "incident-show", "incident-explain"):
-            db_path = getattr(arguments, "state_db", None) or (
-                application.config.runtime.database
-                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
-                else None
-            )
-            return _run_incident_command(dependencies, arguments, database_path=db_path)
 
         _dispatch_application_command(command, application, arguments, dependencies)
         return EXIT_OK
@@ -424,10 +460,17 @@ def _compile_deployment(
 
 
 def _run_incident_command(
-    deps: CliDependencies, arguments: argparse.Namespace, config_path: Path | None = None
+    deps: CliDependencies,
+    arguments: argparse.Namespace,
+    config_path: Path | None = None,
+    database_path: Path | None = None,
 ) -> int:
     """Dispatch read-only incident audit commands without touching runtime state."""
-    database = _audit_database(deps, arguments, config_path=config_path)
+    database = (
+        getattr(arguments, "state_db", None)
+        or database_path
+        or _audit_database(deps, arguments, config_path=config_path)
+    )
     reader = (deps.open_audit_reader or open_audit_reader)(database)
     command = arguments.command
     if command == "incident-status":
@@ -582,7 +625,34 @@ def _latest_success(manifests: Sequence[Mapping[str, object]]) -> Mapping[str, o
     )
 
 
-def _validate_runtime(config: ProductionConfig) -> None:
+def _validate_runtime(config: ProductionConfig | ProfileConfig) -> None:
+    if isinstance(config, ProfileConfig):
+        telegram = config.providers.get("telegram", {})
+        session_val = telegram.get("session")
+        if session_val:
+            session = Path(str(session_val))
+            state_dir = config.runtime.lock_directory.parent
+            if not _is_within_service_state(session, state_dir):
+                raise ConfigError(
+                    f"Telegram session path must be inside state directory ({state_dir}) or /var/lib/mbi"
+                )
+        codex = config.providers.get("codex", {})
+        binary_val = codex.get("binary")
+        if binary_val:
+            executable = _resolve_executable(Path(str(binary_val)))
+            if executable is None:
+                raise ConfigError("Codex executable is missing or not executable")
+            schema = Path(__file__).with_name("schemas") / "extraction.schema.json"
+            try:
+                json.loads(schema.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise ConfigError("Codex output schema cannot be loaded") from error
+            timeout = getattr(config.resilience, "codex_timeout_seconds", 600)
+            model = str(codex.get("model", ""))
+            _check_codex_version(executable, timeout)
+            _check_codex_auth(executable, model, schema, timeout)
+        return
+
     session = config.providers.telegram.session
     state_dir = config.runtime.state_directory
     if not _is_within_service_state(session, state_dir):

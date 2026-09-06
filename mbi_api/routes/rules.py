@@ -124,7 +124,14 @@ async def add_rule_entry(request: Request) -> JSONResponse:
     try:
         current_content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(current_content)
-        data = add_rule(data, body)
+        data = add_rule(
+            data,
+            rule_id=str(body.get("id", "")),
+            priority=str(body.get("priority", "")),
+            description=str(body.get("description", "")),
+            enabled=bool(body.get("enabled", True)),
+            criteria=body.get("criteria"),
+        )
         updated_content = serialize_rules(data)
 
         tx = ProfileConfigTransaction(_PROJECT_ROOT)

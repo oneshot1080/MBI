@@ -69,7 +69,7 @@ class ProfileConfigTransaction:
     def _stage_complete_profile(
         self,
         profile_id: str,
-        changes: Mapping[Path | str, str],
+        changes: Mapping[Any, str],
         staging_dir: Path,
     ) -> Path:
         source_dir = self._require_profile_exists(profile_id)
@@ -137,7 +137,7 @@ class ProfileConfigTransaction:
     def commit(
         self,
         profile_id: str,
-        changes: Mapping[Path | str, str],
+        changes: Mapping[Any, str],
         actor: str = "admin",
     ) -> tuple[str, str]:
         """Atomically stage changes, validate, commit to git, and record audit event.

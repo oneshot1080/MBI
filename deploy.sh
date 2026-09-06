@@ -723,7 +723,7 @@ from pathlib import Path
 os.environ['CODEX_HOME'] = '$STATE_DIR/codex-admin'
 os.environ['HOME'] = '/home/$ADMIN_USER'
 
-for env_f in ['/etc/mti-admin/mti-admin.env', '/etc/mti-digest/mti-digest.env']:
+for env_f in ['$ADMIN_ENV_FILE', '$ENV_FILE', '/etc/mbi-admin/mbi-admin.env', '/etc/mbi/mbi.env']:
     p = Path(env_f)
     if p.is_file():
         try:

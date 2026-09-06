@@ -39,16 +39,14 @@ def _resolve_profile_database(profile_id: str) -> Path | None:
     candidates = [
         state_dir / profile_id / f"{profile_id}-state.sqlite",
         state_dir / f"{profile_id}-state.sqlite",
-        state_dir / profile_id / "mti-state.sqlite",
+        state_dir / "mti-state.sqlite",
+        Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"),
+        Path(f"/var/lib/{profile_id}-state.sqlite"),
         Path(f"/var/lib/mbi/{profile_id}/{profile_id}-state.sqlite"),
+        Path(f"/var/lib/mbi/{profile_id}-state.sqlite"),
         Path(f"/var/lib/mti-digest/{profile_id}/mti-state.sqlite"),
+        Path("/var/lib/mti-digest/mti-state.sqlite"),
     ]
-    if profile_id == "mti":
-        candidates.extend([
-            state_dir / "mti-state.sqlite",
-            Path("/var/lib/mti-digest/mti-state.sqlite"),
-            Path("/var/lib/mbi/mti-state.sqlite"),
-        ])
 
     for c in candidates:
         if c.is_file():

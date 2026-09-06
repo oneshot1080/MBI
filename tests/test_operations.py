@@ -245,9 +245,9 @@ def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     runbook = (ROOT / "docs" / "operations-runbook.md").read_text(encoding="utf-8")
     for path in (
-        "/var/lib/mti-digest/codex-runtime",
-        "/var/lib/mti-digest/runtime/config/production.toml",
-        "/etc/mti-digest/mti-digest.env",
+        "/var/lib/mbi/codex-runtime",
+        "/var/lib/mbi/runtime/config/platform.toml",
+        "/etc/mbi/mbi.env",
     ):
         assert path in runbook
     assert "Không sửa systemd unit trực tiếp" in runbook

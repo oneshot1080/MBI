@@ -96,9 +96,7 @@ async def test_recent_sample_delegates_analysis_to_the_composed_application(
         lambda *_: SimpleNamespace(analyze_recent=analyze_recent_fn),
     )
 
-    count = await analyze_recent.analyze(
-        "mti", tmp_path / "sample.md", 2, {}, tmp_path / ".env"
-    )
+    count = await analyze_recent.analyze("mti", tmp_path / "sample.md", 2, {}, tmp_path / ".env")
 
     assert count == 2
     assert seen == [(2, tmp_path / "sample.md")]

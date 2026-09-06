@@ -202,7 +202,42 @@ MBI CLI tuân thủ bảng mã lỗi phân loại chuẩn:
 | | 60 | | Lỗi gửi báo cáo (PublishError) | Kiểm tra bot token Telegram, ID chat đích hoặc quyền gửi file đính kèm |
 | | 75 | | Khóa tài nguyên đang bận (LockError / Temporary) | Có tiến trình khác đang giữ `run.lock`; kiểm tra tiến trình đang chạy hoặc gỡ lock treo |
 
-## 10. Lỗi missing message ids
+## 10. Lỗi config
+
+Triệu chứng thường gặp:
+
+- `document: unable to load configuration`;
+- `missing environment variable: MTI_*` hoặc `missing environment variable: SNI_*`;
+- `api_id must be an integer`;
+- unknown key/component;
+- schedule/timezone không hợp lệ.
+
+### Kiểm tra file/path/permission
+
+```sh
+sudo ls -ld /var/lib/mbi/runtime /var/lib/mbi/runtime/config
+```
+
+```sh
+sudo ls -l /var/lib/mbi/runtime/config/platform.toml /var/lib/mbi/runtime/config/profiles/mti/service.toml
+```
+
+### Kiểm tra biến tồn tại mà không in giá trị
+
+```sh
+sudo sh -c 'set -a
+. /etc/mbi/mbi.env
+set +a
+for name in MTI_API_ID MTI_API_HASH MTI_SOURCE_SESSION MTI_SOURCE_CHANNEL MTI_BOT_TOKEN MTI_DESTINATION_CHAT MTI_CODEX_BIN; do eval "value=\${$name-}"; if [ -n "$value" ]; then echo "$name=set"; else echo "$name=missing"; fi; done'
+```
+
+Không dùng giá trị `dummy` cho field integer khi thử loader; test existence riêng hoặc dùng environment production qua validation command:
+
+```sh
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi validate --profile mti
+```
+
+### Lỗi missing message ids
 
 Nếu pipeline ghi nhận lỗi `missing message ids`:
 - Đây là cơ chế kế toán bắt buộc 100% của MBI: toàn bộ message đầu vào phải được LLM gắn nhãn rõ ràng (trích xuất hoặc loại trừ).
@@ -330,8 +365,10 @@ MBI vận hành Incident Registry ở chế độ `incidents.mode = "enforce"`:
   ```sh
   sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi incident-explain --profile mti --message-id <id>
   ```
-- Nếu cần chuyển tạm thời sang `shadow` để kiểm tra độ tin cậy của luật mới:
+- Nếu cần chuyển tạm thời sang `incidents.mode = "shadow"` để thu thập evidence và kiểm tra độ tin cậy của luật mới:
   Sửa `config/profiles/<id>/incidents.toml` thành `mode = "shadow"` và deploy lại.
+  Chỉ phê duyệt quay lại enforce khi đạt tiêu chí: zero known false suppression decisions trên toàn bộ batch mẫu.
+- Trong mọi tình huống sự cố hoặc rollback, quy tắc bất biến là: do not roll operational state back to JSON. Dữ liệu trạng thái hoạt động đã chuyển sang SQLite lưu trữ lâu dài và không bao giờ chuyển ngược về file JSON.
 
 ## 22. Drain outbox trước khi nhận batch mới
 

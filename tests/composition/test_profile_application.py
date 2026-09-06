@@ -51,5 +51,5 @@ def test_unknown_analyzer_fails_during_composition(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(ConfigError, match="unknown analyzer: missing"):
+    with pytest.raises(ConfigError, match=r"(components\.analyzer|unknown analyzer).*missing"):
         build_profile_application("alpha", ENV, config_root=root)

@@ -10,10 +10,8 @@ from typing import Any
 
 import pytest
 
-from mbi.configuration import loader as config_loader
 from mbi.configuration.loader import load_production_config
 from mbi.configuration.models import ProductionConfig
-from ui._lib import checkout as checkout_lib
 from ui._lib import operations
 from ui._lib.checkout import ConfigChange
 from ui._lib.contracts import UiOperation, UiResult
@@ -362,4 +360,3 @@ def test_maintenance_executes_exact_registry_vector_without_output(
         for line in (tmp_path / "admin-audit.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert records == ["operation-quality-intent", "operation-quality-succeeded"]
-

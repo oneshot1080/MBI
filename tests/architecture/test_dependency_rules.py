@@ -25,9 +25,7 @@ LEGACY_IMPORTS = frozenset(f"mbi.{module.removesuffix('.py')}" for module in LEG
 
 def _tracked_python_and_toml_text() -> str:
     paths = (
-        path
-        for path in (*ROOT.rglob("*.py"), *ROOT.rglob("*.toml"))
-        if path != Path(__file__)
+        path for path in (*ROOT.rglob("*.py"), *ROOT.rglob("*.toml")) if path != Path(__file__)
     )
     return "\n".join(path.read_text(encoding="utf-8") for path in paths)
 

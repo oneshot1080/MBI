@@ -63,7 +63,6 @@ class SqliteRepositories:
     operational_store: OperationalStore
 
 
-
 def create_builtin_registry() -> ComponentRegistry:
     """Create a fresh registry; it is safe to customize per application instance."""
     registry = ComponentRegistry()
@@ -106,12 +105,12 @@ def _codex_analyzer(
 def _telegram_settings(settings: Mapping[str, JsonValue]) -> TelegramProviderConfig:
     try:
         return TelegramProviderConfig(
-            api_id=int(settings["api_id"]),
+            api_id=int(str(settings["api_id"])),
             api_hash=str(settings["api_hash"]),
             session=Path(str(settings["session"])),
             source_channel=str(settings["source_channel"]),
             bot_token=str(settings["bot_token"]),
-            destination_chat=int(settings["destination_chat"]),
+            destination_chat=int(str(settings["destination_chat"])),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ConfigError("invalid telegram provider settings") from error
@@ -168,8 +167,10 @@ class SqliteRunManifestStore:
         self._runs.put(manifest)
 
 
-def _sqlite_repositories(target: Path) -> StateRepositories:
-    target_path = target if target.suffix in {".sqlite", ".db"} else target / "state.sqlite"
+def _sqlite_repositories(state_dir: Path) -> StateRepositories:
+    target_path = (
+        state_dir if state_dir.suffix in {".sqlite", ".db"} else state_dir / "state.sqlite"
+    )
     store = SQLiteOperationalStore(target_path)
     store.initialize()
     return SqliteRepositories(
