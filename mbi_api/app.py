@@ -1,4 +1,4 @@
-"""Main Starlette ASGI application for MBI."""
+"""Main Starlette ASGI application for MBI Admin API."""
 
 from __future__ import annotations
 
@@ -15,26 +15,34 @@ from starlette.staticfiles import StaticFiles
 
 from mbi_api.routes.config import (
     get_config_file,
+    get_profile_config,
+    get_profile_prompts,
     list_config_files,
     update_config_file,
+    update_profile_config,
+    update_profile_prompts,
 )
 from mbi_api.routes.docs import get_doc_file, list_docs
 from mbi_api.routes.incidents import list_incidents
 from mbi_api.routes.operations import (
     get_job,
     list_jobs,
+    list_profile_operations,
     list_specs,
     run_operation,
+    run_profile_operation,
 )
 from mbi_api.routes.profiles import (
     create_profile,
     get_profile_by_id,
+    get_profile_status,
     list_profiles,
     remove_profile,
     update_profile,
 )
 from mbi_api.routes.reports import (
     draft_report,
+    list_profile_reports,
     render_report,
     scrape_content,
 )
@@ -60,6 +68,8 @@ async def health_check(request: Request) -> JSONResponse:
 
 async def serve_spa_index(request: Request) -> Response:
     """Serve the Single Page Application index.html or fallback."""
+    if request.url.path.startswith("/api"):
+        return JSONResponse({"error": "Not Found"}, status_code=404)
     index_file = _FRONTEND_DIST / "index.html"
     if index_file.is_file():
         return HTMLResponse(index_file.read_text(encoding="utf-8"))
@@ -80,22 +90,32 @@ async def serve_spa_index(request: Request) -> Response:
 routes: list[BaseRoute] = [
     # Health check
     Route("/health", health_check, methods=["GET"]),
-    # Operations & Jobs
-    Route("/api/operations/specs", list_specs, methods=["GET"]),
-    Route("/api/operations/run", run_operation, methods=["POST"]),
-    Route("/api/operations/jobs", list_jobs, methods=["GET"]),
-    Route("/api/operations/jobs/{job_id}", get_job, methods=["GET"]),
-    # Profiles
+    # Platform Overview / Telemetry
+    Route("/api/telemetry", get_telemetry, methods=["GET"]),
+    # Profiles Management
     Route("/api/profiles", list_profiles, methods=["GET"]),
     Route("/api/profiles", create_profile, methods=["POST"]),
     Route("/api/profiles/{profile_id}", get_profile_by_id, methods=["GET"]),
     Route("/api/profiles/{profile_id}", update_profile, methods=["PUT"]),
     Route("/api/profiles/{profile_id}", remove_profile, methods=["DELETE"]),
-    # Telemetry
-    Route("/api/telemetry", get_telemetry, methods=["GET"]),
-    # Incidents
-    Route("/api/incidents", list_incidents, methods=["GET"]),
-    # Rules
+    # Nested Profile Control Plane
+    Route("/api/profiles/{profile_id}/status", get_profile_status, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/config", get_profile_config, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/config", update_profile_config, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/prompts", get_profile_prompts, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/prompts", update_profile_prompts, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/rules", get_rules_data, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/rules/raw", get_raw_rules, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/rules/raw", save_raw_rules, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/rules/entry", add_rule_entry, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", update_rule_entry, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", delete_rule_entry, methods=["DELETE"]),
+    Route("/api/profiles/{profile_id}/rules/toggle", toggle_rule_entry, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents", list_incidents, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/operations/run", run_profile_operation, methods=["POST"]),
+    # Legacy / convenience endpoints for rules
     Route("/api/rules/{profile_id}", get_rules_data, methods=["GET"]),
     Route("/api/rules/{profile_id}/raw", get_raw_rules, methods=["GET"]),
     Route("/api/rules/{profile_id}/raw", save_raw_rules, methods=["PUT"]),
@@ -107,10 +127,15 @@ routes: list[BaseRoute] = [
     Route("/api/reports/scrape", scrape_content, methods=["POST"]),
     Route("/api/reports/draft", draft_report, methods=["POST"]),
     Route("/api/reports/render", render_report, methods=["POST"]),
-    # Config bundle
+    # Legacy config bundle endpoints
     Route("/api/config/files", list_config_files, methods=["GET"]),
     Route("/api/config/file", get_config_file, methods=["GET"]),
     Route("/api/config/file", update_config_file, methods=["PUT"]),
+    # Operations & Jobs
+    Route("/api/operations/specs", list_specs, methods=["GET"]),
+    Route("/api/operations/run", run_operation, methods=["POST"]),
+    Route("/api/operations/jobs", list_jobs, methods=["GET"]),
+    Route("/api/operations/jobs/{job_id}", get_job, methods=["GET"]),
     # Docs
     Route("/api/docs/list", list_docs, methods=["GET"]),
     Route("/api/docs/file", get_doc_file, methods=["GET"]),

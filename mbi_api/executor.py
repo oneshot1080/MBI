@@ -10,7 +10,6 @@ import sys
 from typing import Any
 
 from mbi.cli import CliDependencies, main as cli_main
-from mbi.configuration.profiles import get_profile, resolve_profile_config_path
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.operations import (
     OPERATION_REGISTRY,
@@ -24,52 +23,47 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 def build_operation_argv(spec: OperationSpec, profile_id: str) -> list[str]:
     """Construct command arguments adapted for the given profile."""
+    if not profile_id:
+        raise ValueError("profile_id is required to build operation argv")
+
     argv = list(spec.argv)
-    profile = get_profile(profile_id)
 
-    # If this is a CLI operation and uses config arguments, adapt to profile
-    if spec.executor is OperationExecutor.CLI:
-        # If --config config/production.toml is present, replace with --profile <profile_id>
-        new_argv: list[str] = []
-        skip_next = False
-        for i, arg in enumerate(argv):
-            if skip_next:
-                skip_next = False
-                continue
-            if arg == "--config":
-                skip_next = True
-                new_argv.extend(["--profile", profile_id])
-            else:
-                new_argv.append(arg)
-        return new_argv
+    # If this is a CLI operation, ensure --profile <profile_id> is used
+    new_argv: list[str] = []
+    skip_next = False
+    has_profile = False
 
-    # For script operations, adapt config path if profile has custom config
-    if profile and profile.config_file:
-        config_path = f"config/{profile.config_file}"
-        new_argv = []
-        skip_next = False
-        for i, arg in enumerate(argv):
-            if skip_next:
-                skip_next = False
-                continue
-            if arg == "--config":
-                new_argv.extend(["--config", config_path])
-                skip_next = True
-            else:
-                new_argv.append(arg)
-        return new_argv
+    for i, arg in enumerate(argv):
+        if skip_next:
+            skip_next = False
+            continue
+        if arg == "--config":
+            skip_next = True
+            new_argv.extend(["--profile", profile_id])
+            has_profile = True
+        elif arg == "--profile":
+            skip_next = True
+            new_argv.extend(["--profile", profile_id])
+            has_profile = True
+        else:
+            new_argv.append(arg)
 
-    return argv
+    if not has_profile:
+        new_argv.extend(["--profile", profile_id])
+
+    return new_argv
 
 
 def execute_operation(
     operation_key: str,
-    profile_id: str = "mti",
+    profile_id: str,
     *,
     confirmed: bool = False,
     extra_env: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     """Execute a registered operation synchronously and return (exit_code, log_output)."""
+    if not profile_id:
+        raise ValueError("profile_id is required to execute operation")
     spec = operation_spec(operation_key)
     if spec.confirmation_required and not confirmed:
         raise ValueError(f"Confirmation is required for operation '{operation_key}'.")

@@ -21,18 +21,19 @@ def spec_for_profile(
     profile: ProfileMetadata, config: ProfileConfig | ProductionConfig
 ) -> ProfileDeploymentSpec:
     """Derive standard runtime directories that require write access for a profile."""
-    if hasattr(config.runtime, "work_directory"):
+    if hasattr(config.runtime, "database"):
         work = PurePosixPath(str(config.runtime.work_directory))
         db = PurePosixPath(str(config.runtime.database))
         reports = PurePosixPath(str(config.runtime.report_directory))
-        locks = PurePosixPath(str(config.runtime.lock_directory))
+        locks = PurePosixPath(str(getattr(config.runtime, "lock_directory", work / "locks")))
         paths = {work, db, reports, locks}
         if db.parent not in (PurePosixPath("/"), PurePosixPath("/var")):
             paths.add(db.parent)
     else:
-        state_dir = PurePosixPath(str(getattr(config.runtime, "state_directory", "/var/lib/mbi")))
-        work = state_dir / "work"
-        paths = {state_dir}
+        state_dir = PurePosixPath(str(getattr(config.runtime, "state_directory", f"/var/lib/{profile.id}")))
+        work = PurePosixPath(str(getattr(config.runtime, "work_directory", state_dir / "work")))
+        reports = PurePosixPath(str(getattr(config.runtime, "report_directory", state_dir / "reports")))
+        paths = {state_dir, work, reports}
     return ProfileDeploymentSpec(
         profile_id=profile.id,
         work_directory=work,

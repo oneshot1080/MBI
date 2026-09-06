@@ -248,3 +248,31 @@ async def render_report(request: Request) -> Any:
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=f"{filename}.docx",
     )
+
+async def list_profile_reports(request: Request) -> JSONResponse:
+    """List generated reports for a specific profile."""
+    profile_id = request.path_params["profile_id"]
+    profile_dir = _PROJECT_ROOT / "config" / "profiles" / profile_id
+    reports_dir = None
+    if (profile_dir / "runtime.toml").is_file():
+        try:
+            import tomllib
+            parsed = tomllib.loads((profile_dir / "runtime.toml").read_text(encoding="utf-8"))
+            r_val = parsed.get("runtime", {}).get("report_directory")
+            if r_val:
+                reports_dir = Path(r_val)
+        except Exception:
+            pass
+    if not reports_dir or not reports_dir.is_dir():
+        reports_dir = _PROJECT_ROOT / "reports" / profile_id
+
+    reports = []
+    if reports_dir.is_dir():
+        for doc in sorted(reports_dir.glob("*.docx"), reverse=True):
+            reports.append({
+                "filename": doc.name,
+                "path": str(doc),
+                "size": doc.stat().st_size,
+                "modified": doc.stat().st_mtime,
+            })
+    return JSONResponse({"profile_id": profile_id, "reports": reports})

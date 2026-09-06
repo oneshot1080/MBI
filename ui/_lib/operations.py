@@ -338,8 +338,10 @@ def activation_command(
     if not isinstance(activation, ActivationMode):
         raise ValueError("unsupported activation mode")
     plan = SystemdCompiler().compile(config)
+    profile_id = getattr(getattr(config, "metadata", None), "id", "mti")
+    p = f"mbi-{profile_id}"
     if config.service.mode == "triggered":
-        if plan.start != ("mti-digest.timer",):
+        if plan.start != (f"{p}.timer",):
             return ActivationDecision(False, (), "compiled triggered plan is unavailable")
         actions = (
             ("sync",)
@@ -351,8 +353,8 @@ def activation_command(
         )
         return ActivationDecision(True, actions, "activation is allowed")
 
-    realtime_service = "mti-digest-realtime.service"
-    realtime_start_timer = "mti-digest-realtime-start.timer"
+    realtime_service = f"{p}-realtime.service"
+    realtime_start_timer = f"{p}-realtime-start.timer"
     if realtime_service in plan.start or realtime_start_timer not in plan.start:
         return ActivationDecision(False, (), "compiled realtime plan is unavailable")
     if activation is ActivationMode.SCHEDULED:

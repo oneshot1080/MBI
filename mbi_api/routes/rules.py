@@ -8,9 +8,11 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.configuration.profiles import (
-    get_profile,
-    resolve_profile_ruleset_path,
+from mbi.configuration.discovery import load_profile
+from mbi.errors import ConfigError
+from mbi_api.profile_transactions import (
+    ConfigTransactionError,
+    ProfileConfigTransaction,
 )
 from ui._lib.rules_manager import (
     RuleValidationError,
@@ -27,13 +29,11 @@ from ui._lib.rules_manager import (
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 
 def _get_rules_file(profile_id: str) -> Path:
-    profile = get_profile(profile_id)
-    if profile:
-        return resolve_profile_ruleset_path(profile)
-    return _PROJECT_ROOT / "config" / "profiles" / profile_id / "rules.toml"
+    return _PROFILES_DIR / profile_id / "rules.toml"
 
 
 async def get_rules_data(request: Request) -> JSONResponse:
@@ -52,168 +52,202 @@ async def get_rules_data(request: Request) -> JSONResponse:
         return JSONResponse(
             {
                 "profile_id": profile_id,
-                "file_path": str(rules_file),
+                "file_path": str(rules_file.relative_to(_PROJECT_ROOT)),
                 "rules": get_rules(data),
                 "catalogs": get_catalogs(data),
                 "priorities": get_priorities(data),
             }
         )
     except Exception as exc:
-        return JSONResponse({"error": f"Failed to load rules: {exc}"}, status_code=500)
+        return JSONResponse({"error": f"Failed to parse rules: {exc}"}, status_code=500)
 
 
 async def get_raw_rules(request: Request) -> JSONResponse:
-    """Get raw TOML content of ruleset."""
+    """Get raw TOML text of rules for a profile."""
     profile_id = request.path_params["profile_id"]
     rules_file = _get_rules_file(profile_id)
     if not rules_file.exists():
-        return JSONResponse({"error": f"Rules file not found"}, status_code=404)
-
-    content = rules_file.read_text(encoding="utf-8")
-    return JSONResponse({"profile_id": profile_id, "raw_content": content})
-
-
-async def save_raw_rules(request: Request) -> JSONResponse:
-    """Save raw TOML content of ruleset after syntax validation."""
-    profile_id = request.path_params["profile_id"]
-    rules_file = _get_rules_file(profile_id)
-
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
-
-    raw_content = body.get("raw_content")
-    if raw_content is None:
-        return JSONResponse({"error": "Missing 'raw_content'"}, status_code=400)
-
-    try:
-        load_rules_doc(raw_content)  # Validate syntax
-    except Exception as exc:
-        return JSONResponse({"error": f"Invalid TOML content: {exc}"}, status_code=400)
-
-    rules_file.parent.mkdir(parents=True, exist_ok=True)
-    rules_file.write_text(raw_content, encoding="utf-8")
-    return JSONResponse({"message": "Rules updated successfully"})
-
-
-async def add_rule_entry(request: Request) -> JSONResponse:
-    """Add a new rule to the ruleset."""
-    profile_id = request.path_params["profile_id"]
-    rules_file = _get_rules_file(profile_id)
-    if not rules_file.exists():
-        return JSONResponse({"error": "Rules file not found"}, status_code=404)
-
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
-
-    rule_id = body.get("id")
-    priority = body.get("priority", "medium")
-    description = body.get("description", "")
-    enabled = body.get("enabled", True)
-    criteria = body.get("criteria", {})
-
-    if not rule_id or not description:
-        return JSONResponse({"error": "'id' and 'description' are required"}, status_code=400)
+        return JSONResponse(
+            {"error": f"Rules file for profile '{profile_id}' not found"},
+            status_code=404,
+        )
 
     try:
         content = rules_file.read_text(encoding="utf-8")
-        data = load_rules_doc(content)
-        new_data = add_rule(
-            data,
-            rule_id=rule_id,
-            priority=priority,
-            description=description,
-            enabled=enabled,
-            criteria=criteria,
+        return JSONResponse({"profile_id": profile_id, "raw_content": content})
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to read rules: {exc}"}, status_code=500)
+
+
+async def save_raw_rules(request: Request) -> JSONResponse:
+    """Save raw TOML content of rules for a profile through atomic transaction."""
+    profile_id = request.path_params["profile_id"]
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    raw_content = body.get("raw_content")
+    if raw_content is None:
+        return JSONResponse({"error": "Missing 'raw_content' in payload"}, status_code=400)
+
+    actor = body.get("actor", "admin")
+    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    try:
+        commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": raw_content}, actor=actor)
+        return JSONResponse(
+            {
+                "profile_id": profile_id,
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+                "message": "Rules updated successfully",
+            }
         )
-        rules_file.write_text(serialize_rules(new_data), encoding="utf-8")
-        return JSONResponse({"message": f"Rule '{rule_id}' added successfully"}, status_code=201)
-    except RuleValidationError as val_err:
-        return JSONResponse({"error": str(val_err)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to save rules: {exc}"}, status_code=500)
+
+
+async def add_rule_entry(request: Request) -> JSONResponse:
+    """Add a new rule to a profile's ruleset atomically."""
+    profile_id = request.path_params["profile_id"]
+    rules_file = _get_rules_file(profile_id)
+    if not rules_file.exists():
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    try:
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = load_rules_doc(current_content)
+        data = add_rule(data, body)
+        updated_content = serialize_rules(data)
+
+        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
+        return JSONResponse(
+            {
+                "message": "Rule added successfully",
+                "rule_id": body.get("id"),
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+            },
+            status_code=201,
+        )
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to add rule: {exc}"}, status_code=500)
 
 
 async def update_rule_entry(request: Request) -> JSONResponse:
-    """Update an existing rule."""
+    """Update an existing rule in a profile's ruleset atomically."""
     profile_id = request.path_params["profile_id"]
     rule_id = request.path_params["rule_id"]
     rules_file = _get_rules_file(profile_id)
     if not rules_file.exists():
-        return JSONResponse({"error": "Rules file not found"}, status_code=404)
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
 
     try:
         body = await request.json()
     except Exception:
-        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
 
     try:
-        content = rules_file.read_text(encoding="utf-8")
-        data = load_rules_doc(content)
-        new_data = update_rule(
-            data,
-            rule_id=rule_id,
-            new_rule_id=body.get("new_id"),
-            priority=body.get("priority"),
-            description=body.get("description"),
-            enabled=body.get("enabled"),
-            criteria=body.get("criteria"),
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = load_rules_doc(current_content)
+        data = update_rule(data, rule_id, body)
+        updated_content = serialize_rules(data)
+
+        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
+        return JSONResponse(
+            {
+                "message": f"Rule '{rule_id}' updated successfully",
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+            }
         )
-        rules_file.write_text(serialize_rules(new_data), encoding="utf-8")
-        return JSONResponse({"message": f"Rule '{rule_id}' updated successfully"})
-    except RuleValidationError as val_err:
-        return JSONResponse({"error": str(val_err)}, status_code=400)
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to update rule: {exc}"}, status_code=500)
 
 
-async def toggle_rule_entry(request: Request) -> JSONResponse:
-    """Toggle a rule's enabled status."""
-    profile_id = request.path_params["profile_id"]
-    rules_file = _get_rules_file(profile_id)
-    if not rules_file.exists():
-        return JSONResponse({"error": "Rules file not found"}, status_code=404)
-
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
-
-    rule_id = body.get("rule_id")
-    enabled = body.get("enabled")
-    if rule_id is None or enabled is None:
-        return JSONResponse({"error": "'rule_id' and 'enabled' are required"}, status_code=400)
-
-    try:
-        content = rules_file.read_text(encoding="utf-8")
-        data = load_rules_doc(content)
-        new_data = toggle_rule(data, rule_id, bool(enabled))
-        rules_file.write_text(serialize_rules(new_data), encoding="utf-8")
-        return JSONResponse({"message": f"Rule '{rule_id}' toggled to {enabled}"})
-    except RuleValidationError as val_err:
-        return JSONResponse({"error": str(val_err)}, status_code=400)
-    except Exception as exc:
-        return JSONResponse({"error": f"Failed to toggle rule: {exc}"}, status_code=500)
-
-
 async def delete_rule_entry(request: Request) -> JSONResponse:
-    """Delete a rule entry."""
+    """Delete a rule from a profile's ruleset atomically."""
     profile_id = request.path_params["profile_id"]
     rule_id = request.path_params["rule_id"]
     rules_file = _get_rules_file(profile_id)
     if not rules_file.exists():
-        return JSONResponse({"error": "Rules file not found"}, status_code=404)
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
 
     try:
-        content = rules_file.read_text(encoding="utf-8")
-        data = load_rules_doc(content)
-        new_data = delete_rule(data, rule_id)
-        rules_file.write_text(serialize_rules(new_data), encoding="utf-8")
-        return JSONResponse({"message": f"Rule '{rule_id}' deleted successfully"})
-    except RuleValidationError as val_err:
-        return JSONResponse({"error": str(val_err)}, status_code=400)
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = load_rules_doc(current_content)
+        data = delete_rule(data, rule_id)
+        updated_content = serialize_rules(data)
+
+        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
+        return JSONResponse(
+            {
+                "message": f"Rule '{rule_id}' deleted successfully",
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+            }
+        )
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to delete rule: {exc}"}, status_code=500)
+
+
+async def toggle_rule_entry(request: Request) -> JSONResponse:
+    """Toggle enable/disable status for a rule in a profile's ruleset atomically."""
+    profile_id = request.path_params["profile_id"]
+    rules_file = _get_rules_file(profile_id)
+    if not rules_file.exists():
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    rule_id = body.get("rule_id")
+    enabled = body.get("enabled")
+    if rule_id is None or enabled is None:
+        return JSONResponse({"error": "Missing 'rule_id' or 'enabled' in payload"}, status_code=400)
+
+    try:
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = load_rules_doc(current_content)
+        data = toggle_rule(data, rule_id, bool(enabled))
+        updated_content = serialize_rules(data)
+
+        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
+        return JSONResponse(
+            {
+                "message": f"Rule '{rule_id}' toggled to {'enabled' if enabled else 'disabled'}",
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+            }
+        )
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to toggle rule: {exc}"}, status_code=500)

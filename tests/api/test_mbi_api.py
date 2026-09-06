@@ -1,6 +1,7 @@
 """Unit and integration tests for MBI Starlette REST API."""
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -56,6 +57,12 @@ class AsgiClient:
 
             query_str = urlencode(params)
 
+        if "?" in path:
+            path_part, qs_part = path.split("?", 1)
+            path = path_part
+            if not query_str:
+                query_str = qs_part
+
         scope = {
             "type": "http",
             "asgi": {"version": "3.0"},
@@ -104,8 +111,13 @@ class AsgiClient:
     async def put(self, path: str, json: Any = None) -> AsgiResponse:
         return await self.request("PUT", path, json_data=json)
 
-    async def delete(self, path: str) -> AsgiResponse:
-        return await self.request("DELETE", path)
+    async def delete(
+        self,
+        path: str,
+        params: dict[str, str] | None = None,
+        json: Any = None,
+    ) -> AsgiResponse:
+        return await self.request("DELETE", path, params=params, json_data=json)
 
 
 @pytest.fixture
@@ -144,17 +156,41 @@ async def test_operations_jobs_list(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_profile_endpoint_never_defaults_to_mti(client: AsgiClient) -> None:
+    response = await client.get("/api/incidents")
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_config_api_never_returns_secret_values(client: AsgiClient) -> None:
+    response = await client.get("/api/profiles/mti/config")
+    assert response.status_code == 200
+    assert "bot_token_value" not in response.text
+    secrets = response.json()["secrets"]
+    assert "MTI_BOT_TOKEN" in secrets
+    assert secrets["MTI_BOT_TOKEN"] in {"configured", "missing"}
+
+
+@pytest.mark.asyncio
 async def test_operations_run_validation(client: AsgiClient) -> None:
     # Missing key
     resp1 = await client.post("/api/operations/run", json={})
     assert resp1.status_code == 400
 
+    # Missing profile_id
+    resp_no_prof = await client.post("/api/operations/run", json={"key": "validate"})
+    assert resp_no_prof.status_code == 400
+    assert "Profile ID is required" in resp_no_prof.json()["error"]
+
     # Nonexistent key
-    resp2 = await client.post("/api/operations/run", json={"key": "invalid-op"})
+    resp2 = await client.post("/api/operations/run", json={"key": "invalid-op", "profile_id": "mti"})
     assert resp2.status_code == 404
 
     # Confirmation required operation without confirmation
-    resp3 = await client.post("/api/operations/run", json={"key": "run", "confirmed": False})
+    resp3 = await client.post(
+        "/api/operations/run",
+        json={"key": "run", "profile_id": "mti", "confirmed": False},
+    )
     assert resp3.status_code == 400
     assert "Confirmation is required" in resp3.json()["error"]
 
@@ -167,15 +203,54 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
     assert "profiles" in data
     profile_ids = [p["id"] for p in data["profiles"]]
     assert "mti" in profile_ids
+    assert "sni" in profile_ids
 
     # Get single profile
     resp_mti = await client.get("/api/profiles/mti")
     assert resp_mti.status_code == 200
     assert resp_mti.json()["profile"]["id"] == "mti"
 
-    # Cannot delete mti profile
+    # Cannot delete profile without confirmation
     resp_del = await client.delete("/api/profiles/mti")
     assert resp_del.status_code == 400
+    assert "Confirmation is required" in resp_del.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_profile_create_and_delete_lifecycle(client: AsgiClient) -> None:
+    import shutil
+    gamma_dir = Path(__file__).resolve().parents[2] / "config" / "profiles" / "gamma"
+    if gamma_dir.exists():
+        shutil.rmtree(gamma_dir, ignore_errors=True)
+
+    try:
+        create_resp = await client.post(
+            "/api/profiles",
+            json={
+                "id": "gamma",
+                "name": "Gamma Profile",
+                "domain": "Threat Intelligence",
+                "description": "Test profile gamma",
+            },
+        )
+        assert create_resp.status_code == 201
+        assert create_resp.json()["profile"]["id"] == "gamma"
+
+        # Verify it exists in profiles list
+        list_resp = await client.get("/api/profiles")
+        assert any(p["id"] == "gamma" for p in list_resp.json()["profiles"])
+
+        # Delete with confirmation
+        del_resp = await client.delete("/api/profiles/gamma?confirmed=true")
+        assert del_resp.status_code == 200
+        assert "deleted successfully" in del_resp.json()["message"]
+
+        # Verify gone
+        list_after = await client.get("/api/profiles")
+        assert not any(p["id"] == "gamma" for p in list_after.json()["profiles"])
+    finally:
+        if gamma_dir.exists():
+            shutil.rmtree(gamma_dir, ignore_errors=True)
 
 
 @pytest.mark.asyncio
@@ -190,7 +265,7 @@ async def test_telemetry_endpoint(client: AsgiClient) -> None:
 
 @pytest.mark.asyncio
 async def test_incidents_endpoint(client: AsgiClient) -> None:
-    response = await client.get("/api/incidents", params={"profile_id": "mti", "limit": "10"})
+    response = await client.get("/api/profiles/mti/incidents", params={"limit": "10"})
     assert response.status_code == 200
     data = response.json()
     assert "incidents" in data
@@ -199,7 +274,7 @@ async def test_incidents_endpoint(client: AsgiClient) -> None:
 
 @pytest.mark.asyncio
 async def test_rules_endpoints(client: AsgiClient) -> None:
-    response = await client.get("/api/rules/mti")
+    response = await client.get("/api/profiles/mti/rules")
     assert response.status_code == 200
     data = response.json()
     assert "rules" in data
@@ -207,7 +282,7 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
     assert "priorities" in data
 
     # Raw rules
-    resp_raw = await client.get("/api/rules/mti/raw")
+    resp_raw = await client.get("/api/profiles/mti/rules/raw")
     assert resp_raw.status_code == 200
     assert "raw_content" in resp_raw.json()
 

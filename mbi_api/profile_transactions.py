@@ -1,0 +1,354 @@
+"""Atomic configuration transaction engine for MBI profile bundles.
+
+Ensures that any changes to configuration, prompts, or rules:
+1. Stage the complete profile in an isolated temporary location.
+2. Load and validate the entire profile bundle via load_profile_config.
+3. Atomically replace the profile directory.
+4. Record exactly one Git commit.
+5. Record a sanitized audit event without secret leaks.
+6. Never edits /etc/mbi/mbi.env or exposes secrets.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from typing import Any
+
+from mbi.configuration.discovery import discover_profiles, load_profile
+from mbi.configuration.loader import load_profile_config
+from mbi.domain.profile import ProfileMetadata
+from mbi.errors import ConfigError
+from ui._lib.audit import AuditEvent, append_audit_event
+
+_PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+class ConfigTransactionError(ValueError):
+    """Raised when a profile configuration transaction fails validation or execution."""
+
+
+class ProfileConfigTransaction:
+    """Centralized atomic configuration transaction coordinator for profile bundles."""
+
+    def __init__(
+        self,
+        repo_root: Path | None = None,
+        environment: Mapping[str, str] | None = None,
+    ) -> None:
+        self._root = (repo_root or Path(__file__).resolve().parents[1]).resolve()
+        self._profiles_dir = self._root / "config" / "profiles"
+        self._templates_dir = self._root / "config" / "templates" / "profile"
+        self._environment = dict(environment if environment is not None else os.environ)
+
+    def _require_profile_exists(self, profile_id: str) -> Path:
+        target = self._profiles_dir / profile_id
+        if not target.is_dir():
+            raise ConfigTransactionError(f"Profile '{profile_id}' does not exist at {target}")
+        return target
+
+    def _build_validation_environment(self, staged_profile: Path) -> dict[str, str]:
+        """Build environment for validation, providing structural placeholders for missing secrets."""
+        env = dict(self._environment)
+        env_regex = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
+        for toml_path in staged_profile.glob("*.toml"):
+            try:
+                for var in env_regex.findall(toml_path.read_text(encoding="utf-8")):
+                    if var not in env or not env[var]:
+                        env[var] = "1" if "API_ID" in var or "ID" in var else "validation_placeholder"
+            except Exception:
+                pass
+        return env
+
+    def _stage_complete_profile(
+        self,
+        profile_id: str,
+        changes: Mapping[Path | str, str],
+        staging_dir: Path,
+    ) -> Path:
+        source_dir = self._require_profile_exists(profile_id)
+        # Copy existing profile directory to staging
+        staged_profile = staging_dir / profile_id
+        shutil.copytree(source_dir, staged_profile)
+
+        # Apply changes
+        for rel_path, content in changes.items():
+            path_obj = Path(rel_path)
+            if path_obj.is_absolute() or ".." in path_obj.parts:
+                raise ConfigTransactionError(f"Invalid relative path in changes: {rel_path}")
+            dest_file = staged_profile / path_obj
+            dest_file.parent.mkdir(parents=True, exist_ok=True)
+            dest_file.write_text(content, encoding="utf-8")
+
+        return staged_profile
+
+    def _run_git(self, args: list[str]) -> str:
+        """Run a git command in the repository root and return stripped stdout."""
+        try:
+            res = subprocess.run(
+                ["git", *args],
+                cwd=self._root,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return res.stdout.strip()
+        except subprocess.CalledProcessError as exc:
+            err_msg = exc.stderr.strip() or exc.stdout.strip() or str(exc)
+            raise ConfigTransactionError(f"Git command failed: {err_msg}") from exc
+
+    def _replace_directory_atomic(self, target_dir: Path, staged_dir: Path) -> None:
+        """Atomically replace target_dir with staged_dir."""
+        temp_backup = target_dir.parent / f".{target_dir.name}.backup.{os.getpid()}"
+        if temp_backup.exists():
+            shutil.rmtree(temp_backup, ignore_errors=True)
+
+        # Move current target to temp_backup if it exists
+        if target_dir.exists():
+            try:
+                target_dir.rename(temp_backup)
+            except OSError:
+                shutil.move(str(target_dir), str(temp_backup))
+
+        try:
+            try:
+                staged_dir.rename(target_dir)
+            except OSError:
+                shutil.move(str(staged_dir), str(target_dir))
+            if temp_backup.exists():
+                shutil.rmtree(temp_backup, ignore_errors=True)
+        except Exception as exc:
+            # Attempt rollback
+            if temp_backup.exists():
+                if target_dir.exists():
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                try:
+                    temp_backup.rename(target_dir)
+                except OSError:
+                    shutil.move(str(temp_backup), str(target_dir))
+            raise ConfigTransactionError(f"Failed to atomically swap profile directory: {exc}") from exc
+
+    def commit(
+        self,
+        profile_id: str,
+        changes: Mapping[Path | str, str],
+        actor: str = "admin",
+    ) -> tuple[str, str]:
+        """Atomically stage changes, validate, commit to git, and record audit event.
+
+        Returns (commit_hash, bundle_hash).
+        """
+        self._require_profile_exists(profile_id)
+
+        staging_base = self._profiles_dir / ".staging"
+        staging_base.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"mbi-stage-{profile_id}-", dir=staging_base) as temp_dir:
+            temp_path = Path(temp_dir)
+            staged_profile = self._stage_complete_profile(profile_id, changes, temp_path)
+
+            # Validate complete profile bundle
+            try:
+                val_env = self._build_validation_environment(staged_profile)
+                config = load_profile_config(staged_profile, val_env)
+            except Exception as exc:
+                raise ConfigTransactionError(f"Profile configuration validation failed: {exc}") from exc
+
+            # Replace profile directory atomically
+            target_dir = self._profiles_dir / profile_id
+            self._replace_directory_atomic(target_dir, staged_profile)
+
+            # Git commit
+            rel_profile_dir = f"config/profiles/{profile_id}"
+            self._run_git(["add", rel_profile_dir])
+            status = self._run_git(["status", "--porcelain", rel_profile_dir])
+            if status:
+                commit_msg = f"chore(profile): update {profile_id} configuration by {actor}"
+                self._run_git(["commit", "-m", commit_msg])
+
+            commit_hash = self._run_git(["rev-parse", "HEAD"])
+
+            # Record audit event
+            append_audit_event(
+                self._root,
+                AuditEvent(
+                    action="profile-config-update",
+                    timestamp=datetime.now(UTC).isoformat(timespec="seconds"),
+                    member=profile_id,
+                    commit=commit_hash,
+                    bundle_hash=config.bundle_hash,
+                ),
+            )
+
+            return commit_hash, config.bundle_hash
+
+    def create_profile(
+        self,
+        profile_id: str,
+        name: str,
+        domain: str,
+        description: str,
+        actor: str = "admin",
+        custom_files: Mapping[Path | str, str] | None = None,
+    ) -> tuple[str, str]:
+        """Clone template, customize manifest/files, validate, commit without activation.
+
+        Returns (commit_hash, bundle_hash).
+        """
+        norm_id = profile_id.strip().lower()
+        if not norm_id or not _PROFILE_ID_REGEX.fullmatch(norm_id):
+            raise ConfigTransactionError(
+                f"Invalid profile ID '{profile_id}'. Must be lowercase alphanumeric, dash, or underscore."
+            )
+
+        target_dir = self._profiles_dir / norm_id
+        if target_dir.exists():
+            raise ConfigTransactionError(f"Profile '{norm_id}' already exists at {target_dir}")
+
+        staging_base = self._profiles_dir / ".staging"
+        staging_base.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"mbi-create-{norm_id}-", dir=staging_base) as temp_dir:
+            temp_path = Path(temp_dir)
+            staged_profile = temp_path / norm_id
+            shutil.copytree(self._templates_dir, staged_profile)
+
+            # Update profile manifest
+            manifest_path = staged_profile / "profile.toml"
+            manifest_content = (
+                f"[profile]\n"
+                f'id = "{norm_id}"\n'
+                f'name = "{name or norm_id.upper()}"\n'
+                f'domain = "{domain or "Threat Intelligence"}"\n'
+                f'description = "{description or ""}"\n'
+                f"enabled = true\n"
+                f"config_version = 1\n"
+            )
+            manifest_path.write_text(manifest_content, encoding="utf-8")
+
+            # Update runtime.toml with sensible isolated defaults
+            runtime_path = staged_profile / "runtime.toml"
+            if runtime_path.exists():
+                runtime_content = (
+                    f"[runtime]\n"
+                    f'database = "/var/lib/mbi/{norm_id}/{norm_id}-state.sqlite"\n'
+                    f'work_directory = "/var/lib/mbi/{norm_id}/work"\n'
+                    f'report_directory = "/var/lib/mbi/{norm_id}/reports"\n'
+                    f'lock_directory = "/var/lib/mbi/{norm_id}/locks"\n'
+                )
+                runtime_path.write_text(runtime_content, encoding="utf-8")
+
+            # Apply custom files if provided
+            if custom_files:
+                for rel_path, custom_content in custom_files.items():
+                    path_obj = Path(rel_path)
+                    if path_obj.is_absolute() or ".." in path_obj.parts:
+                        raise ConfigTransactionError(f"Invalid relative path in custom_files: {rel_path}")
+                    dest = staged_profile / path_obj
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(custom_content, encoding="utf-8")
+
+            # Validate complete staged profile
+            try:
+                val_env = self._build_validation_environment(staged_profile)
+                config = load_profile_config(staged_profile, val_env)
+            except Exception as exc:
+                raise ConfigTransactionError(f"New profile bundle failed validation: {exc}") from exc
+
+            # Atomically move staged to target
+            self._replace_directory_atomic(target_dir, staged_profile)
+
+            # Git commit
+            rel_profile_dir = f"config/profiles/{norm_id}"
+            self._run_git(["add", rel_profile_dir])
+            status = self._run_git(["status", "--porcelain", rel_profile_dir])
+            if status:
+                commit_msg = f"feat(profile): create profile {norm_id} by {actor}"
+                self._run_git(["commit", "-m", commit_msg])
+            commit_hash = self._run_git(["rev-parse", "HEAD"])
+
+            # Audit
+            append_audit_event(
+                self._root,
+                AuditEvent(
+                    action="profile-create",
+                    timestamp=datetime.now(UTC).isoformat(timespec="seconds"),
+                    member=norm_id,
+                    commit=commit_hash,
+                    bundle_hash=config.bundle_hash,
+                ),
+            )
+
+            return commit_hash, config.bundle_hash
+
+    def delete_profile(
+        self,
+        profile_id: str,
+        actor: str = "admin",
+        *,
+        confirmed: bool = False,
+    ) -> str:
+        """Safely delete profile after confirming inactive state and backing up.
+
+        Returns commit_hash.
+        """
+        if not confirmed:
+            raise ConfigTransactionError(f"Confirmation is required to delete profile '{profile_id}'.")
+
+        target_dir = self._require_profile_exists(profile_id)
+
+        # Check systemd units are inactive if systemctl is available
+        systemctl_path = shutil.which("systemctl")
+        if systemctl_path:
+            units = [f"mbi-{profile_id}.service", f"mbi-{profile_id}.timer"]
+            for unit in units:
+                res = subprocess.run(
+                    [systemctl_path, "is-active", unit],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if res.returncode == 0 or res.stdout.strip() == "active":
+                    raise ConfigTransactionError(
+                        f"Cannot delete profile '{profile_id}': unit '{unit}' is still active. Stop unit first."
+                    )
+
+        # Create backup before removal
+        backup_root = self._root / ".profile-backups"
+        backup_root.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        backup_dest = backup_root / f"{profile_id}-{timestamp}"
+        shutil.copytree(target_dir, backup_dest)
+
+        # Git rm
+        rel_profile_dir = f"config/profiles/{profile_id}"
+        try:
+            self._run_git(["rm", "-rf", rel_profile_dir])
+        except Exception:
+            if target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            self._run_git(["add", "-A", rel_profile_dir])
+
+        status = self._run_git(["status", "--porcelain", rel_profile_dir])
+        if status:
+            commit_msg = f"chore(profile): remove profile {profile_id} by {actor}"
+            self._run_git(["commit", "-m", commit_msg])
+        commit_hash = self._run_git(["rev-parse", "HEAD"])
+
+        # Audit
+        append_audit_event(
+            self._root,
+            AuditEvent(
+                action="profile-delete",
+                timestamp=datetime.now(UTC).isoformat(timespec="seconds"),
+                member=profile_id,
+                commit=commit_hash,
+                bundle_hash="",
+            ),
+        )
+
+        return commit_hash

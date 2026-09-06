@@ -1,136 +1,258 @@
-"""Config bundle management routes for MBI API."""
+"""Configuration and prompt management routes for MBI API."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from ui._lib.config_bundle import (
-    declared_member,
-    declared_members,
-    get_bundle_file_doc,
-    is_safe_config_text,
-    parse_toml_doc,
-    read_bundle_file,
-    update_toml_parameters,
+from mbi.configuration.discovery import load_profile
+from mbi.configuration.loader import load_profile_config
+from mbi.errors import ConfigError
+from mbi_api.profile_transactions import (
+    ConfigTransactionError,
+    ProfileConfigTransaction,
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_ROOT = _PROJECT_ROOT / "config"
-_PROD_CONFIG = _CONFIG_ROOT / "production.toml"
+_PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
+_SECRET_PLACEHOLDER_REGEX = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 
 
-async def list_config_files(request: Request) -> JSONResponse:
-    """List all declared config bundle files with metadata."""
-    members = declared_members(_PROD_CONFIG)
+def _read_env_files() -> dict[str, str]:
+    """Read configured environment variables from system fallback files if available."""
+    env_vars = dict(os.environ)
+    for env_path in (
+        Path("/etc/mbi/mbi.env"),
+        Path("/etc/mti-digest/mti-digest.env"),
+        Path("/etc/mbi-admin/mbi-admin.env"),
+    ):
+        if env_path.is_file():
+            try:
+                for line in env_path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip("'\"")
+                        if k and k not in env_vars:
+                            env_vars[k] = v
+            except Exception:
+                pass
+    return env_vars
+
+
+async def get_profile_config(request: Request) -> JSONResponse:
+    """Return safe, non-secret configuration files and secret status for a profile."""
+    profile_id = request.path_params["profile_id"]
+    profile_dir = _PROFILES_DIR / profile_id
+    if not profile_dir.is_dir():
+        return JSONResponse({"error": f"Profile '{profile_id}' not found"}, status_code=404)
+
+    env_vars = _read_env_files()
     files = []
-    for member_name in members:
+    referenced_secrets: set[str] = set()
+
+    for file_path in sorted(profile_dir.rglob("*")):
+        if file_path.is_file() and not file_path.name.startswith("."):
+            rel_name = str(file_path.relative_to(profile_dir))
+            try:
+                content = file_path.read_text(encoding="utf-8")
+                # Scan placeholders
+                for var in _SECRET_PLACEHOLDER_REGEX.findall(content):
+                    referenced_secrets.add(var)
+                files.append(
+                    {
+                        "name": rel_name,
+                        "path": str(file_path.relative_to(_PROJECT_ROOT)),
+                        "size": file_path.stat().st_size,
+                        "content": content,
+                    }
+                )
+            except Exception:
+                pass
+
+    # Status of secrets: strictly 'configured' or 'missing' - NEVER value!
+    secrets_status = {}
+    for var in sorted(referenced_secrets):
+        val = env_vars.get(var, "")
+        secrets_status[var] = "configured" if (val and val.strip()) else "missing"
+
+    # Bundle hash
+    bundle_hash = ""
+    try:
+        cfg = load_profile_config(profile_dir, env_vars)
+        bundle_hash = cfg.bundle_hash
+    except Exception:
+        pass
+
+    return JSONResponse(
+        {
+            "profile_id": profile_id,
+            "bundle_hash": bundle_hash,
+            "files": files,
+            "secrets": secrets_status,
+        }
+    )
+
+
+async def update_profile_config(request: Request) -> JSONResponse:
+    """Update one or more configuration files in a profile atomically."""
+    profile_id = request.path_params["profile_id"]
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    actor = body.get("actor", "admin")
+    changes: dict[str, str] = {}
+
+    if "files" in body and isinstance(body["files"], dict):
+        changes.update(body["files"])
+    elif "filename" in body and "content" in body:
+        changes[body["filename"]] = body["content"]
+    else:
+        return JSONResponse(
+            {"error": "Payload must specify 'files' or ('filename', 'content')"},
+            status_code=400,
+        )
+
+    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    try:
+        commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
+        return JSONResponse(
+            {
+                "profile_id": profile_id,
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+                "message": "Configuration updated and validated successfully",
+            }
+        )
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Update failed: {exc}"}, status_code=500)
+
+
+async def get_profile_prompts(request: Request) -> JSONResponse:
+    """Return prompts for a specific profile."""
+    profile_id = request.path_params["profile_id"]
+    prompts_dir = _PROFILES_DIR / profile_id / "prompts"
+    if not prompts_dir.is_dir():
+        return JSONResponse({"error": f"Prompts not found for profile '{profile_id}'"}, status_code=404)
+
+    prompts = {}
+    for p_file in sorted(prompts_dir.glob("*.md")):
         try:
-            member_path = declared_member(_PROD_CONFIG, member_name)
-            doc_meta = get_bundle_file_doc(member_name) or {}
-            size = member_path.stat().st_size if member_path.exists() else 0
-            files.append(
-                {
-                    "name": member_name,
-                    "path": str(member_path.relative_to(_PROJECT_ROOT)),
-                    "exists": member_path.exists(),
-                    "size": size,
-                    "title": doc_meta.get("title", member_name),
-                    "summary": doc_meta.get("summary", ""),
-                }
-            )
+            prompts[p_file.name] = p_file.read_text(encoding="utf-8")
         except Exception:
             pass
 
+    return JSONResponse({"profile_id": profile_id, "prompts": prompts})
+
+
+async def update_profile_prompts(request: Request) -> JSONResponse:
+    """Update prompt files for a profile atomically."""
+    profile_id = request.path_params["profile_id"]
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    actor = body.get("actor", "admin")
+    changes: dict[str, str] = {}
+
+    if "prompts" in body and isinstance(body["prompts"], dict):
+        for k, v in body["prompts"].items():
+            changes[f"prompts/{k}"] = v
+    elif "name" in body and "content" in body:
+        changes[f"prompts/{body['name']}"] = body["content"]
+    else:
+        return JSONResponse({"error": "Payload must specify 'prompts' or ('name', 'content')"}, status_code=400)
+
+    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    try:
+        commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
+        return JSONResponse(
+            {
+                "profile_id": profile_id,
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+                "message": "Prompts updated successfully",
+            }
+        )
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Update failed: {exc}"}, status_code=500)
+
+
+# Backward compatibility helpers for /api/config/*
+async def list_config_files(request: Request) -> JSONResponse:
+    profile_id = request.query_params.get("profile_id", "mti")
+    profile_dir = _PROFILES_DIR / profile_id
+    if not profile_dir.is_dir():
+        return JSONResponse({"files": []})
+
+    files = []
+    for f in sorted(profile_dir.glob("*.toml")):
+        files.append(
+            {
+                "name": f.name,
+                "path": str(f.relative_to(_PROJECT_ROOT)),
+                "exists": True,
+                "size": f.stat().st_size,
+                "title": f.name,
+                "summary": "",
+            }
+        )
     return JSONResponse({"files": files})
 
 
 async def get_config_file(request: Request) -> JSONResponse:
-    """Read a specific bundle file content and its parsed schema."""
+    profile_id = request.query_params.get("profile_id", "mti")
     name = request.query_params.get("name")
     if not name:
-        return JSONResponse({"error": "Query param 'name' is required"}, status_code=400)
+        return JSONResponse({"error": "Missing name parameter"}, status_code=400)
 
-    try:
-        content = read_bundle_file(_PROD_CONFIG, name)
-        member_path = declared_member(_PROD_CONFIG, name)
-    except Exception as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
-
-    parsed_doc = None
-    if name.endswith(".toml"):
-        try:
-            doc_struct = parse_toml_doc(content, name)
-            parsed_doc = {
-                "title": doc_struct.title,
-                "summary": doc_struct.summary,
-                "parameters": [
-                    {
-                        "key": p.key,
-                        "section": p.section,
-                        "name": p.name,
-                        "doc": p.doc,
-                        "value": p.value,
-                        "value_type": p.value_type,
-                        "raw_value": p.raw_value,
-                    }
-                    for p in doc_struct.parameters
-                ],
-            }
-        except Exception:
-            pass
+    target = _PROFILES_DIR / profile_id / name
+    if not target.is_file():
+        return JSONResponse({"error": f"File '{name}' not found"}, status_code=404)
 
     return JSONResponse(
         {
             "name": name,
-            "path": str(member_path.relative_to(_PROJECT_ROOT)),
-            "content": content,
-            "parsed_doc": parsed_doc,
+            "path": str(target.relative_to(_PROJECT_ROOT)),
+            "content": target.read_text(encoding="utf-8"),
         }
     )
 
 
 async def update_config_file(request: Request) -> JSONResponse:
-    """Update config file content or parameters safely."""
+    profile_id = request.query_params.get("profile_id", "mti")
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
 
     name = body.get("name")
-    new_content = body.get("content")
-    updated_params = body.get("parameters")
-
+    content = body.get("content", "")
     if not name:
-        return JSONResponse({"error": "'name' is required"}, status_code=400)
+        return JSONResponse({"error": "Missing 'name' in body"}, status_code=400)
 
+    tx = ProfileConfigTransaction(_PROJECT_ROOT)
     try:
-        member_path = declared_member(_PROD_CONFIG, name)
-    except Exception as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
-
-    if updated_params is not None:
-        try:
-            current_content = read_bundle_file(_PROD_CONFIG, name)
-            new_content = update_toml_parameters(current_content, updated_params)
-        except Exception as exc:
-            return JSONResponse({"error": f"Failed to update parameters: {exc}"}, status_code=400)
-
-    if new_content is None:
-        return JSONResponse({"error": "Either 'content' or 'parameters' is required"}, status_code=400)
-
-    if not is_safe_config_text(new_content, os.environ):
+        commit_hash, bundle_hash = tx.commit(profile_id, {name: content})
         return JSONResponse(
-            {"error": "Content failed safe configuration inspection check"}, status_code=400
+            {
+                "message": f"Saved '{name}'",
+                "commit": commit_hash,
+                "bundle_hash": bundle_hash,
+            }
         )
-
-    try:
-        member_path.write_text(new_content, encoding="utf-8")
-        return JSONResponse({"message": f"File '{name}' saved successfully"})
     except Exception as exc:
-        return JSONResponse({"error": f"Failed to write file: {exc}"}, status_code=500)
+        return JSONResponse({"error": str(exc)}, status_code=400)

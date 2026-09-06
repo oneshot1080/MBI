@@ -32,14 +32,65 @@ async def list_specs(request: Request) -> JSONResponse:
 
 
 async def run_operation(request: Request) -> JSONResponse:
-    """Trigger an operation asynchronously as a persistent job."""
+    """Trigger an operation asynchronously as a persistent job with mandatory profile scope."""
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
 
     operation_key = body.get("key")
-    profile_id = body.get("profile_id", "mti")
+    profile_id = body.get("profile_id")
+    confirmed = bool(body.get("confirmed", False))
+
+    if not operation_key:
+        return JSONResponse({"error": "Missing 'key' in request body"}, status_code=400)
+
+    if not profile_id:
+        return JSONResponse({"error": "Profile ID is required for operation"}, status_code=400)
+
+    try:
+        spec = operation_spec(operation_key)
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, status_code=404)
+
+    if spec.confirmation_required and not confirmed:
+        return JSONResponse(
+            {"error": f"Confirmation is required to run '{operation_key}'."},
+            status_code=400,
+        )
+
+    runner = get_job_runner()
+
+    def task() -> dict[str, Any]:
+        exit_code, log_output = execute_operation(
+            operation_key, profile_id=profile_id, confirmed=confirmed
+        )
+        return {
+            "succeeded": exit_code == 0,
+            "exit_code": exit_code,
+            "output": log_output,
+        }
+
+    job = await runner.submit_job(
+        profile_id=profile_id,
+        operation_key=operation_key,
+        operation_name=spec.label,
+        task_func=task,
+        metadata={"confirmed": confirmed, "risk": spec.risk.value},
+    )
+
+    return JSONResponse({"job": job.to_dict()}, status_code=202)
+
+
+async def run_profile_operation(request: Request) -> JSONResponse:
+    """Trigger an operation specifically bound to the profile path parameter."""
+    profile_id = request.path_params["profile_id"]
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+
+    operation_key = body.get("key")
     confirmed = bool(body.get("confirmed", False))
 
     if not operation_key:
@@ -79,8 +130,32 @@ async def run_operation(request: Request) -> JSONResponse:
     return JSONResponse({"job": job.to_dict()}, status_code=202)
 
 
+async def list_profile_operations(request: Request) -> JSONResponse:
+    """List operations specs and recent jobs for a specific profile."""
+    profile_id = request.path_params["profile_id"]
+    specs_data = [
+        {
+            "key": spec.key,
+            "label": spec.label,
+            "impact": spec.impact,
+            "risk": spec.risk.value,
+            "confirmation_required": spec.confirmation_required,
+            "area": spec.area.value,
+            "executor": spec.executor.value,
+        }
+        for spec in OPERATION_REGISTRY.values()
+    ]
+    store = get_job_store()
+    jobs = store.list_jobs(limit=20, profile_id=profile_id)
+    return JSONResponse({
+        "profile_id": profile_id,
+        "operations": specs_data,
+        "jobs": [j.to_dict() for j in jobs],
+    })
+
+
 async def list_jobs(request: Request) -> JSONResponse:
-    """List persistent operation jobs."""
+    """List persistent operation jobs, optionally filtered by profile_id."""
     profile_id = request.query_params.get("profile_id")
     limit_str = request.query_params.get("limit", "50")
     try:

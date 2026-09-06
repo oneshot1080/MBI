@@ -9,22 +9,30 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.configuration.profiles import get_profile, load_profiles
+from mbi.configuration.discovery import discover_profiles, load_profile
 from ui._lib.config_bundle import resolve_state_dir
 from ui._lib.incident_feed import get_source_and_vendor_status
 from ui._lib.profiles_manager import get_profile_metrics
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 
 async def get_telemetry(request: Request) -> JSONResponse:
-    """Get system telemetry, optionally scoped to a profile."""
+    """Get platform overview telemetry aggregating all profiles, or focus on one."""
     profile_id = request.query_params.get("profile_id")
-    profiles = load_profiles()
+    try:
+        profiles = discover_profiles(_PROFILES_DIR)
+    except Exception:
+        profiles = ()
 
     selected_profile = None
     if profile_id:
-        selected_profile = get_profile(profile_id)
+        try:
+            selected_profile = load_profile(_PROFILES_DIR, profile_id)
+        except Exception:
+            pass
+
     if not selected_profile and profiles:
         selected_profile = profiles[0]
 
@@ -32,9 +40,11 @@ async def get_telemetry(request: Request) -> JSONResponse:
     if selected_profile:
         profile_metrics = get_profile_metrics(selected_profile, root_dir=_PROJECT_ROOT)
 
+    active_id = selected_profile.id if selected_profile else (profile_id or "")
+
     source_vendor = get_source_and_vendor_status(
         config_root=_PROJECT_ROOT / "config",
-        profile_id=selected_profile.id if selected_profile else "mti",
+        profile_id=active_id,
     )
 
     all_profiles_summary = []
@@ -46,7 +56,7 @@ async def get_telemetry(request: Request) -> JSONResponse:
                     "id": p.id,
                     "name": p.name,
                     "domain": p.domain,
-                    "status": p.status,
+                    "status": "active" if p.enabled else "disabled",
                     "checkpoint": m.get("checkpoint", "Chưa có"),
                     "checkpoint_time": m.get("checkpoint_time", "None"),
                     "rules_count": m.get("rules_count", 0),
@@ -59,18 +69,19 @@ async def get_telemetry(request: Request) -> JSONResponse:
                     "id": p.id,
                     "name": p.name,
                     "domain": p.domain,
-                    "status": p.status,
+                    "status": "active" if p.enabled else "disabled",
+                    "checkpoint": "Chưa có",
+                    "checkpoint_time": "None",
+                    "rules_count": 0,
+                    "enabled_rules": 0,
                 }
             )
 
-    response_data = {
-        "active_profile": selected_profile.id if selected_profile else "mti",
-        "profile_metrics": profile_metrics,
-        "source_status": source_vendor.get("source_channel_status", "unknown"),
-        "vendor_status": source_vendor.get("vendor_service_status", "unknown"),
-        "database_status": source_vendor.get("database_status", "unknown"),
-        "total_incidents": source_vendor.get("total_incidents", 0),
-        "profiles_summary": all_profiles_summary,
-    }
-
-    return JSONResponse(response_data)
+    return JSONResponse(
+        {
+            "active_profile": active_id,
+            "profile_metrics": profile_metrics,
+            "profiles_summary": all_profiles_summary,
+            "source_and_vendor": source_vendor,
+        }
+    )
