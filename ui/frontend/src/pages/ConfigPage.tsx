@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   FileCode,
   Save,
@@ -12,6 +12,7 @@ import {
 import { ProfileConfigFile } from '../types';
 import { api } from '../api';
 import { ConfigFieldEditor } from '../components/ConfigFieldEditor';
+import { chooseProfileConfigFile } from '../configProfileState';
 
 interface ConfigPageProps {
   activeProfile: string;
@@ -40,20 +41,25 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const activeProfileRef = useRef(activeProfile);
+  const loadGeneration = useRef(0);
 
-  const loadData = useCallback(async () => {
-    if (!activeProfile) return;
+  const loadData = useCallback(async (profileId: string, previousFileName = '', previousPromptName = '') => {
+    if (!profileId) return;
+    const generation = ++loadGeneration.current;
     try {
       setMessage(null);
       const [cfgData, promptData] = await Promise.all([
-        api.getProfileConfig(activeProfile),
-        api.getProfilePrompts(activeProfile).catch(() => ({ profile_id: activeProfile, prompts: {} })),
+        api.getProfileConfig(profileId),
+        api.getProfilePrompts(profileId).catch(() => ({ profile_id: profileId, prompts: {} })),
       ]);
+      if (generation !== loadGeneration.current || activeProfileRef.current !== profileId) return;
 
       setConfigFiles(cfgData.files);
       setSecrets(cfgData.secrets || {});
       if (cfgData.files.length > 0) {
-        const initialFile = cfgData.files.find((f) => f.name === selectedConfigFile) || cfgData.files[0];
+        const initialFile = chooseProfileConfigFile(profileId, activeProfileRef.current, cfgData.files, previousFileName);
+        if (!initialFile) return;
         setSelectedConfigFile(initialFile.name);
         setConfigContent(initialFile.content);
         setParameterValues(valuesFromFile(initialFile));
@@ -63,18 +69,27 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
       setPrompts(promptMap);
       const promptKeys = Object.keys(promptMap);
       if (promptKeys.length > 0) {
-        const initialPrompt = promptKeys.includes(selectedPrompt) ? selectedPrompt : promptKeys[0];
+        const initialPrompt = promptKeys.includes(previousPromptName) ? previousPromptName : promptKeys[0];
         setSelectedPrompt(initialPrompt);
         setPromptContent(promptMap[initialPrompt] || '');
       }
     } catch (err: any) {
       setMessage({ text: `Không thể tải cấu hình: ${err.message}`, isError: true });
     }
-  }, [activeProfile]);
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    activeProfileRef.current = activeProfile;
+    setConfigFiles([]);
+    setSelectedConfigFile('');
+    setConfigContent('');
+    setParameterValues({});
+    setPrompts({});
+    setSelectedPrompt('');
+    setPromptContent('');
+    setSecrets({});
+    void loadData(activeProfile);
+  }, [activeProfile, loadData]);
 
   const handleSelectConfigFile = (name: string) => {
     setSelectedConfigFile(name);
@@ -106,7 +121,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
         text: `Đã cập nhật cấu hình '${selectedConfigFile}' thành công! (Git commit tự động)`,
         isError: false,
       });
-      loadData();
+      await loadData(activeProfile, selectedConfigFile, selectedPrompt);
     } catch (err: any) {
       setMessage({ text: `Lưu cấu hình thất bại: ${err.message}`, isError: true });
     } finally {
@@ -130,7 +145,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
         text: `Đã cập nhật prompt '${selectedPrompt}' thành công!`,
         isError: false,
       });
-      loadData();
+      await loadData(activeProfile, selectedConfigFile, selectedPrompt);
     } catch (err: any) {
       setMessage({ text: `Lưu prompt thất bại: ${err.message}`, isError: true });
     } finally {
