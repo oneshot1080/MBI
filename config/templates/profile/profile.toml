@@ -1,0 +1,7 @@
+[profile]
+id = "example"
+name = "Example Intelligence"
+domain = "Example Intelligence"
+description = "Replace this manifest when creating a profile."
+enabled = false
+config_version = 1

@@ -9,6 +9,9 @@ from types import MappingProxyType
 from typing import Literal, Mapping
 from zoneinfo import ZoneInfo
 
+from mbi.domain.models import JsonValue
+from mbi.domain.profile import ProfileMetadata
+
 RuntimeMode = Literal["triggered", "realtime"]
 ScheduleType = Literal["structured", "raw_calendar"]
 DispatchPolicy = Literal["immediate", "micro_batch"]
@@ -48,6 +51,14 @@ class RuntimeConfig:
     state_directory: Path
     work_directory: Path
     report_directory: Path
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeSettings:
+    database: Path
+    work_directory: Path
+    report_directory: Path
+    lock_directory: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +188,30 @@ class ProductionConfig:
     bundle_hash: str
 
 
+ServiceSettings = ServiceConfig
+ComponentSettings = ComponentConfig
+PipelineSettings = PipelineConfig
+ResilienceSettings = ResilienceConfig
+RetentionSettings = RetentionConfig
+IncidentSettings = IncidentPolicyConfig
+RuleSettings = RulesConfig
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileConfig:
+    metadata: ProfileMetadata
+    service: ServiceSettings
+    runtime: RuntimeSettings
+    components: ComponentSettings
+    providers: Mapping[str, Mapping[str, JsonValue]]
+    pipeline: PipelineSettings
+    resilience: ResilienceSettings
+    retention: RetentionSettings
+    incidents: IncidentSettings
+    rules: RuleSettings
+    bundle_hash: str
+
+
 __all__ = [
     "CodexProviderConfig",
     "ComponentConfig",
@@ -187,10 +222,12 @@ __all__ = [
     "ProvidersConfig",
     "RealtimeSchedule",
     "PipelineConfig",
+    "ProfileConfig",
     "RetentionConfig",
     "RuleDefinition",
     "RulesConfig",
     "RuntimeConfig",
+    "RuntimeSettings",
     "RuntimeMode",
     "ScheduleType",
     "ServiceConfig",

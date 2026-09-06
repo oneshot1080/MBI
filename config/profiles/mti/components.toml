@@ -1,0 +1,24 @@
+# ==============================================================================
+# @title: Cấu hình Thành phần Module & Plugins (Pluggable Architecture)
+# @description: Định nghĩa kiến trúc module và cắm ghép plugin cho toàn bộ pipeline, xác định adapter nguồn tin, engine AI phân tích, module hiển thị, module xuất bản và cơ chế lưu trữ.
+# ==============================================================================
+
+[components]
+# @doc: Plugin lấy dữ liệu nguồn vào (ví dụ: 'telegram' qua MTProto, 'discord', 'rss').
+source = "telegram"
+
+# @doc: Plugin động cơ trí tuệ nhân tạo dùng để phân tích trích xuất và tổng hợp tin (ví dụ: 'codex' CLI, 'opencode', 'claude', 'openai').
+analyzer = "codex"
+
+# @doc: Module định dạng và kết xuất nội dung báo cáo đầu ra (ví dụ: 'markdown').
+renderer = "markdown"
+
+# @doc: Plugin xuất bản và gửi báo cáo tới kênh tiếp nhận mục tiêu (ví dụ: 'telegram' Bot API).
+publisher = "telegram"
+
+# @doc: Công nghệ lưu trữ trạng thái xử lý và checkpoint (ví dụ: 'sqlite').
+state_store = "sqlite"
+
+# @doc: Module lưu trữ hồ sơ báo cáo đầu ra (ví dụ: 'filesystem' lưu trên đĩa cục bộ).
+report_store = "filesystem"
+

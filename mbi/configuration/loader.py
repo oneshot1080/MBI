@@ -15,6 +15,8 @@ from types import MappingProxyType
 from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mbi.configuration.discovery import discover_profiles, load_profile
+
 from .models import (
     CodexProviderConfig,
     ComponentConfig,
@@ -23,6 +25,7 @@ from .models import (
     IncidentPolicyConfig,
     PipelineConfig,
     ProductionConfig,
+    ProfileConfig,
     ProvidersConfig,
     RealtimeSchedule,
     ResilienceConfig,
@@ -31,6 +34,7 @@ from .models import (
     RulesConfig,
     RuntimeConfig,
     RuntimeMode,
+    RuntimeSettings,
     ScheduleType,
     ServiceConfig,
     TelegramProviderConfig,
@@ -65,6 +69,94 @@ _DAYS = {
         ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
     )
 }
+
+_PROFILE_FILES = (
+    "service",
+    "runtime",
+    "components",
+    "providers",
+    "pipeline",
+    "resilience",
+    "retention",
+    "incidents",
+    "rules",
+)
+
+
+def load_profile_config(
+    profile_directory: Path, environ: Mapping[str, str] | None = None
+) -> ProfileConfig:
+    """Load one complete profile without consulting parent defaults."""
+    environment = os.environ if environ is None else environ
+    metadata = load_profile(profile_directory.parent, profile_directory.name)
+    documents: dict[str, Mapping[str, Any]] = {}
+    hash_input: list[tuple[str, Mapping[str, Any]]] = []
+    for responsibility in _PROFILE_FILES:
+        filename = f"{responsibility}.toml"
+        document = _document(profile_directory / filename)
+        _unknown(filename, document, {responsibility})
+        documents[responsibility] = _table(document, responsibility)
+        hash_input.append((filename, document))
+
+    providers = _resolve_provider_values(documents["providers"], environment, "providers")
+    return ProfileConfig(
+        metadata=metadata,
+        service=_service(documents["service"]),
+        runtime=_profile_runtime(documents["runtime"]),
+        components=_components(documents["components"]),
+        providers=cast(Mapping[str, Mapping[str, Any]], _freeze(providers)),
+        pipeline=_pipeline(documents["pipeline"]),
+        resilience=_resilience(documents["resilience"]),
+        retention=_retention(documents["retention"]),
+        incidents=_incidents(documents["incidents"]),
+        rules=_rules_config(documents["rules"]),
+        bundle_hash=_hash({"profile": metadata.id}, hash_input),
+    )
+
+
+def load_platform_inventory(
+    profiles_root: Path, environ: Mapping[str, str] | None = None
+) -> tuple[ProfileConfig, ...]:
+    """Load enabled profiles and reject shared mutable runtime paths."""
+    configs = tuple(
+        load_profile_config(profiles_root / profile.id, environ)
+        for profile in discover_profiles(profiles_root)
+        if profile.enabled
+    )
+    _validate_runtime_path_uniqueness(configs)
+    return configs
+
+
+def _validate_runtime_path_uniqueness(configs: tuple[ProfileConfig, ...]) -> None:
+    for attribute in ("database", "work_directory", "report_directory", "lock_directory"):
+        owners: dict[Path, str] = {}
+        for config in configs:
+            path = getattr(config.runtime, attribute).resolve()
+            if path in owners:
+                label = "database path" if attribute == "database" else attribute.replace("_", " ")
+                raise ConfigValueError(
+                    f"{label} is shared by profiles {owners[path]} and {config.metadata.id}"
+                )
+            owners[path] = config.metadata.id
+
+
+def _resolve_provider_values(value: Any, environment: Mapping[str, str], path: str) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _resolve_provider_values(item, environment, f"{path}.{key}")
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _resolve_provider_values(item, environment, f"{path}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    if isinstance(value, str) and (match := _ENV.fullmatch(value)):
+        try:
+            return environment[match.group(1)]
+        except KeyError as error:
+            raise ConfigValueError(f"{path}: missing environment variable {match.group(1)}") from error
+    return value
 
 
 def load_production_config(
@@ -287,6 +379,18 @@ def _runtime(raw: Mapping[str, Any]) -> RuntimeConfig:
         Path(_string(raw, "state_directory", "runtime.state_directory")),
         Path(_string(raw, "work_directory", "runtime.work_directory")),
         Path(_string(raw, "report_directory", "runtime.report_directory")),
+    )
+
+
+def _profile_runtime(raw: Mapping[str, Any]) -> RuntimeSettings:
+    _unknown(
+        "runtime", raw, {"database", "work_directory", "report_directory", "lock_directory"}
+    )
+    return RuntimeSettings(
+        Path(_string(raw, "database", "runtime.database")),
+        Path(_string(raw, "work_directory", "runtime.work_directory")),
+        Path(_string(raw, "report_directory", "runtime.report_directory")),
+        Path(_string(raw, "lock_directory", "runtime.lock_directory")),
     )
 
 

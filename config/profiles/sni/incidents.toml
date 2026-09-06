@@ -1,0 +1,44 @@
+# ==============================================================================
+# @title: Cấu hình Tương quan & Vòng đời Sự việc (Incident Tracking & Lifecycle)
+# @description: Quản lý cơ chế hợp nhất và theo dõi vòng đời sự việc an ninh mạng, cấu hình ngưỡng nhận dạng tương đồng, thời gian sống (TTL) của các chiến dịch tấn công và định nghĩa các sự kiện trọng yếu (Material Facts).
+# ==============================================================================
+
+[incidents]
+# @doc: Chế độ hoạt động của module theo dõi sự việc ('shadow': ghi nhận song song; 'active': kích hoạt đầy đủ).
+mode = "enforce"
+
+# @doc: Ngưỡng tin cậy (0.0 - 1.0) để AI xác định hai tin nhắn khác nhau cùng mô tả một sự việc duy nhất (mặc định: 0.95).
+identity_threshold = 0.95
+
+# @doc: Ngưỡng tin cậy xác định tin tức trùng lặp hoàn toàn để loại bỏ khỏi thông báo (mặc định: 0.98).
+duplicate_threshold = 0.98
+
+# @doc: Thời gian theo dõi (ngày) đối với các sự việc dạng tấn công mạng cụ thể (mặc định: 90 ngày).
+attack_ttl_days = 90
+
+# @doc: Thời gian theo dõi (ngày) đối với các chiến dịch tấn công kéo dài (mặc định: 180 ngày).
+campaign_ttl_days = 180
+
+# @doc: Thời gian theo dõi mặc định cho các sự việc an ninh chung khác (mặc định: 30 ngày).
+generic_ttl_days = 30
+
+# @doc: Danh sách các domain nguồn tin có thẩm quyền cao nhất được tin cậy tuyệt đối để xác thực sự việc.
+authoritative_sources = ["cisa.gov", "cert.gov.vn"]
+
+# @doc: Danh sách các loại sự kiện trọng yếu kích hoạt việc cập nhật hồ sơ sự việc.
+material_fact_types = [
+  "public_poc",
+  "kev",
+  "active_exploitation",
+  "patch_workaround",
+  "new_victim_product",
+  "exfiltration_leak",
+  "scope_impact",
+  "attribution_ioc_ttp",
+  "recovery_status",
+  "authoritative_confirmation",
+]
+
+[incidents.entity_aliases]
+# @doc: Bảng từ điển đồng nghĩa của các thực thể nhóm tấn công hoặc mã độc để hợp nhất tên gọi.
+"lockbit 3.0" = "lockbit"
