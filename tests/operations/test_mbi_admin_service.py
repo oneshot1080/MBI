@@ -42,6 +42,8 @@ def test_admin_service_is_tailscale_bound_and_hardened() -> None:
         "ReadWritePaths=/var/lib/mbi /etc/systemd/system /var/backups/mbi /var/log/mbi" in unit
         or "ReadWritePaths=/var/lib/mbi" in unit
     )
+    assert "/var/lib/mti" in unit
+    assert "/var/lib/sni" in unit
     assert "NoNewPrivileges=true" not in unit  # sudo needs setuid elevation
     assert "RestrictSUIDSGID=true" not in unit  # sudo needs setuid elevation
     assert "0.0.0.0" not in unit
