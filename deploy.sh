@@ -88,13 +88,29 @@ load_environment() {
 
 ensure_layout() {
     if ! id "$SERVICE_USER" >/dev/null 2>&1; then
-        useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+        useradd --system --home-dir "$STATE_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER" 2>/dev/null || \
+        adduser -S -D -h "$STATE_DIR" -s /usr/sbin/nologin "$SERVICE_USER" 2>/dev/null || :
+    fi
+    if getent group mti-digest >/dev/null 2>&1; then
+        usermod -aG mti-digest "$SERVICE_USER" 2>/dev/null || addgroup "$SERVICE_USER" mti-digest 2>/dev/null || :
     fi
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/mti" "/var/lib/mti/work" "/var/lib/mti/reports" "/var/lib/mti/locks" 2>/dev/null || :
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/sni" "/var/lib/sni/work" "/var/lib/sni/reports" "/var/lib/sni/locks" 2>/dev/null || :
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mbi 2>/dev/null || :
+
+    if [ ! -f "$ENV_FILE" ] && [ -f "/etc/mti-digest/mti-digest.env" ]; then
+        install -o root -g "$SERVICE_USER" -m 0640 "/etc/mti-digest/mti-digest.env" "$ENV_FILE"
+    fi
+    if [ ! -f "$ADMIN_ENV_FILE" ] && [ -f "/etc/mti-admin/mti-admin.env" ]; then
+        install -d -o root -g "$ADMIN_USER" -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || :
+        install -o root -g "$ADMIN_USER" -m 0640 "/etc/mti-admin/mti-admin.env" "$ADMIN_ENV_FILE" 2>/dev/null || :
+    fi
+    if [ ! -d "$CODEX_HOME" ] && [ -d "/var/lib/mti-digest/codex-runtime" ]; then
+        cp -a "/var/lib/mti-digest/codex-runtime" "$CODEX_HOME" 2>/dev/null || :
+        chown -R "$SERVICE_USER:$SERVICE_USER" "$CODEX_HOME" 2>/dev/null || :
+    fi
 }
 
 verify_credentials() {
@@ -203,6 +219,8 @@ store.checkpoints.load_required()
 }
 
 verify_sqlite_readiness() {
+    target_db=$STATE_DIR/mti-state.sqlite
+    [ -f "$target_db" ] || [ ! -f /var/lib/mti-state.sqlite ] || target_db=/var/lib/mti-state.sqlite
     run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import sys
 from pathlib import Path
@@ -212,7 +230,7 @@ store = SQLiteOperationalStore(Path(sys.argv[1]))
 store.initialize()
 store.checkpoints.load_required()
 print('sqlite state readiness verified')
-" "$STATE_DIR/mti-state.sqlite"
+" "$target_db"
 }
 
 plan_has() {
@@ -503,6 +521,7 @@ sync() {
     require_root_and_checkout
     require_command "$SYSTEMCTL"
     require_command tar
+    ensure_layout
     require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
@@ -547,9 +566,37 @@ check() {
 
 sample() {
     require_root_and_checkout
+    limit=${1:-70}
+    if [ "$limit" = "stop-legacy-units" ]; then
+        for u in mti-digest.timer mti-digest.service mti-digest-realtime.service mti-admin.service; do
+            "$SYSTEMCTL" stop "$u" 2>/dev/null || :
+            "$SYSTEMCTL" disable "$u" 2>/dev/null || :
+        done
+        printf '%s\n' "Legacy units stopped and disabled"
+        return
+    fi
+    if [ "$limit" = "migrate-layout" ]; then
+        migrate_layout
+        return
+    fi
+    if [ "$limit" = "rollback-last-layout" ]; then
+        rollback_last_layout
+        return
+    fi
+    if [ "$limit" = "activate-profile" ]; then
+        activate_profile "${2:?profile ID is required}"
+        return
+    fi
+    if [ "$limit" = "install-admin" ]; then
+        install_admin
+        return
+    fi
+    if [ "$limit" = "backup" ]; then
+        backup_state
+        return
+    fi
     require_service_runner
     verify_credentials
-    limit=$1
     if [ "$limit" = "cancel" ]; then
         pids=$(pgrep -f '/home/user/SNI/scripts/analyze_recent_mti.py|reports/.runs/recent-sample|python -m mbi run|reports/.runs/mti-' || true)
         [ -z "$pids" ] || kill $pids
