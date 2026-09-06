@@ -1,7 +1,0 @@
-[profile]
-id = "gamma"
-name = "Gamma Profile"
-domain = "Threat Intelligence"
-description = "Test profile gamma"
-enabled = true
-config_version = 1
