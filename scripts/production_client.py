@@ -26,13 +26,11 @@ def load_profile_application(
     profile_id: str,
     environ: Mapping[str, str],
     *,
-    storage_path: Path | None = None,
-    base_dir: Path | None = None,
+    config_root: Path = Path("config/profiles"),
 ) -> Application:
     """Load a profile by ID and assemble its configured application."""
     return build_profile_application(
         profile_id,
         environ,
-        storage_path=storage_path,
-        base_dir=base_dir,
+        config_root=config_root,
     )

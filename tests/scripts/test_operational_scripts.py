@@ -7,18 +7,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import analyze_recent_mti, rebase_recent_mti
+from scripts import analyze_recent, rebase_recent
 
 
 @pytest.mark.parametrize(
     "script",
     (
-        "analyze_recent_mti.py",
-        "export_unread_mti.py",
-        "rebase_recent_mti.py",
+        "analyze_recent.py",
+        "export_unread.py",
+        "rebase_recent.py",
         "reset_checkpoint_to_latest.py",
         "check_production_readiness.py",
         "setup_telegram_session.py",
+        "mbi_admin_privileged.py",
     ),
 )
 def test_operational_scripts_expose_network_free_help(script: str) -> None:
@@ -39,16 +40,16 @@ async def test_rebase_delegates_the_atomic_operation_to_the_composed_application
 ) -> None:
     rebased: list[int] = []
 
-    async def rebase_recent(limit: int) -> tuple[int, int, int]:
+    async def rebase_recent_fn(limit: int) -> tuple[int, int, int]:
         rebased.append(limit)
         return 20, 6, 2
 
     application = SimpleNamespace(
-        rebase_recent=rebase_recent,
+        rebase_recent=rebase_recent_fn,
     )
-    monkeypatch.setattr(rebase_recent_mti, "load_application", lambda *_: application)
+    monkeypatch.setattr(rebase_recent, "load_profile_application", lambda *_: application)
 
-    checkpoint = await rebase_recent_mti.rebase(Path("production.toml"), 3, tmp_path / ".env")
+    checkpoint = await rebase_recent.rebase("mti", 3, tmp_path / ".env")
 
     assert checkpoint == 6
     assert rebased == [3]
@@ -70,9 +71,9 @@ async def test_reset_checkpoint_delegates_to_the_composed_application(
     )
     from scripts import reset_checkpoint_to_latest as reset_script
 
-    monkeypatch.setattr(reset_script, "load_application", lambda *_: application)
+    monkeypatch.setattr(reset_script, "load_profile_application", lambda *_: application)
 
-    checkpoint = await reset_script.reset_to_latest(Path("production.toml"), tmp_path / ".env")
+    checkpoint = await reset_script.reset_to_latest("mti", tmp_path / ".env")
 
     assert checkpoint == 65620
     assert called is True
@@ -84,18 +85,18 @@ async def test_recent_sample_delegates_analysis_to_the_composed_application(
 ) -> None:
     seen: list[tuple[int, Path]] = []
 
-    async def analyze_recent(limit: int, output: Path) -> int:
+    async def analyze_recent_fn(limit: int, output: Path) -> int:
         seen.append((limit, output))
         return 2
 
     monkeypatch.setattr(
-        analyze_recent_mti,
-        "load_application",
-        lambda *_: SimpleNamespace(analyze_recent=analyze_recent),
+        analyze_recent,
+        "load_profile_application",
+        lambda *_: SimpleNamespace(analyze_recent=analyze_recent_fn),
     )
 
-    count = await analyze_recent_mti.analyze(
-        Path("production.toml"), tmp_path / "sample.md", 2, {}, tmp_path / ".env"
+    count = await analyze_recent.analyze(
+        "mti", tmp_path / "sample.md", 2, {}, tmp_path / ".env"
     )
 
     assert count == 2

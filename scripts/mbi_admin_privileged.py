@@ -31,6 +31,9 @@ def parse_exact_action(
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one fixed subprocess vector without invoking a shell."""
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] in ("-h", "--help"):
+        print(f"usage: mbi_admin_privileged.py [{'|'.join(sorted(ALLOWED_ACTIONS))}]")
+        return 0
     try:
         action = parse_exact_action(arguments)
     except ValueError:

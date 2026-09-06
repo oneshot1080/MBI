@@ -10,7 +10,7 @@ import pytest
 
 from mbi.domain.models import Message
 from mbi.errors import SourceError
-from scripts.export_unread_mti import export, load_environment, render_markdown
+from scripts.export_unread import export, load_environment, render_markdown
 
 
 def message(message_id: int) -> Message:
@@ -58,7 +58,7 @@ def test_load_environment_reads_dotenv_and_preserves_process_values(tmp_path) ->
 
 def test_export_script_can_show_help_when_invoked_directly() -> None:
     result = subprocess.run(
-        [sys.executable, "scripts/export_unread_mti.py", "--help"],
+        [sys.executable, "scripts/export_unread.py", "--help"],
         capture_output=True,
         text=True,
         check=False,
@@ -71,14 +71,16 @@ def test_export_script_can_show_help_when_invoked_directly() -> None:
 @pytest.mark.asyncio
 async def test_export_writes_only_after_successful_fetch(tmp_path, monkeypatch) -> None:
     application = Mock()
+    application.profile = Mock(name="mti", id="mti")
+    application.profile.name = "MTI"
     application.unread_messages = AsyncMock(return_value=(message(5),))
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
+        "scripts.production_client.load_profile_application", lambda _profile, _environ: application
     )
     output = tmp_path / "unread.md"
 
     result = await export(
-        Path("config.toml"),
+        "mti",
         output,
         {},
         lambda: datetime(2026, 7, 22, tzinfo=UTC),
@@ -93,13 +95,15 @@ async def test_export_uses_the_composed_application_for_unread_messages(
     tmp_path, monkeypatch
 ) -> None:
     application = Mock()
+    application.profile = Mock(name="mti", id="mti")
+    application.profile.name = "MTI"
     application.unread_messages = AsyncMock(return_value=())
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
+        "scripts.production_client.load_profile_application", lambda _profile, _environ: application
     )
     output = tmp_path / "unread.md"
 
-    await export(Path("config.toml"), output, {})
+    await export("mti", output, {})
 
     application.unread_messages.assert_awaited_once_with()
 
@@ -107,15 +111,16 @@ async def test_export_uses_the_composed_application_for_unread_messages(
 @pytest.mark.asyncio
 async def test_export_does_not_create_output_when_fetch_fails(tmp_path, monkeypatch) -> None:
     application = Mock()
+    application.profile = Mock(name="mti", id="mti")
     application.unread_messages = AsyncMock(side_effect=SourceError("offline"))
     monkeypatch.setattr(
-        "scripts.export_unread_mti.load_application", lambda _path, _environ: application
+        "scripts.production_client.load_profile_application", lambda _profile, _environ: application
     )
     output = tmp_path / "unread.md"
 
     with pytest.raises(SourceError):
         await export(
-            Path("config.toml"),
+            "mti",
             output,
             {},
             lambda: datetime(2026, 7, 22, tzinfo=UTC),

@@ -35,4 +35,4 @@ def test_load_profile_application_delegates_to_composition(monkeypatch) -> None:
 
     result = load_profile_application("sni", {"VAR": "val"})
     assert result is expected_app
-    assert seen == [("sni", {"VAR": "val"}, {"storage_path": None, "base_dir": None})]
+    assert seen == [("sni", {"VAR": "val"}, {"config_root": Path("config/profiles")})]

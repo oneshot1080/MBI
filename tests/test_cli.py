@@ -58,6 +58,7 @@ def cli():
         environ={"MTI_STATE_DIR": "state"},
         load_config=load_config,
         load_application=load_application,
+        load_profile_application=load_application,
         compile_deployment=Mock(),
         stdout=stdout,
         stderr=stderr,
@@ -66,9 +67,20 @@ def cli():
     return deps, application, load_application, load_config, stdout, stderr
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["validate", "status", "bootstrap", "run", "realtime", "probe-delivery"],
+)
+def test_profile_operation_requires_profile(command: str) -> None:
+    deps = CliDependencies(stdout=StringIO(), stderr=StringIO())
+    result = main([command], deps)
+    assert result == 2
+    assert "--profile is required" in deps.stderr.getvalue()
+
+
 def test_validate_loads_config_once_and_calls_no_runtime_operation(cli) -> None:
     deps, application, load_application, _load_config, stdout, _stderr = cli
-    assert main(["validate", "--config", "config/production.toml"], deps) == 0
+    assert main(["validate", "--profile", "mti"], deps) == 0
     load_application.assert_called_once()
     application.run.assert_not_awaited()
     assert "configuration valid" in stdout.getvalue()
@@ -76,21 +88,21 @@ def test_validate_loads_config_once_and_calls_no_runtime_operation(cli) -> None:
 
 def test_run_dispatches_to_immutable_application_with_dry_run(cli) -> None:
     deps, application, _load_application, _load_config, stdout, _stderr = cli
-    assert main(["run", "--dry-run", "--config", "config/production.toml"], deps) == 0
+    assert main(["run", "--dry-run", "--profile", "mti"], deps) == 0
     application.run.assert_awaited_once_with(dry_run=True)
     assert "run delivered: run-1" in stdout.getvalue()
 
 
 def test_bootstrap_dispatches_to_application(cli) -> None:
     deps, application, _load_application, _load_config, stdout, _stderr = cli
-    assert main(["bootstrap", "--config", "config/production.toml"], deps) == 0
+    assert main(["bootstrap", "--profile", "mti"], deps) == 0
     application.bootstrap.assert_awaited_once_with()
     assert "checkpoint 99" in stdout.getvalue()
 
 
 def test_probe_does_not_call_run_or_source(cli) -> None:
     deps, application, _load_application, _load_config, stdout, _stderr = cli
-    assert main(["probe-delivery", "--config", "config/production.toml"], deps) == 0
+    assert main(["probe-delivery", "--profile", "mti"], deps) == 0
     application.probe.assert_awaited_once_with()
     application.run.assert_not_awaited()
     assert "delivery probe complete" in stdout.getvalue()
@@ -130,28 +142,27 @@ async def test_realtime_signal_cancels_runtime_and_waits_for_cleanup(monkeypatch
     assert signal.SIGTERM in removed
 
 
-def test_status_does_not_require_configuration(cli, tmp_path: Path) -> None:
-    deps, _application, load_application, load_config, stdout, _stderr = cli
-    deps.environ = {"MTI_STATE_DIR": str(tmp_path)}
-    assert main(["status"], deps) == 0
-    load_application.assert_not_called()
-    load_config.assert_not_called()
+def test_status_reports_uninitialized_for_clean_profile(cli, tmp_path: Path) -> None:
+    deps, application, load_application, _load_config, stdout, _stderr = cli
+    application.config = SimpleNamespace(runtime=SimpleNamespace(database=tmp_path / "missing.sqlite"))
+    assert main(["status", "--profile", "mti"], deps) == 0
+    load_application.assert_called_once()
     assert "checkpoint: uninitialized" in stdout.getvalue()
     assert "next_run: managed by systemd deployment plan" in stdout.getvalue()
 
 
-def test_status_uses_state_directory_from_optional_configuration(cli, tmp_path: Path) -> None:
-    deps, application, load_application, load_config, stdout, _stderr = cli
-    (tmp_path / "state.json").write_text(
-        '{"last_processed_message_id":63792,"updated_at":"2026-07-29T09:00:00Z"}',
-        encoding="utf-8",
-    )
-    load_config.return_value = SimpleNamespace(runtime=SimpleNamespace(state_directory=tmp_path))
+def test_status_reads_checkpoint_from_profile_database(cli, tmp_path: Path) -> None:
+    deps, application, load_application, _load_config, stdout, _stderr = cli
+    db_path = tmp_path / "mti-state.sqlite"
+    from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 
-    assert main(["status", "--config", "config/production.toml"], deps) == 0
+    store = SQLiteOperationalStore(db_path)
+    store.initialize()
+    store.checkpoints.put(Checkpoint(63792))
+    application.config = SimpleNamespace(runtime=SimpleNamespace(database=db_path))
 
-    load_application.assert_not_called()
-    load_config.assert_called_once()
+    assert main(["status", "--profile", "mti"], deps) == 0
+    load_application.assert_called_once()
     assert "checkpoint: 63792" in stdout.getvalue()
 
 
@@ -358,7 +369,7 @@ def test_compile_deployment_keeps_final_directory_empty_when_staging_write_fails
 def test_cli_maps_domain_failures_to_stable_exit_codes(cli, error, expected) -> None:
     deps, application, _load_application, _load_config, _stdout, stderr = cli
     application.run.side_effect = error
-    assert main(["run", "--config", "config/production.toml"], deps) == expected
+    assert main(["run", "--profile", "mti"], deps) == expected
     assert str(error) in stderr.getvalue()
 
 
@@ -566,6 +577,11 @@ def test_cli_run_with_profile_flag_falls_back_to_load_application(cli) -> None:
 
 def test_cli_run_with_unknown_profile(cli) -> None:
     deps, _application, _load_application, _load_config, _stdout, stderr = cli
-    exit_code = main(["run", "--profile", "unknown_profile_abc"], deps)
+    unmocked_deps = CliDependencies(
+        environ=deps.environ,
+        stdout=deps.stdout,
+        stderr=deps.stderr,
+    )
+    exit_code = main(["run", "--profile", "unknown_profile_abc"], unmocked_deps)
     assert exit_code != 0
-    assert "unknown channel profile" in stderr.getvalue()
+    assert "unknown profile" in stderr.getvalue()

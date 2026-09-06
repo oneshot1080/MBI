@@ -23,9 +23,10 @@ from mbi.application.incident_ports import (
     IncidentAuditReader,
 )
 from mbi.composition.application import build_application, build_profile_application
-from mbi.composition.builtins import open_audit_reader, run_state_migration
-from mbi.configuration.loader import load_production_config
-from mbi.configuration.models import ProductionConfig
+from mbi.composition.builtins import run_state_migration
+from mbi.configuration.discovery import discover_profiles, load_profile
+from mbi.configuration.loader import load_production_config, load_profile_config
+from mbi.configuration.models import ProductionConfig, ProfileConfig
 from mbi.deployment.systemd_compiler import SystemdCompiler
 from mbi.domain.models import Checkpoint, RunOutcome
 from mbi.errors import (
@@ -101,37 +102,29 @@ class CliDependencies:
 
 
 def _handle_profiles_command(dependencies: CliDependencies) -> int:
-    profiles_list = load_profiles()
+    profiles_list = discover_profiles(Path("config/profiles"))
     lines = [
-        f"{'ID':<10} {'STATUS':<10} {'DOMAIN':<32} {'RULES':<25} {'CONFIG'}",
-        "-" * 95,
+        f"{'ID':<10} {'STATUS':<10} {'DOMAIN':<32} {'NAME'}",
+        "-" * 80,
     ]
     for p in profiles_list:
-        lines.append(
-            f"{p.id:<10} {p.status:<10} {p.domain:<32} {p.ruleset_file:<25} {p.config_file}"
-        )
+        status = "enabled" if p.enabled else "disabled"
+        lines.append(f"{p.id:<10} {status:<10} {p.domain:<32} {p.name}")
     _write(dependencies.stdout, "\n".join(lines))
     return EXIT_OK
 
 
-def _resolve_cli_paths(
-    arguments: argparse.Namespace, parser: argparse.ArgumentParser
-) -> tuple[str | None, Path | None]:
-    profile_id: str | None = getattr(arguments, "profile", None)
-    command: str = arguments.command
-    config_path: Path | None = None
-    if profile_id:
-        profile_obj = get_profile(profile_id)
-        if profile_obj is None:
-            raise ConfigError(f"unknown channel profile: {profile_id}")
-        config_path = resolve_profile_config_path(profile_obj)
-    elif getattr(arguments, "config", None) is not None:
-        config_path = Path(arguments.config)
-    elif command in ("status", "incident-status", "incident-show", "incident-explain"):
-        config_path = None
-    else:
-        parser.error("either --config or --profile is required")
-    return profile_id, config_path
+def _require_profile(
+    arguments: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    deps: CliDependencies | None = None,
+) -> str:
+    profile_id = getattr(arguments, "profile", None)
+    if not profile_id:
+        if deps is not None:
+            _write(deps.stderr, f"{parser.prog}: error: --profile is required")
+        parser.error("--profile is required")
+    return str(profile_id)
 
 
 def _dispatch_application_command(
@@ -172,26 +165,26 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
         if command == "profiles":
             return _handle_profiles_command(dependencies)
 
-        profile_id, config_path = _resolve_cli_paths(arguments, parser)
-
-        if command == "status":
-            state_dir = _state_dir(dependencies.environ)
+        if command == "compile-deployment":
+            config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
+            profile_id = getattr(arguments, "profile", None)
             if config_path is not None:
                 config = dependencies.load_config(config_path, dependencies.environ)
-                state_dir = config.runtime.state_directory
-            _print_status(dependencies, state_dir)
-            return EXIT_OK
-        if command in ("incident-status", "incident-show", "incident-explain"):
-            return _run_incident_command(dependencies, arguments, config_path=config_path)
-
-        assert config_path is not None
-        if command == "compile-deployment":
-            config = dependencies.load_config(config_path, dependencies.environ)
+            elif profile_id:
+                app = (dependencies.load_profile_application or build_profile_application)(
+                    profile_id, dependencies.environ
+                )
+                config = app.config
+            else:
+                parser.error("either --config or --profile is required")
             (dependencies.compile_deployment or _compile_deployment)(config, Path(arguments.output))
             _write(dependencies.stdout, "deployment plan compiled")
             return EXIT_OK
+
         if command == "migrate-state":
-            dependencies.load_config(config_path, dependencies.environ)
+            config_path = Path(arguments.config) if getattr(arguments, "config", None) else None
+            if config_path is not None:
+                dependencies.load_config(config_path, dependencies.environ)
             result = (dependencies.migrate_state or run_state_migration)(
                 Path(arguments.source), Path(arguments.backup), Path(arguments.output)
             )
@@ -202,10 +195,36 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
             )
             return EXIT_OK
 
-        if profile_id and dependencies.load_profile_application is not None:
+        profile_id = _require_profile(arguments, parser, dependencies)
+
+        if dependencies.load_profile_application is not None:
             application = dependencies.load_profile_application(profile_id, dependencies.environ)
+        elif dependencies.load_application is not None:
+            application = dependencies.load_application(profile_id, dependencies.environ)
         else:
-            application = dependencies.load_application(config_path, dependencies.environ)
+            application = build_profile_application(profile_id, dependencies.environ)
+
+        if command == "status":
+            state_dir = (
+                application.config.runtime.database.parent
+                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
+                else _state_dir(dependencies.environ)
+            )
+            db_path = (
+                application.config.runtime.database
+                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
+                else None
+            )
+            _print_status(dependencies, state_dir, database_path=db_path)
+            return EXIT_OK
+
+        if command in ("incident-status", "incident-show", "incident-explain"):
+            db_path = getattr(arguments, "state_db", None) or (
+                application.config.runtime.database
+                if hasattr(application.config, "runtime") and hasattr(application.config.runtime, "database")
+                else None
+            )
+            return _run_incident_command(dependencies, arguments, database_path=db_path)
 
         _dispatch_application_command(command, application, arguments, dependencies)
         return EXIT_OK
@@ -238,7 +257,7 @@ async def _run_realtime(application: ApplicationOperations) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mti-digest", description="MBI Multi-Channel Telegram Intelligence Digest"
+        prog="mbi", description="MBI Profile-First Intelligence Platform"
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
@@ -258,42 +277,21 @@ def _parser() -> argparse.ArgumentParser:
         command = subcommands.add_parser(name, help=help_text)
         if name == "profiles":
             continue
-        if name in ("status", "incident-status", "incident-show", "incident-explain"):
-            command.add_argument(
-                "--config",
-                type=Path,
-                required=False,
-                help="optional production config used to locate state",
-            )
-            command.add_argument(
-                "--profile",
-                "-p",
-                type=str,
-                required=False,
-                help="channel profile ID to target (e.g. mti, sni)",
-            )
-            command.add_argument(
-                "--state-db",
-                type=Path,
-                required=False,
-                help="explicit sqlite database path, overrides config and environment",
-            )
-        else:
+        if name == "compile-deployment":
             command.add_argument(
                 "--config", type=Path, required=False, help="production config entrypoint"
             )
             command.add_argument(
-                "--profile",
-                "-p",
-                type=str,
-                required=False,
-                help="channel profile ID to target (e.g. mti, sni)",
+                "--profile", "-p", type=str, required=False, help="channel profile ID"
             )
-        if name == "compile-deployment":
             command.add_argument(
                 "--output", type=Path, required=True, help="empty output directory"
             )
+            continue
         if name == "migrate-state":
+            command.add_argument(
+                "--config", type=Path, required=False, help="production config entrypoint"
+            )
             command.add_argument(
                 "--source", type=Path, required=True, help="legacy filesystem state directory"
             )
@@ -305,6 +303,21 @@ def _parser() -> argparse.ArgumentParser:
             )
             command.add_argument(
                 "--output", type=Path, required=True, help="target sqlite database path"
+            )
+            continue
+        command.add_argument(
+            "--profile",
+            "-p",
+            type=str,
+            default=None,
+            help="channel profile ID (e.g. mti, sni)",
+        )
+        if name in ("status", "incident-status", "incident-show", "incident-explain"):
+            command.add_argument(
+                "--state-db",
+                type=Path,
+                required=False,
+                help="explicit sqlite database path, overrides config and environment",
             )
         if name == "run":
             command.add_argument(
@@ -463,9 +476,11 @@ def _print_incident_explain(
     _write(deps.stdout, f"material_facts: {facts}")
 
 
-def _print_status(deps: CliDependencies, state_dir: Path) -> None:
+def _print_status(
+    deps: CliDependencies, state_dir: Path, database_path: Path | None = None
+) -> None:
     state_path = state_dir / "state.json"
-    sqlite_path = state_dir / _SQLITE_STATE_FILENAME
+    sqlite_path = database_path or (state_dir / _SQLITE_STATE_FILENAME)
     checkpoint = "uninitialized"
     if sqlite_path.is_file():
         from mbi.adapters.state.sqlite_store import read_checkpoint_message_id

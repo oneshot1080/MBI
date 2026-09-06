@@ -84,24 +84,20 @@ def _fenced_text(text: str) -> str:
 
 
 async def export(
-    config_path: Path,
+    profile_id: str,
     output_path: Path,
     environ: Mapping[str, str],
     clock: Clock = lambda: datetime.now(UTC),
     dotenv_path: Path | None = None,
-    profile_id: str | None = None,
 ) -> int:
     """Fetch unread messages and write the snapshot after a successful fetch."""
     environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
-    if profile_id:
-        from scripts.production_client import load_profile_application
+    from scripts.production_client import load_profile_application
 
-        app = load_profile_application(profile_id, environment)
-    else:
-        app = load_application(config_path, environment)
+    app = load_profile_application(profile_id, environment)
     records = await app.unread_messages()
-    channel_name = app.profile.name if app.profile else "MTI"
-    title = f"Unread {channel_name} Messages" if app.profile else "Unread MTI Messages"
+    channel_name = app.profile.name if app.profile else profile_id
+    title = f"Unread {channel_name} Messages"
     markdown = render_markdown(records, clock(), title=title)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(markdown, encoding="utf-8")
@@ -110,12 +106,11 @@ async def export(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export unread Telegram messages to Markdown")
-    parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
     parser.add_argument(
         "--profile",
         "-p",
         type=str,
-        default=None,
+        required=True,
         help="channel profile ID (e.g. mti, sni)",
     )
     parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
@@ -124,11 +119,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = asyncio.run(
             export(
-                args.config,
+                args.profile,
                 args.output,
                 os.environ,
                 dotenv_path=args.env_file,
-                profile_id=args.profile,
             )
         )
     except Exception as error:
