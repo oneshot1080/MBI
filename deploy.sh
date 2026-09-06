@@ -97,6 +97,7 @@ ensure_layout() {
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/mti" "/var/lib/mti/work" "/var/lib/mti/reports" "/var/lib/mti/locks" 2>/dev/null || :
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/sni" "/var/lib/sni/work" "/var/lib/sni/reports" "/var/lib/sni/locks" 2>/dev/null || :
+    chmod -R g+rwX "/var/lib/mti" "/var/lib/sni" 2>/dev/null || :
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mbi 2>/dev/null || :
 

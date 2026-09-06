@@ -268,11 +268,16 @@ async def list_profile_reports(request: Request) -> JSONResponse:
 
     reports = []
     if reports_dir.is_dir():
-        for doc in sorted(reports_dir.glob("*.docx"), reverse=True):
-            reports.append({
-                "filename": doc.name,
-                "path": str(doc),
-                "size": doc.stat().st_size,
-                "modified": doc.stat().st_mtime,
-            })
+        for doc in sorted(
+            reports_dir.iterdir(),
+            key=lambda p: p.stat().st_mtime if p.is_file() else 0,
+            reverse=True,
+        ):
+            if doc.is_file() and doc.suffix.lower() in [".md", ".docx", ".pdf"]:
+                reports.append({
+                    "filename": doc.name,
+                    "path": str(doc),
+                    "size": doc.stat().st_size,
+                    "modified": doc.stat().st_mtime,
+                })
     return JSONResponse({"profile_id": profile_id, "reports": reports})
