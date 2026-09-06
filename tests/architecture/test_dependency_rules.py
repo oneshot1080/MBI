@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
@@ -24,10 +25,38 @@ LEGACY_IMPORTS = frozenset(f"mbi.{module.removesuffix('.py')}" for module in LEG
 
 
 def _tracked_python_and_toml_text() -> str:
-    paths = (
-        path for path in (*ROOT.rglob("*.py"), *ROOT.rglob("*.toml")) if path != Path(__file__)
-    )
-    return "\n".join(path.read_text(encoding="utf-8") for path in paths)
+    this_file = Path(__file__).resolve()
+    try:
+        raw = subprocess.check_output(
+            ["git", "ls-files", "*.py", "*.toml"],
+            cwd=ROOT,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        paths = [ROOT / line.strip() for line in raw.splitlines() if line.strip()]
+        return "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in paths
+            if path.resolve() != this_file and path.is_file()
+        )
+    except Exception:
+        ignored_parts = {
+            ".venv",
+            "node_modules",
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            ".ruff_cache",
+            "build",
+            "dist",
+        }
+        fallback_paths = (
+            path
+            for path in (*ROOT.rglob("*.py"), *ROOT.rglob("*.toml"))
+            if path.resolve() != this_file
+            and not any(part in ignored_parts or part.startswith(".") for part in path.parts)
+        )
+        return "\n".join(path.read_text(encoding="utf-8") for path in fallback_paths)
 
 
 def test_platform_uses_mbi_package_name() -> None:
