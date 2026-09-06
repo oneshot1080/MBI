@@ -1,0 +1,5 @@
+[resilience]
+codex_timeout_seconds = 600
+codex_max_attempts = 1
+delivery_max_attempts = 3
+delivery_retry_delay_seconds = 2.0
