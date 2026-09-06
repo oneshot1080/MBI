@@ -615,6 +615,16 @@ sample() {
         backup_state
         return
     fi
+    if [ "$limit" = "probe-delivery" ]; then
+        target_profile=${2:-mti}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi probe-delivery --profile "$target_profile"
+        return
+    fi
+    if [ "$limit" = "status-profile" ]; then
+        target_profile=${2:-mti}
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi status --profile "$target_profile"
+        return
+    fi
     require_service_runner
     verify_credentials
     if [ "$limit" = "cancel" ]; then
