@@ -22,9 +22,9 @@ Không đọc repository theo thứ tự alphabet. Đọc từ abstraction cao x
 ### Buổi 1: hiểu ngôn ngữ và use case
 
 1. `README.md`.
-2. `mti_digest/domain/models.py`.
-3. `mti_digest/application/ports.py`.
-4. `mti_digest/application/run_digest.py`.
+2. `mbi/domain/models.py`.
+3. `mbi/application/ports.py`.
+4. `mbi/application/run_digest.py`.
 5. `tests/application/test_run_digest.py`.
 
 Câu hỏi tự kiểm tra:
@@ -321,8 +321,8 @@ uv run pytest tests/contracts/test_analyzer_contract.py tests/application/test_a
 
 Đây là thay đổi cross-boundary; phải cập nhật atomically:
 
-1. base schema trong `mti_digest/schemas/`;
-2. prompt tương ứng trong `mti_digest/prompts/`;
+1. base schema trong `mbi/schemas/`;
+2. prompt tương ứng trong `mbi/prompts/`;
 3. dynamic schema builder trong `CodexCliAnalyzer._schema()`;
 4. normalizer `_normalize_extraction()`/`_normalize_synthesis()`;
 5. parser/validator trong `application/stages.py`;
@@ -541,7 +541,7 @@ Không migration ngầm trong getter nếu nó có thể thay đổi state mà o
 1. thêm placeholder `${MTI_*}` trong đúng provider table;
 2. thêm exact path → variable mapping vào `_ENV_ALLOWLIST`;
 3. thêm typed validation và không log value;
-4. cập nhật `/etc/mti-digest/mti-digest.env` qua vận hành, owner root/group service/mode 0640;
+4. cập nhật `/etc/mbi/mbi.env` qua vận hành, owner root/group service/mode 0640;
 5. thêm redaction nếu secret có thể xuất hiện trong stderr/response;
 6. validate bằng service account;
 7. cập nhật runbook rotation.
@@ -582,38 +582,38 @@ Không dùng batch thật làm probe đầu tiên.
 
 Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi`, `cloud`) mà **không cần sửa mã nguồn**, tuân thủ nguyên tắc Open/Closed Principle.
 
-### Cách 1: Thao tác tự động qua UI (Khuyến nghị)
-1. Truy cập trang **Channel Profiles** trên MBI Admin Console.
-2. Mở tab **➕ Thêm Channel Profile mới**.
-3. Khai báo: `Profile ID` (ví dụ `mti-x`), `Profile Name`, `Domain`, Telegram source channel & destination chat, và chọn Profile mẫu (template) kế thừa (`mti` hoặc `sni`).
-4. Nhấn **Tạo Profile mới**: Hệ thống tự động tạo cây thư mục `config/profiles/<id>/` và cập nhật `config/channel_profiles.json`.
+### Cách 1: Thao tác tự động qua Admin Console (Khuyến nghị)
+1. Truy cập trang **Overview** hoặc **Config** trên MBI Admin Console.
+2. Tạo Profile mới: Khai báo `Profile ID` (ví dụ `mti-x`), `Profile Name`, `Domain`, Telegram source channel & destination chat.
+3. Hệ thống tự động sao chép template từ `config/templates/profile/`, cấu hình bundle độc lập và tự động được khám phá bởi loader.
 
 ### Cách 2: Khai báo qua GitOps (Configuration-driven)
-1. **Tạo thư mục cấu hình**: Tạo `config/profiles/<new_id>/` và `config/profiles/<new_id>/prompts/`.
+1. **Tạo thư mục cấu hình**: Sao chép skeleton từ `config/templates/profile/` thành `config/profiles/<new_id>/`.
 2. **Cấu hình độc lập**:
-   - `runtime.toml`: Khai báo state/work/report directory riêng:
+   - `profile.toml`: Khai báo metadata nhận diện `id = "<new_id>"`, `name`, `domain`, `enabled = true`.
+   - `runtime.toml`: Khai báo database/work/report directory riêng:
      ```toml
      [runtime]
-     state_directory = "/var/lib/mti-digest/<new_id>"
-     work_directory = "/var/lib/mti-digest/<new_id>/work"
-     report_directory = "/var/lib/mti-digest/<new_id>/reports"
+     database = "/var/lib/<new_id>/<new_id>-state.sqlite"
+     work_directory = "/var/lib/<new_id>/work"
+     report_directory = "/var/lib/<new_id>/reports"
+     lock_directory = "/var/lib/<new_id>/locks"
      ```
    - `providers.toml`: Khai báo nguồn đọc Telegram, nhóm chat đích và LLM model/binary cho kênh.
    - `rules.toml`: Định nghĩa danh mục quy tắc, trọng số ưu tiên và từ khóa domain riêng.
    - `prompts/extract.md` & `prompts/synthesize.md`: System prompts chuyên biệt.
-   - `production.toml`: Entrypoint include các file cấu hình.
-3. **Đăng ký danh mục**: Thêm entry vào `config/channel_profiles.json`.
+3. **Tự động khám phá**: Discovery module tự động quét thư mục `config/profiles/` và phát hiện profile mới mà không cần file danh mục trung gian.
 
 ### Vận hành và kiểm tra kênh mới
-1. Validate cấu hình: `python -m mti_digest validate --profile <new_id>`
-2. Khởi tạo checkpoint ban đầu: `python -m mti_digest bootstrap --profile <new_id>`
-3. Chạy thử dry-run: `python -m mti_digest run --profile <new_id> --dry-run`
-4. Quản trị qua UI: Tất cả trang (**Overview**, **Operations**, **Rules**, **Generate Report**, **Prompts**, **Incidents**) tự động hiển thị kênh mới.
-5. Kích hoạt định kỳ: Compile deployment unit riêng qua `python -m mti_digest compile-deployment --output-dir /etc/systemd/system/ --unit-prefix mti-digest-<new_id>`.
+1. Validate cấu hình: `python -m mbi validate --profile <new_id>`
+2. Khởi tạo checkpoint ban đầu: `python -m mbi bootstrap --profile <new_id>`
+3. Chạy thử dry-run: `python -m mbi run --profile <new_id> --dry-run`
+4. Quản trị qua UI: Admin Console tự động hiển thị kênh mới trong Profile Selector.
+5. Kích hoạt định kỳ: Kích hoạt độc lập qua `sudo ./deploy.sh activate-profile <new_id>`.
 
 ## 30c. Recipe: Kiến trúc Fullstack Decoupled (Starlette ASGI API + React SPA)
 
-Để giải quyết triệt để vấn đề mất trạng thái của Streamlit (vốn rerun toàn bộ script khi chuyển tab hoặc reload trang khiến các tiến trình vận hành dài bị gián đoạn hoặc mất dấu log), MBI chuyển sang kiến trúc **Decoupled SPA + Async API**:
+Để giải quyết triệt để vấn đề mất trạng thái khi chuyển tab hoặc reload trang khiến các tiến trình vận hành dài bị gián đoạn hoặc mất dấu log, MBI sử dụng kiến trúc **Decoupled SPA + Async API**:
 
 ### 1. Kiến trúc tổng thể
 - **Backend API (`mbi_api/`)**: Dựng trên `Starlette` và `uvicorn` siêu nhẹ (<30MB RAM trên Snapdragon 625 `qcom-msm8953`), cung cấp REST API cho toàn bộ chức năng quản trị:
@@ -623,10 +623,10 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
   - `/api/incidents`: Tra cứu incident registry, filter theo severity, CVE, từ khóa và render Telegram link trực tiếp.
   - `/api/rules`: Đọc/ghi catalog rules (bật/tắt rule tức thời, sửa raw TOML).
   - `/api/reports`: Cào bài viết web, gọi AI LLM draft báo cáo kỹ thuật và render file `.docx` trả về client.
-  - `/api/config`: Duyệt cây cấu hình và chỉnh sửa file cấu hình production/profile.
+  - `/api/config`: Duyệt cây cấu hình và chỉnh sửa file cấu hình profile.
   - `/api/docs`: Đọc tài liệu hệ thống dạng Markdown trực tiếp trong console.
 - **Persistent Job Store (`mbi_api/job_store.py`)**:
-  - Lưu trữ trạng thái tiến trình độc lập vào `jobs.sqlite` (`/var/lib/mti-digest/jobs.sqlite` hoặc local `.state/jobs.sqlite`), tách biệt hoàn toàn khỏi `mti-state.sqlite`.
+  - Lưu trữ trạng thái tiến trình độc lập vào `jobs.sqlite` (`/var/lib/mbi/jobs.sqlite` hoặc local `.state/jobs.sqlite`), tách biệt hoàn toàn khỏi operational store.
   - Thực thi qua Thread Pool nền (`ThreadPoolExecutor`). Khi operator bấm chạy lệnh, đóng tab, reload trang hoặc mất kết nối mạng, tiến trình vẫn chạy bình thường trên server. Khi mở lại, trạng thái và toàn bộ stdout/stderr logs vẫn được bảo toàn nguyên vẹn.
 - **Frontend SPA (`ui/frontend/`)**:
   - React 18 + TypeScript + Vite + TailwindCSS + Lucide Icons.
@@ -643,7 +643,7 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
        description="Mô tả công việc thực hiện",
        area="Runtime / Maintenance / ...",
        risk="safe" | "destructive",
-       command_template=["python", "-m", "mti_digest", "custom-subcommand", "--profile", "{profile_id}"],
+       command_template=["python", "-m", "mbi", "custom-subcommand", "--profile", "{profile_id}"],
    )
    ```
 3. Frontend tại trang **Operations** sẽ tự động nhận diện spec mới, hiển thị badge phân loại rủi ro (safe/destructive) và yêu cầu xác thực rủi ro trước khi bấm chạy.

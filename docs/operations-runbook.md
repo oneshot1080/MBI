@@ -1,34 +1,40 @@
 # Runbook vận hành production
 
-Runbook này dành cho server `qcom-msm8953`, checkout `/home/user/SNI`, service account `mti-digest`. Thực hiện từng lệnh một, đọc output rồi mới sang bước tiếp theo.
+Runbook này dành cho server `qcom-msm8953`, checkout `/home/user/SNI`, service account `mbi`. Thực hiện từng lệnh một, đọc output rồi mới sang bước tiếp theo.
 
 ## 1. Nguyên tắc an toàn
 
-- Không in nội dung `/etc/mti-digest/mti-digest.env`, `auth.json`, file `.session`, token, API hash hoặc chat ID.
+- Không in nội dung `/etc/mbi/mbi.env`, `auth.json`, file `.session`, token, API hash hoặc chat ID.
 - Không mở/sao chép message source ra ticket hoặc tài liệu.
-- Không sửa `/var/lib/mti-digest/state.json`, manifest hay systemd unit bằng editor trong quy trình bình thường.
+- Không sửa file SQLite `/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`, manifest hay systemd unit bằng editor trong quy trình bình thường. Không sửa systemd unit trực tiếp.
 - Không chạy `bootstrap`, rebase, batch thật hoặc restore nếu chưa xác nhận ảnh hưởng checkpoint/delivery.
-- `mti-digest.service` là oneshot; `inactive (dead)` giữa các mốc là bình thường.
-- Production hiện là `triggered`; chỉ `mti-digest.timer` phải active chờ lịch.
+- `mbi-mti.service` và `mbi-sni.service` là oneshot; `inactive (dead)` giữa các mốc là bình thường.
+- Production hiện là `triggered`; các timer `mbi-mti.timer` và `mbi-sni.timer` phải active chờ lịch.
 - Trước deploy, bảo đảm không có batch đang chạy nếu yêu cầu thay đổi chỉ có hiệu lực từ batch kế tiếp.
 
 ## 2. Topology và đường dẫn
 
 | Thành phần | Giá trị production |
 | --- | --- |
+| Nền tảng | **MBI — MB Intelligence** |
+| Profile MTI | **MTI — MB Threat Intelligence** |
+| Profile SNI | **SNI — Service Intelligence** |
 | Git checkout | `/home/user/SNI` |
-| Runtime active | `/var/lib/mti-digest/runtime` |
-| Runtime staging | `/var/lib/mti-digest/runtime.next` |
-| Config entrypoint | `/var/lib/mti-digest/runtime/config/production.toml` |
-| State root | `/var/lib/mti-digest` |
-| Checkpoint | `/var/lib/mti-digest/state.json` |
-| Manifest | `/var/lib/mti-digest/manifests` |
-| Report | `/var/lib/mti-digest/reports` |
-| Work directory | `/var/lib/mti-digest/work` |
-| Codex home sạch | `/var/lib/mti-digest/codex-runtime` |
-| Secret environment | `/etc/mti-digest/mti-digest.env` |
-| Backup | `/var/backups/mti-digest` |
-| User/group | `mti-digest:mti-digest` |
+| Runtime active | `/var/lib/mbi/runtime` |
+| Runtime staging | `/var/lib/mbi/runtime.next` |
+| Config platform | `/var/lib/mbi/runtime/config/platform.toml` |
+| MTI State DB | `/var/lib/mti-state.sqlite` |
+| SNI State DB | `/var/lib/sni/sni-state.sqlite` |
+| MTI Reports | `/var/lib/mti/reports` |
+| SNI Reports | `/var/lib/sni/reports` |
+| MTI Work directory | `/var/lib/mti/work` |
+| SNI Work directory | `/var/lib/sni/work` |
+| Codex home sạch | `/var/lib/mbi/codex-runtime` |
+| Secret environment | `/etc/mbi/mbi.env` |
+| Backup directory | `/var/backups/mbi` |
+| Layout backup marker | `/var/lib/mbi/admin/last-layout-backup` |
+| Service user/group | `mbi:mbi` |
+| Admin Console user | `mbi-admin:mbi-admin` |
 
 ## 3. Kiểm tra sức khoẻ hằng ngày
 
@@ -41,38 +47,42 @@ sudo ./deploy.sh check
 
 Cần lấy:
 
-- checkpoint;
+- checkpoint của từng profile (MTI, SNI);
 - `last_attempt`, `last_success`;
 - `last_error_category`, `last_error_detail`;
 - deployment plan compile thành công;
-- timer `enabled` và `active`.
+- timer `enabled` và `active` cho tất cả các profile;
+- Incident Registry ở chế độ `incidents.mode = "enforce"`.
 
 Dừng và chẩn đoán nếu command exit khác 0 hoặc error category khác `none` mà chưa được giải thích.
 
 ### Bước 2: kiểm tra timer
 
 ```sh
-sudo systemctl status mti-digest.timer --no-pager
+sudo systemctl status mbi-mti.timer mbi-sni.timer --no-pager
 ```
 
-Mong đợi: `Active: active (waiting)` và `TriggeredBy/Triggers` trỏ tới `mti-digest.service`.
+Mong đợi: `Active: active (waiting)` và `TriggeredBy/Triggers` trỏ tới `mbi-mti.service` và `mbi-sni.service`.
 
 ```sh
-sudo systemctl list-timers mti-digest.timer --all --no-pager
+sudo systemctl list-timers 'mbi-*' --all --no-pager
 ```
 
-Mong đợi: next trigger nằm trong 07:00–18:00, thứ Hai–thứ Sáu, múi giờ server/config hợp lệ.
+Mong đợi:
+- `mbi-mti.timer`: next trigger nằm trong 07:00–18:00 (mỗi 60 phút), thứ Hai–thứ Sáu;
+- `mbi-sni.timer`: next trigger nằm trong 08:00–19:00 (mỗi 10 phút), thứ Hai–thứ Sáu;
+- múi giờ server/config là `Asia/Ho_Chi_Minh`.
 
 ### Bước 3: kiểm tra run gần nhất
 
 ```sh
-sudo systemctl status mti-digest.service --no-pager
+sudo systemctl status mbi-mti.service mbi-sni.service --no-pager
 ```
 
-Mong đợi sau run: `Deactivated successfully`/`Finished MTI digest`. `inactive (dead)` không phải lỗi.
+Mong đợi sau run: `Deactivated successfully`/`Finished MBI digest`. `inactive (dead)` không phải lỗi.
 
 ```sh
-sudo journalctl -u mti-digest.service -n 120 --no-pager
+sudo journalctl -u mbi-mti.service -u mbi-sni.service -n 120 --no-pager
 ```
 
 Không kết luận chỉ từ dòng `Starting`. Cần thấy service hoàn tất hoặc exit code/category rõ ràng.
@@ -82,842 +92,395 @@ Không kết luận chỉ từ dòng `Starting`. Cần thấy service hoàn tấ
 ### Điều kiện trước deploy
 
 ```sh
-sudo systemctl is-active mti-digest.service
+sudo systemctl is-active mbi-mti.service mbi-sni.service
 ```
 
 Mong đợi giữa các batch: `inactive`. Nếu `active`, chờ batch hoàn tất. Không deploy giữa batch dài nếu mục tiêu là chỉ áp dụng từ batch kế tiếp.
 
-### Deploy qua Git hook
+### Deploy qua Git hook hoặc deploy.sh
 
-Từ máy phát triển, push `master` tới production remote. Hook sẽ checkout và chạy `deploy.sh sync`, `deploy.sh check`.
+Từ máy phát triển, push `master` tới production remote. Hoặc chạy thủ công trên server:
+
+```sh
+cd /home/user/SNI
+sudo ./deploy.sh sync
+sudo ./deploy.sh activate-profile mti
+sudo ./deploy.sh activate-profile sni
+sudo ./deploy.sh install-admin
+sudo ./deploy.sh check
+```
 
 Output deploy phải chứng minh:
 
-1. dependency sync từ lockfile;
-2. `configuration valid`;
-3. deployment plan compile;
-4. `systemd-analyze verify` không lỗi unit MTI;
-5. state backup được tạo nếu có state;
-6. đúng timer được enable/start;
-7. check cuối thành công.
-
-### Deploy trực tiếp trên server khi checkout đã đúng commit
-
-```sh
-cd /home/user/SNI
-```
-
-```sh
-sudo ./deploy.sh sync
-```
-
-```sh
-sudo ./deploy.sh check
-```
-
-Không chạy `sync` nếu checkout chưa đúng commit cần triển khai. Script cố ý không `git pull`.
-
-### Kiểm tra commit checkout
-
-```sh
-git rev-parse --short HEAD
-```
-
-Đối chiếu với commit đã duyệt. Git commit và runtime deploy là hai trạng thái khác nhau; phải xác nhận cả hai.
+1. dependency sync từ lockfile vào `/var/lib/mbi/runtime`;
+2. configuration hợp lệ cho toàn bộ profile;
+3. deployment plan compile thành công;
+4. `systemd-analyze verify` không lỗi các unit MBI;
+5. state backup được tạo;
+6. switch runtime và cài đặt các unit `mbi-mti.*`, `mbi-sni.*`, `mbi-admin.service`;
+7. `deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng.
 
 ## 5. Delivery probe
 
-Probe gửi một summary và một attachment kiểm tra. Nó không đọc source và không thay đổi checkpoint.
-
-### Bước 1: ghi nhận checkpoint trước probe
+Delivery probe gửi một bản tin kiểm tra tới đích Telegram mà không đọc nguồn tin và không cập nhật checkpoint:
 
 ```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi probe-delivery --profile mti
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi probe-delivery --profile sni
 ```
 
-Ghi lại checkpoint.
+Tiêu chí đạt:
+- Command kết thúc với exit code 0;
+- Nhóm Telegram đích nhận được cả tin nhắn tóm tắt và file đính kèm Markdown;
+- Checkpoint trong database `/var/lib/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite` giữ nguyên.
 
-### Bước 2: chạy probe bằng environment production
+## 6. Kích hoạt batch thủ công
+
+Khi cần chạy bù một batch hoặc kích hoạt ngay lập tức:
 
 ```sh
-sudo sh -c 'set -a
-. /etc/mti-digest/mti-digest.env
-set +a
-exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest probe-delivery --config /var/lib/mti-digest/runtime/config/production.toml'
+sudo systemctl start mbi-mti.service
+sudo systemctl start mbi-sni.service
 ```
 
-Mong đợi: `delivery probe complete` và exit 0.
-
-### Bước 3: xác nhận receipt ngoài hệ thống
-
-Người nhận phải thấy cả message summary và file `mti-delivery-probe.md` trong Telegram đích.
-
-### Bước 4: xác nhận checkpoint không đổi
+Theo dõi tiến trình qua journal:
 
 ```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
+sudo journalctl -u mbi-mti.service -f
 ```
 
-Checkpoint phải bằng giá trị trước probe.
+## 7. Kiểm tra trạng thái Database
 
-## 6. Chạy batch thật thủ công
-
-Batch thật có thể gửi Telegram và tiến checkpoint. Chỉ chạy khi được duyệt.
-
-### Bước 1: xác nhận không có run khác
+Kiểm tra số lượng bản ghi trong SQLite operational store của các profile:
 
 ```sh
-sudo systemctl is-active mti-digest.service
+sudo ./deploy.sh inspect-db
 ```
 
-Mong đợi: `inactive`.
+Lệnh này kiểm tra tính nguyên vẹn, số lượng incidents, observations, runs, và checkpoint của `/var/lib/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite`.
 
-### Bước 2: ghi checkpoint hiện tại
+## 8. Quản lý di trú layout (Layout Migration)
+
+Khi nâng cấp cấu hình hoặc chuyển đổi dữ liệu từ cấu trúc cũ sang cấu trúc MBI:
+
+### Chạy di trú
 
 ```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
+sudo systemctl stop mbi-mti.timer mbi-sni.timer mbi-admin.service
+sudo ./deploy.sh migrate-layout
 ```
 
-### Bước 3: start đúng service production
+Lệnh này:
+1. Đảm bảo toàn bộ unit đang dừng;
+2. Tạo bản sao lưu timestamped trong `/var/backups/mbi`;
+3. Ghi marker vị trí backup vào `/var/lib/mbi/admin/last-layout-backup`;
+4. Sao chép và xác thực toàn vẹn SQLite database và báo cáo;
+5. Giữ nguyên cây thư mục nguồn cũ làm backup an toàn.
+
+### Khôi phục layout (Rollback)
+
+Nếu quá trình di trú gặp sự cố:
 
 ```sh
-sudo systemctl start mti-digest.service
+sudo systemctl stop 'mbi-*'
+sudo ./deploy.sh rollback-last-layout
 ```
 
-Command chờ oneshot kết thúc. Nếu trả lỗi, không chạy lại liên tục; đọc journal trước.
-
-### Bước 4: đọc kết quả
-
-```sh
-sudo systemctl status mti-digest.service --no-pager
-```
-
-```sh
-sudo journalctl -u mti-digest.service -n 200 --no-pager
-```
-
-### Bước 5: xác nhận state và delivery
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
-```
-
-Nếu có message mới, cần Telegram receipt/report và manifest `committed`; nếu không có message, `no_new_messages` với checkpoint giữ nguyên là đúng.
-
-## 7. Dry-run không gửi
-
-Dry-run vẫn đọc source, gọi Codex, ghi report/stage artifact; nó không gửi và không commit checkpoint.
-
-```sh
-sudo sh -c 'set -a
-. /etc/mti-digest/mti-digest.env
-set +a
-exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest run --dry-run --config /var/lib/mti-digest/runtime/config/production.toml'
-```
-
-Sau dry-run, kiểm tra manifest `dry_run`, report output và checkpoint không đổi.
-
-## 8. Tạm dừng và tiếp tục lịch
-
-### Tạm dừng trigger mới, không cắt batch đang chạy
-
-```sh
-sudo systemctl stop mti-digest.timer
-```
-
-Kiểm tra:
-
-```sh
-sudo systemctl is-active mti-digest.timer
-```
-
-### Dừng khẩn cấp cả trigger và batch hiện tại
-
-```sh
-sudo systemctl stop mti-digest.timer
-```
-
-```sh
-sudo systemctl stop mti-digest.service
-```
-
-Sau khi dừng giữa batch, phải xem manifest/journal. Nếu status dừng ở `delivered`, có khả năng Telegram đã nhận nhưng checkpoint chưa commit.
-
-### Tiếp tục lịch
-
-```sh
-sudo systemctl start mti-digest.timer
-```
-
-```sh
-sudo systemctl status mti-digest.timer --no-pager
-```
-
-Nếu timer đã bị disable thay vì chỉ stop:
-
-```sh
-sudo systemctl enable --now mti-digest.timer
-```
+Lệnh này đọc marker tại `/var/lib/mbi/admin/last-layout-backup`, kiểm tra tính hợp lệ bên dưới `/var/backups/mbi`, dừng các service mới và giải nén phục hồi dữ liệu từ bản sao lưu.
 
 ## 9. Exit code và hướng chẩn đoán
 
-| Exit | Category | Mục cần đọc |
-| ---: | --- | --- |
-| 1 | internal | lỗi code/unclassified |
-| 10 | config | mục 10 |
-| 20 | state | mục 14 |
-| 30 | source | mục 11 |
-| 40 | codex | mục 12 |
-| 50 | validation | mục 13 |
-| 60 | delivery | mục 15 |
-| 75 | already running | mục 16 |
+MBI CLI tuân thủ bảng mã lỗi phân loại chuẩn:
 
-Luôn thu ba dữ liệu trước khi sửa: command/exit, journal quanh thời điểm lỗi, manifest/error category. Không paste secret hoặc message content.
+| Exit code | Ý nghĩa lỗi | Hướng xử lý |
+| --- | --- | --- |
+| | 10 | | Lỗi cấu hình (ConfigError) | Kiểm tra cú pháp TOML, key lạ hoặc thiếu trường bắt buộc trong profile bundle |
+| | 20 | | Lỗi xác thực hoặc quyền hạn (AuthError) | Kiểm tra secret trong `/etc/mbi/mbi.env`, quyền đọc session Telegram, `auth.json` |
+| | 30 | | Lỗi kết nối mạng hoặc nguồn tin (SourceError) | Kiểm tra kết nối Telegram, proxy hoặc rate limit |
+| | 40 | | Lỗi mô hình phân tích (AnalyzerError) | Kiểm tra Codex CLI binary, quota API hoặc cấu trúc prompt |
+| | 50 | | Lỗi định dạng hoặc kế toán dữ liệu (ValidationError) | Kiểm tra missing message ids hoặc lỗi trích xuất JSON |
+| | 60 | | Lỗi gửi báo cáo (PublishError) | Kiểm tra bot token Telegram, ID chat đích hoặc quyền gửi file đính kèm |
+| | 75 | | Khóa tài nguyên đang bận (LockError / Temporary) | Có tiến trình khác đang giữ `run.lock`; kiểm tra tiến trình đang chạy hoặc gỡ lock treo |
 
-## 10. Lỗi config
+## 10. Lỗi missing message ids
 
-Triệu chứng thường gặp:
+Nếu pipeline ghi nhận lỗi `missing message ids`:
+- Đây là cơ chế kế toán bắt buộc 100% của MBI: toàn bộ message đầu vào phải được LLM gắn nhãn rõ ràng (trích xuất hoặc loại trừ).
+- Không sửa validator để bỏ qua lỗi;
+- Kiểm tra logs chi tiết của stage trích xuất để xác định chunk bị lỗi;
+- Chạy lại batch hoặc điều chỉnh prompt trích xuất trong `config/profiles/<id>/prompts/`.
 
-- `document: unable to load configuration`;
-- `missing environment variable: MTI_*`;
-- `api_id must be an integer`;
-- unknown key/component;
-- schedule/timezone không hợp lệ.
+## 11. Xử lý trạng thái delivered_uncommitted
 
-### Kiểm tra file/path/permission
-
-```sh
-sudo ls -ld /var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/config
-```
-
-```sh
-sudo ls -l /var/lib/mti-digest/runtime/config/production.toml /var/lib/mti-digest/runtime/config/service.toml
-```
-
-### Kiểm tra biến tồn tại mà không in giá trị
-
-```sh
-sudo sh -c 'set -a
-. /etc/mti-digest/mti-digest.env
-set +a
-for name in MTI_API_ID MTI_API_HASH MTI_SOURCE_SESSION MTI_SOURCE_CHANNEL MTI_BOT_TOKEN MTI_DESTINATION_CHAT MTI_CODEX_BIN; do eval "value=\${$name-}"; if [ -n "$value" ]; then echo "$name=set"; else echo "$name=missing"; fi; done'
-```
-
-Không dùng giá trị `dummy` cho field integer khi thử loader; test existence riêng hoặc dùng environment production qua validation command.
-
-### Validate bằng đúng service context
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
-```
-
-Nếu local config đúng nhưng runtime config sai, deploy lại; không copy từng TOML trực tiếp vào runtime active.
-
-## 11. Lỗi Telegram source/session
-
-Kiểm tra session path và ownership mà không đọc nội dung:
-
-```sh
-sudo sh -c '. /etc/mti-digest/mti-digest.env; stat -c "%U %G %a %n" "$MTI_SOURCE_SESSION"'
-```
-
-Mong đợi file bên trong `/var/lib/mti-digest`, đọc được bởi `mti-digest`, permission hạn chế.
-
-Kiểm tra log:
-
-```sh
-sudo journalctl -u mti-digest.service -n 200 --no-pager
-```
-
-Nếu session hết hiệu lực, tạo/rotate bằng `scripts/setup_telegram_session.py` theo maintenance window. Không dùng bot token thay cho Telethon user session; source và publisher là hai credential/boundary khác nhau.
+Nếu manifest ghi nhận trạng thái `delivered_uncommitted`:
+- Báo cáo đã được gửi thành công tới nhóm Telegram, nhưng thao tác commit checkpoint vào SQLite bị gián đoạn (mất điện, crash hệ thống);
+- Kiểm tra tin nhắn thực tế trên Telegram;
+- Sử dụng lệnh `python -m mbi status --profile <id>` để xem checkpoint hiện tại;
+- Chạy lại batch bình thường; hệ thống tuân thủ nguyên tắc at-least-once an toàn.
 
 ## 12. Lỗi Codex
 
-### Kiểm tra binary/version
+Khi Codex gặp lỗi:
+- Kiểm tra binary Codex: `sudo -u mbi /var/lib/mbi/codex-runtime/bin/codex --version`;
+- Kiểm tra file đăng nhập: `sudo -u mbi test -r /var/lib/mbi/codex-runtime/auth.json`;
+- Kiểm tra quota và mạng Internet trên máy chủ;
+- Xem logs chi tiết của tiến trình phân tích trong journalctl.
+
+## 13. Khóa tiến trình run.lock bị treo
+
+Nếu batch bị dừng đột ngột khiến file lock chưa được giải phóng:
+- MTI lock: `/var/lib/mti/locks/run.lock`
+- SNI lock: `/var/lib/sni/locks/run.lock`
+
+Kiểm tra tiến trình sở hữu lock:
 
 ```sh
-sudo sh -c '. /etc/mti-digest/mti-digest.env; "$MTI_CODEX_BIN" --version'
+sudo fuser /var/lib/mti/locks/run.lock
 ```
 
-### Kiểm tra login bằng service account
-
-```sh
-sudo -u mti-digest env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime /usr/local/bin/codex login status
-```
-
-Phải dùng `codex-runtime`, không dùng `/var/lib/mti-digest/codex` có plugin/cache cá nhân. `--ignore-user-config` và `--ignore-rules` ngăn project/user instruction ngoài ý muốn.
-
-### Diagnostic có sẵn trong deploy script
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh sample diagnose-codex
-```
-
-### Kiểm tra DNS/network
-
-```sh
-getent hosts chatgpt.com
-```
-
-```sh
-getent hosts api.openai.com
-```
-
-Nếu không có output hoặc Codex báo `failed to lookup address information`:
-
-```sh
-cat /etc/resolv.conf
-```
-
-```sh
-tailscale status
-```
-
-Nếu Tailscale health báo không tới DNS và `/etc/resolv.conf` trỏ `100.100.100.100`, sửa cấu hình DNS/Tailscale/NetworkManager ở cấp host trước; restart MTI không giải quyết DNS.
-
-### Timeout/model refresh
-
-`failed to refresh available models` có thể là symptom network/DNS. Xác nhận một prompt tối thiểu bằng service account trước khi tăng timeout. Không đổi model/timeout để che lỗi name resolution.
-
-## 13. Lỗi schema/accounting LLM
-
-Triệu chứng:
-
-- `missing message ids`;
-- output `accounts`/`message_accounts` thiếu key;
-- unknown rule ID;
-- invalid evidence/count/source reference.
-
-Thu thập path run, không copy message ra ngoài:
-
-```sh
-sudo find /var/lib/mti-digest/reports/.runs -maxdepth 5 -type f -name 'result.json' -exec stat -c '%Y %n' {} \; | sort -n | tail -n 10
-```
-
-Trong run tương ứng, đối chiếu bằng tool/script có quyền hạn chế:
-
-- `input.json`: tập ID đầu vào;
-- `output.schema.json`: schema động đã bắt từng ID;
-- `result.json`: output model;
-- `rules.json`: enabled rule projection.
-
-Không sửa production result. Fix phải nằm trong prompt, base schema, dynamic schema builder, normalizer hoặc application validator, kèm contract test tái hiện exact ID set.
+Nếu không có tiến trình nào đang chạy thực tế, có thể xoá file lock an toàn.
 
 ## 14. Lỗi state/checkpoint/manifest
 
-### Xem status an toàn
+Khi gặp lỗi hỏng database SQLite hoặc checkpoint không hợp lệ:
+- Kiểm tra tính toàn vẹn:
+  ```sh
+  sqlite3 /var/lib/mti-state.sqlite "PRAGMA integrity_check;"
+  sqlite3 /var/lib/sni/sni-state.sqlite "PRAGMA integrity_check;"
+  ```
+- Kết quả mong đợi là `ok`. Nếu bị corrupt, khôi phục từ bản sao lưu gần nhất trong `/var/backups/mbi`.
+
+## 15. Khởi tạo lại Checkpoint (Reset / Rebase)
+
+Khi cần đồng bộ checkpoint với tin tức mới nhất trên Telegram:
 
 ```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python scripts/reset_checkpoint_to_latest.py --profile mti
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python scripts/reset_checkpoint_to_latest.py --profile sni
 ```
 
-### Liệt kê manifest gần nhất
+Lệnh này cập nhật checkpoint bằng message ID mới nhất trong channel nguồn, bỏ qua các tin cũ trong backlog.
+
+Khi cần lùi checkpoint để phân tích lại:
 
 ```sh
-sudo find /var/lib/mti-digest/manifests -maxdepth 1 -type f -name '*.json' -exec stat -c '%Y %n' {} \; | sort -n | tail -n 20
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python scripts/rebase_recent.py --profile mti --limit 10
 ```
 
-Nếu `delivered_uncommitted`, dừng trigger trước khi quyết định:
+## 16. Phân tích mẫu tin gần đây
+
+Trích xuất và phân tích 10 tin tức gần nhất để thẩm định chất lượng mà không cập nhật checkpoint:
 
 ```sh
-sudo systemctl stop mti-digest.timer
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python scripts/analyze_recent.py --profile mti --limit 10 -o /tmp/sample-mti.md
 ```
 
-Đối chiếu Telegram receipt, report, journal và checkpoint. Không tự nâng checkpoint chỉ để tránh duplicate.
+## 17. Xuất tin tức chưa đọc
 
-### Backup thủ công trước maintenance state
+Xuất các tin nhắn nằm sau checkpoint ra file JSON để kiểm tra nội dung nguồn:
 
 ```sh
-sudo install -d -o root -g root -m 0700 /var/backups/mti-digest
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python scripts/export_unread.py --profile mti -o /tmp/unread-mti.json
 ```
 
-```sh
-sudo tar -C /var/lib/mti-digest -czf /var/backups/mti-digest/state-manual-$(date +%Y%m%dT%H%M%S).tgz state.json manifests
-```
+## 18. Dọn dẹp báo cáo cũ (Retention)
 
-Ghi lại chính xác filename output từ `ls`; không dùng glob mơ hồ khi restore.
-
-### Rebase bounded recent window
-
-Rebase có thể gửi lại tin. Chỉ chạy khi quyết định nghiệp vụ đã duyệt:
+Hệ thống tự động áp dụng chính sách retention sau mỗi batch thành công dựa trên cấu hình `retention.toml` của từng profile. Để dọn dẹp thủ công:
 
 ```sh
-cd /home/user/SNI
-sudo ./deploy.sh sample rebase 75
-```
-
-Sau rebase, ghi previous/new checkpoint và số message. Batch kế tiếp sẽ replay sau checkpoint mới.
-
-## 15. Lỗi delivery Telegram
-
-Kiểm tra network trước, rồi chạy probe. Publisher retry tối đa theo `resilience.toml`; không restart liên tục trong lúc Telegram rate-limit.
-
-```sh
-sudo journalctl -u mti-digest.service -n 200 --no-pager
-```
-
-Phân biệt:
-
-- lỗi trước receipt: checkpoint không tiến, retry batch an toàn theo at-least-once;
-- summary đã gửi nhưng document lỗi: publisher báo failure, có thể thấy summary lẻ;
-- receipt đầy đủ nhưng state lỗi: manifest `delivered_uncommitted`, có khả năng duplicate khi retry.
-
-Bot token/destination thay đổi phải validate và probe trước batch thật.
-
-## 16. Lock đang giữ hoặc run treo
-
-```sh
-sudo systemctl status mti-digest.service --no-pager
-```
-
-```sh
-sudo journalctl -u mti-digest.service -n 200 --no-pager
-```
-
-```sh
-sudo pgrep -af 'python -m mti_digest|reports/.runs/mti-'
-```
-
-Nếu process hợp lệ đang chạy, chờ. Nếu xác nhận treo và được duyệt huỷ:
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh sample cancel
-```
-
-Sau huỷ, kiểm tra process, manifest và lock. Không xoá file lock khi process còn sống.
-
-## 17. Systemd drift
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
-```
-
-```sh
-sudo systemctl cat mti-digest.service mti-digest.timer
-```
-
-```sh
-sudo systemctl list-timers 'mti-digest*' --all --no-pager
-```
-
-Trong mode triggered, desired active topology chỉ gồm service/timer triggered. Nếu unit realtime còn enable/active, deploy plan chưa áp dụng sạch hoặc có chỉnh tay. Sửa config/compiler trong Git và deploy lại; **Không sửa systemd unit trực tiếp**.
-
-## 18. Xoay secret
-
-1. Dừng timer để không có process mới.
-2. Backup env file metadata/path, không copy secret vào ticket.
-3. Sửa `/etc/mti-digest/mti-digest.env` bằng tài khoản root.
-4. Giữ owner `root`, group `mti-digest`, mode `0640`.
-5. Chạy `deploy.sh check`/validation.
-6. Với publisher secret hoặc destination, chạy probe.
-7. Start timer và kiểm tra next trigger.
-
-```sh
-sudo systemctl stop mti-digest.timer
-```
-
-```sh
-sudo stat -c '%U %G %a %n' /etc/mti-digest/mti-digest.env
-```
-
-Mong đợi: `root mti-digest 640`.
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
-```
-
-```sh
-sudo systemctl start mti-digest.timer
+sudo -u mbi find /var/lib/mti/reports/ -name "*.md" -mtime +30 -delete
+sudo -u mbi find /var/lib/sni/reports/ -name "*.md" -mtime +30 -delete
 ```
 
 ## 19. Rollback code/config
 
-Ưu tiên `git revert` commit gây lỗi, review diff rồi push `master`; post-receive hook sẽ deploy transaction mới và tạo backup. Không dùng `git reset --hard` trên production để che lịch sử.
-
-Sau rollback:
+Khi một bản deploy mới gặp sự cố:
 
 ```sh
 cd /home/user/SNI
-git rev-parse --short HEAD
-```
-
-```sh
+git log -n 5 --oneline
+git revert --no-edit HEAD
+sudo ./deploy.sh sync
+sudo ./deploy.sh activate-profile mti
+sudo ./deploy.sh activate-profile sni
 sudo ./deploy.sh check
 ```
-
-```sh
-sudo systemctl list-timers 'mti-digest*' --all --no-pager
-```
-
-Nếu activation trong chính `deploy.sh sync` lỗi, script phải tự khôi phục runtime/unit/enable/active snapshot. Đọc toàn bộ deploy output trước khi thử lại.
 
 ## 20. Restore state từ backup
 
-Restore là thao tác cuối cùng, chỉ khi đã xác nhận state hỏng và chọn đúng backup.
-
-### Bước 1: dừng execution
+Khi cần khôi phục trạng thái database từ file nén sao lưu:
 
 ```sh
-sudo systemctl stop mti-digest.timer
+cd /home/user/SNI
+sudo systemctl stop mbi-mti.timer mbi-sni.timer mbi-admin.service
+sudo tar -xzf /var/backups/mbi/<backup-archive-name>.tar.gz -C /var/lib/
+sudo chown -R mbi:mbi /var/lib/mti-state.sqlite /var/lib/sni/
+sudo ./deploy.sh check
+sudo systemctl start mbi-mti.timer mbi-sni.timer mbi-admin.service
 ```
 
-```sh
-sudo systemctl stop mti-digest.service
-```
+## 21. Vận hành Incident Registry ở chế độ enforce
 
-### Bước 2: liệt kê backup, chọn một path cụ thể
+MBI vận hành Incident Registry ở chế độ `incidents.mode = "enforce"`:
+- Tra cứu danh sách sự cố gần nhất:
+  ```sh
+  sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi incident-status --profile mti --limit 50
+  ```
+- Giải thích quyết định phân loại sự cố cho một message:
+  ```sh
+  sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi incident-explain --profile mti --message-id <id>
+  ```
+- Nếu cần chuyển tạm thời sang `shadow` để kiểm tra độ tin cậy của luật mới:
+  Sửa `config/profiles/<id>/incidents.toml` thành `mode = "shadow"` và deploy lại.
 
-```sh
-sudo ls -l /var/backups/mti-digest
-```
+## 22. Drain outbox trước khi nhận batch mới
 
-### Bước 3: xem nội dung backup cụ thể
-
-Thay `<backup-file>` bằng đúng filename đã chọn:
-
-```sh
-sudo tar -tzf /var/backups/mti-digest/<backup-file>
-```
-
-Phải thấy `state.json` và có thể có `manifests/`; không extract nếu archive chứa path ngoài phạm vi mong đợi.
-
-### Bước 4: backup state hỏng hiện tại
-
-```sh
-sudo tar -C /var/lib/mti-digest -czf /var/backups/mti-digest/state-before-restore-$(date +%Y%m%dT%H%M%S).tgz state.json manifests
-```
-
-### Bước 5: restore archive đã xác nhận
-
-```sh
-sudo tar -C /var/lib/mti-digest -xzf /var/backups/mti-digest/<backup-file>
-```
-
-### Bước 6: ownership, status và resume
-
-```sh
-sudo chown mti-digest:mti-digest /var/lib/mti-digest/state.json
-```
-
-```sh
-sudo chown -R mti-digest:mti-digest /var/lib/mti-digest/manifests
-```
+Khi kiểm tra thấy outbox còn tồn đọng bản tin chưa gửi:
 
 ```sh
 cd /home/user/SNI
 sudo ./deploy.sh check
 ```
 
-Chỉ start timer sau khi checkpoint/manifest đúng với quyết định replay:
+Nếu có bản ghi `pending`, hệ thống sẽ tự động gửi trước khi tiếp nhận batch mới.
 
-```sh
-sudo systemctl start mti-digest.timer
-```
+## 23. MBI Admin Console và phân quyền postmarketOS
 
-## 21. Checklist đóng sự cố
-
-- [ ] Mode và timer active khớp config.
-- [ ] Service không còn failed hoặc có failure đã giải thích.
-- [ ] Checkpoint hợp lệ và không bị sửa tay.
-- [ ] Manifest terminal phản ánh đúng delivery state.
-- [ ] Telegram receipt/report được xác nhận nếu có delivery.
-- [ ] Secret không xuất hiện trong log/ticket.
-- [ ] Fix nằm trong Git và đã deploy, không chỉ sửa live.
-- [ ] Handbook được cập nhật nếu sự cố phát hiện quy trình/path/invariant mới.
-
-## 22. Incident shadow evidence và enforce gate
-
-Slice này chỉ ghi lại gate vận hành; `config/incidents.toml` giữ `incidents.mode = "shadow"`.
-Enforce chỉ được bật bằng một release config riêng sau khi có đủ shadow evidence và
-sign-off của operator. Tuyệt đối tuân thủ: do not roll operational state back to JSON.
-
-### 22.1 Kiểm tra quyết định shadow bằng incident-status và incident-explain
-
-Shadow mode không thay đổi report projection hiện tại; mọi quyết định suppression đề xuất
-chỉ nằm trong SQLite, run state và output CLI read-only.
-
-```sh
-sudo sh -c 'set -a
-. /etc/mti-digest/mti-digest.env
-set +a
-exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest incident-status --config /var/lib/mti-digest/runtime/config/production.toml --limit 50'
-```
-
-```sh
-sudo sh -c 'set -a
-. /etc/mti-digest/mti-digest.env
-set +a
-exec /usr/sbin/runuser -u mti-digest -- env HOME=/var/lib/mti-digest CODEX_HOME=/var/lib/mti-digest/codex-runtime PYTHONPATH=/var/lib/mti-digest/runtime /var/lib/mti-digest/runtime/.venv/bin/python -m mti_digest incident-explain --config /var/lib/mti-digest/runtime/config/production.toml --message-id 42'
-```
-
-Mong đợi ở `incident-status`: danh sách bounded (mặc định 50, tối đa 200), không in raw
-message text. Mong đợi ở `incident-explain`: `decision kind`, `identity_confidence`,
-`matched_anchors` và `material_facts: none` khi không có delta. Không copy message source
-ra ticket hoặc tài liệu khi giải thích quyết định.
-
-### 22.2 Drain outbox và kiểm tra integrity trước khi nhận batch mới
-
-Runtime phải drain pending outbox trước khi nhận batch mới. Kiểm tra tồn đọng mà không gửi:
-
-```sh
-cd /home/user/SNI
-sudo ./deploy.sh check
-```
-
-`deploy.sh check` và readiness báo số lượng outbox `pending`/`ambiguous` mà không thực hiện
-delivery. Nếu còn tồn đọng, drain outbox đã commit trước, rồi mới cho batch kế tiếp chạy.
-Kiểm tra integrity của SQLite operational store:
-
-```sh
-sudo sh -c 'exec /usr/bin/sqlite3 /var/lib/mti-digest/mti-state.sqlite "PRAGMA integrity_check;"'
-```
-
-Mong đợi output đúng một dòng `ok`. Dừng và chẩn đoán nếu có dòng khác, nếu còn file
-`mti-state.sqlite.migrating` bị bỏ dở, hoặc schema version không khớp version hiện hành.
-
-### 22.3 Mẫu review shadow trước enforce
-
-Thu thập nhiều batch đại diện ở `incidents.mode = "shadow"` và đối chiếu từng tiêu chí.
-Enforce chỉ được duyệt khi tất cả đều đạt:
-
-- zero known false suppression decisions trên toàn bộ batch mẫu;
-- mọi đề xuất `duplicate_observation` đều giải thích được `reason_codes`,
-  `identity_confidence` và anchors đã match qua `incident-explain`;
-- TTL đúng policy: attack/breach/ransomware 90 ngày, campaign/malware 180 ngày,
-  generic event 30 ngày, CVE/advisory có stable identifier không TTL cứng;
-- không có lỗi migration/outbox trong journal và manifest;
-- report shadow byte-equivalent với projection trước incident (không footer, không ẩn nội dung);
-- operator sign-off bằng văn bản ghi rõ batch mẫu, commit đã deploy và người duyệt.
-
-### 22.4 Phê duyệt và bật enforce bằng release config riêng
-
-Enforce là thay đổi projection mode, không phải migration lại state (SQLite đã được
-Task 3 kích hoạt). Sau sign-off ở mục 22.3, tạo đúng một commit config-only:
-
-```toml
-[incidents]
-incidents.mode = "enforce"
-```
-
-Giữ nguyên mọi threshold/TTL đã review; bước này không đổi gì khác ngoài mode.
-Sau deploy, validate config, deploy generated units, rồi xác minh trên một fixture hoặc
-batch kiểm soát đủ năm trường hợp: một `new_incident`, một `duplicate_observation`,
-một `material_update`, một `authoritative_confirmation` và một `uncertain`.
-`uncertain` phải luôn fail-open và hiển thị đầy đủ.
-
-### 22.5 Rollback config về shadow
-
-Nếu bất kỳ quyết định projection nào sai, rollback bằng config về shadow:
-
-```toml
-[incidents]
-incidents.mode = "shadow"
-```
-
-Deploy lại theo quy trình mục 4, xác nhận `deploy.sh check` xanh và batch kế tiếp dùng
-shadow projection. Rollback này chỉ đổi mode hiển thị; do not roll operational state back to JSON.
-Không đưa checkpoint, incident, revision, observation hay outbox từ SQLite về lại file JSON,
-không sửa `/var/lib/mti-digest/state.json` bằng editor, không restore state JSON đè lên SQLite.
-
-## 23. MTI Admin Console và phân quyền postmarketOS
-
-MBI cung cấp giao diện quản trị hiện đại (Decoupled Fullstack: Starlette ASGI API + React SPA) dành riêng cho operator qua Tailnet, chạy trên thiết bị postmarketOS. Toàn bộ thao tác vận hành được thực thi bất đồng bộ trong background task pool và lưu vết liên tục vào SQLite (`/var/lib/mti-digest/jobs.sqlite`). Operator có thể chuyển đổi giữa các tab hoặc làm mới trình duyệt mà không làm mất trạng thái tiến trình hay nhật ký console.
+MBI cung cấp **Admin Console** (Decoupled Fullstack: FastAPI/Starlette backend + React 18 SPA frontend) phục vụ công tác quản trị và vận hành qua Tailscale trên thiết bị postmarketOS.
 
 ### 23.1 Topology và ranh giới an toàn
 
 | Thành phần | Đường dẫn / Giá trị | Phân quyền & Ràng buộc |
 | --- | --- | --- |
-| Service unit | `/etc/systemd/system/mti-admin.service` | Chạy dưới user `mti-admin`, `ProtectSystem=strict`, không bật `NoNewPrivileges` (để sudo wrapper hoạt động). Chạy `uvicorn mbi_api.app:app`. |
-| Privileged wrapper | `/usr/local/libexec/mti-admin-privileged` | Root-owned, mode `0750`, chỉ nhận các action cố định: `sync`, `start-triggered`, `start-realtime`, `status`, `reset-checkpoint`. |
-| Sudoers policy | `/etc/sudoers.d/mti-admin` | Root-owned, mode `0440`, validate qua `visudo -cf`, không dùng wildcard command. |
-| Admin environment | `/etc/mti-admin/mti-admin.env` | Root-owned, mode `0640`, chứa biến `MTI_ADMIN_TAILSCALE_IP`. |
-| Network listener | `${MTI_ADMIN_TAILSCALE_IP}:8501` | Chỉ bind vào Tailscale IP của server; tuyệt đối không bind `0.0.0.0`. Phục vụ song song REST API `/api/*` và React Single Page Application tĩnh. |
-| Persistent Jobs DB | `/var/lib/mti-digest/jobs.sqlite` | SQLite lưu vết lịch sử tác vụ `operation_jobs`, cô lập hoàn toàn với `mti-state.sqlite`. |
+| Service unit | `/etc/systemd/system/mbi-admin.service` | Chạy dưới user `mbi-admin`, `ProtectSystem=strict`, chạy `uvicorn mbi_api.app:app` |
+| Privileged wrapper | `/usr/local/libexec/mbi-admin-privileged` | Root-owned, mode `0750`, nhận các action cố định trong allowlist |
+| Sudoers policy | `/etc/sudoers.d/mbi-admin` | Root-owned, mode `0440`, validate qua `visudo -cf`, không dùng wildcard |
+| Admin environment | `/etc/mbi-admin/mbi-admin.env` | Root-owned, mode `0640`, chứa biến `MBI_ADMIN_TAILSCALE_IP` |
+| Network listener | `${MBI_ADMIN_TAILSCALE_IP}:8501` | Chỉ bind vào Tailscale IP của server; tuyệt đối không bind `0.0.0.0` |
+| Persistent Jobs DB | `/var/lib/mbi/jobs.sqlite` | SQLite lưu vết lịch sử tác vụ `operation_jobs` |
 
 ### 23.2 Cấu hình Tailscale ACL và firewall
 
-Ranh giới xác thực của Admin Console là mạng riêng Tailscale. Không cấu hình username/password qua HTTP công cộng.
+1. **Tailscale ACL:** Cấu hình trong Tailscale Admin Console để chỉ cho phép máy trạm Windows của operator truy cập port 8501 của server.
+2. **Host firewall (nftables trên postmarketOS):** Đảm bảo chỉ chấp nhận kết nối port 8501 từ interface `tailscale0` và drop toàn bộ traffic bên ngoài.
 
-1. **Tailscale ACL:** Cấu hình trong Tailscale Admin Console để chỉ cho phép máy trạm Windows của operator truy cập port 8501 của server:
-   ```json
-   {
-     "acls": [
-       {
-         "action": "accept",
-         "src": ["tag:operator-workstation"],
-         "dst": ["tag:mti-server:8501"]
-       }
-     ]
-   }
-   ```
+### 23.3 Quy trình cài đặt Admin Console
 
-2. **Host firewall (nftables/iptables trên postmarketOS):** Đảm bảo chỉ nhận kết nối port 8501 từ interface `tailscale0`:
-   ```sh
-   sudo nft add rule inet filter input iifname "tailscale0" tcp dport 8501 accept
-   sudo nft add rule inet filter input tcp dport 8501 drop
-   ```
-
-### 23.3 Quy trình cài đặt mti-admin
-
-Thực hiện trên server postmarketOS:
+Thực hiện trên server:
 
 ```sh
 cd /home/user/SNI
-
-# Bước 1: Lấy Tailscale IP của server
-tailscale ip -4
-
-# Bước 2: Tạo thư mục cấu hình và gán Tailscale IP
-sudo install -d -m 0750 /etc/mti-admin
-echo "MTI_ADMIN_TAILSCALE_IP=$(tailscale ip -4)" | sudo tee /etc/mti-admin/mti-admin.env
-sudo chmod 0640 /etc/mti-admin/mti-admin.env
-
-# Bước 3: Cài đặt wrapper, sudoers và systemd service qua deploy script
 sudo ./deploy.sh install-admin
-
-# Bước 4: Kiểm tra trạng thái service và listener
-sudo systemctl status mti-admin.service --no-pager
+sudo systemctl status mbi-admin.service --no-pager
 ss -tulpn | grep 8501
 ```
 
-Kết quả mong đợi ở `ss -tulpn`: socket listen hiển thị `<tailscale-ip>:8501`, không xuất hiện `0.0.0.0:8501`.
+### 23.4 Checklist bằng chứng rollout production
 
-### 23.4 Vận hành và xử lý sự cố Admin Console
-
-- **Kiểm tra log console:**
-  ```sh
-  sudo journalctl -u mti-admin.service -n 100 --no-pager
-  ```
-- **Khởi động lại console:**
-  ```sh
-  sudo systemctl restart mti-admin.service
-  ```
-- **Kiểm tra quyền sudoers wrapper:**
-  ```sh
-  sudo -u mti-admin /usr/bin/sudo --non-interactive /usr/local/libexec/mti-admin-privileged status
-  ```
-
-### 23.5 Checklist bằng chứng rollout production
-
-Trước khi nghiệm thu hoặc chuyển giao Admin Console lên production, operator cần thực hiện và thu thập đầy đủ 9 hạng mục bằng chứng sau:
+Trước khi nghiệm thu hoặc chuyển giao Admin Console lên production, operator cần thực hiện và thu thập đầy đủ các hạng mục bằng chứng sau:
 
 #### 1. Xác minh Tailscale listener
 Kiểm tra port lắng nghe của console trên postmarketOS:
 ```sh
 ss -tulpn | grep 8501
 ```
-- **Bằng chứng đạt yêu cầu:** Socket hiển thị `<tailscale-ip>:8501` (địa chỉ IP riêng từ mạng Tailscale), tuyệt đối không xuất hiện `0.0.0.0:8501` hay `:::8501`.
-- **Kiểm tra bổ sung:** Thử nghiệm kết nối qua loopback `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8501` hoặc từ interface mạng ngoài khác phải bị từ chối kết nối (connection refused).
+- Socket hiển thị `<tailscale-ip>:8501`, tuyệt đối không xuất hiện `0.0.0.0:8501` hay `:::8501`.
+- Thử nghiệm kết nối từ ngoài mạng Tailscale bị từ chối kết nối.
 
 #### 2. Xác minh ACL/firewall peer
-- **Bằng chứng ACL:** Kiểm tra kết nối từ máy trạm operator (có gán tag `tag:operator-workstation` trong Tailnet). Truy cập URL `http://<tailscale-ip>:8501` mở thành công giao diện Streamlit. Thử truy cập từ thiết bị ngoài nhóm phân quyền Tailscale hoặc IP internet bị drop/timeout.
-- **Bằng chứng Firewall:** Kiểm tra các rule của nftables/iptables trên host:
-  ```sh
-  sudo nft list ruleset | grep 8501
-  ```
-  Xác nhận có rule accept cho `iifname "tailscale0" tcp dport 8501` và drop tất cả các traffic dport 8501 còn lại.
+- Kiểm tra kết nối từ máy trạm operator trong Tailnet: truy cập `http://<tailscale-ip>:8501` mở thành công giao diện Admin Console.
+- Kiểm tra firewall rule: `sudo nft list ruleset | grep 8501` có rule accept cho interface `tailscale0`.
 
-#### 3. Trạng thái mti-admin.service
+#### 3. Trạng thái mbi-admin.service
 Kiểm tra trạng thái của systemd unit:
 ```sh
-sudo systemctl status mti-admin.service --no-pager
+sudo systemctl status mbi-admin.service --no-pager
 ```
-- **Bằng chứng đạt yêu cầu:** `Active: active (running)`.
-- Chạy dưới đúng quyền người dùng `User=mti-admin`.
-- Các sandbox restriction có hiệu lực (`ProtectSystem=strict`).
-- Kiểm tra `sudo journalctl -u mti-admin.service -n 50 --no-pager` không ghi nhận Python traceback, lỗi import hay loop crash.
+- Trạng thái `Active: active (running)`.
+- Chạy dưới đúng quyền người dùng `User=mbi-admin`.
+- Sandbox restriction có hiệu lực (`ProtectSystem=strict`).
+- `sudo journalctl -u mbi-admin.service -n 50 --no-pager` không ghi nhận Python traceback hay lỗi crash.
 
 #### 4. Bằng chứng Git và audit khi lưu config
-- **Thao tác:** Trên giao diện Console (trang Cấu hình), thực hiện thay đổi giá trị một trường an toàn (ví dụ: điều chỉnh `window_start_utc` hoặc một tham số trong file toml), sau đó bấm "Lưu cấu hình".
-- **Bằng chứng Git:** Kiểm tra lịch sử git trong runtime:
-  ```sh
-  git -C /var/lib/mti-digest/runtime/config log -1 --stat
-  ```
-  Xác nhận commit mới tự động được tạo với thông điệp rõ ràng, ghi nhận chính xác diff các dòng thay đổi, tác giả và timestamp.
-- **Bằng chứng Audit:** Kiểm tra log kiểm toán:
-  ```sh
-  tail -n 20 /var/lib/mti-digest/runtime/audit.log
-  ```
-  Xác nhận có sự kiện ghi nhận thay đổi gồm định danh `actor`, `timestamp`, `file` đã sửa đổi và nội dung diff tương ứng.
+- Trên giao diện Console (trang Cấu hình), thực hiện thay đổi giá trị một trường an toàn (ví dụ: mô tả quy tắc trong file toml), sau đó bấm "Lưu cấu hình".
+- Xác nhận commit mới tự động được tạo với thông điệp rõ ràng, ghi nhận chính xác tác giả và timestamp.
+- Kiểm tra log kiểm toán: `tail -n 20 /var/lib/mbi/runtime/audit.log` có sự kiện ghi nhận thay đổi gồm `actor`, `timestamp`, `file` đã sửa đổi.
 
 #### 5. Kích hoạt triggered theo lịch và tức thì
 Hệ thống hỗ trợ cả kích hoạt theo lịch và theo yêu cầu tức thì cho chế độ `triggered`:
-- **Kích hoạt tức thì:** Trên trang Vận hành, bấm nút kích hoạt batch `triggered` ngay lập tức (`start-triggered`). Console gọi wrapper sudoers privileged `/usr/local/libexec/mti-admin-privileged start-triggered`. Xác nhận `mti-digest.service` chạy batch, xử lý tin nhắn và hoàn tất thành công.
-- **Kích hoạt theo lịch:** Kiểm tra timer định kỳ:
-  ```sh
-  systemctl status mti-digest.timer --no-pager
-  ```
-  Xác nhận timer ở trạng thái `active (waiting)` với lịch chạy hai mốc chuẩn 07:00 và 18:00 Asia/Ho_Chi_Minh.
+- Trên trang Vận hành của Admin Console, chọn profile mong muốn và bấm kích hoạt batch ngay lập tức. Xác nhận service `mbi-<profile>.service` chạy batch, xử lý tin nhắn và hoàn tất thành công.
+- Xác nhận các timer `mbi-mti.timer` và `mbi-sni.timer` ở trạng thái `active (waiting)` với lịch chạy chuẩn xác.
 
-#### 6. Kích hoạt realtime trong khung giờ và theo lịch
-Khi cấu hình được chuyển sang hỗ trợ chế độ `realtime`:
-- **Kích hoạt tức thì trong khung giờ:** Khi thời gian hiện tại nằm trong khung giờ quy định (08:00 - 19:00 Asia/Ho_Chi_Minh), bấm nút kích hoạt realtime (`start-realtime`). Console kích hoạt lệnh `/usr/local/libexec/mti-admin-privileged start-realtime`. Xác nhận `mti-digest-realtime.service` chuyển sang trạng thái `active (running)`.
-- **Kích hoạt theo lịch:** Xác nhận các timer điều phối của chế độ realtime:
-  ```sh
-  systemctl list-timers | grep mti-digest
-  ```
-  Gồm `mti-digest-overnight.timer` (07:00), `mti-digest-realtime-start.timer` (08:00) và `mti-digest-realtime-stop.timer` (19:00).
+#### 6. Spot-check che giấu secret
+- Điều hướng qua các trang Cấu hình, Vận hành và Tài liệu trên Admin Console.
+- Toàn bộ các thông tin nhạy cảm hiển thị trên UI dưới dạng trạng thái `configured` hoặc `missing` badge; tuyệt đối không xuất hiện plain text của secret.
 
-#### 7. Từ chối kích hoạt realtime ngoài khung giờ
-- **Thử nghiệm an toàn:** Thực hiện lệnh `start-realtime` khi đồng hồ hệ thống nằm ngoài khung giờ cho phép (trước 08:00 hoặc sau 19:00).
-- **Bằng chứng đạt yêu cầu:** Giao diện hiển thị thông báo lỗi rõ ràng từ chối kích hoạt ("Từ chối kích hoạt realtime ngoài khung giờ quy định"). Không có tiến trình realtime nào được khởi chạy dưới systemd, và hành động từ chối được ghi vết cảnh báo trong audit log.
-
-#### 8. Spot-check che giấu secret
-- **Thao tác:** Điều hướng qua các trang Cấu hình, Vận hành và Tài liệu trên Admin Console.
-- **Bằng chứng đạt yêu cầu:** Toàn bộ các thông tin nhạy cảm (như token bot Telegram `bot_token`, api key `api_key`, khoá xác thực session, v.v.) hiển thị trên UI dưới dạng mask `***REDACTED***`. Diff so sánh trước khi lưu và log vận hành trên giao diện tuyệt đối không xuất hiện plain text của secret.
-
-#### 9. Quy trình rollback qua git revert
-Trong trường hợp cấu hình mới lưu trên UI gặp sự cố hoặc cần khôi phục về phiên bản trước:
+#### 7. Quy trình rollback qua git revert
+Trong trường hợp cấu hình mới lưu trên UI gặp sự cố hoặc cần khôi phục:
 ```sh
-cd /var/lib/mti-digest/runtime
+cd /var/lib/mbi/runtime
 git log -n 5 --oneline
 git revert --no-edit HEAD
-sudo /usr/local/libexec/mti-admin-privileged sync
+sudo ./deploy.sh sync
+sudo ./deploy.sh check
 ```
-- **Bằng chứng đạt yêu cầu:** Git tạo commit revert đảo ngược thay đổi, file cấu hình trở về trạng thái đã kiểm chứng trước đó, audit log ghi nhận phiên rollback, và lệnh `sudo /home/user/SNI/deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.
+- Git tạo commit revert đảo ngược thay đổi;
+- File cấu hình trở về trạng thái đã kiểm chứng trước đó;
+- Lệnh `sudo ./deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.
 
-### 23.6 Vận hành đa kênh (Multi-Channel Operations & Profile Tooling)
+## 24. Giám sát tài nguyên hệ thống và dung lượng đĩa
 
-Với kiến trúc Profile-First của MBI, operator có thể thực hiện kiểm tra, phân tích và bảo trì chuyên biệt cho từng kênh giám sát:
+Trên phần cứng Snapdragon 625 (`qcom-msm8953`) với tài nguyên hạn chế, việc giám sát bộ nhớ và ổ đĩa là yêu cầu bắt buộc:
 
-#### 1. Nguyên tắc cô lập trạng thái theo Profile
-- Kênh mặc định `mti`: State tại `/var/lib/mti-digest/` (hoặc `/var/lib/mti-digest/mti-state.sqlite`).
-- Kênh `sni` hoặc các kênh mở rộng (`mti-x`, v.v.): State tại `/var/lib/mti-digest/<profile_id>/` (ví dụ `/var/lib/mti-digest/sni/mti-state.sqlite`).
-- Các chỉ số Checkpoint, Manifest, và Incident Deduplication của từng profile độc lập 100%.
+### 24.1 Kiểm tra dung lượng phân vùng lưu trữ
+```sh
+df -h /var/lib /var/backups /var/log
+```
+- Cảnh báo khi dung lượng trống trên `/var/lib` dưới 15%;
+- Định kỳ dọn dẹp các thư mục làm việc tạm thời `work/` nếu có file sót sau các batch bị crash đột ngột.
 
-#### 2. Thao tác CLI với cờ `--profile`
-Mọi script bảo trì hỗ trợ tham số `--profile` (`-p`):
-
-- **Kiểm tra độ sẵn sàng sản xuất cho một kênh:**
+### 24.2 Kiểm tra kích thước database và log journal
+```sh
+ls -lh /var/lib/mti-state.sqlite /var/lib/sni/sni-state.sqlite
+sudo journalctl --disk-usage
+```
+- Nếu systemd journal vượt quá 500MB, thực hiện dọn dẹp:
   ```sh
-  python scripts/check_production_readiness.py --profile sni
-  ```
-- **Xuất tin tức chưa đọc của kênh:**
-  ```sh
-  python scripts/export_unread_mti.py --profile sni -o /tmp/unread-sni.json
-  ```
-- **Phân tích mẫu tin gần đây mà không ghi checkpoint:**
-  ```sh
-  python scripts/analyze_recent_mti.py --profile sni --limit 10 -o /tmp/sample-sni.md
-  ```
-- **Rebase vị trí đọc của kênh:**
-  ```sh
-  python scripts/rebase_recent_mti.py --profile sni --limit 10
-  ```
-- **Đặt lại checkpoint kênh về tin mới nhất:**
-  ```sh
-  python scripts/reset_checkpoint_to_latest.py --profile sni
+  sudo journalctl --vacuum-size=200M
   ```
 
-#### 3. Điều phối trên MBI Admin Console
-- Tại thanh điều hướng của các trang nghiệp vụ (**Overview**, **Operations**, **Rules**, **Generate Report**, **Prompts**, **Incidents**), chọn Channel Profile mong muốn để xem và vận hành dữ liệu của kênh đó mà không gây nhầm lẫn hay ghi đè chéo.
+### 24.3 Tối ưu hóa SQLite database định kỳ
+Sau thời gian dài hoạt động với hàng nghìn sự cố và outbox items, database có thể phân mảnh:
+```sh
+sudo sqlite3 /var/lib/mti-state.sqlite "PRAGMA optimize; VACUUM;"
+sudo sqlite3 /var/lib/sni/sni-state.sqlite "PRAGMA optimize; VACUUM;"
+```
+
+## 25. Xử lý sự cố mạng và kết nối Telegram
+
+Khi gặp lỗi kết nối với Telegram API hoặc MTProto:
+
+### 25.1 Kiểm tra phân giải DNS và định tuyến
+```sh
+ping -c 3 api.telegram.org
+traceroute api.telegram.org
+```
+
+### 25.2 Xác thực phiên làm việc Telegram Session
+Nếu file session của user client bị vô hiệu hóa hoặc hết hạn:
+1. Đăng nhập qua SSH bằng tài khoản có quyền vận hành;
+2. Khởi tạo lại session bằng script tiện ích:
+   ```sh
+   python scripts/setup_telegram_session.py
+   ```
+3. Đảm bảo file session mới tạo được đặt đúng quyền sở hữu cho user `mbi` với mode `0600` hoặc `0640`.
+
+## 26. Ma trận liên hệ và phân cấp leo thang sự cố
+
+| Mức độ nghiêm trọng | Hiện tượng | Thời gian phản hồi tối đa | Hành động can thiệp |
+| --- | --- | --- | --- |
+| P1 — Critical | Cả hai profile dừng hoạt động, lỗi SQLite corrupt, mất kết nối Telegram > 4 giờ | 15 phút | Kiểm tra log, phục hồi từ backup gần nhất, thông báo kênh khẩn cấp |
+| P2 — High | Một profile lỗi pipeline, missing message ids liên tục, outbox tồn đọng | 30 phút | Tạm dừng timer của profile đó, điều tra nguyên nhân prompt/LLM, chạy retry |
+| P3 — Medium | Admin Console không truy cập được, Tailscale listener bị ngắt | 2 giờ | Khởi động lại service `mbi-admin.service`, kiểm tra trạng thái tailscaled |
+| P4 — Low | Cần bổ sung rule mới, điều chỉnh prompt trích xuất | 1 ngày làm việc | Thực hiện qua quy trình thay đổi cấu hình tiêu chuẩn trên Admin Console hoặc Git |
+

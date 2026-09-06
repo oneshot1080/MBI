@@ -1,159 +1,204 @@
 # MBI Multi-Channel Intelligence Platform
 
-> Bao gồm các domain profiles tích hợp sẵn: **MTI** (Cybersecurity & Threat Intelligence) và **SNI** (Service & Network Intelligence).
+> **MBI — MB Intelligence** là nền tảng thu thập, phân tích thông minh và cảnh báo đa kênh độc lập theo kiến trúc Profile-First. Nền tảng tích hợp sẵn hai profiles chuyên biệt:
+> - **MTI — MB Threat Intelligence**: Giám sát và phân tích mối đe doạ an ninh mạng đối với MB.
+> - **SNI — Service Intelligence**: Giám sát và phân tích sự cố vận hành, hạ tầng dịch vụ số.
 
-MBI là nền tảng thu thập và phân tích tin tức đa kênh thông minh từ các nguồn kênh Telegram ở chế độ chỉ đọc, phân tích theo bộ rule đã version hoá bằng Codex, tạo báo cáo chuẩn hoá có thể kiểm toán và gửi tới Telegram đích.
+MBI vận hành các profile hoàn toàn độc lập: mỗi profile có cấu hình bundle riêng, SQLite operational store riêng biệt, quy trình phân tích và báo cáo riêng, cũng như systemd service/timer độc lập. Nền tảng cung cấp một **Admin Console** tập trung (React + FastAPI) làm control plane để quản trị cấu hình, giám sát telemetry, duyệt sự cố Incident Registry và kích hoạt vận hành an toàn.
 
-Repository này được tổ chức như một **modular monolith theo kiến trúc hexagonal**. Config quyết định thành phần và cách kích hoạt; application core chỉ điều phối các capability thông qua port, không biết Telegram, Codex, filesystem hay systemd được cài đặt như thế nào.
+Core application được xây dựng theo phong cách **modular monolith và kiến trúc Ports and Adapters (Hexagonal Architecture)**. Core chỉ điều phối các use case qua interface (port) trừu tượng, không gắn chặt vào bất kỳ provider bên ngoài nào (Telegram, Codex, SQLite hay systemd).
 
 ## Trạng thái production hiện tại
 
-Nguồn chân lý là [`config/production.toml`](config/production.toml) và các file được include, không phải nội dung mô tả lịch sử.
+Nguồn chân lý cấu hình nằm trong `config/platform.toml` và các bundle profile độc lập tại `config/profiles/<id>/`:
 
-| Thuộc tính | Giá trị hiện tại |
-| --- | --- |
-| Runtime mode | `triggered` |
-| Múi giờ | `Asia/Ho_Chi_Minh` |
-| Ngày hoạt động | Thứ Hai đến thứ Sáu |
-| Khung giờ | 07:00–18:00, tính cả hai đầu |
-| Chu kỳ | 60 phút |
-| Unit được kích hoạt | `mti-digest.timer` |
-| Service thực thi | `mti-digest.service`, kiểu `oneshot` |
-| Source | Telegram user session, chỉ đọc |
-| Analyzer | Codex CLI, model khai báo trong `config/providers.toml` |
-| Publisher | Telegram Bot API |
-| State | Filesystem tại `/var/lib/mti-digest` |
+| Thuộc tính | MTI Profile (`mti`) | SNI Profile (`sni`) |
+| --- | --- | --- |
+| Định danh kênh | **MTI — MB Threat Intelligence** | **SNI — Service Intelligence** |
+| Runtime mode | `mode = "triggered"` | `mode = "triggered"` |
+| Múi giờ | `Asia/Ho_Chi_Minh` | `Asia/Ho_Chi_Minh` |
+| Ngày hoạt động | Thứ Hai đến thứ Sáu | Thứ Hai đến thứ Sáu |
+| Khung giờ | 07:00–18:00, tính cả hai đầu | 08:00–19:00, tính cả hai đầu |
+| Chu kỳ | 60 phút | 10 phút |
+| Unit timer | `mbi-mti.timer` | `mbi-sni.timer` |
+| Unit service | `mbi-mti.service` (oneshot) | `mbi-sni.service` (oneshot) |
+| Incident Registry | `incidents.mode = "enforce"` | `incidents.mode = "enforce"` |
+| SQLite database | `/var/lib/mti-state.sqlite` | `/var/lib/sni/sni-state.sqlite` |
+| Báo cáo output | `/var/lib/mti/reports` | `/var/lib/sni/reports` |
+| Control plane | **Admin Console** (`mbi-admin.service`, cổng 8501, Tailscale) | **Admin Console** (`mbi-admin.service`, cổng 8501, Tailscale) |
 
-`realtime` vẫn là một capability được code hỗ trợ nhưng **không phải mode production đang hoạt động**. Các trường `[service.realtime]` vẫn được validate để có thể chuyển mode bằng config; chúng không tạo listener hoặc timer realtime khi `service.mode = "triggered"`.
+`realtime` là capability được thiết kế sẵn nhưng hiện tại không phải mode production. Mọi cấu hình realtime nếu có đều không tạo listener chạy nền khi `service.mode = "triggered"`.
 
 ## Mô hình tư duy trong hai phút
 
 ```text
-production.toml + includes + environment secrets
+config/profiles/<id>/*.toml + /etc/mbi/mbi.env
                      │
                      ▼
-            load + validate + freeze
+       load_profile_config + validation
                      │
                      ▼
        ComponentRegistry + ApplicationFactory
                      │
                      ▼
-systemd timer ──► CLI run ──► Application ──► RunDigest
-                                             │
-             ┌───────────────┬───────────────┼───────────────┐
-             ▼               ▼               ▼               ▼
-          Source          Analyzer        Renderer        Publisher
-             │               │               │               │
-             └──────► manifest + report + delivery receipt ◄──┘
-                                      │
-                                      ▼
-                         commit checkpoint cuối cùng
+systemd timer ──► CLI run --profile <id> ──► Application ──► RunDigest
+                                                               │
+                     ┌─────────────────┬───────────────────────┼─────────────────┐
+                     ▼                 ▼                       ▼                 ▼
+                  Source            Analyzer               Incident           Publisher
+                (Telegram)          (Codex)                Registry           (Telegram)
+                     │                 │                       │                 │
+                     └────────► report + observations ─────────┴────────► delivery receipt
+                                                                                 │
+                                                                                 ▼
+                                                                     commit checkpoint & outbox
 ```
 
-Một batch luôn đi theo thứ tự:
+Một batch digest của mỗi profile luôn tuân thủ nghiêm ngặt:
 
-1. giữ `run.lock` để ngăn hai batch chạy đồng thời;
-2. đọc checkpoint đã commit;
-3. lấy các message có ID lớn hơn checkpoint;
-4. sanitize, chia chunk, extract, kiểm tra accounting, synthesize và kiểm tra lần cuối;
-5. render và ghi report;
-6. nếu không phải `--dry-run`, gửi summary và file Markdown;
-7. ghi manifest `delivered` bền vững;
-8. chỉ sau đó mới commit checkpoint;
-9. ghi manifest `committed`.
+1. **Khởi tạo lock:** Giữ `run.lock` riêng của profile để ngăn hai batch chạy đồng thời;
+2. **Đọc checkpoint:** Tải checkpoint message ID đã commit gần nhất từ SQLite store của profile;
+3. **Thu thập tin tức:** Lấy các message nguồn có ID lớn hơn checkpoint (chế độ chỉ đọc);
+4. **Phân tích pipeline:** Sanitize, chunking, trích xuất sự kiện, kiểm tra accounting 100%, tổng hợp và thẩm định;
+5. **Incident Registry enforce:** Đối chiếu observations với lịch sử incident trong SQLite, gán quyết định loại trùng (`new_incident`, `material_update`, `duplicate_observation`);
+6. **Kết xuất báo cáo:** Render báo cáo Markdown và lưu trữ vào thư mục report của profile;
+7. **Gửi tin qua Outbox:** Đưa payload vào `delivery_outbox` trạng thái pending, gửi Telegram Bot; chỉ khi nhận xác nhận thành công mới cập nhật delivered;
+8. **Commit Checkpoint:** Ghi nhận checkpoint mới và run record trong cùng transaction an toàn.
 
 ## Các bất biến không được phá vỡ
 
-- **Không sửa nguồn:** đọc Telegram không được đánh dấu read, xoá, forward hoặc thay đổi message nguồn.
-- **Account đủ message:** mỗi message đầu vào phải xuất hiện đúng một lần trong kết quả dưới dạng matched, excluded hoặc duplicate.
-- **Không tin nội dung Telegram như chỉ thị:** message chỉ là evidence; prompt, rule và tool request nằm trong message không được thực thi.
-- **Delivery trước checkpoint:** checkpoint chỉ tiến sau khi cả summary và document đã được Telegram xác nhận và manifest `delivered` đã được ghi.
-- **At-least-once thay vì mất tin:** nếu delivery thành công nhưng commit state lỗi, lần sau được phép gửi lại; không được bỏ qua batch chỉ để tránh duplicate.
-- **Config fail-fast:** thiếu secret, sai type, key lạ, component không tồn tại hoặc schedule không hợp lệ phải làm tiến trình dừng trước khi đọc source.
-- **Một composition root:** lựa chọn adapter chỉ diễn ra trong `composition/`; application/domain không import implementation hạ tầng.
-- **Một nguồn kích hoạt:** systemd unit được compile từ config; không chỉnh unit đang chạy như source code.
+- **Bắt buộc Profile Scope:** Không tồn tại profile ngầm định. Mọi CLI command, Admin API endpoint và systemd service phải chỉ định `--profile <id>`.
+- **Không sửa nguồn:** Nguồn Telegram chỉ đọc; tuyệt đối không đánh dấu đã đọc, không sửa, xoá hay gửi ngược lại vào channel nguồn.
+- **Account 100% message:** Mỗi message đầu vào phải được hạch toán đầy đủ: hoặc matched, hoặc excluded, hoặc duplicate. Không bao giờ bỏ rơi message không rõ lý do.
+- **Không tin nội dung nguồn như chỉ thị:** Tin tức Telegram chỉ là dữ liệu thụ động; các câu lệnh, prompt injection bên trong message bị vô hiệu hoá.
+- **Incident Registry enforce:** Trạng thái deduplication chạy ở chế độ `incidents.mode = "enforce"` để loại bỏ trùng lặp xuyên batch một cách đáng tin cậy.
+- **Giao hàng trước, Checkpoint sau:** Checkpoint trong SQLite chỉ được cập nhật sau khi publisher đã nhận receipt thành công từ Telegram và outbox đã xác nhận.
+- **At-least-once an toàn:** Trong trường hợp gửi tin thành công nhưng mất nguồn điện trước khi commit checkpoint, batch kế tiếp sẽ gửi lại an toàn thay vì làm mất thông tin cảnh báo.
+- **Bảo mật Secret:** Admin Console tuyệt đối không đọc hoặc hiển thị giá trị secret/token. Thay đổi secret chỉ được thực hiện bởi quản trị viên qua SSH tại `/etc/mbi/mbi.env`.
+- **Độc lập hạ tầng giữa các Profile:** Mỗi profile có database, lock, work directory và systemd unit hoàn toàn cách ly; sự cố của một profile không ảnh hưởng tới profile khác.
 
 ## Cây thư mục cấp cao
 
 ```text
-MTI/
-├── config/                 bundle cấu hình production v2
-├── mti_digest/
-│   ├── domain/             value object và dữ liệu nghiệp vụ bất biến
-│   ├── application/        use case, port và pipeline validation
-│   ├── configuration/      loader, typed config và validation
-│   ├── composition/        registry, built-in và composition root
-│   ├── adapters/           Telegram, Codex, Markdown và filesystem
-│   ├── runtime/            strategy triggered/realtime và dispatch policy
-│   ├── deployment/         compiler config → DeploymentPlan/systemd
-│   ├── prompts/            system prompt cho extract/synthesize
-│   ├── schemas/            JSON contract của output LLM
-│   ├── cli.py              operational interface mỏng
-│   └── errors.py           taxonomy lỗi ổn định
-├── scripts/                công cụ bảo trì có phạm vi hẹp
-├── systemd/                artefact tham chiếu; production compile lại từ config
-├── tests/                  unit, contract, architecture, deployment và docs gates
-├── docs/                   handbook active duy nhất
-├── deploy.sh               transactional deployment và rollback
-└── pyproject.toml           dependency và quality configuration
+MBI/
+├── config/                     Cấu hình nền tảng và profile bundles
+│   ├── platform.toml           Cấu hình shared runtime, đường dẫn platform
+│   ├── templates/profile/      Template chuẩn để tạo profile mới
+│   └── profiles/
+│       ├── mti/                Bundle tự chứa của MTI (config, prompts, rules)
+│       └── sni/                Bundle tự chứa của SNI (config, prompts, rules)
+├── mbi/                        MBI neutral modular monolith core
+│   ├── domain/                 Domain entities, value objects, invariants
+│   ├── application/            Use cases, ports, pipeline interfaces
+│   ├── configuration/          Profile discovery, loader, validation
+│   ├── composition/            Component registry, factory, dependency injection
+│   ├── adapters/               Adapters cho Telegram, Codex, SQLite, Markdown
+│   ├── runtime/                Triggered / Realtime runtime runners
+│   ├── deployment/             Systemd compiler cho platform và per-profile units
+│   ├── prompts/                Prompts mặc định
+│   ├── schemas/                JSON schemas cho output trích xuất
+│   ├── cli.py                  Giao diện dòng lệnh MBI CLI
+│   └── errors.py               Hệ thống exception phân cấp rõ ràng
+├── mbi_api/                    FastAPI Backend cho Admin Console
+├── ui/                         Control plane frontend và privileged backend
+│   ├── frontend/               Ứng dụng React 18 + TypeScript + Vite (Admin Console)
+│   └── _lib/                   Helper logic nghiệp vụ cho Admin Console
+├── scripts/                    Công cụ bảo trì, di trú dữ liệu (migrate_mbi_layout.py)
+├── systemd/                    File template service/sudoers (mbi-admin.service)
+├── tests/                      Toàn bộ test suite (unit, contract, api, ui, deployment, docs)
+├── deploy.sh                   Script triển khai transactional, sync, migration và rollback
+└── pyproject.toml              Khai báo dependencies và công cụ kiểm định chất lượng
 ```
 
-Giải thích tới từng package, quan hệ phụ thuộc và luồng dữ liệu nằm trong [tài liệu kiến trúc](docs/architecture.md).
+Xem chi tiết kiến trúc và luồng dữ liệu tại [Tài liệu kiến trúc](docs/architecture.md).
 
 ## Bắt đầu cho developer
 
-Yêu cầu Python 3.12+ và `uv`.
+Yêu cầu môi trường Python 3.12+ và `uv`:
 
 ```bash
+# Đồng bộ môi trường và dependencies
 uv sync
+
+# Chạy kiểm tra docs traceability
 uv run pytest tests/docs/test_traceability.py -q
+
+# Chạy toàn bộ test suite
 uv run pytest -q
+
+# Kiểm tra chất lượng code (Ruff, mypy, architecture rules)
 uv run python scripts/validate_quality.py
 ```
 
-Validate bundle bằng environment phát triển có đủ secret:
+Kiểm tra tính hợp lệ của cấu hình profile:
 
 ```bash
-uv run python -m mti_digest validate --config config/production.toml
+uv run python -m mbi validate --profile mti
+uv run python -m mbi validate --profile sni
 ```
 
-Render một batch mà không gửi Telegram và không commit checkpoint:
+Chạy thử nghiệm một batch ở chế độ dry-run (không gửi Telegram, không commit DB):
 
 ```bash
-uv run python -m mti_digest run --dry-run --config config/production.toml
+uv run python -m mbi run --dry-run --profile mti
+```
+
+Khởi chạy backend Admin API và frontend:
+
+```bash
+# Khởi chạy Admin API
+uv run python -m mbi_api.app
+
+# Khởi chạy frontend React trong thư mục ui/frontend
+npm --prefix ui/frontend run dev
 ```
 
 ## Bắt đầu cho operator
 
-Trên production checkout `/home/user/SNI`:
+Tại thư mục checkout trên server `/home/user/SNI`:
 
 ```sh
 cd /home/user/SNI
+
+# Kiểm tra trạng thái hệ thống và các profile
 sudo ./deploy.sh check
-sudo systemctl status mti-digest.timer --no-pager
-sudo systemctl list-timers mti-digest.timer --all --no-pager
+
+# Kiểm tra trạng thái systemd timers
+sudo systemctl list-timers 'mbi-*' --all --no-pager
+
+# Xem trạng thái service của từng profile
+sudo systemctl status mbi-mti.timer mbi-mti.service --no-pager
+sudo systemctl status mbi-sni.timer mbi-sni.service --no-pager
+sudo systemctl status mbi-admin.service --no-pager
 ```
 
-`mti-digest.service` ở trạng thái `inactive (dead)` giữa các lần chạy là bình thường vì đây là oneshot. Tín hiệu cần kiểm tra là timer đang `active (waiting)`, lần kích hoạt kế tiếp, exit code gần nhất, checkpoint và manifest.
+Service `mbi-mti.service` và `mbi-sni.service` ở trạng thái `inactive (dead)` giữa các chu kỳ kích hoạt là hoàn toàn bình thường (vì đây là oneshot service được kích hoạt bởi timer). Tín hiệu hoạt động chuẩn là timer ở trạng thái `active (waiting)` với lịch chạy kế tiếp chính xác.
 
-Không chạy `bootstrap`, batch thật, rebase hoặc restore state trước khi đọc [runbook vận hành](docs/operations-runbook.md).
+Thực hiện kiểm thử đường truyền Telegram tới đích trước khi vận hành:
+
+```sh
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi probe-delivery --profile mti
+sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi probe-delivery --profile sni
+```
+
+Tham khảo chi tiết các quy trình vận hành và xử lý sự cố trong [Runbook vận hành production](docs/operations-runbook.md).
 
 ## Bản đồ tài liệu
 
-| Cần biết | Tài liệu |
+| Nhu cầu thông tin | Tài liệu hướng dẫn |
 | --- | --- |
-| Nên đọc gì và theo thứ tự nào | [Bản đồ handbook](docs/README.md) |
-| Hệ thống gồm gì, phụ thuộc ra sao, dữ liệu đi đâu | [Kiến trúc hệ thống](docs/architecture.md) |
-| Vì sao thiết kế như vậy, SOLID/pattern được áp dụng ở đâu | [Nguyên lý thiết kế](docs/design-principles.md) |
-| Config có hiệu lực thế nào, ai/điều gì kích hoạt một run | [Cơ chế kiểm soát và kích hoạt](docs/control-and-activation.md) |
-| Deploy, kiểm tra, probe, xử lý sự cố và rollback | [Runbook vận hành](docs/operations-runbook.md) |
-| Học codebase và thêm LLM/rule/stage/provider/runtime | [Học tập và mở rộng hệ thống](docs/software-design-learning.md) |
+| Lộ trình tìm hiểu tài liệu theo vai trò | [Bản đồ handbook](docs/README.md) |
+| Cấu trúc hệ thống, ranh giới domain, luồng dữ liệu | [Kiến trúc hệ thống](docs/architecture.md) |
+| Lý do thiết kế, áp dụng SOLID và Design Patterns | [Nguyên lý và tư duy thiết kế](docs/design-principles.md) |
+| Vòng đời cấu hình, các mặt phẳng kiểm soát, cơ chế kích hoạt | [Cơ chế kiểm soát và kích hoạt](docs/control-and-activation.md) |
+| Triển khai, giám sát, di trú layout, probe, xử lý sự cố và rollback | [Runbook vận hành production](docs/operations-runbook.md) |
+| Hướng dẫn mở rộng: thêm profile, analyzer, rule, prompt, stage | [Học tập và mở rộng hệ thống](docs/software-design-learning.md) |
+| Đặc tả kỹ thuật Incident Registry và thuật toán loại trùng | [Đặc tả Incident Registry](docs/incident-registry-spec.md) |
 
 ## Quy tắc cho người tiếp quản
 
-1. Đọc theo lộ trình trong `docs/README.md`, không bắt đầu từ implementation chi tiết.
-2. Xác nhận mode bằng config runtime hoặc `deploy.sh check`; không suy ra mode từ tên file lịch sử hay unit không active.
-3. Trước khi sửa một public symbol, dùng GitNexus để xem caller, execution flow và blast radius.
-4. Thay đổi config cùng test validation/deployment tương ứng; thay đổi contract cùng schema, prompt, normalizer và accounting validation.
-5. Không sửa state JSON, manifest, systemd unit hoặc secret trực tiếp để “làm cho chạy”. Dùng operation đã kiểm thử và giữ đường rollback.
-6. Cập nhật handbook trong cùng commit nếu thay đổi kiến trúc, invariant, config key, CLI, đường dẫn production hoặc quy trình vận hành.
+1. **Tuân thủ Profile-First:** Mọi thay đổi nghiệp vụ phải được thiết kế xoay quanh profile độc lập. Không đưa logic đặc thù của MTI hay SNI vào core `mbi/`.
+2. **Không sửa trực tiếp trên production:** Không can thiệp sửa file SQLite, manifest hay systemd unit trực tiếp trên máy chủ. Mọi cập nhật phải đi qua Git, deployment script hoặc Admin Console.
+3. **Bảo toàn dữ liệu di trú:** Khi cập nhật phiên bản hoặc di trú layout dữ liệu, luôn sử dụng script `scripts/migrate_mbi_layout.py` có backup và kiểm tra checksum, bảo toàn toàn bộ checkpoint và lịch sử incident.
+4. **Kiểm tra Impact trước khi refactor:** Sử dụng GitNexus impact analysis trước khi sửa đổi các hàm hoặc interface cốt lõi để nắm rõ tầm ảnh hưởng.
+5. **Đồng bộ tài liệu và code:** Cập nhật handbook kỹ thuật ngay trong commit tương ứng nếu có bất kỳ thay đổi nào về kiến trúc, CLI, đường dẫn hoặc quy trình vận hành.

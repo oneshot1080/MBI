@@ -15,13 +15,13 @@ DOCUMENTS = {
         "## Bản đồ tài liệu",
     ),
     "docs/README.md": (
-        "# Bản đồ handbook MTI",
+        "# Bản đồ handbook MBI",
         "## Bộ tài liệu chuẩn",
         "## Lộ trình cho từng vai trò",
         "## Nguồn chân lý theo loại thông tin",
     ),
     "docs/architecture.md": (
-        "# Kiến trúc hệ thống MTI Security Digest",
+        "# Kiến trúc hệ thống MBI",
         "## 2. Phong cách kiến trúc",
         "## 3. Cây thư mục và quyền sở hữu",
         "## 6. Composition root và object graph",
@@ -57,7 +57,7 @@ DOCUMENTS = {
         "## 14. Lỗi state/checkpoint/manifest",
         "## 19. Rollback code/config",
         "## 20. Restore state từ backup",
-        "## 23. MTI Admin Console và phân quyền postmarketOS",
+        "## 23. MBI Admin Console và phân quyền postmarketOS",
     ),
     "docs/software-design-learning.md": (
         "# Học tập và mở rộng hệ thống",
@@ -78,26 +78,22 @@ DOCUMENTS = {
         "## 9. Rollout",
         "## 10. Tiêu chí chấp nhận",
     ),
-    "docs/incident-registry-implementation-plan.md": (
-        "# Incident Registry Implementation Plan",
-        "## Global Constraints",
-        "### Task 2: Build the SQLite Operational Store",
-        "### Task 7: Integrate Shadow Decisions into Digest Runs",
-        "### Task 10: Complete Shadow Evidence and Enforce Production Gates",
-        "## Definition of Done",
-    ),
 }
 
 ARCHITECTURE_PATHS = (
-    "config/production.toml",
-    "config/service.toml",
-    "config/runtime.toml",
-    "config/components.toml",
-    "config/pipeline.toml",
-    "config/providers.toml",
+    "config/platform.toml",
+    "config/profiles/mti/profile.toml",
+    "config/profiles/mti/service.toml",
+    "config/profiles/mti/runtime.toml",
+    "config/profiles/mti/components.toml",
+    "config/profiles/mti/pipeline.toml",
+    "config/profiles/mti/providers.toml",
     "config/profiles/mti/rules.toml",
-    "config/resilience.toml",
-    "config/retention.toml",
+    "config/profiles/mti/resilience.toml",
+    "config/profiles/mti/retention.toml",
+    "config/profiles/mti/incidents.toml",
+    "config/profiles/sni/profile.toml",
+    "config/templates/profile/",
     "mbi/domain/",
     "mbi/application/",
     "mbi/configuration/",
@@ -110,11 +106,34 @@ ARCHITECTURE_PATHS = (
     "mbi/cli.py",
     "mbi/errors.py",
     "scripts/",
+    "scripts/migrate_mbi_layout.py",
     "systemd/",
-    "systemd/mti-admin.service",
+    "systemd/mbi-admin.service",
+    "systemd/mbi-admin.sudoers",
     "ui/",
     "tests/",
     "deploy.sh",
+)
+
+REQUIRED_CURRENT_TERMS = (
+    "MBI — MB Intelligence",
+    "MTI — MB Threat Intelligence",
+    "SNI — Service Intelligence",
+    "/var/lib/mti-state.sqlite",
+    "/var/lib/sni/sni-state.sqlite",
+    "mbi-mti.timer",
+    "mbi-sni.timer",
+    'incidents.mode = "enforce"',
+    "Admin Console",
+)
+
+FORBIDDEN_STALE_TERMS = (
+    "mti_digest",
+    "mti-digest.service",
+    "mti-admin.service",
+    "channel_profiles.json",
+    "FilesystemCheckpointRepository",
+    "Streamlit",
 )
 
 
@@ -141,7 +160,6 @@ def test_handbook_has_required_documents_sections_and_depth() -> None:
         "docs/operations-runbook.md": 450,
         "docs/software-design-learning.md": 500,
         "docs/incident-registry-spec.md": 300,
-        "docs/incident-registry-implementation-plan.md": 500,
     }
     for relative, sections in DOCUMENTS.items():
         text = _text(relative)
@@ -163,14 +181,18 @@ def test_active_production_mode_and_schedule_are_consistent() -> None:
     runbook = _text("docs/operations-runbook.md")
     for text in (readme, architecture, control, runbook):
         assert "triggered" in text
-        assert "mti-digest.timer" in text
-        assert "mti-digest.service" in text
+        assert "mbi-mti.timer" in text
+        assert "mbi-mti.service" in text
+        assert "mbi-sni.timer" in text
+        assert "mbi-sni.service" in text
     for expected in ("07:00", "18:00", "60 phút", "Asia/Ho_Chi_Minh"):
+        assert expected in readme
+        assert expected in control
+    for expected in ("08:00", "19:00", "10 phút"):
         assert expected in readme
         assert expected in control
     assert 'mode = "triggered"' in readme
     assert 'mode = "triggered"' in control
-    assert "Production hiện không chạy code path này" in architecture
 
 
 def test_design_document_maps_solid_and_required_patterns() -> None:
@@ -228,12 +250,14 @@ def test_runbook_contains_production_paths_controls_and_failure_categories() -> 
     runbook = _text("docs/operations-runbook.md")
     for value in (
         "/home/user/SNI",
-        "/var/lib/mti-digest/runtime/config/production.toml",
-        "/var/lib/mti-digest/codex-runtime",
-        "/etc/mti-digest/mti-digest.env",
-        "/var/backups/mti-digest",
+        "/var/lib/mti-state.sqlite",
+        "/var/lib/sni/sni-state.sqlite",
+        "/etc/mbi/mbi.env",
+        "/var/backups/mbi",
         "sudo ./deploy.sh check",
         "probe-delivery",
+        "migrate-layout",
+        "rollback-last-layout",
         "Không sửa systemd unit trực tiếp",
         "missing message ids",
         "delivered_uncommitted",
@@ -277,21 +301,26 @@ def test_active_handbook_has_no_historical_plan_or_realtime_production_claim() -
 def test_admin_ui_and_rollout_traceability() -> None:
     architecture = _text("docs/architecture.md")
     runbook = _text("docs/operations-runbook.md")
-    assert "mti-admin.service" in architecture
-    assert "MTI_ADMIN_TAILSCALE_IP" in runbook
-    assert "realtime" in runbook
+    assert "mbi-admin.service" in architecture
+    assert "MBI_ADMIN_TAILSCALE_IP" in runbook
 
     checklist_markers = (
         "Checklist bằng chứng rollout production",
         "Xác minh Tailscale listener",
         "Xác minh ACL/firewall peer",
-        "Trạng thái mti-admin.service",
+        "Trạng thái mbi-admin.service",
         "Bằng chứng Git và audit khi lưu config",
         "Kích hoạt triggered theo lịch và tức thì",
-        "Kích hoạt realtime trong khung giờ và theo lịch",
-        "Từ chối kích hoạt realtime ngoài khung giờ",
         "Spot-check che giấu secret",
         "Quy trình rollback qua git revert",
     )
     for marker in checklist_markers:
         assert marker in runbook, f"Runbook thiếu bằng chứng rollout: {marker}"
+
+
+def test_handbook_enforces_current_terms_and_forbids_stale_terms() -> None:
+    combined = "\n".join(_text(relative) for relative in DOCUMENTS)
+    for term in REQUIRED_CURRENT_TERMS:
+        assert term in combined, f"Active handbook must contain required term: {term}"
+    for term in FORBIDDEN_STALE_TERMS:
+        assert term not in combined, f"Active handbook contains forbidden stale term: {term}"

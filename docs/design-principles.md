@@ -4,7 +4,7 @@ Tài liệu này giải thích **vì sao** codebase được tổ chức như hi
 
 ## 1. Ý định của người thiết kế
 
-MTI xử lý dữ liệu an ninh bằng một LLM và có side effect gửi Telegram. Rủi ro chính không nằm ở thuật toán khó mà nằm ở việc:
+MBI — MB Intelligence xử lý dữ liệu an ninh mạng và giám sát dịch vụ bằng LLM và có side effect gửi Telegram. Rủi ro chính không nằm ở thuật toán khó mà nằm ở việc:
 
 - bỏ sót message;
 - gửi thành công nhưng state ghi sai;
@@ -79,7 +79,7 @@ Một module/class nên có một lý do chính để thay đổi:
 | `CodexCliAnalyzer` | cách gọi/mapping Codex CLI thay đổi |
 | `TelegramMessageSource` | Telethon/source API thay đổi |
 | `TelegramReportPublisher` | Telegram Bot delivery thay đổi |
-| `FilesystemCheckpointRepository` | persistence checkpoint thay đổi |
+| `SQLiteOperationalStore` | persistence checkpoint/incident/outbox thay đổi |
 | `SystemdCompiler` | mapping runtime config → deployment plan thay đổi |
 | `ApplicationFactory` | cách lắp object graph thay đổi |
 
@@ -141,7 +141,7 @@ DIP giúp:
 - xem dependency graph ngay từ constructor/dataclass;
 - tránh service locator ẩn ở runtime.
 
-Dấu hiệu vi phạm rõ nhất là import `mti_digest.adapters...` từ `domain/` hoặc `application/`.
+Dấu hiệu vi phạm rõ nhất là import `mbi.adapters...` từ `domain/` hoặc `application/`.
 
 ## 5. Các design pattern đang dùng
 
@@ -333,7 +333,7 @@ Nếu chưa trả lời được, ưu tiên code cụ thể, rõ ràng và dễ 
 - Nới schema/validator để chấp nhận output thiếu ID.
 - Catch `Exception` rồi tiếp tục như thành công.
 - Commit checkpoint trước delivery hoặc trước durable manifest.
-- Sửa `/var/lib/mti-digest/state.json` bằng editor trong quy trình bình thường.
+- Sửa file SQLite `/var/lib/mti-state.sqlite` hay `/var/lib/sni/sni-state.sqlite` trực tiếp bằng editor trong quy trình bình thường.
 - Sửa unit trong `/etc/systemd/system` mà không sửa config/compiler.
 - Copy một use case cho triggered và realtime thay vì dùng chung `RunDigest`.
 - Tạo tài liệu mới để né cập nhật tài liệu owner hiện có.

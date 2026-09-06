@@ -1,6 +1,6 @@
-# Bản đồ handbook MTI
+# Bản đồ handbook MBI
 
-> Nền tảng **MBI (MB Intelligence)** quản lý các kênh tình báo chuyên biệt theo kiến trúc Profile-First, hiện bao gồm **MTI** (An ninh mạng & Mã độc) và **SNI** (Chất lượng Dịch vụ & CSKH), có khả năng mở rộng thêm các kênh mới (`mti-x`, v.v.).
+> Nền tảng **MBI — MB Intelligence** quản lý các kênh tình báo chuyên biệt theo kiến trúc Profile-First, hiện bao gồm **MTI — MB Threat Intelligence** (An ninh mạng & Mối đe doạ) và **SNI — Service Intelligence** (Chất lượng Dịch vụ & CSKH), với khả năng mở rộng thêm các kênh mới linh hoạt.
 
 Thư mục này là nguồn tài liệu active duy nhất của dự án. Mỗi tài liệu trả lời một nhóm câu hỏi riêng; nội dung lịch sử, kế hoạch triển khai đã hoàn tất và redirect tương thích đã được loại bỏ để người mới không phải đoán đâu là nguồn chân lý.
 
@@ -9,10 +9,11 @@ Thư mục này là nguồn tài liệu active duy nhất của dự án. Mỗi 
 | Tài liệu | Câu hỏi phải trả lời được sau khi đọc |
 | --- | --- |
 | [Kiến trúc hệ thống](architecture.md) | Hệ thống gồm những layer/component nào? Dependency đi theo hướng nào? Một message đi qua các bước gì? State và artefact nằm ở đâu? |
-| [Nguyên lý thiết kế](design-principles.md) | Người thiết kế bảo vệ điều gì? SOLID, hexagonal architecture và design pattern được áp dụng ở đâu, vì sao và có trade-off gì? |
+| [Nguyên lý thiết kế](design-principles.md) | Người thiết kế bảo vệ điều gì? SOLID, Ports and Adapters và design pattern được áp dụng ở đâu, vì sao và có trade-off gì? |
 | [Cơ chế kiểm soát và kích hoạt](control-and-activation.md) | Nguồn chân lý nào quyết định mode/lịch/component? Config có hiệu lực khi nào? systemd, CLI, lock, manifest và checkpoint kiểm soát một run ra sao? |
-| [Runbook vận hành](operations-runbook.md) | Cần chạy lệnh nào để deploy, kiểm tra, probe, xem log, xử lý lỗi, khôi phục hoặc rollback? |
-| [Học tập và mở rộng](software-design-learning.md) | Đọc code theo thứ tự nào? Áp dụng Clean Code/SOLID/pattern ra sao? Thêm LLM, rule, stage, source, publisher, config hay runtime như thế nào? |
+| [Runbook vận hành](operations-runbook.md) | Cần chạy lệnh nào để deploy, kiểm tra, probe, xem log, di trú dữ liệu layout, xử lý lỗi, khôi phục hoặc rollback? |
+| [Học tập và mở rộng](software-design-learning.md) | Đọc code theo thứ tự nào? Áp dụng Clean Code/SOLID/pattern ra sao? Thêm profile, LLM, rule, stage, source, publisher, config hay runtime như thế nào? |
+| [Đặc tả Incident Registry](incident-registry-spec.md) | Incident Registry hoạt động như thế nào? Cách loại trùng xuyên batch, cấu trúc bảng SQLite và quy trình thẩm định dữ liệu? |
 
 ## Lộ trình cho từng vai trò
 
@@ -34,7 +35,7 @@ Kết quả mong đợi: có thể giải thích hệ thống đang làm gì, x�
 4. [Nguyên lý thiết kế](design-principles.md) để hiểu lý do đằng sau Protocol, registry, immutable dataclass, repository và state machine.
 5. Chọn một recipe thay đổi nhỏ, chạy focused test rồi mới chạy quality gate.
 
-Kết quả mong đợi: có thể thay một rule/config nhỏ mà không đưa logic provider vào application, không phá accounting/delivery invariant và biết test nào đủ để bảo vệ thay đổi.
+Kết quả mong đợi: có thể tạo hoặc cập nhật profile, sửa rule mà không đưa logic provider vào application, không phá accounting/delivery invariant và biết test nào đủ để bảo vệ thay đổi.
 
 ### Operator hoặc người trực sự cố
 
@@ -54,14 +55,15 @@ Kết quả mong đợi: có thể thay một rule/config nhỏ mà không đưa
 
 | Thông tin | Nguồn chân lý | Tài liệu chỉ giải thích |
 | --- | --- | --- |
-| Mode, lịch, timezone | `config/service.toml` trong bundle đã deploy | `control-and-activation.md` |
-| Provider và component được chọn | `config/providers.toml`, `config/components.toml` | `architecture.md` |
-| Rule đang bật | `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`) | `software-design-learning.md` |
+| Cấu hình nền tảng chung | `config/platform.toml` | `architecture.md` |
+| Mode, lịch, timezone của profile | `config/profiles/<id>/service.toml` trong bundle đã deploy | `control-and-activation.md` |
+| Provider và component được chọn | `config/profiles/<id>/providers.toml`, `components.toml` | `architecture.md` |
+| Rule phân tích của từng profile | `config/profiles/<id>/rules.toml` | `software-design-learning.md` |
 | Thứ tự pipeline hợp lệ | `AnalysisPipeline` và `PipelineConfiguration` | `architecture.md` |
-| JSON contract LLM | `mti_digest/schemas/*.schema.json` và validator | `software-design-learning.md` |
-| Unit systemd active | deployment plan compile từ runtime config và `systemctl` | `control-and-activation.md` |
-| Message đã xử lý tới đâu | `/var/lib/mti-digest/state.json` | `operations-runbook.md` |
-| Một run đã gửi/commit hay chưa | manifest trong `/var/lib/mti-digest/manifests` | `operations-runbook.md` |
+| JSON contract LLM | `mbi/schemas/*.schema.json` và validator | `software-design-learning.md` |
+| Unit systemd active | deployment plan compile từ profile config và `systemctl` | `control-and-activation.md` |
+| Checkpoint đã xử lý tới đâu | Bảng `checkpoint` trong SQLite store của profile (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`) | `operations-runbook.md` |
+| Trạng thái outbox và incident | Bảng `delivery_outbox` và `incidents` trong SQLite store | `incident-registry-spec.md` |
 | Cách xử lý sự cố | code/exit taxonomy cộng bằng chứng runtime | `operations-runbook.md` |
 
 ## Quy ước viết và bảo trì
@@ -69,7 +71,7 @@ Kết quả mong đợi: có thể thay một rule/config nhỏ mà không đưa
 - Nội dung giải thích dùng tiếng Việt; tên class, function, config key, command và path giữ nguyên để tìm được trong source.
 - Dùng từ **phải** cho invariant hoặc điều kiện vận hành bắt buộc; dùng **nên** cho khuyến nghị có thể cân nhắc.
 - Không ghi token, API hash, session, chat ID thật, nội dung `auth.json` hoặc message nguồn vào tài liệu.
-- Không ghi mode “hiện tại” nếu không đối chiếu `config/service.toml` trong cùng commit.
+- Không ghi mode “hiện tại” nếu không đối chiếu `config/profiles/<id>/service.toml` trong cùng commit.
 - Mọi link nội bộ phải được `tests/docs/test_traceability.py` kiểm tra.
 - Khi kiến trúc thay đổi, sửa tài liệu mô tả **ý định**, **cơ chế**, **trade-off** và **cách mở rộng**, không chỉ sửa tên file.
 - Evidence theo thời điểm thuộc hệ thống log/manifest/backup của production, không lưu lẫn vào handbook lâu dài.

@@ -1,15 +1,17 @@
 # Cơ chế kiểm soát và kích hoạt
 
-Tài liệu này trả lời bốn câu hỏi vận hành cốt lõi:
+Tài liệu này trả lời bốn câu hỏi vận hành cốt lõi của nền tảng MBI:
 
 1. Ai hoặc thành phần nào quyết định hệ thống chạy theo cách nào?
-2. Điều gì kích hoạt một execution flow?
+2. Điều gì kích hoạt một execution flow của từng profile?
 3. Một thay đổi config/code có hiệu lực từ lúc nào?
 4. Cơ chế nào ngăn chạy trùng, mất tin hoặc deploy nửa vời?
 
 ## 1. Trạng thái production chuẩn
 
-Tại phiên bản hiện tại:
+Tại phiên bản production hiện tại, cả hai profile **MTI** và **SNI** đều vận hành ở chế độ `mode = "triggered"`:
+
+### Profile MTI — MB Threat Intelligence
 
 ```toml
 [service]
@@ -22,18 +24,44 @@ schedule_type = "structured"
 every_minutes = 60
 active_start = "07:00"
 active_end = "18:00"
+
+[incidents]
+mode = "enforce"
 ```
 
-Compiler tạo 12 mốc mỗi ngày hoạt động, cách nhau 60 phút: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
+Compiler tạo 12 mốc OnCalendar mỗi ngày hoạt động, cách nhau 60 phút: 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00 và 18:00 theo `Asia/Ho_Chi_Minh`.
+
+### Profile SNI — Service Intelligence
+
+```toml
+[service]
+mode = "triggered"
+timezone = "Asia/Ho_Chi_Minh"
+active_days = ["monday", "tuesday", "wednesday", "thursday", "friday"]
+
+[service.trigger]
+schedule_type = "structured"
+every_minutes = 10
+active_start = "08:00"
+active_end = "19:00"
+
+[incidents]
+mode = "enforce"
+```
+
+Compiler tạo 67 mốc OnCalendar mỗi ngày hoạt động, cách nhau 10 phút: từ 08:00 đến 19:00 theo `Asia/Ho_Chi_Minh`.
 
 Deployment plan active gồm:
 
 | Unit | Trạng thái mong đợi | Vai trò |
 | --- | --- | --- |
-| `mti-digest.timer` | enabled, active (waiting) | kích hoạt theo lịch |
-| `mti-digest.service` | static, inactive giữa các run | chạy một batch rồi thoát |
+| `mbi-mti.timer` | enabled, active (waiting) | kích hoạt MTI theo lịch 60 phút |
+| `mbi-mti.service` | static, inactive giữa các run | chạy một batch MTI rồi thoát |
+| `mbi-sni.timer` | enabled, active (waiting) | kích hoạt SNI theo lịch 10 phút |
+| `mbi-sni.service` | static, inactive giữa các run | chạy một batch SNI rồi thoát |
+| `mbi-admin.service` | enabled, active (running) | Admin Console phục vụ API và UI |
 
-Không có listener realtime active. Các unit realtime thuộc managed set để deploy có thể loại bỏ chúng khi đổi mode; sự hiện diện của source code hoặc file tham chiếu realtime không có nghĩa production đang monitor realtime.
+Không có listener realtime active. Các unit realtime thuộc managed set để deploy có thể loại bỏ chúng khi đổi mode; sự hiện diện của source code hoặc capability realtime không có nghĩa production đang monitor realtime.
 
 ## 2. Sáu mặt phẳng kiểm soát
 
@@ -50,280 +78,178 @@ state/audit control ◄──── execution + delivery control
 ### 2.1 Git và config control
 
 - branch `master` trên production remote là nguồn code được deploy;
-- `config/production.toml` xác định bundle và thứ tự include mặc định;
-- `config/channel_profiles.json` và `config/profiles/<id>/` cho phép quản lý cấu hình và chu kỳ riêng cho từng kênh giám sát (MTI, SNI, v.v.);
-- mỗi responsibility chỉ có một file owner;
-- secret không nằm trong Git mà nằm trong `/etc/mti-digest/mti-digest.env`;
+- `config/platform.toml` khai báo đường dẫn shared runtime và control plane;
+- `config/profiles/<id>/` chứa các bundle tự chứa cho từng profile (MTI, SNI);
+- mỗi responsibility chỉ có một file owner trong bundle;
+- secret không nằm trong Git mà nằm trong `/etc/mbi/mbi.env`;
 - `bundle_hash` liên kết run với nội dung cấu hình/rule.
 
 Git commit chỉ mô tả desired state. Nó chưa phải bằng chứng runtime đã thay đổi.
 
 ### 2.2 Composition control
 
-`components.toml` chọn các key `source`, `analyzer`, `renderer`, `publisher`, `state_store`, `report_store`. `ApplicationFactory` resolve key qua `ComponentRegistry`. Unknown key hoặc duplicate registration làm build thất bại trước side effect.
+`components.toml` của mỗi profile chọn các key `source`, `analyzer`, `renderer`, `publisher`, `state_store`, `report_store`. `ApplicationFactory` resolve key qua `ComponentRegistry`. Unknown key hoặc duplicate registration làm build thất bại trước side effect.
 
 Không có dynamic import từ string tuỳ ý. Chỉ implementation được code đăng ký mới có thể được config chọn.
 
 ### 2.3 Deployment control
 
-`SystemdCompiler` đọc typed config và sinh `DeploymentPlan` gồm:
-
-- unit content mong muốn;
-- toàn bộ managed unit;
-- unit cần enable;
-- unit cần start.
-
-`deploy.sh` kiểm tra tên/unit manifest, verify systemd, backup state, snapshot deployment, thay runtime và rollback nếu activation lỗi. Script không fetch code; post-receive hook checkout commit trước rồi mới gọi `sync` và `check` bằng sudoers có giới hạn.
+`deploy.sh` là entrypoint deploy có kiểm soát:
+- `deploy.sh sync`: kiểm tra credential, compile và cài đặt runtime chung;
+- `deploy.sh activate-profile <id>`: biên dịch và cài đặt riêng rẽ các unit cho profile chỉ định;
+- `deploy.sh migrate-layout`: di trú an toàn dữ liệu từ legacy path sang cấu trúc profile mới;
+- `deploy.sh rollback-last-layout`: phục hồi nguyên trạng layout backup an toàn.
 
 ### 2.4 Activation control
 
-Trong mode triggered, systemd timer là authority về thời gian. Python không có scheduler loop. Mỗi activation tạo process mới nên process luôn load bundle đã deploy tại thời điểm bắt đầu.
+Systemd timers (`mbi-mti.timer`, `mbi-sni.timer`) chịu trách nhiệm kích hoạt các service oneshot. Không có tiến trình daemon chạy ngầm chiếm dụng CPU liên tục cho việc kích hoạt digest.
 
-Manual activation có ba mức:
+### 2.5 Execution & Delivery control
 
-- `--dry-run`: đọc/analyze/render nhưng không gửi và không commit;
-- `probe-delivery`: chỉ kiểm tra publisher, không đọc source và không commit;
-- run thật: đọc source, có thể gửi và commit.
+- Mỗi profile sở hữu lock riêng (`/var/lib/mti/locks/run.lock`, `/var/lib/sni/locks/run.lock`);
+- Giao hàng Telegram thông qua `delivery_outbox` bền vững trong SQLite;
+- Checkpoint chỉ commit khi delivery đã thành công.
 
-### 2.5 Execution và delivery control
+### 2.6 State & Audit control
 
-`run.lock` ngăn timer và manual run xử lý cùng lúc. `RunDigest` kiểm soát thứ tự fetch → analyze → render → deliver → checkpoint. Schema/accounting validation chặn output LLM không đủ ID. Publisher chỉ trả receipt sau summary và document.
-
-### 2.6 State và audit control
-
-- `state.json`: checkpoint durable;
-- `manifests/*.json`: trạng thái nghiệp vụ từng run;
-- `reports/*.md`: artifact người đọc;
-- `reports/.runs/<run_id>/`: input/rule/schema/result và stage artifact hạn chế quyền;
-- journal: log process/systemd;
-- backup: snapshot trước deploy.
-
-Không dùng riêng một nguồn để kết luận thành công. Bằng chứng tối thiểu là service exit 0, manifest terminal hợp lệ và Telegram receipt khi có delivery.
+Toàn bộ checkpoint, run records, observations, và incidents được lưu trữ bền vững trong file SQLite riêng biệt của từng profile (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`).
 
 ## 3. Vòng đời config
 
+Một thay đổi cấu hình trải qua các bước:
+
 ```text
-edit include TOML
-  → local load/validate
-  → compile deployment plan
-  → test/review
-  → commit + push master
-  → production checkout
-  → stage runtime
-  → validate credential/readiness
-  → compile + systemd-analyze verify
-  → backup + transactional switch
-  → timer kích hoạt process kế tiếp
-  → process load config mới
+Chỉnh sửa cấu hình (qua Git hoặc Admin Console)
+  → Kiểm tra tính hợp lệ bằng schema và logic validation
+  → Lưu trữ và commit vào Git repository
+  → Triển khai vào runtime qua deploy.sh hoặc Admin API
+  → Áp dụng: có hiệu lực từ batch kích hoạt kế tiếp
 ```
 
-### Thời điểm có hiệu lực
-
-- Thay đổi config trong local: chưa có hiệu lực production.
-- Commit nhưng chưa push/deploy: chưa có hiệu lực production.
-- Deploy thành công: runtime và unit mới đã active.
-- Với mode triggered: business behavior mới được dùng từ **batch bắt đầu tiếp theo**.
-- Một process đã load config không hot-reload giữa run.
-
-Để đáp ứng yêu cầu “chỉ có hiệu lực từ batch tiếp theo”, deploy giữa hai mốc timer, khi `mti-digest.service` đang inactive. `deploy.sh sync` quản lý và có thể stop unit active; không deploy giữa một batch dài nếu không chấp nhận huỷ batch đó.
+Cấu hình không bao giờ được hot-reload giữa một batch đang chạy dở để tránh tính bất định của dữ liệu.
 
 ## 4. Cơ chế kích hoạt tự động
 
-### Structured schedule
+Các unit timer quản lý lịch OnCalendar chính xác:
 
-`SystemdCompiler._calendars()` đi từ `active_start` tới `active_end` theo `every_minutes`, **bao gồm cả end**. `active_days` được map thành calendar weekday, timezone được gắn trực tiếp vào `OnCalendar`.
+- `mbi-mti.timer` kích hoạt `mbi-mti.service` vào các mốc chẵn giờ từ 07:00 đến 18:00 (Thứ 2 - Thứ 6).
+- `mbi-sni.timer` kích hoạt `mbi-sni.service` vào các mốc 10 phút từ 08:00 đến 19:00 (Thứ 2 - Thứ 6).
 
-Ví dụ production:
-
-```text
-Mon..Fri *-*-* 07:00:00 Asia/Ho_Chi_Minh
-...
-Mon..Fri *-*-* 18:00:00 Asia/Ho_Chi_Minh
-```
-
-Timer dùng:
-
-- `Persistent=true`: systemd có thể catch up lần bị lỡ theo semantic timer;
-- `AccuracySec=1s`;
-- `RandomizedDelaySec=0`;
-- unit target rõ ràng.
-
-### Raw calendar
-
-`schedule_type = "raw_calendar"` cho phép một biểu thức systemd calendar duy nhất qua `raw_calendar`. Chỉ dùng khi structured schedule không biểu diễn được yêu cầu; raw calendar khó review và dễ phụ thuộc syntax systemd hơn.
-
-### Mode realtime được hỗ trợ nhưng inactive
-
-Khi `service.mode = "realtime"`, compiler tạo plan khác: overnight batch, listener start, listener stop và ba timer. Mode này dùng cùng `RunDigest` cho catch-up/batch và `DispatchPolicy` cho message live. Chuyển mode là thay đổi deployment topology, không chỉ thay một interval; phải compile/check unit trước deploy.
+Khi timer kích hoạt:
+1. Systemd tạo tiến trình thực thi lệnh `python -m mbi run --profile <id>`.
+2. Ứng dụng nạp `ProfileConfig` từ thư mục bundle của profile.
+3. Khởi tạo `run.lock` để ngăn chặn chạy trùng lặp.
+4. Nạp checkpoint hiện tại và thực thi pipeline.
 
 ## 5. Ma trận command và side effect
 
-| Command | Đọc source | Gọi Codex | Ghi report/artifact | Gửi Telegram | Đổi checkpoint |
+| Lệnh thực thi | Đọc nguồn | Ghi Report | Gửi Telegram | Ghi SQLite Outbox | Cập nhật Checkpoint |
 | --- | --- | --- | --- | --- | --- |
-| `validate` | Không | readiness probe ngắn | Có thể dùng temp/schema | Không | Không |
-| `status` | Không | Không | Không | Không | Không |
-| `compile-deployment` | Không | Không | ghi output directory | Không | Không |
-| `bootstrap` | đọc latest ID | Không | Không | Không | **Có**, khởi tạo checkpoint |
-| `run --dry-run` | Có | Có | Có | Không | Không |
-| `probe-delivery` | Không | Không | Có report probe | **Có** | Không |
-| `run` | Có | Có | Có | **Có nếu có tin** | **Có sau delivery** |
-| `realtime` | Có + listen | Có | Có | Có | Có sau từng delivery |
-| maintenance sample | recent only | Có | Có | Không | Không |
-| rebase | recent metadata | Không | audit tuỳ script | Không | **Có, có thể lùi** |
+| `mbi validate --profile <id>` | Không | Không | Không | Không | Không |
+| `mbi status --profile <id>` | Không | Không | Không | Không | Không |
+| `mbi probe-delivery --profile <id>` | Không | Không | Có (probe test) | Không | Không |
+| `mbi run --dry-run --profile <id>` | Có | Có | Không | Không | Không |
+| `mbi run --profile <id>` | Có | Có | Có | Có | Có |
+| `rebase_recent.py` | Có | Không | Không | Không | Có (có thể lùi) |
 
-Mọi command có side effect phải chạy bằng service user và environment production đúng; không copy secret ra shell history.
+Mọi thao tác có side effect đều yêu cầu user `mbi` và chỉ định profile tường minh qua `--profile <id>`.
 
 ## 6. CLI control
 
-Operational API chính:
+Operational API chính của hệ thống MBI:
 
 ```text
-python -m mti_digest validate --config <path>
-python -m mti_digest bootstrap --config <path>
-python -m mti_digest run [--dry-run] --config <path>
-python -m mti_digest probe-delivery --config <path>
-python -m mti_digest realtime --config <path>
-python -m mti_digest compile-deployment --config <path> --output <empty-dir>
-python -m mti_digest status [--config <path>]
+python -m mbi validate --profile <id>
+python -m mbi bootstrap --profile <id>
+python -m mbi run [--dry-run] --profile <id>
+python -m mbi probe-delivery --profile <id>
+python -m mbi realtime --profile <id>
+python -m mbi compile-deployment --profile <id> --output <dir>
+python -m mbi status --profile <id>
+python -m mbi profiles
 ```
 
-CLI là adapter mỏng:
-
-- parse argument;
-- load application/config;
-- gọi một operation có nghĩa;
-- map exception sang exit code an toàn;
-- không chứa business transaction hoặc provider construction.
+CLI đóng vai trò là adapter mỏng, kiểm tra tham số, yêu cầu `--profile` bắt buộc đối với mọi lệnh nghiệp vụ và chuyển giao thực thi cho Application core.
 
 ## 7. Lock và concurrency
 
 ### Run lock
 
-`/var/lib/mti-digest/run.lock` được giữ từ trước khi load checkpoint tới khi run terminal. Lock dùng timeout 0: nếu đã có run, invocation thứ hai fail exit 75 thay vì đợi và bất ngờ chạy muộn.
+Mỗi profile sở hữu một file lock riêng:
+- MTI: `/var/lib/mti/locks/run.lock`
+- SNI: `/var/lib/sni/locks/run.lock`
+
+Lock được giữ từ thời điểm bắt đầu batch đến khi hoàn tất. Sử dụng cờ non-blocking: nếu một tiến trình khác đang giữ lock, tiến trình mới sẽ lập tức thoát với mã lỗi 75 (`EX_TEMPFAIL`) để tránh chạy chồng chéo ngoài ý muốn.
 
 ### Checkpoint lock
 
-`.checkpoint.lock` bảo vệ update state. Nó tách khỏi run lock vì maintenance operation cũng có thể update checkpoint và cần semantic rõ.
-
-### Realtime operation lock
-
-`asyncio.Lock` serialize accept/flush/catch-up trong một process listener. Nó không thay thế filesystem run lock giữa process.
+Bảo vệ giao dịch ghi vào bảng `checkpoint` và `delivery_outbox` trong SQLite, tách biệt với lock của file system để bảo đảm tính nhất quán ACID.
 
 ## 8. Checkpoint như cơ chế kiểm soát tiến độ
 
-Checkpoint `N` có nghĩa mọi message tới `N` đã được batch trước coi là hoàn tất theo delivery policy. Batch thường gọi `fetch_after(N)`.
-
-Các transition hợp lệ:
-
-```text
-không có state ──bootstrap(latest)──► N
-N ──successful delivery──► M, M >= N
-N ──explicit rebase──► K, K có thể < N
-```
-
-Bootstrap bỏ toàn bộ backlog trước latest ID; vì vậy chỉ dùng lúc khởi tạo có chủ đích. Rebase có thể gây replay và gửi trùng; vì vậy chỉ dùng qua script/operation được kiểm soát.
+Checkpoint `N` đại diện cho ID message lớn nhất đã được xử lý và gửi thành công tới đích. Tiến trình kế tiếp luôn bắt đầu từ `fetch_after(N)`. Checkpoint chỉ tiến đơn điệu khi delivery thành công.
 
 ## 9. Manifest như cơ chế kiểm soát trạng thái
 
-Manifest ghi lại:
+Trạng thái từng run được lưu trữ trong bảng `runs` và phản ánh qua manifest:
 
-- `run_id`, thời gian bắt đầu/kết thúc;
-- `rules_hash`;
-- min/max/count message;
-- chunk count và artifact;
-- delivery state/Telegram message IDs;
-- error category/detail đã khử nhạy cảm.
-
-Quyết định operator theo terminal status:
-
-| Status | Ý nghĩa | Hành động chuẩn |
+| Trạng thái | Ý nghĩa | Hành động chuẩn |
 | --- | --- | --- |
-| `no_new_messages` | checkpoint không có message mới | không xử lý |
-| `dry_run` | report tạo nhưng không gửi/commit | xem artifact, state giữ nguyên |
-| `committed` | delivery và checkpoint hoàn tất | thành công |
-| `delivered_uncommitted` | đã gửi, state chưa tiến | điều tra receipt/state trước retry |
-| `failed` | lỗi trước durable delivery | sửa nguyên nhân rồi retry |
-| `started/analyzed/rendered/delivered` còn treo | process có thể bị dừng giữa bước | đối chiếu journal và receipt |
+| `no_new_messages` | Không có tin tức mới sau checkpoint | Không cần hành động |
+| `dry_run` | Báo cáo đã render nhưng không gửi Telegram | Xem artifact, checkpoint giữ nguyên |
+| `committed` | Đã gửi báo cáo và commit checkpoint thành công | Hoàn tất |
+| `delivered_uncommitted` | Báo cáo đã gửi tới Telegram nhưng commit DB bị gián đoạn | Điều tra receipt trước khi chạy lại |
+| `failed` | Lỗi xảy ra trước khi gửi báo cáo | Sửa nguyên nhân lỗi rồi retry |
 
 ## 10. LLM contract control
 
-Codex không được quyền quyết định message set. Application đưa expected IDs vào schema động và kiểm tra lại sau output. Control stack:
-
-```text
-trusted rules + exact expected IDs
-  → prompt coi message là untrusted evidence
-  → output schema per ID
-  → adapter normalization
-  → schema validation
-  → exact-set accounting validation
-  → known-rule/evidence/count validation
-```
-
-Nếu thiếu ID, batch fail; không tự lấp finding, bỏ message hoặc nới validator. Sửa contract phải đồng bộ prompt, base schema, dynamic schema builder, normalizer, stage validator và contract tests.
+Codex LLM không được tự ý quyết định danh sách message. Application đưa danh sách message ID chính xác vào JSON schema động và đối chiếu output với 100% accounting validation. Nếu thiếu bất kỳ message ID nào, batch lập tức bị fail để bảo đảm không bỏ sót tin tức.
 
 ## 11. Deployment activation và rollback
 
-Deployment chỉ được activate sau khi staging pass. Managed unit set gồm cả triggered và realtime để switching loại bỏ unit của mode cũ.
-
-Nếu lỗi sau khi deactivation bắt đầu, rollback:
-
-- stop/disable unit mới;
-- khôi phục runtime trước;
-- khôi phục unit file snapshot;
-- daemon-reload;
-- enable/start lại unit từng active trước đó.
-
-State backup được tạo trước khi stop/activate. Backup không thay thế transaction rollback, nhưng là đường phục hồi nếu filesystem/runtime gặp lỗi ngoài transaction.
+Deployment chỉ được kích hoạt sau khi đã kiểm tra cú pháp và cấu hình. Quy trình rollback:
+1. Dừng các service mới (`mbi-<profile>.service`).
+2. Khôi phục runtime trước đó (`runtime.previous`).
+3. Reload systemd daemon và kích hoạt lại các timer trước.
 
 ## 12. Thay đổi phổ biến và control bắt buộc
 
-| Thay đổi | Control tối thiểu trước deploy | Có hiệu lực |
+| Loại thay đổi | Biện pháp kiểm soát tối thiểu | Thời điểm có hiệu lực |
 | --- | --- | --- |
-| bật/tắt rule | config validate, rule/accounting test, dry-run mẫu | batch kế tiếp |
-| đổi model Codex | validate readiness, contract sample | batch kế tiếp |
-| đổi interval/khung giờ | config + compile plan + xem calendar | timer plan sau deploy |
-| đổi destination | validate secret/destination + probe | delivery kế tiếp |
-| đổi component key | registry resolution + contract test | process kế tiếp |
-| đổi schema LLM | schema/normalizer/accounting tests | batch kế tiếp |
-| đổi mode | runtime + compiler + deployment tests, kiểm tra unit managed | topology sau deploy |
-| state migration | backup, migration validator, rollback rehearsal | khi migration commit thành công |
+| Bật/tắt rule | `mbi validate --profile <id>`, test accounting | Batch kế tiếp |
+| Đổi model LLM | Kiểm tra contract sample, token limit | Batch kế tiếp |
+| Đổi lịch/chu kỳ | Biên dịch deployment plan, kiểm tra timer | Sau khi kích hoạt lại timer |
+| Đổi kênh nhận tin | Kiểm tra secret, chạy `probe-delivery` | Delivery kế tiếp |
+| Di trú layout | Chạy `deploy.sh migrate-layout` có backup | Sau khi di trú hoàn tất |
 
 ## 14. Incident mode shadow/enforce và rollback
 
-`config/incidents.toml` sở hữu `incidents.mode` với hai giá trị `shadow` và `enforce`.
-Mặc định production là `incidents.mode = "shadow"`: resolver vẫn chạy, decision vẫn persist
-trong SQLite và CLI read-only, nhưng report projection giữ byte-equivalent với pipeline cũ.
+Cả hai profile MTI và SNI hiện đều vận hành ở chế độ `incidents.mode = "enforce"`:
+- Resolver của Incident Registry thực thi đối chiếu mọi observation với lịch sử incident trong SQLite;
+- Đưa ra quyết định loại trùng (`new_incident`, `material_update`, `duplicate_observation`);
+- Chỉ các thông tin mới hoặc cập nhật trọng yếu mới xuất hiện trong báo cáo gửi tới Telegram;
+- Dữ liệu lịch sử shadow được bảo toàn nguyên vẹn làm baseline cho chế độ enforce.
 
-Chuyển sang `incidents.mode = "enforce"` là thay đổi projection mode, có hiệu lực từ batch
-triggered kế tiếp sau deploy thành công (cùng lifecycle mục 3, không hot-reload giữa run).
-Enforce chỉ được deploy bằng một release config-only riêng sau shadow evidence và sign-off
-ghi trong runbook mục 22: zero known false suppression decisions, reason codes giải thích
-được, TTL đúng 90/180/30 ngày, không lỗi migration/outbox.
-
-Rollback projection sai bằng cách trả config về `incidents.mode = "shadow"` rồi deploy lại
-theo mục 4 và xác nhận `deploy.sh check`. Rollback này không chạm operational store;
-do not roll operational state back to JSON. SQLite vẫn là store duy nhất sau Task 3.
+Trong trường hợp cần thiết, có thể chuyển tạm thời về `mode = "shadow"` bằng cách sửa file `incidents.toml` của profile tương ứng và deploy lại.
 
 ## 13. Bằng chứng xác nhận
 
 ### Config/deploy thành công
 
-- deploy output kết thúc thành công;
-- `deploy.sh check` load config/status và compile plan được;
-- đúng unit được enable/active;
-- timer next trigger khớp schedule.
+- Lệnh deploy kết thúc với exit code 0;
+- `deploy.sh check` nạp được toàn bộ config của các profile;
+- Đúng các unit `mbi-mti.timer`, `mbi-sni.timer`, `mbi-admin.service` ở trạng thái active;
+- Thời gian kích hoạt kế tiếp của timer khớp chính xác với lịch trình khai báo.
 
 ### Probe thành công
 
-- command exit 0;
-- người nhận thấy cả summary và attachment;
-- checkpoint không thay đổi.
+- Lệnh `mbi probe-delivery --profile <id>` thoát với mã 0;
+- Kênh Telegram đích nhận được cả tin nhắn summary và file Markdown đính kèm;
+- Checkpoint trong SQLite không bị thay đổi.
 
 ### Batch thành công
 
-- service exit 0;
-- manifest terminal là `committed` hoặc `no_new_messages`;
-- nếu có message, report tồn tại và Telegram receipt có trong manifest;
-- checkpoint bằng ID cuối batch đã delivery.
-
-“Service đã start” hoặc “có file report” riêng lẻ không đủ chứng minh delivery hoàn chỉnh.
+- Service `mbi-<profile>.service` hoàn tất với exit code 0;
+- Manifest cuối cùng ghi nhận trạng thái `committed` (hoặc `no_new_messages`);
+- Báo cáo Markdown được lưu đúng thư mục;
+- Checkpoint được cập nhật tới message ID mới nhất.

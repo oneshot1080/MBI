@@ -78,7 +78,7 @@ bằng chứng continuation.
 Không thêm incident database song song với `state.json`. Toàn bộ operational state được chuyển sang một SQLite database duy nhất:
 
 ```text
-/var/lib/mti-digest/mti-state.sqlite
+/var/lib/mti-state.sqlite (hoặc /var/lib/sni/sni-state.sqlite)
 ├── checkpoint
 ├── runs
 ├── observations
