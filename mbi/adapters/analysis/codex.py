@@ -50,9 +50,14 @@ class CodexCliAnalyzer:
         try:
             self._binary = Path(str(settings["binary"]))
             self._model = str(settings["model"])
-            self._runtime_directory = Path(str(settings["runtime_directory"]))
         except KeyError as error:
             raise ConfigError(f"missing codex provider setting: {error.args[0]}") from error
+        runtime_dir = (
+            settings.get("runtime_directory")
+            or os.environ.get("CODEX_HOME")
+            or "/var/lib/mbi/codex-runtime"
+        )
+        self._runtime_directory = Path(str(runtime_dir))
         self._timeout_seconds = resilience.codex_timeout_seconds
         self._platform = os.name if platform is None else platform
         self._schemas = Path(__file__).parents[2] / "schemas"
