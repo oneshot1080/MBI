@@ -14,7 +14,7 @@ from mbi.domain.incidents import (
     IncidentDecision,
     ObservationFeatures,
 )
-from mbi.domain.profile import ChannelProfile as ChannelProfile
+from mbi.domain.profile import ProfileMetadata as ProfileMetadata
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]

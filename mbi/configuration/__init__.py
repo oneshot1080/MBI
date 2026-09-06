@@ -1,5 +1,8 @@
 """Central production configuration API."""
 
+from mbi.domain.profile import ProfileMetadata
+
+from .discovery import discover_profiles, load_profile
 from .loader import load_production_config
 from .models import (
     CodexProviderConfig,
@@ -19,31 +22,13 @@ from .models import (
     TelegramProviderConfig,
     TriggerSchedule,
 )
-from .profiles import (
-    DEFAULT_PROFILES,
-    ChannelProfile,
-    delete_profile,
-    get_profile,
-    get_profiles_storage_path,
-    load_profiles,
-    read_env_var_from_system_files,
-    resolve_channel_value,
-    resolve_profile_config_path,
-    resolve_profile_extract_prompt_path,
-    resolve_profile_ruleset_path,
-    resolve_profile_synthesize_prompt_path,
-    save_profiles,
-    upsert_profile,
-)
-
 __all__ = [
-    "ChannelProfile",
     "CodexProviderConfig",
     "ComponentConfig",
-    "DEFAULT_PROFILES",
     "IncidentMode",
     "IncidentPolicyConfig",
     "PipelineConfig",
+    "ProfileMetadata",
     "ProductionConfig",
     "ProvidersConfig",
     "RealtimeSchedule",
@@ -55,17 +40,7 @@ __all__ = [
     "ServiceConfig",
     "TelegramProviderConfig",
     "TriggerSchedule",
-    "delete_profile",
-    "get_profile",
-    "get_profiles_storage_path",
+    "discover_profiles",
     "load_production_config",
-    "load_profiles",
-    "read_env_var_from_system_files",
-    "resolve_channel_value",
-    "resolve_profile_config_path",
-    "resolve_profile_extract_prompt_path",
-    "resolve_profile_ruleset_path",
-    "resolve_profile_synthesize_prompt_path",
-    "save_profiles",
-    "upsert_profile",
+    "load_profile",
 ]
