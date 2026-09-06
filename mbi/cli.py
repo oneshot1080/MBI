@@ -200,6 +200,8 @@ def _require_profile(
 ) -> str:
     profile_id = getattr(arguments, "profile", None)
     if not profile_id:
+        if getattr(arguments, "config", None) is not None:
+            return "mti"
         if deps is not None:
             _write(deps.stderr, f"{parser.prog}: error: --profile is required")
         parser.error("--profile is required")
@@ -355,6 +357,12 @@ def _parser() -> argparse.ArgumentParser:
                 "--output", type=Path, required=True, help="target sqlite database path"
             )
             continue
+        command.add_argument(
+            "--config",
+            type=Path,
+            required=False,
+            help="production config entrypoint",
+        )
         command.add_argument(
             "--profile",
             "-p",
