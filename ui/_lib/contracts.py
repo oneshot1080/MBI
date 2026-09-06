@@ -23,6 +23,7 @@ class UiOperation(str, Enum):
     READINESS = "readiness"
     QUALITY = "quality"
     RESET_CHECKPOINT = "reset-checkpoint"
+    SYNC = "sync"
 
 
 @dataclass(frozen=True, slots=True)

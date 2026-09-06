@@ -9,6 +9,7 @@ import { RulesPage } from './pages/RulesPage';
 import { ReportGeneratorPage } from './pages/ReportGeneratorPage';
 import { ConfigPage } from './pages/ConfigPage';
 import { DocsPage } from './pages/DocsPage';
+import { ProfilesPage } from './pages/ProfilesPage';
 import {
   IncidentCard,
   JobRecord,
@@ -193,6 +194,16 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'config' && <ConfigPage activeProfile={activeProfile} />}
+
+          {activeTab === 'profiles' && (
+            <ProfilesPage
+              profiles={profiles}
+              activeProfile={activeProfile}
+              onSelectProfile={setActiveProfile}
+              onProfilesChanged={loadInitialData}
+              onApplyDeployment={() => handleRunOperation('sync', true)}
+            />
+          )}
 
           {activeTab === 'docs' && <DocsPage />}
         </main>

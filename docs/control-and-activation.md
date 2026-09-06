@@ -253,3 +253,30 @@ Trong trường hợp cần thiết, có thể chuyển tạm thời về `mode 
 - Manifest cuối cùng ghi nhận trạng thái `committed` (hoặc `no_new_messages`);
 - Báo cáo Markdown được lưu đúng thư mục;
 - Checkpoint được cập nhật tới message ID mới nhất.
+
+## 15. Quản lý profile qua Admin Console
+
+Mở tab **Quản lý Profiles** để thực hiện lifecycle của bất kỳ profile nào.
+
+### Thêm hoặc sửa
+
+1. Chọn **Thêm profile** hoặc nút sửa ở profile cần thay đổi.
+2. Nhập `id`, tên, domain và mô tả. `id` chỉ nhập khi tạo và không đổi được
+   sau đó.
+3. Profile mới mặc định disabled. Chỉ bật khi bundle đã sẵn sàng.
+4. Lưu. API stage và validate toàn bộ bundle, sau đó tạo Git commit và audit.
+5. Bấm **Áp dụng deployment** để chạy operation `sync` sau khi đã kiểm tra
+   thay đổi.
+
+### Xoá
+
+1. Bấm nút xoá và xác nhận rõ ràng.
+2. Hệ thống dừng/vô hiệu hóa các unit thuộc profile, backup bundle và xoá
+   profile khỏi registry.
+3. Operational database, checkpoint, reports, logs, work và locks vẫn được
+   giữ lại dưới `/var/lib/<profile>/` hoặc path khai báo trong `runtime.toml`.
+4. Nếu dừng hoặc vô hiệu hóa unit thất bại, thao tác dừng trước khi xoá bundle.
+
+Muốn phục hồi cấu hình, quản trị viên dùng bundle trong `.profile-backups/`
+qua SSH, validate lại rồi chạy deployment. Secret không bao giờ được tạo,
+đọc hoặc sửa trong Admin Console.

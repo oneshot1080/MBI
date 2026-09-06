@@ -440,3 +440,35 @@ Không mở rộng bằng `if profile_id == ...` rải trong application core. M
 - `tests/docs/test_traceability.py`: handbook có đủ chủ đề, path và link.
 
 Kiến trúc chỉ được xem là thay đổi thành công khi source, test architecture/contract, config/deployment và handbook cùng mô tả một sự thật.
+
+## 16. Profile lifecycle trong Admin Console
+
+`mbi_api/profile_transactions.py` là application service sở hữu vòng đời bundle
+profile. Admin Console không sửa file trực tiếp và không tự nhận systemd
+command từ request.
+
+Luồng tạo/sửa:
+
+```text
+React ProfilesPage
+  → /api/profiles
+  → ProfileConfigTransaction
+  → stage template/bundle
+  → validate toàn bộ profile
+  → atomic replace
+  → Git commit + audit
+  → pending deployment
+```
+
+`id` được kiểm tra bằng allowlist path-safe và bất biến sau khi tạo. Metadata
+(`name`, `domain`, `description`, `enabled`) đi qua CRUD endpoint; config,
+prompt và rules vẫn đi qua các endpoint chuyên biệt của profile.
+
+Luồng xoá yêu cầu xác nhận, dừng/vô hiệu hóa các unit được tạo theo profile,
+backup bundle vào `.profile-backups/`, rồi mới Git remove. Database, checkpoint,
+reports, logs, work và locks dưới runtime path không bị xoá. Nếu lifecycle
+control thất bại thì bundle vẫn tồn tại và transaction dừng trước Git removal.
+
+Sau mutation, deployment chưa tự chạy. Quản trị viên dùng operation `sync`
+được allowlist để áp dụng inventory mới. Đây là ranh giới giữa thay đổi cấu
+hình đã commit và side effect lên systemd.

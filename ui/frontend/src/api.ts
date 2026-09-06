@@ -5,9 +5,11 @@ import {
   JobRecord,
   OperationSpec,
   Profile,
+  ProfileInput,
   ProfileConfigData,
   ProfilePromptsData,
   ProfileRuntimeStatus,
+  ProfileStatusData,
   RuleEntry,
   RulesData,
   ScrapedArticle,
@@ -51,12 +53,12 @@ export const api = {
     return data.profile;
   },
 
-  async getProfileStatus(id: string): Promise<{ profile: Profile; status: ProfileRuntimeStatus }> {
+  async getProfileStatus(id: string): Promise<ProfileStatusData> {
     const pid = requireProfileId(id);
-    return fetchJson<{ profile: Profile; status: ProfileRuntimeStatus }>(`${API_BASE}/profiles/${pid}/status`);
+    return fetchJson<ProfileStatusData>(`${API_BASE}/profiles/${pid}/status`);
   },
 
-  async createProfile(profile: Partial<Profile>): Promise<Profile> {
+  async createProfile(profile: ProfileInput): Promise<Profile> {
     const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles`, {
       method: 'POST',
       body: JSON.stringify(profile),
@@ -64,7 +66,7 @@ export const api = {
     return data.profile;
   },
 
-  async updateProfile(id: string, profile: Partial<Profile>): Promise<Profile> {
+  async updateProfile(id: string, profile: Partial<Omit<ProfileInput, 'id'>>): Promise<Profile> {
     const pid = requireProfileId(id);
     const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${pid}`, {
       method: 'PUT',
@@ -73,10 +75,11 @@ export const api = {
     return data.profile;
   },
 
-  async deleteProfile(id: string): Promise<{ message: string }> {
+  async deleteProfile(id: string, actor = 'admin'): Promise<{ message: string; commit?: string }> {
     const pid = requireProfileId(id);
     return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}`, {
       method: 'DELETE',
+      body: JSON.stringify({ confirmed: true, actor }),
     });
   },
 

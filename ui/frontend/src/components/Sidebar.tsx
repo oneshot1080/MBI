@@ -8,6 +8,7 @@ import {
   Settings,
   BookOpen,
   Radio,
+  Layers,
 } from 'lucide-react';
 
 export type ActiveTab =
@@ -17,6 +18,7 @@ export type ActiveTab =
   | 'rules'
   | 'reports'
   | 'config'
+  | 'profiles'
   | 'docs';
 
 interface SidebarProps {
@@ -61,6 +63,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'config' as ActiveTab,
       label: 'Cấu hình Bundle',
       icon: Settings,
+    },
+    {
+      id: 'profiles' as ActiveTab,
+      label: 'Quản lý Profiles',
+      icon: Layers,
     },
     {
       id: 'docs' as ActiveTab,

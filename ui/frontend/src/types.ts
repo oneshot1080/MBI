@@ -26,16 +26,42 @@ export interface Profile {
   id: string;
   name: string;
   domain: string;
-  status: string;
-  source_channel: string;
-  destination_chat: string;
-  ruleset_file: string;
-  config_file: string;
-  extract_prompt: string;
-  synthesize_prompt: string;
   description: string;
+  enabled: boolean;
+  config_version: number;
+  status: string;
+  config_state?: 'enabled' | 'disabled';
+  runtime_state?: 'active' | 'inactive' | 'unknown';
+  deployment_state?: 'applied' | 'pending' | 'unknown';
+  source_channel?: string;
+  destination_chat?: string;
+  ruleset_file?: string;
+  config_file?: string;
+  extract_prompt?: string;
+  synthesize_prompt?: string;
+  commit?: string;
+  bundle_hash?: string;
   metrics?: ProfileMetrics;
   runtime?: ProfileRuntimeStatus;
+}
+
+export interface ProfileInput {
+  id?: string;
+  name: string;
+  domain: string;
+  description: string;
+  enabled: boolean;
+  actor?: string;
+}
+
+export interface ProfileStatusData {
+  profile_id: string;
+  name: string;
+  status: string;
+  config_state: 'enabled' | 'disabled';
+  runtime_state: 'active' | 'inactive' | 'unknown';
+  deployment_state: 'applied' | 'pending' | 'unknown';
+  metrics?: ProfileMetrics;
 }
 
 export interface ProfileMetrics {

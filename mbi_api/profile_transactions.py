@@ -11,27 +11,49 @@ Ensures that any changes to configuration, prompts, or rules:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import UTC, datetime
+import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.configuration.loader import load_profile_config
-from mbi.domain.profile import ProfileMetadata
-from mbi.errors import ConfigError
 from ui._lib.audit import AuditEvent, append_audit_event
 
 _PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_PROFILE_UNIT_SUFFIXES = (
+    "service",
+    "timer",
+    "realtime.service",
+    "overnight.service",
+    "overnight.timer",
+    "realtime-start.timer",
+    "realtime-stop.service",
+    "realtime-stop.timer",
+)
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
 
 
 class ConfigTransactionError(ValueError):
     """Raised when a profile configuration transaction fails validation or execution."""
+
+
+def profile_unit_names(profile_id: str) -> tuple[str, ...]:
+    """Return the fixed systemd unit names owned by one profile."""
+    return tuple(
+        f"mbi-{profile_id}.{suffix}"
+        if suffix in {"service", "timer"}
+        else f"mbi-{profile_id}-{suffix}"
+        for suffix in _PROFILE_UNIT_SUFFIXES
+    )
 
 
 class ProfileConfigTransaction:
@@ -134,6 +156,61 @@ class ProfileConfigTransaction:
                     shutil.move(str(temp_backup), str(target_dir))
             raise ConfigTransactionError(f"Failed to atomically swap profile directory: {exc}") from exc
 
+    def _deactivate_profile_units(self, profile_id: str) -> None:
+        """Stop and disable only the fixed systemd units owned by one profile."""
+        systemctl_path = shutil.which("systemctl")
+        if not systemctl_path:
+            return
+
+        for unit in profile_unit_names(profile_id):
+            try:
+                active = subprocess.run(
+                    [systemctl_path, "is-active", unit],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as exc:
+                raise ConfigTransactionError(f"Unable to inspect unit '{unit}': {exc}") from exc
+
+            if active.returncode == 0:
+                try:
+                    stopped = subprocess.run(
+                        [systemctl_path, "stop", unit],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                except OSError as exc:
+                    raise ConfigTransactionError(f"Unable to stop unit '{unit}': {exc}") from exc
+                if stopped.returncode != 0:
+                    detail = stopped.stderr.strip() or stopped.stdout.strip()
+                    raise ConfigTransactionError(f"Failed to stop unit '{unit}': {detail}")
+
+            try:
+                enabled = subprocess.run(
+                    [systemctl_path, "is-enabled", unit],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as exc:
+                raise ConfigTransactionError(f"Unable to inspect enablement of '{unit}': {exc}") from exc
+
+            if enabled.returncode == 0:
+                try:
+                    disabled = subprocess.run(
+                        [systemctl_path, "disable", unit],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                except OSError as exc:
+                    raise ConfigTransactionError(f"Unable to disable unit '{unit}': {exc}") from exc
+                if disabled.returncode != 0:
+                    detail = disabled.stderr.strip() or disabled.stdout.strip()
+                    raise ConfigTransactionError(f"Failed to disable unit '{unit}': {detail}")
+
     def commit(
         self,
         profile_id: str,
@@ -193,6 +270,7 @@ class ProfileConfigTransaction:
         name: str,
         domain: str,
         description: str,
+        enabled: bool = False,
         actor: str = "admin",
         custom_files: Mapping[Path | str, str] | None = None,
     ) -> tuple[str, str]:
@@ -221,11 +299,11 @@ class ProfileConfigTransaction:
             manifest_path = staged_profile / "profile.toml"
             manifest_content = (
                 f"[profile]\n"
-                f'id = "{norm_id}"\n'
-                f'name = "{name or norm_id.upper()}"\n'
-                f'domain = "{domain or "Threat Intelligence"}"\n'
-                f'description = "{description or ""}"\n'
-                f"enabled = true\n"
+                f"id = {_toml_string(norm_id)}\n"
+                f"name = {_toml_string(name or norm_id.upper())}\n"
+                f"domain = {_toml_string(domain or "Threat Intelligence")}\n"
+                f"description = {_toml_string(description or "")}\n"
+                f"enabled = {str(enabled).lower()}\n"
                 f"config_version = 1\n"
             )
             manifest_path.write_text(manifest_content, encoding="utf-8")
@@ -301,21 +379,7 @@ class ProfileConfigTransaction:
 
         target_dir = self._require_profile_exists(profile_id)
 
-        # Check systemd units are inactive if systemctl is available
-        systemctl_path = shutil.which("systemctl")
-        if systemctl_path:
-            units = [f"mbi-{profile_id}.service", f"mbi-{profile_id}.timer"]
-            for unit in units:
-                res = subprocess.run(
-                    [systemctl_path, "is-active", unit],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if res.returncode == 0 or res.stdout.strip() == "active":
-                    raise ConfigTransactionError(
-                        f"Cannot delete profile '{profile_id}': unit '{unit}' is still active. Stop unit first."
-                    )
+        self._deactivate_profile_units(profile_id)
 
         # Create backup before removal
         backup_root = self._root / ".profile-backups"

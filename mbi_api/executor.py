@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from io import StringIO
 import os
-from pathlib import Path
 import subprocess
-import sys
-from typing import Any
+from io import StringIO
+from pathlib import Path
 
-from mbi.cli import CliDependencies, main as cli_main
+from mbi.cli import CliDependencies
+from mbi.cli import main as cli_main
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.operations import (
-    OPERATION_REGISTRY,
+    _PRIVILEGED_PREFIX,
     OperationExecutor,
     OperationSpec,
     operation_spec,
@@ -27,6 +26,9 @@ def build_operation_argv(spec: OperationSpec, profile_id: str) -> list[str]:
         raise ValueError("profile_id is required to build operation argv")
 
     argv = list(spec.argv)
+
+    if tuple(argv[: len(_PRIVILEGED_PREFIX)]) == _PRIVILEGED_PREFIX:
+        return argv
 
     # If this is a CLI operation, ensure --profile <profile_id> is used
     new_argv: list[str] = []

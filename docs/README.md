@@ -15,6 +15,8 @@ Các file được liệt kê dưới đây là bộ tài liệu active và là 
 | [Học tập và mở rộng](software-design-learning.md) | Đọc code theo thứ tự nào? Áp dụng Clean Code/SOLID/pattern ra sao? Thêm profile, LLM, rule, stage, source, publisher, config hay runtime như thế nào? |
 | [Đặc tả Incident Registry](incident-registry-spec.md) | Incident Registry hoạt động như thế nào? Cách loại trùng xuyên batch, cấu trúc bảng SQLite và quy trình thẩm định dữ liệu? |
 
+Quy trình CRUD profile chi tiết nằm trong [cơ chế kiểm soát và kích hoạt](control-and-activation.md), mục **Quản lý profile qua Admin Console**. Thiết kế implementation được lưu tại [profile CRUD design](superpowers/specs/2026-09-07-profile-crud-design.md) và checklist triển khai tại [profile CRUD plan](superpowers/plans/2026-09-07-profile-crud.md).
+
 ## Lộ trình cho từng vai trò
 
 ### Người quản trị hoặc quản lý kỹ thuật mới

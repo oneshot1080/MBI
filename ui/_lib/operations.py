@@ -24,7 +24,7 @@ _CONFIG_ARGUMENTS = ("--config", "config/production.toml")
 _PRIVILEGED_PREFIX = (
     "/usr/bin/sudo",
     "--non-interactive",
-    "/usr/local/libexec/mti-admin-privileged",
+    "/usr/local/libexec/mbi-admin-privileged",
 )
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -185,6 +185,17 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             OperationRisk.CHECKPOINT_CHANGE,
             True,
             UiOperation.BOOTSTRAP,
+        ),
+        "sync": OperationSpec(
+            "sync",
+            "Apply deployment",
+            (*_PRIVILEGED_PREFIX, "sync"),
+            "Applies the validated deployment plan for all enabled profiles.",
+            OperationRisk.CHECKPOINT_CHANGE,
+            True,
+            UiOperation.SYNC,
+            OperationArea.OPERATIONS,
+            OperationExecutor.SCRIPT,
         ),
         "reset-checkpoint": OperationSpec(
             "reset-checkpoint",

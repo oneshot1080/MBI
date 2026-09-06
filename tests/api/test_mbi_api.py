@@ -210,7 +210,11 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
     # Get single profile
     resp_mti = await client.get("/api/profiles/mti")
     assert resp_mti.status_code == 200
-    assert resp_mti.json()["profile"]["id"] == "mti"
+    mti = resp_mti.json()["profile"]
+    assert mti["id"] == "mti"
+    assert mti["config_state"] in {"enabled", "disabled"}
+    assert mti["runtime_state"] in {"active", "inactive", "unknown"}
+    assert mti["deployment_state"] in {"applied", "pending", "unknown"}
 
     # Cannot delete profile without confirmation
     resp_del = await client.delete("/api/profiles/mti")
@@ -234,10 +238,27 @@ async def test_profile_create_and_delete_lifecycle(client: AsgiClient) -> None:
                 "name": "Gamma Profile",
                 "domain": "Threat Intelligence",
                 "description": "Test profile gamma",
+                "enabled": False,
             },
         )
         assert create_resp.status_code == 201
         assert create_resp.json()["profile"]["id"] == "gamma"
+        assert create_resp.json()["profile"]["enabled"] is False
+
+        update_resp = await client.put(
+            "/api/profiles/gamma",
+            json={
+                "name": "Gamma Updated",
+                "domain": "Service Intelligence",
+                "description": "Updated gamma",
+                "enabled": True,
+            },
+        )
+        assert update_resp.status_code == 200
+        updated = update_resp.json()["profile"]
+        assert updated["id"] == "gamma"
+        assert updated["name"] == "Gamma Updated"
+        assert updated["enabled"] is True
 
         # Verify it exists in profiles list
         list_resp = await client.get("/api/profiles")
