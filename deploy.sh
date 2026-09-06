@@ -107,9 +107,12 @@ ensure_layout() {
         install -d -o root -g "$ADMIN_USER" -m 0750 "$ADMIN_ENV_DIR" 2>/dev/null || :
         install -o root -g "$ADMIN_USER" -m 0640 "/etc/mti-admin/mti-admin.env" "$ADMIN_ENV_FILE" 2>/dev/null || :
     fi
-    if [ ! -d "$CODEX_HOME" ] && [ -d "/var/lib/mti-digest/codex-runtime" ]; then
-        cp -a "/var/lib/mti-digest/codex-runtime" "$CODEX_HOME" 2>/dev/null || :
-        chown -R "$SERVICE_USER:$SERVICE_USER" "$CODEX_HOME" 2>/dev/null || :
+    if [ ! -f "$CODEX_HOME/auth.json" ]; then
+        if [ -f "/var/lib/mti-digest/codex-runtime/auth.json" ]; then
+            install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0600 "/var/lib/mti-digest/codex-runtime/auth.json" "$CODEX_HOME/auth.json" 2>/dev/null || :
+        elif [ -f "/home/user/.codex/auth.json" ]; then
+            install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0600 "/home/user/.codex/auth.json" "$CODEX_HOME/auth.json" 2>/dev/null || :
+        fi
     fi
 }
 
