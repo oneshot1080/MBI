@@ -273,23 +273,39 @@ Không cần tạo analyzer mới chỉ vì đổi model string. Cần analyzer 
 
 ## 11. Recipe: thêm một LLM/analyzer provider
 
-### Contract phải giữ
+Hệ thống MBI sử dụng AI ở 2 vị trí độc lập:
+- **Lõi phân tích ingestion theo lô/realtime** (`Analyzer` port trong Application Core).
+- **Trợ lý biên tập báo cáo thủ công** (`ReportDraftingPort` trong UI).
 
+### A. Thêm vào Pipeline phân tích tự động (Ingestion & Analysis Pipeline)
+
+#### Contract phải giữ
 Implementation phải đáp ứng `Analyzer.extract()` và `Analyzer.synthesize()`, trả domain `ChunkResult`/`AnalysisResult` đã qua accounting validation.
 
-### Thứ tự thực hiện
+#### Thứ tự thực hiện (Ví dụ: tích hợp OpenCode / Local LLM)
+1. **Adapter**: Nếu provider có transport JSON khác (ví dụ: OpenCode CLI / API), tạo `adapters/analysis/opencode.py` implement `AnalysisBackend` và tái dùng `AnalysisPipeline` (hoặc implement trực tiếp `Analyzer` nếu giao thức đặc thù).
+2. **Typed Config**: Thêm dataclass cấu hình vào `configuration/models.py`:
+   ```python
+   @dataclass(frozen=True, slots=True)
+   class OpencodeConfig:
+       binary: str
+       model: str
+       timeout_seconds: int = 120
+   ```
+   Thêm field `opencode: OpencodeConfig | None = None` vào `ProvidersConfig`.
+3. **Loader & Env allowlist**: Cập nhật `configuration/loader.py`, thêm biến môi trường allowlist (ví dụ: `OPENCODE_BIN`, `MBI_OPENCODE_BIN`), nạp bảng `[providers.opencode]`.
+4. **Registry**: Đăng ký builder trong `composition/builtins.py`:
+   ```python
+   registry.analyzers.register("opencode", lambda config: OpencodeAnalyzer(config.providers.opencode))
+   ```
+5. **Kích hoạt Config**: Chọn `analyzer = "opencode"` trong `components.toml` và khai báo thông số trong `providers.toml` (hoặc cấu hình riêng của từng profile).
+6. **Contract tests**: Thêm test kiểm thử mapping exact IDs, unknown rule, malformed output, timeout, redaction, retry.
 
-1. Nếu provider có transport JSON khác, tạo `adapters/analysis/<provider>.py` implement `AnalysisBackend` và tái dùng `AnalysisPipeline`.
-2. Chỉ implement trực tiếp `Analyzer` nếu provider không thể dùng pipeline chung; phải chứng minh vẫn dùng application validator.
-3. Thêm typed provider config trong `configuration/models.py`.
-4. Parse/validate trong `configuration/loader.py`; thêm environment interpolation allowlist tối thiểu.
-5. Thêm builder và `registry.analyzers.register("<key>", builder)` trong `composition/builtins.py`.
-6. Chọn key trong `components.toml`; provider values nằm ở `providers.toml`.
-7. Thêm contract tests: exact IDs, unknown rule, malformed output, timeout, redaction, retry.
-8. Cập nhật architecture nếu boundary/transport khác và runbook nếu credential/readiness khác.
+### B. Thêm vào Trợ lý Soạn thảo Báo cáo (Report Generator UI)
+1. Mở `ui/_lib/report_generator/ai_adapters.py`: Tạo `OpencodeDraftingAdapter` hiện thực `ReportDraftingPort` (`draft_vulnerability`, `draft_malware`).
+2. Mở `ui/app_pages/generate_report.py`: Bổ sung lựa chọn engine vào dropdown `st.selectbox("AI Drafting Engine", [...])` và ánh xạ qua `_get_drafting_adapter`.
 
 ### Không được làm
-
 - đọc API key trực tiếp trong `RunDigest`;
 - bỏ dynamic exact-ID schema/validation;
 - để provider tự chọn rule;
@@ -297,7 +313,6 @@ Implementation phải đáp ứng `Analyzer.extract()` và `Analyzer.synthesize(
 - catch output lỗi rồi biến thành empty finding thành công.
 
 ### Test tối thiểu
-
 ```bash
 uv run pytest tests/contracts/test_analyzer_contract.py tests/application/test_analysis_pipeline.py tests/composition -q
 ```
@@ -562,6 +577,39 @@ Không dùng batch thật làm probe đầu tiên.
 4. không đưa secret vào artifact;
 5. xác định retention/diagnostic owner;
 6. test path traversal và deterministic naming.
+
+## 30b. Recipe: thêm một kênh giám sát mới (Profile Abstraction & Multi-Channel)
+
+Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi`, `cloud`) mà **không cần sửa mã nguồn**, tuân thủ nguyên tắc Open/Closed Principle.
+
+### Cách 1: Thao tác tự động qua UI (Khuyến nghị)
+1. Truy cập trang **Channel Profiles** trên MBI Admin Console.
+2. Mở tab **➕ Thêm Channel Profile mới**.
+3. Khai báo: `Profile ID` (ví dụ `mti-x`), `Profile Name`, `Domain`, Telegram source channel & destination chat, và chọn Profile mẫu (template) kế thừa (`mti` hoặc `sni`).
+4. Nhấn **Tạo Profile mới**: Hệ thống tự động tạo cây thư mục `config/profiles/<id>/` và cập nhật `config/channel_profiles.json`.
+
+### Cách 2: Khai báo qua GitOps (Configuration-driven)
+1. **Tạo thư mục cấu hình**: Tạo `config/profiles/<new_id>/` và `config/profiles/<new_id>/prompts/`.
+2. **Cấu hình độc lập**:
+   - `runtime.toml`: Khai báo state/work/report directory riêng:
+     ```toml
+     [runtime]
+     state_directory = "/var/lib/mti-digest/<new_id>"
+     work_directory = "/var/lib/mti-digest/<new_id>/work"
+     report_directory = "/var/lib/mti-digest/<new_id>/reports"
+     ```
+   - `providers.toml`: Khai báo nguồn đọc Telegram, nhóm chat đích và LLM model/binary cho kênh.
+   - `rules.toml`: Định nghĩa danh mục quy tắc, trọng số ưu tiên và từ khóa domain riêng.
+   - `prompts/extract.md` & `prompts/synthesize.md`: System prompts chuyên biệt.
+   - `production.toml`: Entrypoint include các file cấu hình.
+3. **Đăng ký danh mục**: Thêm entry vào `config/channel_profiles.json`.
+
+### Vận hành và kiểm tra kênh mới
+1. Validate cấu hình: `python -m mti_digest validate --profile <new_id>`
+2. Khởi tạo checkpoint ban đầu: `python -m mti_digest bootstrap --profile <new_id>`
+3. Chạy thử dry-run: `python -m mti_digest run --profile <new_id> --dry-run`
+4. Quản trị qua UI: Tất cả trang (**Overview**, **Operations**, **Rules**, **Generate Report**, **Prompts**, **Incidents**) tự động hiển thị kênh mới.
+5. Kích hoạt định kỳ: Compile deployment unit riêng qua `python -m mti_digest compile-deployment --output-dir /etc/systemd/system/ --unit-prefix mti-digest-<new_id>`.
 
 ## 31. Ma trận test vừa đủ
 

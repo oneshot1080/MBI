@@ -50,7 +50,8 @@ state/audit control ◄──── execution + delivery control
 ### 2.1 Git và config control
 
 - branch `master` trên production remote là nguồn code được deploy;
-- `config/production.toml` xác định bundle và thứ tự include;
+- `config/production.toml` xác định bundle và thứ tự include mặc định;
+- `config/channel_profiles.json` và `config/profiles/<id>/` cho phép quản lý cấu hình và chu kỳ riêng cho từng kênh giám sát (MTI, SNI, v.v.);
 - mỗi responsibility chỉ có một file owner;
 - secret không nằm trong Git mà nằm trong `/etc/mti-digest/mti-digest.env`;
 - `bundle_hash` liên kết run với nội dung cấu hình/rule.

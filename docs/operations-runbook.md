@@ -884,3 +884,39 @@ git revert --no-edit HEAD
 sudo /usr/local/libexec/mti-admin-privileged sync
 ```
 - **Bằng chứng đạt yêu cầu:** Git tạo commit revert đảo ngược thay đổi, file cấu hình trở về trạng thái đã kiểm chứng trước đó, audit log ghi nhận phiên rollback, và lệnh `sudo /home/user/SNI/deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng và an toàn.
+
+### 23.6 Vận hành đa kênh (Multi-Channel Operations & Profile Tooling)
+
+Với kiến trúc Profile-First của MBI, operator có thể thực hiện kiểm tra, phân tích và bảo trì chuyên biệt cho từng kênh giám sát:
+
+#### 1. Nguyên tắc cô lập trạng thái theo Profile
+- Kênh mặc định `mti`: State tại `/var/lib/mti-digest/` (hoặc `/var/lib/mti-digest/mti-state.sqlite`).
+- Kênh `sni` hoặc các kênh mở rộng (`mti-x`, v.v.): State tại `/var/lib/mti-digest/<profile_id>/` (ví dụ `/var/lib/mti-digest/sni/mti-state.sqlite`).
+- Các chỉ số Checkpoint, Manifest, và Incident Deduplication của từng profile độc lập 100%.
+
+#### 2. Thao tác CLI với cờ `--profile`
+Mọi script bảo trì hỗ trợ tham số `--profile` (`-p`):
+
+- **Kiểm tra độ sẵn sàng sản xuất cho một kênh:**
+  ```sh
+  python scripts/check_production_readiness.py --profile sni
+  ```
+- **Xuất tin tức chưa đọc của kênh:**
+  ```sh
+  python scripts/export_unread_mti.py --profile sni -o /tmp/unread-sni.json
+  ```
+- **Phân tích mẫu tin gần đây mà không ghi checkpoint:**
+  ```sh
+  python scripts/analyze_recent_mti.py --profile sni --limit 10 -o /tmp/sample-sni.md
+  ```
+- **Rebase vị trí đọc của kênh:**
+  ```sh
+  python scripts/rebase_recent_mti.py --profile sni --limit 10
+  ```
+- **Đặt lại checkpoint kênh về tin mới nhất:**
+  ```sh
+  python scripts/reset_checkpoint_to_latest.py --profile sni
+  ```
+
+#### 3. Điều phối trên MBI Admin Console
+- Tại thanh điều hướng của các trang nghiệp vụ (**Overview**, **Operations**, **Rules**, **Generate Report**, **Prompts**, **Incidents**), chọn Channel Profile mong muốn để xem và vận hành dữ liệu của kênh đó mà không gây nhầm lẫn hay ghi đè chéo.

@@ -1,5 +1,7 @@
 # Bản đồ handbook MTI
 
+> Nền tảng **MBI (MB Intelligence)** quản lý các kênh tình báo chuyên biệt theo kiến trúc Profile-First, hiện bao gồm **MTI** (An ninh mạng & Mã độc) và **SNI** (Chất lượng Dịch vụ & CSKH), có khả năng mở rộng thêm các kênh mới (`mti-x`, v.v.).
+
 Thư mục này là nguồn tài liệu active duy nhất của dự án. Mỗi tài liệu trả lời một nhóm câu hỏi riêng; nội dung lịch sử, kế hoạch triển khai đã hoàn tất và redirect tương thích đã được loại bỏ để người mới không phải đoán đâu là nguồn chân lý.
 
 ## Bộ tài liệu chuẩn

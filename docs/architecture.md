@@ -1,29 +1,31 @@
 # Kiến trúc hệ thống MTI Security Digest
 
+> **MBI (MB Intelligence) Multi-Channel Platform**: Nền tảng thu thập và phân tích tin tức đa luồng thông minh. Hệ thống tích hợp sẵn các domain profile chuyên biệt: **MTI** (Cybersecurity & Threat Intelligence) và **SNI** (Service Quality & CSKH), đồng thời cho phép mở rộng không giới hạn các kênh giám sát mới (`mti-x`, v.v.).
+
 Tài liệu này mô tả kiến trúc đang tồn tại trong source tại commit hiện hành. Nó phân biệt rõ **capability được code hỗ trợ** với **mode production đang active**: hệ thống hỗ trợ `triggered` và `realtime`, còn production hiện dùng `triggered`.
 
 ## 1. Bối cảnh và trách nhiệm hệ thống
 
-MTI giải quyết một use case hẹp nhưng có yêu cầu audit cao:
+MBI giải quyết bài toán giám sát thông tin đa kênh với yêu cầu kiểm toán và độ tin cậy cao:
 
 ```text
-Telegram source channel
+Telegram source channels (MTI source / SNI source / etc.)
         │ message, metadata, source URL
         ▼
-MTI Security Digest
+MBI Multi-Channel Intelligence Engine (Profiles: MTI, SNI, ...)
         │ validated findings + summary + Markdown report
         ▼
-Telegram destination chat
+Telegram destination chats (MTI alert / SNI alert / etc.)
 ```
 
 Hệ thống chịu trách nhiệm:
 
 - đọc message mới sau checkpoint mà không làm thay đổi source;
-- áp dụng rule và catalog đã version hoá;
+- áp dụng rule và catalog đã version hoá theo từng channel profile độc lập;
 - buộc LLM account đủ từng message ID;
 - tạo report và evidence có thể truy ngược;
-- gửi summary và document;
-- commit checkpoint theo đúng thứ tự an toàn;
+- gửi summary và document tới đúng đích của từng profile;
+- commit checkpoint theo đúng thứ tự an toàn, cô lập trạng thái theo từng kênh;
 - tạo manifest cho mọi trạng thái quan trọng;
 - biên dịch config runtime thành deployment plan systemd.
 
@@ -74,7 +76,11 @@ deployment ──► configuration + deployment models
 MTI/
 ├── README.md
 ├── config/
-│   ├── production.toml          entrypoint và thứ tự include
+│   ├── channel_profiles.json    danh mục các channel profiles (mti, sni, ...)
+│   ├── profiles/                cấu hình và prompts tách biệt theo từng channel profile
+│   │   ├── mti/                 kênh Cybersecurity: rules, providers, runtime, prompts
+│   │   └── sni/                 kênh Service Quality: rules, providers, runtime, prompts
+│   ├── production.toml          entrypoint và thứ tự include mặc định
 │   ├── service.toml             mode, timezone, active days, lịch
 │   ├── runtime.toml             state/work/report directories
 │   ├── components.toml          tên implementation được chọn
@@ -83,6 +89,7 @@ MTI/
 │   ├── mti_digest_rules.toml    priorities, catalogs, rule entries
 │   ├── resilience.toml          timeout và retry
 │   ├── retention.toml           thời gian giữ report
+│   ├── incidents.toml           incident registry & deduplication config
 │   └── schema.json              contract của entrypoint config v2
 ├── mti_digest/
 │   ├── domain/
@@ -165,6 +172,23 @@ Các path cần nhớ khi điều hướng hoặc truy vấn GitNexus:
 | `ui/` | Admin console, trang vận hành, tài liệu contextual |
 | `systemd/mti-admin.service` | Unit service tĩnh cho admin console trên Tailscale |
 | `systemd/mti-admin.sudoers` | Chính sách sudoers least-privilege cho mti-admin |
+
+## 3.1. Kiến trúc Trừu tượng hoá Profile (Profile Abstraction & Channel Isolation)
+
+MBI tổ chức các kênh nghiệp vụ theo mô hình **Profile-First**:
+- **Cấu trúc thư mục độc lập**: Mỗi kênh sở hữu một package con dưới `config/profiles/<id>/`:
+  - `production.toml`: Kế thừa các chính sách hạ tầng toàn cục (`service.toml`, `components.toml`, `pipeline.toml`, `resilience.toml`, `retention.toml`, `incidents.toml`), đồng thời include các thành phần chuyên biệt của profile.
+  - `rules.toml`: Chứa bộ danh mục thực thể, từ khóa và thang điểm ưu tiên của kênh (ví dụ: MTI tập trung CVE/Malware, SNI tập trung gián đoạn dịch vụ/CSKH).
+  - `providers.toml`: Nguồn đọc Telegram, nhóm đích Telegram, và LLM runner riêng cho profile.
+  - `runtime.toml`: Phân vùng thư mục lưu trữ độc lập tại `/var/lib/mti-digest/<id>/`.
+  - `prompts/extract.md` & `prompts/synthesize.md`: System prompt hướng dẫn LLM trích xuất và tổng hợp theo nghiệp vụ kênh.
+- **Cô lập trạng thái (State & Incident Isolation)**:
+  - Mỗi profile sở hữu database SQLite riêng biệt (`mti-state.sqlite`), lưu trữ độc lập Checkpoint, Run Manifests, và Incident Registry.
+  - Quá trình rebase, replay hoặc checkpoint reset của kênh này tuyệt đối không ảnh hưởng đến vị trí đọc hay lịch sử của kênh khác.
+- **Tương thích CLI và Web Console**:
+  - Module `mti_digest.composition.application` cung cấp `build_profile_application(profile_id, environ)` để khởi tạo Application graph theo đúng profile.
+  - Tất cả script bảo trì (`check_production_readiness.py`, `export_unread_mti.py`, `analyze_recent_mti.py`, `rebase_recent_mti.py`, `reset_checkpoint_to_latest.py`) đều nhận cờ `--profile` (`-p`).
+  - Giao diện Admin Console cung cấp bộ chuyển đổi kênh (Channel Selector) và trình quản lý Channel Profiles trực quan.
 
 ## 4. Domain model
 
