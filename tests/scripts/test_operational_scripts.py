@@ -20,6 +20,7 @@ from scripts import analyze_recent, rebase_recent
         "check_production_readiness.py",
         "setup_telegram_session.py",
         "mbi_admin_privileged.py",
+        "migrate_mbi_layout.py",
     ),
 )
 def test_operational_scripts_expose_network_free_help(script: str) -> None:

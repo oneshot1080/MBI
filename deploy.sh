@@ -37,6 +37,9 @@ VISUDO_BIN=${MBI_DEPLOY_VISUDO_BIN:-${MTI_DEPLOY_VISUDO_BIN:-visudo}}
 CADDY_BIN=${MBI_DEPLOY_CADDY_BIN:-${MTI_DEPLOY_CADDY_BIN:-/usr/sbin/caddy}}
 CADDY_CONF_DIR=${MBI_DEPLOY_CADDY_CONF_DIR:-${MTI_DEPLOY_CADDY_CONF_DIR:-/etc/caddy}}
 CADDY_CONF_FILE=${MBI_DEPLOY_CADDY_CONF_FILE:-${MTI_DEPLOY_CADDY_CONF_FILE:-$CADDY_CONF_DIR/Caddyfile}}
+LAST_LAYOUT_BACKUP_MARKER=${MBI_DEPLOY_LAST_LAYOUT_MARKER:-${MTI_DEPLOY_LAST_LAYOUT_MARKER:-/var/lib/mbi/admin/last-layout-backup}}
+LEGACY_STATE_DIR=${MBI_DEPLOY_LEGACY_STATE_DIR:-${MTI_DEPLOY_LEGACY_STATE_DIR:-/var/lib/mti-digest}}
+DESTINATION_DIR=${MBI_DEPLOY_DESTINATION_DIR:-${MTI_DEPLOY_DESTINATION_DIR:-/var/lib}}
 
 
 die() {
@@ -654,7 +657,7 @@ asyncio.run(check())
     if [ "$limit" = "inspect-db" ]; then
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -c "
 import sqlite3, os
-for p in ['/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-state.sqlite']:
+for p in ['/var/lib/mti-state.sqlite', '/var/lib/sni/sni-state.sqlite', '/var/lib/mti-digest/mti-state.sqlite', '/var/lib/mti-digest/sni/mti-state.sqlite']:
     if os.path.exists(p):
         st = os.stat(p)
         print(f'{p}: mode={oct(st.st_mode)} uid={st.st_uid} gid={st.st_gid}')
@@ -1171,6 +1174,70 @@ apply_profile_plan() {
     rm -rf "$TXN_DIR"
 }
 
+migrate_layout() {
+    require_root_and_checkout
+    require_command "$SYSTEMCTL"
+
+    units_to_check="mti-digest.timer mti-digest.service mti-digest-realtime.service mti-admin.service mbi-mti.timer mbi-mti.service mbi-sni.timer mbi-sni.service mbi-admin.service"
+    for unit in $units_to_check; do
+        if "$SYSTEMCTL" is-active --quiet "$unit" 2>/dev/null; then
+            die "Unit $unit is active; stop all profile and admin units before layout migration."
+        fi
+    done
+
+    ensure_layout
+    install -d -m 0750 "$BACKUP_DIR"
+    install -d -m 0750 "$(dirname "$LAST_LAYOUT_BACKUP_MARKER")" 2>/dev/null || :
+
+    python_bin=$PYTHON
+    if [ ! -x "$python_bin" ]; then
+        if command -v python3 >/dev/null 2>&1; then
+            python_bin=$(command -v python3)
+        elif command -v python >/dev/null 2>&1; then
+            python_bin=$(command -v python)
+        fi
+    fi
+
+    "$python_bin" "$CHECKOUT_DIR/scripts/migrate_mbi_layout.py" \
+        --source "$LEGACY_STATE_DIR" \
+        --destination "$DESTINATION_DIR" \
+        --backup "$BACKUP_DIR" \
+        --backup-marker "$LAST_LAYOUT_BACKUP_MARKER"
+
+    chown "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti-state.sqlite" 2>/dev/null || :
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti" "$DESTINATION_DIR/sni" 2>/dev/null || :
+    chmod 0660 "$DESTINATION_DIR/mti-state.sqlite" 2>/dev/null || :
+    chmod 0660 "$DESTINATION_DIR/sni/sni-state.sqlite" 2>/dev/null || :
+}
+
+rollback_last_layout() {
+    require_root_and_checkout
+    require_command "$SYSTEMCTL"
+
+    [ -f "$LAST_LAYOUT_BACKUP_MARKER" ] || die "No layout backup marker found at $LAST_LAYOUT_BACKUP_MARKER"
+    backup_file=$(head -n 1 "$LAST_LAYOUT_BACKUP_MARKER" | tr -d '\r\n')
+    [ -n "$backup_file" ] || die "Layout backup marker is empty: $LAST_LAYOUT_BACKUP_MARKER"
+
+    real_backup=$(realpath "$backup_file" 2>/dev/null || readlink -f "$backup_file" 2>/dev/null || echo "$backup_file")
+    real_backup_dir=$(realpath "$BACKUP_DIR" 2>/dev/null || readlink -f "$BACKUP_DIR" 2>/dev/null || echo "$BACKUP_DIR")
+    case "$real_backup" in
+        "$real_backup_dir"/*) ;;
+        *) die "Refusing rollback: backup $real_backup is not inside $real_backup_dir" ;;
+    esac
+    [ -f "$real_backup" ] || die "Backup archive not found: $real_backup"
+
+    new_units="mbi-mti.timer mbi-mti.service mbi-sni.timer mbi-sni.service mbi-admin.service"
+    for unit in $new_units; do
+        if "$SYSTEMCTL" is-active --quiet "$unit" 2>/dev/null; then
+            "$SYSTEMCTL" stop "$unit" || :
+        fi
+    done
+
+    tar -xzf "$real_backup" -C "$DESTINATION_DIR"
+
+    printf 'Restored layout backup from %s\n' "$real_backup"
+}
+
 if [ "${MBI_DEPLOY_SOURCE_ONLY:-${MTI_DEPLOY_SOURCE_ONLY:-0}}" = 1 ]; then
     return 0 2>/dev/null || exit 0
 fi
@@ -1182,8 +1249,12 @@ case "${1:-}" in
     sample) sample "${2:-70}" "${3:-}" ;;
     activate-profile) activate_profile "${2:?profile ID is required}" ;;
     install-admin|admin) install_admin ;;
+    migrate-layout) migrate_layout ;;
+    rollback-last-layout) rollback_last_layout ;;
+    backup) backup_state ;;
+    inspect-db) sample "inspect-db" ;;
     *)
-        printf 'Usage: %s {init|sync|check|sample [limit]|activate-profile <id>|install-admin}\n' "$0" >&2
+        printf 'Usage: %s {init|sync|check|sample [limit]|activate-profile <id>|install-admin|migrate-layout|rollback-last-layout|backup|inspect-db}\n' "$0" >&2
         exit 2
         ;;
 esac
