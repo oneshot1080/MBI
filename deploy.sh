@@ -522,6 +522,13 @@ sync() {
     require_command "$SYSTEMCTL"
     require_command tar
     ensure_layout
+    if [ ! -f "/var/lib/mti-state.sqlite" ] && [ -f "$LEGACY_STATE_DIR/mti-state.sqlite" ]; then
+        for u in mti-digest.timer mti-digest.service mti-digest-realtime.service mti-admin.service; do
+            "$SYSTEMCTL" stop "$u" 2>/dev/null || :
+            "$SYSTEMCTL" disable "$u" 2>/dev/null || :
+        done
+        migrate_layout
+    fi
     require_service_runner
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
