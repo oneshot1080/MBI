@@ -121,6 +121,33 @@ Output deploy phải chứng minh:
 6. switch runtime và cài đặt các unit `mbi-mti.*`, `mbi-sni.*`, `mbi-admin.service`;
 7. `deploy.sh check` xác nhận toàn bộ hệ thống sẵn sàng.
 
+## 4a. Profile Workspace và thao tác profile
+
+Trong Admin Console, chọn profile ở Profile Selector rồi mở **Quản lý
+Profiles**. Workspace phải hiển thị đúng mode, timezone, source/destination,
+analyzer, rules, runtime state và database path của profile đó. Các shortcut
+Config, Rules, Incidents và Operations giữ nguyên `profile_id`.
+
+### Thay đổi cấu hình/rule/prompt
+
+1. Chọn đúng profile.
+2. Sửa trong tab chuyên trách; không sửa file runtime trực tiếp.
+3. Lưu và kiểm tra response có `commit`, `bundle_hash` và
+   `deployment_state=pending`.
+4. Chạy `sudo ./deploy.sh check` hoặc operation `sync` theo quy trình deploy.
+5. Xác nhận systemd nhận bundle mới ở batch tiếp theo; mutation không tự
+   restart service đang chạy.
+
+### Xoá profile
+
+1. UI gọi preflight read-only:
+   `GET /api/profiles/<id>/delete-preflight`.
+2. Kiểm tra unit active/enabled, backup directory và retained runtime paths.
+3. Xác nhận xoá. Transaction sẽ stop/disable unit, backup bundle dưới
+   `.profile-backups/`, rồi mới remove config khỏi Git.
+4. Xác nhận database, checkpoint, reports, work và locks vẫn còn trên các path
+   runtime. Secret không nằm trong backup bundle và chỉ được quản lý qua SSH.
+
 ## 5. Delivery probe
 
 Delivery probe gửi một bản tin kiểm tra tới đích Telegram mà không đọc nguồn tin và không cập nhật checkpoint:

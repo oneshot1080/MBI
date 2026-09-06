@@ -270,12 +270,31 @@ Mở tab **Quản lý Profiles** để thực hiện lifecycle của bất kỳ 
 
 ### Xoá
 
-1. Bấm nút xoá và xác nhận rõ ràng.
-2. Hệ thống dừng/vô hiệu hóa các unit thuộc profile, backup bundle và xoá
+1. UI đọc trước `GET /api/profiles/<id>/delete-preflight` và hiển thị unit đang
+   active, unit enabled, nơi backup và runtime path được giữ lại.
+2. Bấm nút xoá và xác nhận rõ ràng sau khi đọc preflight.
+3. Hệ thống dừng/vô hiệu hóa các unit thuộc profile, backup bundle và xoá
    profile khỏi registry.
-3. Operational database, checkpoint, reports, logs, work và locks vẫn được
+4. Operational database, checkpoint, reports, logs, work và locks vẫn được
    giữ lại dưới `/var/lib/<profile>/` hoặc path khai báo trong `runtime.toml`.
-4. Nếu dừng hoặc vô hiệu hóa unit thất bại, thao tác dừng trước khi xoá bundle.
+5. Nếu dừng hoặc vô hiệu hóa unit thất bại, thao tác dừng trước khi xoá bundle.
+
+### Profile Workspace
+
+Tab **Quản lý Profiles** là workspace trung tâm cho profile đang chọn. Nó cung
+cấp context read-only (mode, timezone, source/destination, analyzer, rules,
+runtime/database) và shortcut sang bốn capability đã tách riêng:
+
+- **Config & prompt**: sửa từng file trong bundle; transaction validate toàn bộ
+  profile trước khi commit.
+- **Rules & catalogs**: thêm/sửa/xoá/bật tắt rule, sửa catalog dạng danh sách
+  và sửa raw TOML; mọi thay đổi trả về trạng thái `pending` cho deployment.
+- **Incidents**: đọc dữ liệu Incident Registry đúng database của profile.
+- **Operations**: kích hoạt operation theo registry và xem job/log persistent
+  đúng profile, không trộn với job của profile khác.
+
+Khi chuyển profile, frontend tải lại incidents, rules, telemetry và jobs theo
+`profile_id`. Không dùng endpoint không có profile scope cho các thao tác này.
 
 Muốn phục hồi cấu hình, quản trị viên dùng bundle trong `.profile-backups/`
 qua SSH, validate lại rồi chạy deployment. Secret không bao giờ được tạo,

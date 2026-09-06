@@ -395,7 +395,7 @@ Production hiện không chạy code path này khi mode là `triggered`.
 `deploy.sh sync` triển khai theo transaction cấp platform. `deploy.sh activate-profile <id>` cài đặt và kích hoạt riêng từng profile.
 
 Bên cạnh các digest unit, nền tảng vận hành **Admin Console** dưới dạng static unit `mbi-admin.service`:
-- **Backend API (`mbi_api`)**: Xây dựng trên nền tảng **Starlette (ASGI) + Uvicorn**, cung cấp REST API bất đồng bộ theo profile scope (`/api/profiles/{id}/operations`, `/api/profiles/{id}/telemetry`, `/api/profiles/{id}/incidents`, `/api/profiles/{id}/rules`, `/api/profiles/{id}/reports`, `/api/profiles/{id}/config`).
+- **Backend API (`mbi_api`)**: Xây dựng trên nền tảng **Starlette (ASGI) + Uvicorn**, cung cấp REST API bất đồng bộ theo profile scope (`/api/profiles/{id}/operations`, `/api/profiles/{id}/status`, `/api/profiles/{id}/incidents`, `/api/profiles/{id}/rules`, `/api/profiles/{id}/reports`, `/api/profiles/{id}/config`).
 - **Persistent Job Store (`jobs.sqlite`)**: Lưu trữ lịch sử thao tác vận hành của từng profile, trạng thái exit code và logs đã redact. Chuyển tab hoặc tải lại trình duyệt tuyệt đối không làm mất trạng thái tiến trình.
 - **Frontend SPA (`ui/frontend/`)**: Viết bằng **React 18 + TypeScript + Vite + TailwindCSS**, compile thành static files trong `ui/frontend/dist/`. Cung cấp Profile Switcher toàn cục, dashboard telemetry, incident explorer, và studio biên tập cấu hình an toàn.
 
@@ -472,3 +472,28 @@ control thất bại thì bundle vẫn tồn tại và transaction dừng trư�
 Sau mutation, deployment chưa tự chạy. Quản trị viên dùng operation `sync`
 được allowlist để áp dụng inventory mới. Đây là ranh giới giữa thay đổi cấu
 hình đã commit và side effect lên systemd.
+
+### Profile Workspace và phạm vi thao tác
+
+`ProfilesPage` là điểm vào của một profile, không phải một màn hình metadata
+độc lập. Khi chọn profile, workspace hiển thị mode, timezone, nguồn, đích,
+analyzer, số rule, runtime state và database path; các nút điều hướng giữ cùng
+`activeProfile` khi mở các màn hình chuyên trách:
+
+| Mục tiêu | Màn hình | Endpoint chính |
+| --- | --- | --- |
+| Config TOML, prompts và trạng thái secret | Config | `/api/profiles/{id}/config`, `/api/profiles/{id}/prompts` |
+| Rule, priority, catalog và raw TOML | Rules | `/api/profiles/{id}/rules` và các mutation con |
+| Incident Registry | Incidents | `/api/profiles/{id}/incidents` |
+| Operation và persistent job | Operations | `/api/profiles/{id}/operations`, `/api/profiles/{id}/operations/run` |
+
+Mọi mutation trả về `commit`, `bundle_hash` và `deployment_state = "pending"`.
+Điều đó nói rõ cho UI rằng Git/config đã đổi nhưng systemd chưa nhận bundle mới.
+Không có màn hình nào được phép sửa secret; secret chỉ được kiểm tra trạng thái
+và thay đổi bằng SSH trên server.
+
+Trước khi xoá, UI gọi `GET /api/profiles/{id}/delete-preflight`. Endpoint này
+chỉ đọc và trả về unit active/enabled, backup directory và các runtime path sẽ
+được giữ lại. Sau khi người quản trị xác nhận, transaction mới dừng/vô hiệu
+hóa unit, backup bundle và xoá profile config. Operational state không thuộc
+profile bundle nên không bị xoá theo thao tác này.
