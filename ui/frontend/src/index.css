@@ -25,7 +25,7 @@
 }
 
 .markdown-content {
-  max-width: 82ch;
+  max-width: none;
   color: #cbd5e1;
   font-size: 0.82rem;
   line-height: 1.75;

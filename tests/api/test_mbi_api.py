@@ -364,6 +364,8 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
     assert "rules" in data
     assert "catalogs" in data
     assert "priorities" in data
+    assert {"id", "priority", "description"} == set(data["rule_schema"]["required"])
+    assert any(field["key"] == "cvss_min" and field["kind"] == "number" for field in data["rule_schema"]["fields"])
 
     # Raw rules
     resp_raw = await client.get("/api/profiles/mti/rules/raw")

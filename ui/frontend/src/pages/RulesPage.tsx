@@ -11,13 +11,21 @@ import {
   Edit3,
   Search,
 } from 'lucide-react';
-import { RuleEntry, RulesData } from '../types';
+import { RuleEntry, RuleFieldSchema, RulesData } from '../types';
 import { api } from '../api';
 
 interface RulesPageProps {
   rulesData: RulesData | null;
   activeProfile: string;
   onRefresh: () => void | Promise<void>;
+}
+
+interface RuleDraft {
+  id: string;
+  priority: string;
+  description: string;
+  enabled: boolean;
+  criteria: Record<string, unknown>;
 }
 
 export const RulesPage: React.FC<RulesPageProps> = ({
@@ -30,21 +38,13 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const [isSavingRaw, setIsSavingRaw] = useState(false);
   const [rawMessage, setRawMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
-  // New Rule Modal State
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newRuleId, setNewRuleId] = useState('');
-  const [newRulePriority, setNewRulePriority] = useState('medium');
-  const [newRuleDesc, setNewRuleDesc] = useState('');
-  const [isSubmittingNew, setIsSubmittingNew] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [ruleEditorMode, setRuleEditorMode] = useState<'create' | 'edit' | null>(null);
+  const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
+  const [isSavingRule, setIsSavingRule] = useState(false);
+  const [ruleEditorError, setRuleEditorError] = useState<string | null>(null);
+  const [newCriterionKey, setNewCriterionKey] = useState('');
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('all');
-  const [editingRule, setEditingRule] = useState<RuleEntry | null>(null);
-  const [editPriority, setEditPriority] = useState('medium');
-  const [editDescription, setEditDescription] = useState('');
-  const [editCriteria, setEditCriteria] = useState('');
-  const [editEnabled, setEditEnabled] = useState(true);
-  const [editError, setEditError] = useState<string | null>(null);
   const [selectedCatalog, setSelectedCatalog] = useState('');
   const [catalogItems, setCatalogItems] = useState('');
   const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
@@ -68,31 +68,94 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     }
   };
 
-  const handleOpenEdit = (rule: RuleEntry) => {
-    setEditingRule(rule);
-    setEditPriority(rule.priority);
-    setEditDescription(rule.description);
-    setEditCriteria(rule.criteria ? JSON.stringify(rule.criteria, null, 2) : '{}');
-    setEditEnabled(rule.enabled);
-    setEditError(null);
+  const openCreateRule = () => {
+    setRuleEditorMode('create');
+    setRuleDraft({
+      id: '',
+      priority: rulesData?.priorities[0] || 'medium',
+      description: '',
+      enabled: true,
+      criteria: {},
+    });
+    setNewCriterionKey('');
+    setRuleEditorError(null);
   };
 
-  const handleSaveEdit = async (event: React.FormEvent) => {
+  const handleOpenEdit = (rule: RuleEntry) => {
+    setRuleEditorMode('edit');
+    setRuleDraft({
+      id: rule.id,
+      priority: rule.priority,
+      description: rule.description,
+      enabled: rule.enabled,
+      criteria: { ...(rule.criteria || {}) },
+    });
+    setNewCriterionKey('');
+    setRuleEditorError(null);
+  };
+
+  const closeRuleEditor = () => {
+    setRuleEditorMode(null);
+    setRuleDraft(null);
+    setRuleEditorError(null);
+  };
+
+  const updateDraft = (changes: Partial<RuleDraft>) => {
+    setRuleDraft((draft) => (draft ? { ...draft, ...changes } : draft));
+  };
+
+  const updateCriterion = (key: string, value: unknown) => {
+    setRuleDraft((draft) => (draft ? { ...draft, criteria: { ...draft.criteria, [key]: value } } : draft));
+  };
+
+  const removeCriterion = (key: string) => {
+    setRuleDraft((draft) => {
+      if (!draft) return draft;
+      const criteria = { ...draft.criteria };
+      delete criteria[key];
+      return { ...draft, criteria };
+    });
+  };
+
+  const handleSaveRule = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingRule) return;
+    if (!ruleDraft || !ruleDraft.id.trim() || !ruleDraft.description.trim()) {
+      setRuleEditorError('Vui lòng điền đủ các trường bắt buộc có dấu *.');
+      return;
+    }
     try {
-      const criteria = JSON.parse(editCriteria || '{}') as Record<string, unknown>;
-      await api.updateRuleEntry(activeProfile, editingRule.id, {
-        priority: editPriority,
-        description: editDescription.trim(),
-        enabled: editEnabled,
-        criteria,
-      });
-      setEditingRule(null);
+      setIsSavingRule(true);
+      setRuleEditorError(null);
+      if (ruleEditorMode === 'create') {
+        await api.addRuleEntry(activeProfile, { ...ruleDraft, id: ruleDraft.id.trim(), description: ruleDraft.description.trim() });
+      } else {
+        await api.updateRuleEntry(activeProfile, ruleDraft.id, { priority: ruleDraft.priority, description: ruleDraft.description.trim(), enabled: ruleDraft.enabled, criteria: ruleDraft.criteria });
+      }
+      closeRuleEditor();
       await onRefresh();
     } catch (err: any) {
-      setEditError(err.message);
+      setRuleEditorError(err.message);
+    } finally {
+      setIsSavingRule(false);
     }
+  };
+
+  const renderCriterion = (field: RuleFieldSchema, value: unknown) => {
+    const inputClass = 'w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500';
+    if (field.kind === 'boolean') {
+      return <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={Boolean(value)} onChange={(event) => updateCriterion(field.key, event.target.checked)} /> Bật điều kiện này</label>;
+    }
+    if (field.kind === 'catalog' || field.kind === 'catalogs') {
+      const multiple = field.kind === 'catalogs';
+      return <select multiple={multiple} value={multiple ? (Array.isArray(value) ? value.map(String) : []) : String(value ?? '')} onChange={(event) => updateCriterion(field.key, multiple ? Array.from(event.target.selectedOptions, (option) => option.value) : event.target.value)} className={`${inputClass} ${multiple ? 'min-h-24' : ''}`}>
+        {!multiple && <option value="">Chọn catalog...</option>}
+        {Object.keys(rulesData?.catalogs || {}).map((catalog) => <option key={catalog} value={catalog}>{catalog}</option>)}
+      </select>;
+    }
+    if (field.kind === 'lines') {
+      return <textarea rows={3} value={Array.isArray(value) ? value.join('\n') : String(value ?? '')} onChange={(event) => updateCriterion(field.key, event.target.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))} className={inputClass} placeholder="Mỗi dòng một giá trị" />;
+    }
+    return <input type={field.kind === 'number' ? 'number' : 'text'} step={field.kind === 'number' ? '0.1' : undefined} value={String(value ?? '')} onChange={(event) => updateCriterion(field.key, field.kind === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)} className={inputClass} />;
   };
 
   const handleSelectCatalog = (name: string) => {
@@ -145,28 +208,6 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       setRawMessage({ text: `Lỗi lưu TOML: ${err.message}`, isError: true });
     } finally {
       setIsSavingRaw(false);
-    }
-  };
-
-  const handleCreateRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      setIsSubmittingNew(true);
-      setAddError(null);
-      await api.addRuleEntry(activeProfile, {
-        id: newRuleId.trim(),
-        priority: newRulePriority,
-        description: newRuleDesc.trim(),
-        enabled: true,
-      });
-      setIsAddModalOpen(false);
-      setNewRuleId('');
-      setNewRuleDesc('');
-      onRefresh();
-    } catch (err: any) {
-      setAddError(err.message);
-    } finally {
-      setIsSubmittingNew(false);
     }
   };
 
@@ -256,7 +297,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
 
           {viewMode === 'structured' && (
             <button
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={openCreateRule}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -402,95 +443,28 @@ export const RulesPage: React.FC<RulesPageProps> = ({
         </div>
       )}
 
-      {/* Add Rule Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-white">Thêm Quy Tắc Cảnh Báo Mới</h3>
-            {addError && (
-              <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-                {addError}
-              </div>
-            )}
-            <form onSubmit={handleCreateRule} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Mã Quy Tắc (Rule ID)
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. rule-critical-cve"
-                  value={newRuleId}
-                  onChange={(e) => setNewRuleId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Mức Độ Ưu Tiên (Priority)
-                </label>
-                <select
-                  value={newRulePriority}
-                  onChange={(e) => setNewRulePriority(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-                >
-                  <option value="critical">Critical</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Mô Tả Quy Tắc
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="Mô tả tiêu chí kích hoạt và điều kiện phân loại..."
-                  value={newRuleDesc}
-                  onChange={(e) => setNewRuleDesc(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-end space-x-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium rounded-lg text-slate-300 hover:bg-slate-800 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingNew}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm"
-                >
-                  {isSubmittingNew ? 'Đang thêm...' : 'Lưu quy tắc'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {editingRule && (
+      {ruleEditorMode && ruleDraft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
-            <h3 className="text-base font-bold text-white">Chỉnh sửa quy tắc: {editingRule.id}</h3>
-            {editError && <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">{editError}</div>}
-            <form onSubmit={handleSaveEdit} className="space-y-3">
-              <select value={editPriority} onChange={(event) => setEditPriority(event.target.value)} className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200">
-                {(rulesData?.priorities || []).map((priority) => <option key={priority} value={priority}>{priority}</option>)}
-              </select>
-              <textarea required rows={3} value={editDescription} onChange={(event) => setEditDescription(event.target.value)} className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200" />
-              <textarea rows={7} value={editCriteria} onChange={(event) => setEditCriteria(event.target.value)} className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200" placeholder="criteria JSON" />
-              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={editEnabled} onChange={(event) => setEditEnabled(event.target.checked)} /> Enabled</label>
-              <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingRule(null)} className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Huỷ</button><button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white">Lưu thay đổi</button></div>
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div><h3 className="text-base font-bold text-white">{ruleEditorMode === 'create' ? 'Thêm quy tắc cảnh báo' : 'Chỉnh sửa quy tắc'}</h3><p className="mt-1 text-xs text-slate-400">Các trường có <span className="text-rose-300">*</span> là bắt buộc. Điều kiện lọc là tùy chọn; hệ thống tự sinh JSON.</p></div>
+              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold uppercase text-sky-300">{activeProfile}</span>
+            </div>
+            {ruleEditorError && <div className="mb-4 rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">{ruleEditorError}</div>}
+            <form onSubmit={handleSaveRule} className="space-y-5">
+              <section className="grid gap-4 rounded-lg border border-slate-800 bg-slate-950/40 p-4 md:grid-cols-2">
+                <label className="text-xs text-slate-300">Mã quy tắc <span className="text-rose-300">*</span><input required pattern="[A-Za-z0-9_-]+" disabled={ruleEditorMode === 'edit'} value={ruleDraft.id} onChange={(event) => updateDraft({ id: event.target.value })} placeholder="rule-critical-cve" className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-60" /><span className="mt-1 block text-[10px] text-slate-500">Chỉ dùng chữ, số, dấu gạch ngang hoặc gạch dưới.</span></label>
+                <label className="text-xs text-slate-300">Mức độ ưu tiên <span className="text-rose-300">*</span><select required value={ruleDraft.priority} onChange={(event) => updateDraft({ priority: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500">{(rulesData?.priorities || []).map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select><span className="mt-1 block text-[10px] text-slate-500">Profile này cho phép: {(rulesData?.priorities || []).join(', ')}.</span></label>
+                <label className="text-xs text-slate-300 md:col-span-2">Mô tả quy tắc <span className="text-rose-300">*</span><textarea required rows={3} value={ruleDraft.description} onChange={(event) => updateDraft({ description: event.target.value })} placeholder="Mô tả điều kiện và mục đích của quy tắc..." className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500" /></label>
+                <label className="flex items-center gap-2 text-xs text-slate-300 md:col-span-2"><input type="checkbox" checked={ruleDraft.enabled} onChange={(event) => updateDraft({ enabled: event.target.checked })} /> Kích hoạt ngay sau khi lưu <span className="text-slate-500">(tùy chọn)</span></label>
+              </section>
+
+              <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Điều kiện lọc <span className="font-normal normal-case text-slate-500">(tùy chọn)</span></h4><p className="mt-1 text-[10px] text-slate-500">Chọn điều kiện cần dùng. Không cần biết cấu trúc JSON.</p></div><div className="flex gap-2"><select value={newCriterionKey} onChange={(event) => setNewCriterionKey(event.target.value)} className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-slate-200"><option value="">Thêm điều kiện...</option>{(rulesData?.rule_schema?.fields || []).filter((field) => !(field.key in ruleDraft.criteria)).map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><button type="button" disabled={!newCriterionKey} onClick={() => { const field = rulesData?.rule_schema?.fields.find((item) => item.key === newCriterionKey); if (field) updateCriterion(field.key, field.kind === 'boolean' ? false : field.kind === 'catalogs' || field.kind === 'lines' ? [] : ''); setNewCriterionKey(''); }} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Thêm</button></div></div>
+                <div className="space-y-3">{Object.entries(ruleDraft.criteria).map(([key, value]) => { const field = rulesData?.rule_schema?.fields.find((item) => item.key === key); if (!field) return null; return <div key={key} className="rounded-lg border border-slate-800 p-3"><div className="mb-2 flex items-start justify-between gap-3"><div><label className="text-xs font-semibold text-slate-200">{field.label}</label><p className="mt-1 text-[10px] text-slate-500">{field.help}</p></div><button type="button" onClick={() => removeCriterion(key)} className="text-[10px] text-slate-500 hover:text-rose-300">Bỏ điều kiện</button></div>{renderCriterion(field, value)}</div>; })}</div>
+                {!Object.keys(ruleDraft.criteria).length && <p className="rounded border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">Chưa có điều kiện tùy chọn.</p>}
+              </section>
+              <div className="flex justify-end gap-2"><button type="button" onClick={closeRuleEditor} className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Hủy</button><button type="submit" disabled={isSavingRule} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isSavingRule ? 'Đang lưu...' : ruleEditorMode === 'create' ? 'Tạo quy tắc' : 'Lưu thay đổi'}</button></div>
             </form>
           </div>
         </div>

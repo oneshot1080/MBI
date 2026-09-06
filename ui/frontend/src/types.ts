@@ -228,6 +228,20 @@ export interface RuleEntry {
   criteria?: Record<string, any>;
 }
 
+export interface RuleFieldSchema {
+  key: string;
+  label: string;
+  kind: 'number' | 'boolean' | 'catalog' | 'catalogs' | 'lines' | 'text';
+  required: boolean;
+  help: string;
+}
+
+export interface RuleSchema {
+  required: string[];
+  optional: string[];
+  fields: RuleFieldSchema[];
+}
+
 export interface RuleMutationResult {
   profile_id: string;
   message: string;
@@ -244,6 +258,7 @@ export interface RulesData {
   rules: RuleEntry[];
   catalogs: Record<string, string[]>;
   priorities: string[];
+  rule_schema: RuleSchema;
 }
 
 export interface ScrapedArticle {

@@ -65,9 +65,9 @@ export const DocsPage: React.FC = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(220px,260px)_minmax(0,1fr)]">
         {/* Left Sidebar */}
-        <div className="lg:col-span-1 bg-slate-900/70 border border-slate-800 rounded-xl p-3 space-y-3 self-start">
+        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3 space-y-3 self-start">
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -103,7 +103,7 @@ export const DocsPage: React.FC = () => {
         </div>
 
         {/* Right Reader Area */}
-        <div className="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
+        <div className="min-w-0 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
           <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
             <div className="flex items-center space-x-2">
               <BookOpen className="w-4 h-4 text-sky-400" />
@@ -127,7 +127,7 @@ export const DocsPage: React.FC = () => {
             </button>
           </div>
 
-          <div className="p-6 overflow-y-auto max-h-[700px] select-text bg-slate-950/40">
+          <div className="min-h-[calc(100vh-14rem)] p-6 overflow-y-auto select-text bg-slate-950/40">
             <MarkdownContent content={docContent} />
           </div>
         </div>
