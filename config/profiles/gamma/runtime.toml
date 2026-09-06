@@ -1,0 +1,5 @@
+[runtime]
+database = "/var/lib/mbi/gamma/gamma-state.sqlite"
+work_directory = "/var/lib/mbi/gamma/work"
+report_directory = "/var/lib/mbi/gamma/reports"
+lock_directory = "/var/lib/mbi/gamma/locks"
