@@ -112,10 +112,12 @@ class Application:
             ).run()
 
     async def probe(self) -> None:
+        name = self._profile.name if self._profile else "MTI"
+        file_prefix = self.profile_id if self._profile else "mti"
         report = RenderedReport(
-            summary="MTI delivery probe: summary and attachment transport check.",
-            markdown="# MTI Delivery Probe\n\nThis message does not process source content.\n",
-            filename="mti-delivery-probe.md",
+            summary=f"{name} delivery probe: summary and attachment transport check.",
+            markdown=f"# {name} Delivery Probe\n\nThis message does not process source content.\n",
+            filename=f"{file_prefix}-delivery-probe.md",
             run_id="probe",
         )
         path = self._report_store_builder(
@@ -162,9 +164,10 @@ class Application:
         if limit < 1:
             raise StateError("recent sample limit must be positive")
         messages = await self._source.fetch_recent(limit)
+        name = self._profile.name if self._profile else "MTI"
         if not messages:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text("# MTI recent sample\n\nRead: 0 messages\n", encoding="utf-8")
+            output_path.write_text(f"# {name} recent sample\n\nRead: 0 messages\n", encoding="utf-8")
             return 0
         policy = _analysis_policy(self.config, self.profile)
         run_dir = output_path.parent / ".runs" / "recent-sample"

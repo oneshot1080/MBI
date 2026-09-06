@@ -29,7 +29,9 @@ from .profiles import (
     read_env_var_from_system_files,
     resolve_channel_value,
     resolve_profile_config_path,
+    resolve_profile_extract_prompt_path,
     resolve_profile_ruleset_path,
+    resolve_profile_synthesize_prompt_path,
     save_profiles,
     upsert_profile,
 )
@@ -61,7 +63,9 @@ __all__ = [
     "read_env_var_from_system_files",
     "resolve_channel_value",
     "resolve_profile_config_path",
+    "resolve_profile_extract_prompt_path",
     "resolve_profile_ruleset_path",
+    "resolve_profile_synthesize_prompt_path",
     "save_profiles",
     "upsert_profile",
 ]

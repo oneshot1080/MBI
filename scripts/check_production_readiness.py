@@ -38,6 +38,8 @@ _PLACEHOLDERS = {
     "MTI_BOT_TOKEN": "placeholder-bot-token",
     "MTI_DESTINATION_CHAT": "1",
     "MTI_CODEX_BIN": "/usr/bin/true",
+    "SNI_SOURCE_CHANNEL": "placeholder-sni-channel",
+    "SNI_DESTINATION_CHAT": "1",
 }
 
 
@@ -194,10 +196,23 @@ def _check_placeholder_config(config_path: Path, environ: Mapping[str, str]) -> 
 
 def _check_telegram_session(config: ProductionConfig) -> CheckResult:
     session = config.providers.telegram.session
-    try:
-        session.resolve(strict=False).relative_to(_SERVICE_STATE_ROOT)
-    except ValueError:
-        return CheckResult("Telegram session", "FAIL", "outside /var/lib/mti-digest")
+    target = session.resolve(strict=False)
+    state_dir = getattr(getattr(config, "runtime", None), "state_directory", None)
+    within_state = False
+    if state_dir is not None:
+        try:
+            target.relative_to(Path(state_dir).resolve(strict=False))
+            within_state = True
+        except ValueError:
+            pass
+    if not within_state:
+        try:
+            target.relative_to(_SERVICE_STATE_ROOT.resolve(strict=False))
+            within_state = True
+        except ValueError:
+            pass
+    if not within_state:
+        return CheckResult("Telegram session", "FAIL", f"outside state directory ({state_dir})")
     if not session.is_absolute() or not session.is_file() or not os.access(session, os.R_OK):
         return CheckResult("Telegram session", "FAIL", "missing or unreadable")
     return CheckResult("Telegram session", "PASS", "service-compatible")
@@ -262,12 +277,28 @@ def _error_detail(error: Exception) -> str:
 
 def main(argv: Sequence[str] | None = None, deps: Dependencies | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Check MTI production readiness without delivering a report"
+        description="Check production readiness without delivering a report"
     )
     parser.add_argument("mode", choices=("local", "runtime", "full"))
     parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
+    parser.add_argument(
+        "--profile",
+        "-p",
+        type=str,
+        default=None,
+        help="channel profile ID to check (e.g. mti, sni)",
+    )
     arguments = parser.parse_args(argv)
-    results = run(arguments.mode, arguments.config, deps or Dependencies.production())
+    config_path = arguments.config
+    if arguments.profile:
+        from mti_digest.configuration.profiles import get_profile, resolve_profile_config_path
+
+        prof = get_profile(arguments.profile)
+        if prof is None:
+            print(f"FAIL: unknown channel profile: {arguments.profile}", file=sys.stderr)
+            return 1
+        config_path = resolve_profile_config_path(prof)
+    results = run(arguments.mode, config_path, deps or Dependencies.production())
     for result in results:
         print(f"{result.status} {result.name}: {result.detail}")
     return 1 if any(result.status == "FAIL" for result in results) else 0

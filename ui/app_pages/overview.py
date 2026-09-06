@@ -37,6 +37,18 @@ for col, prof in zip(cols, profiles):
 
 st.divider()
 
+profile_keys = [p.id for p in profiles]
+profile_map = {p.id: p for p in profiles}
+selected_profile_id = st.radio(
+    "Target profile for service status:",
+    options=profile_keys,
+    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})"
+    if pid in profile_map
+    else pid,
+    horizontal=True,
+    key="overview_target_profile",
+)
+
 if st.button(
     "Check service status",
     icon=":material/monitoring:",
@@ -44,4 +56,4 @@ if st.button(
     help=doc_help("overview.status"),
 ):
     with st.spinner("Checking service status..."):
-        render_result(run_cli(["status", "--config", _CONFIG_PATH]))
+        render_result(run_cli(["status", "--profile", selected_profile_id]))

@@ -22,9 +22,10 @@ from ui._lib.config_bundle import (
 from ui._lib.contracts import UiOperation, UiResult
 from ui._lib.docs import doc_help
 from ui._lib.output import render_result
+from ui._lib.profiles_manager import load_profiles, resolve_profile_config_path
 from ui._lib.redaction import redact_text
 
-_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
+_DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
 _ACTIVATION_OPTIONS = {
     "Scheduled": operations_lib.ActivationMode.SCHEDULED,
     "Immediate": operations_lib.ActivationMode.IMMEDIATE,
@@ -32,6 +33,27 @@ _ACTIVATION_OPTIONS = {
 
 st.header("Config bundle")
 st.caption("Declared TOML members can be validated and activated after confirmation.")
+
+profiles = load_profiles()
+profile_map = {p.id: p for p in profiles}
+profile_keys = list(profile_map.keys())
+
+selected_profile_id = st.radio(
+    "Chọn Channel Profile cấu hình:",
+    options=profile_keys,
+    format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})"
+    if pid in profile_map
+    else pid,
+    horizontal=True,
+    key="config_bundle_profile_selector",
+)
+
+target_profile = profile_map.get(selected_profile_id)
+_CONFIG_PATH = (
+    resolve_profile_config_path(target_profile)
+    if target_profile is not None
+    else _DEFAULT_CONFIG_PATH
+)
 
 environ = os.environ
 try:

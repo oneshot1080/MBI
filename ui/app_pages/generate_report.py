@@ -8,6 +8,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from ui._lib.profiles_manager import load_profiles
 from ui._lib.report_generator.ai_adapters import (
     CodexCliDraftingAdapter,
     LocalRuleDraftingAdapter,
@@ -34,12 +35,21 @@ from ui._lib.report_generator.web_scraper import scrape_article
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TEMPLATES_DIR = _PROJECT_ROOT / "templates" / "reports"
-_OUTPUT_DIR = Path("/var/lib/mti-digest/reports/generated")
-try:
-    _OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-except Exception:
-    _OUTPUT_DIR = _PROJECT_ROOT / "reports" / "generated"
-    _OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _get_output_dir(profile_id: str = "mti") -> Path:
+    base = (
+        Path(f"/var/lib/mti-digest/{profile_id}/reports/generated")
+        if profile_id != "mti"
+        else Path("/var/lib/mti-digest/reports/generated")
+    )
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    except Exception:
+        fallback = _PROJECT_ROOT / "reports" / profile_id / "generated"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
 
 def _get_drafting_adapter(engine_choice: str) -> ReportDraftingPort:
@@ -66,9 +76,23 @@ current_report_type = get_state("gen_report_type", ReportType.VULNERABILITY)
 if current_stage == "input":
     st.subheader("1. Thiết lập Thông số & Đầu vào")
 
-    # 1. Report Type Selector
-    type_col1, type_col2 = st.columns(2)
-    with type_col1:
+    profiles = load_profiles()
+    profile_map = {p.id: p for p in profiles}
+    profile_keys = list(profile_map.keys())
+
+    # 1. Profile & Report Type Selector
+    prof_col, type_col = st.columns(2)
+    with prof_col:
+        chosen_profile_id = st.selectbox(
+            "Chọn Channel Profile:",
+            options=profile_keys,
+            format_func=lambda pid: f"{profile_map[pid].name} ({pid.upper()})"
+            if pid in profile_map
+            else pid,
+            key="gen_report_profile",
+        )
+        set_state("gen_profile_id", chosen_profile_id)
+    with type_col:
         chosen_type_str = st.radio(
             "Chọn loại báo cáo cảnh báo:",
             [
@@ -87,12 +111,13 @@ if current_stage == "input":
         st.write("##### ⚙️ Các thông số xác định (Deterministic Parameters)")
         c1, c2, c3 = st.columns(3)
         today_code = datetime.now().strftime("%d%m%Y01")
+        prefix = chosen_profile_id.upper() if chosen_profile_id else "MTI"
 
         with c1:
             report_num = st.text_input(
                 "Số hiệu báo cáo (Report ID)",
-                value=f"MTI-{today_code}",
-                help="Định dạng chuẩn [MTI-DDMMYYYYXX]",
+                value=f"{prefix}-{today_code}",
+                help=f"Định dạng chuẩn [{prefix}-DDMMYYYYXX]",
             )
         with c2:
             severity_choice = st.selectbox(
@@ -400,7 +425,8 @@ elif current_stage == "preview":
                 use_container_width=True,
             ):
                 tmpl_file = _TEMPLATES_DIR / "flaw_template.docx"
-                out_file = _OUTPUT_DIR / filename_preview
+                out_dir = _get_output_dir(get_state("gen_profile_id", "mti"))
+                out_file = out_dir / filename_preview
                 with st.spinner("Đang kết xuất báo cáo Word qua template..."):
                     render_vulnerability_report(v_data, tmpl_file, out_file)
                     set_state("gen_rendered_bytes", out_file.read_bytes())
@@ -535,7 +561,8 @@ elif current_stage == "preview":
                 use_container_width=True,
             ):
                 tmpl_file = _TEMPLATES_DIR / "malware_template.docx"
-                out_file = _OUTPUT_DIR / filename_preview
+                out_dir = _get_output_dir(get_state("gen_profile_id", "mti"))
+                out_file = out_dir / filename_preview
                 with st.spinner("Đang kết xuất báo cáo Word qua template..."):
                     render_malware_report(m_data, tmpl_file, out_file)
                     set_state("gen_rendered_bytes", out_file.read_bytes())

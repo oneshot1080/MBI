@@ -20,6 +20,8 @@ class DeploymentPaths:
     python: PurePosixPath = PurePosixPath("/var/lib/mti-digest/runtime/.venv/bin/python")
     config: PurePosixPath = PurePosixPath("/var/lib/mti-digest/runtime/config/production.toml")
     timeout_start_seconds: int = 3300
+    unit_prefix: str = "mti-digest"
+    profile_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

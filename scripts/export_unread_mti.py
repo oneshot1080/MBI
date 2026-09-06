@@ -45,10 +45,14 @@ def load_environment(dotenv_path: Path, environ: Mapping[str, str]) -> dict[str,
     return merged
 
 
-def render_markdown(records: tuple[Message, ...], generated_at: datetime) -> str:
+def render_markdown(
+    records: tuple[Message, ...],
+    generated_at: datetime,
+    title: str = "Unread MTI Messages",
+) -> str:
     """Render a deterministic, human-readable snapshot of unread messages."""
     lines = [
-        "# Unread MTI Messages",
+        f"# {title}",
         "",
         f"Generated: {generated_at.isoformat()}",
         f"Count: {len(records)}",
@@ -85,30 +89,52 @@ async def export(
     environ: Mapping[str, str],
     clock: Clock = lambda: datetime.now(UTC),
     dotenv_path: Path | None = None,
+    profile_id: str | None = None,
 ) -> int:
     """Fetch unread messages and write the snapshot after a successful fetch."""
     environment = load_environment(dotenv_path or PROJECT_ROOT / ".env", environ)
-    records = await load_application(config_path, environment).unread_messages()
-    markdown = render_markdown(records, clock())
+    if profile_id:
+        from scripts.production_client import load_profile_application
+
+        app = load_profile_application(profile_id, environment)
+    else:
+        app = load_application(config_path, environment)
+    records = await app.unread_messages()
+    channel_name = app.profile.name if app.profile else "MTI"
+    title = f"Unread {channel_name} Messages" if app.profile else "Unread MTI Messages"
+    markdown = render_markdown(records, clock(), title=title)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(markdown, encoding="utf-8")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Export unread MTI Telegram messages to Markdown")
+    parser = argparse.ArgumentParser(description="Export unread Telegram messages to Markdown")
     parser.add_argument("--config", type=Path, default=Path("config/production.toml"))
+    parser.add_argument(
+        "--profile",
+        "-p",
+        type=str,
+        default=None,
+        help="channel profile ID (e.g. mti, sni)",
+    )
     parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         result = asyncio.run(
-            export(args.config, args.output, os.environ, dotenv_path=args.env_file)
+            export(
+                args.config,
+                args.output,
+                os.environ,
+                dotenv_path=args.env_file,
+                profile_id=args.profile,
+            )
         )
     except Exception as error:
         print(f"export failed: {error}", file=sys.stderr)
         return 1
-    print(f"wrote unread MTI messages to {args.output}")
+    print(f"wrote unread messages to {args.output}")
     return result
 
 

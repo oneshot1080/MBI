@@ -25,7 +25,9 @@ __all__ = [
     "read_env_var_from_system_files",
     "resolve_channel_value",
     "resolve_profile_config_path",
+    "resolve_profile_extract_prompt_path",
     "resolve_profile_ruleset_path",
+    "resolve_profile_synthesize_prompt_path",
     "save_profiles",
     "upsert_profile",
 ]
@@ -160,6 +162,42 @@ def resolve_profile_ruleset_path(profile: ChannelProfile, config_root: Path | No
     if candidate.exists():
         return candidate
     fallback = root / "profiles" / profile.id / "rules.toml"
+    if fallback.exists():
+        return fallback
+    return candidate
+
+
+def resolve_profile_extract_prompt_path(
+    profile: ChannelProfile, project_root: Path | None = None
+) -> Path:
+    """Resolve the path to a profile's extract prompt markdown file."""
+    root = project_root or _PROJECT_ROOT
+    raw = profile.extract_prompt or f"config/profiles/{profile.id}/prompts/extract.md"
+    target = Path(raw)
+    if target.is_absolute():
+        return target
+    candidate = root / target
+    if candidate.exists():
+        return candidate
+    fallback = root / "config" / "profiles" / profile.id / "prompts" / "extract.md"
+    if fallback.exists():
+        return fallback
+    return candidate
+
+
+def resolve_profile_synthesize_prompt_path(
+    profile: ChannelProfile, project_root: Path | None = None
+) -> Path:
+    """Resolve the path to a profile's synthesize prompt markdown file."""
+    root = project_root or _PROJECT_ROOT
+    raw = profile.synthesize_prompt or f"config/profiles/{profile.id}/prompts/synthesize.md"
+    target = Path(raw)
+    if target.is_absolute():
+        return target
+    candidate = root / target
+    if candidate.exists():
+        return candidate
+    fallback = root / "config" / "profiles" / profile.id / "prompts" / "synthesize.md"
     if fallback.exists():
         return fallback
     return candidate

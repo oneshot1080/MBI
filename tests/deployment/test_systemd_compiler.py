@@ -119,3 +119,19 @@ def test_realtime_plan_exposes_complete_managed_universe_and_timer_controls() ->
         "mti-digest-realtime-stop.timer",
     )
     assert plan.start == plan.enable
+
+
+def test_systemd_compiler_supports_channel_profile_prefix() -> None:
+    from mti_digest.deployment.models import DeploymentPaths
+
+    paths = DeploymentPaths(unit_prefix="sni-digest", profile_id="sni")
+    compiler = SystemdCompiler(paths)
+    config = replace(_config(), service=replace(_config().service, mode="triggered"))
+    plan = compiler.compile(config)
+    assert tuple(unit.name for unit in plan.units) == ("sni-digest.service", "sni-digest.timer")
+    service = next(u.content for u in plan.units if u.name == "sni-digest.service")
+    assert "Description=sni-digest digest" in service
+    assert "--profile sni" in service
+    timer = next(u.content for u in plan.units if u.name == "sni-digest.timer")
+    assert "Description=sni-digest trigger" in timer
+    assert "Unit=sni-digest.service" in timer

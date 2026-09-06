@@ -9,21 +9,23 @@ import streamlit as st
 
 from ui._lib.config_bundle import is_safe_config_text
 from ui._lib.docs import doc_help
-from ui._lib.profiles_manager import load_profiles
+from ui._lib.profiles_manager import (
+    load_profiles,
+    resolve_profile_extract_prompt_path,
+    resolve_profile_synthesize_prompt_path,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROMPTS_DIR = _PROJECT_ROOT / "mti_digest" / "prompts"
 
 _PROMPT_MAP: dict[str, Path] = {}
 for p in load_profiles():
-    if p.extract_prompt:
-        ep = _PROJECT_ROOT / p.extract_prompt
-        if ep.exists():
-            _PROMPT_MAP[f"{p.name}: Trích xuất ({ep.name})"] = ep
-    if p.synthesize_prompt:
-        sp = _PROJECT_ROOT / p.synthesize_prompt
-        if sp.exists():
-            _PROMPT_MAP[f"{p.name}: Tổng hợp ({sp.name})"] = sp
+    ep = resolve_profile_extract_prompt_path(p, _PROJECT_ROOT)
+    if ep.exists():
+        _PROMPT_MAP[f"{p.name}: Trích xuất ({ep.name})"] = ep
+    sp = resolve_profile_synthesize_prompt_path(p, _PROJECT_ROOT)
+    if sp.exists():
+        _PROMPT_MAP[f"{p.name}: Tổng hợp ({sp.name})"] = sp
 
 if not _PROMPT_MAP and _PROMPTS_DIR.exists():
     for f in sorted(_PROMPTS_DIR.glob("*.md")):

@@ -534,8 +534,11 @@ def _latest_success(manifests: Sequence[Mapping[str, object]]) -> Mapping[str, o
 
 def _validate_runtime(config: ProductionConfig) -> None:
     session = config.providers.telegram.session
-    if not _is_within_service_state(session):
-        raise ConfigError("Telegram session path must be inside /var/lib/mti-digest")
+    state_dir = config.runtime.state_directory
+    if not _is_within_service_state(session, state_dir):
+        raise ConfigError(
+            f"Telegram session path must be inside state directory ({state_dir}) or /var/lib/mti-digest"
+        )
     if not session.exists():
         raise ConfigError("Telegram session file is missing")
     executable = _resolve_executable(config.providers.codex.binary)
@@ -648,12 +651,19 @@ def _state_dir(environ: Mapping[str, str]) -> Path:
     return Path(environ.get(_STATE_DIR_ENV, str(_SERVICE_STATE_ROOT)))
 
 
-def _is_within_service_state(path: Path) -> bool:
+def _is_within_service_state(path: Path, state_dir: Path | None = None) -> bool:
+    target = path.resolve(strict=False)
+    if state_dir is not None:
+        try:
+            target.relative_to(state_dir.resolve(strict=False))
+            return True
+        except ValueError:
+            pass
     try:
-        path.resolve(strict=False).relative_to(_SERVICE_STATE_ROOT)
+        target.relative_to(_SERVICE_STATE_ROOT.resolve(strict=False))
+        return True
     except ValueError:
         return False
-    return True
 
 
 def _exit_code(error: Exception) -> int:
