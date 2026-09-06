@@ -293,6 +293,11 @@ async def test_profile_create_and_delete_lifecycle(
         assert updated["name"] == "Gamma Updated"
         assert updated["enabled"] is True
 
+        preflight = await client.get("/api/profiles/gamma/delete-preflight")
+        assert preflight.status_code == 200
+        assert preflight.json()["exists"] is True
+        assert preflight.json()["backup_directory"].endswith(".profile-backups")
+
         # Verify it exists in profiles list
         list_resp = await client.get("/api/profiles")
         assert any(p["id"] == "gamma" for p in list_resp.json()["profiles"])

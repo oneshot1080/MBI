@@ -56,6 +56,31 @@ def profile_unit_names(profile_id: str) -> tuple[str, ...]:
     )
 
 
+def inspect_profile_units(profile_id: str) -> list[dict[str, str]]:
+    """Return best-effort runtime state for the fixed units owned by a profile."""
+    systemctl_path = shutil.which("systemctl")
+    if not systemctl_path:
+        return [{"name": unit, "active": "unknown", "enabled": "unknown"} for unit in profile_unit_names(profile_id)]
+
+    states: list[dict[str, str]] = []
+    for unit in profile_unit_names(profile_id):
+        values: dict[str, str] = {"name": unit}
+        for field, command in (("active", "is-active"), ("enabled", "is-enabled")):
+            try:
+                result = subprocess.run(
+                    [systemctl_path, command, unit],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError:
+                values[field] = "unknown"
+                continue
+            values[field] = result.stdout.strip() or ("unknown" if result.returncode else "active")
+        states.append(values)
+    return states
+
+
 class ProfileConfigTransaction:
     """Centralized atomic configuration transaction coordinator for profile bundles."""
 
@@ -74,6 +99,37 @@ class ProfileConfigTransaction:
         if not target.is_dir():
             raise ConfigTransactionError(f"Profile '{profile_id}' does not exist at {target}")
         return target
+
+    def delete_preflight(self, profile_id: str) -> dict[str, Any]:
+        """Describe deletion impact without stopping services or changing files."""
+        target = self._profiles_dir / profile_id
+        runtime_file = target / "runtime.toml"
+        retained_paths: list[str] = []
+        if runtime_file.is_file():
+            try:
+                import tomllib
+
+                runtime = tomllib.loads(runtime_file.read_text(encoding="utf-8")).get("runtime", {})
+                retained_paths = [
+                    str(runtime[key])
+                    for key in ("database", "work_directory", "report_directory", "lock_directory")
+                    if runtime.get(key)
+                ]
+            except (OSError, ValueError):
+                retained_paths = []
+        units = inspect_profile_units(profile_id)
+        active_units = [item["name"] for item in units if item["active"] == "active"]
+        enabled_units = [item["name"] for item in units if item["enabled"] in {"enabled", "active"}]
+        return {
+            "profile_id": profile_id,
+            "exists": target.is_dir(),
+            "active_units": active_units,
+            "enabled_units": enabled_units,
+            "units": units,
+            "backup_directory": str(self._root / ".profile-backups"),
+            "retained_paths": retained_paths,
+            "warning": "Profile services will be stopped and disabled; runtime data is retained." if target.is_dir() else "Profile does not exist.",
+        }
 
     def _build_validation_environment(self, staged_profile: Path) -> dict[str, str]:
         """Build environment for validation, providing structural placeholders for missing secrets."""

@@ -3,6 +3,7 @@ export interface ProfileRuntimeStatus {
   systemd_units?: string[];
   systemd_managed?: string[];
   database_path?: string | null;
+  database?: string | null;
   work_directory?: string | null;
   reports_directory?: string | null;
   secrets_state?: Record<string, string>;
@@ -94,6 +95,17 @@ export interface ProfileStatusData {
   runtime_state: 'active' | 'inactive' | 'unknown';
   deployment_state: 'applied' | 'pending' | 'unknown';
   metrics?: ProfileMetrics;
+}
+
+export interface ProfileDeletePreflight {
+  profile_id: string;
+  exists: boolean;
+  active_units: string[];
+  enabled_units: string[];
+  units: { name: string; active: string; enabled: string }[];
+  backup_directory: string;
+  retained_paths: string[];
+  warning: string;
 }
 
 export interface ProfileMetrics {

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   Pencil,
   Plus,
   Rocket,
@@ -16,6 +17,7 @@ interface ProfilesPageProps {
   onSelectProfile: (id: string) => void;
   onProfilesChanged: () => Promise<void>;
   onApplyDeployment: () => Promise<void>;
+  onNavigate: (tab: 'operations' | 'incidents' | 'rules' | 'config') => void;
 }
 
 interface ProfileForm {
@@ -40,11 +42,13 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   onSelectProfile,
   onProfilesChanged,
   onApplyDeployment,
+  onNavigate,
 }) => {
   const [form, setForm] = useState<ProfileForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const selectedProfile = profiles.find((profile) => profile.id === activeProfile) || null;
 
   const startCreate = () => {
     setEditingId(null);
@@ -93,13 +97,20 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   };
 
   const remove = async (profile: Profile) => {
-    const confirmed = window.confirm(
-      `Xoá profile '${profile.id}'? Cấu hình sẽ được backup và xoá khỏi registry. Database, reports và state vận hành vẫn được giữ lại.`,
-    );
-    if (!confirmed) return;
     try {
       setIsBusy(true);
       setMessage(null);
+      const preflight = await api.getProfileDeletePreflight(profile.id);
+      const activeWarning = preflight.active_units.length
+        ? `\nĐang active: ${preflight.active_units.join(', ')}.`
+        : '';
+      const retained = preflight.retained_paths.length
+        ? `\nDữ liệu giữ lại: ${preflight.retained_paths.join(', ')}.`
+        : '';
+      const confirmed = window.confirm(
+        `Xoá profile '${profile.id}'?${activeWarning}${retained}\nBackup cấu hình tại ${preflight.backup_directory}.`,
+      );
+      if (!confirmed) return;
       const nextProfile = profiles.find((item) => item.id !== profile.id)?.id || '';
       await api.deleteProfile(profile.id);
       onSelectProfile(nextProfile);
@@ -137,6 +148,51 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
           </button>
         </div>
       </div>
+
+      {selectedProfile && (
+        <section className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold text-white">Workspace: {selectedProfile.name}</h3>
+                <span className="rounded bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+                  {selectedProfile.id}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">{selectedProfile.description || selectedProfile.domain}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {([
+                ['config', 'Cấu hình & prompt'],
+                ['rules', 'Rules & catalogs'],
+                ['incidents', 'Sự kiện'],
+                ['operations', 'Vận hành'],
+              ] as const).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  onClick={() => onNavigate(tab)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-500 hover:text-sky-300"
+                >
+                  {label} <ExternalLink className="h-3 w-3" />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-5 grid grid-cols-2 gap-3 text-xs md:grid-cols-4 lg:grid-cols-8">
+            <WorkspaceValue label="Mode" value={selectedProfile.mode} />
+            <WorkspaceValue label="Timezone" value={selectedProfile.timezone} />
+            <WorkspaceValue label="Nguồn" value={selectedProfile.source?.channel || selectedProfile.source?.type} />
+            <WorkspaceValue label="Đích" value={String(selectedProfile.destination?.chat || selectedProfile.destination?.type || '—')} />
+            <WorkspaceValue label="Analyzer" value={selectedProfile.analyzer?.model || selectedProfile.analyzer?.vendor} />
+            <WorkspaceValue label="Rules" value={String(selectedProfile.metrics?.rules_count ?? '—')} />
+            <WorkspaceValue label="Events" value={String(selectedProfile.metrics?.checkpoint || '—')} />
+            <WorkspaceValue label="Runtime" value={selectedProfile.runtime_state || 'unknown'} />
+          </div>
+          <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 font-mono text-[11px] text-slate-500">
+            DB: {selectedProfile.runtime?.database || selectedProfile.runtime?.database_path || '—'}
+          </div>
+        </section>
+      )}
 
       {message && (
         <div
@@ -292,3 +348,10 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
     </div>
   );
 };
+
+const WorkspaceValue: React.FC<{ label: string; value?: string | null }> = ({ label, value }) => (
+  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+    <div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div>
+    <div className="mt-1 truncate font-semibold text-slate-200">{value || '—'}</div>
+  </div>
+);

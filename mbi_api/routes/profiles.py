@@ -338,6 +338,13 @@ async def update_profile(request: Request) -> JSONResponse:
         return JSONResponse({"error": f"Failed to update profile: {exc}"}, status_code=500)
 
 
+async def profile_delete_preflight(request: Request) -> JSONResponse:
+    """Return deletion impact without changing profile or service state."""
+    profile_id = request.path_params["profile_id"]
+    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    return JSONResponse(tx.delete_preflight(profile_id))
+
+
 async def remove_profile(request: Request) -> JSONResponse:
     """Safely remove profile after verifying confirmation and inactive state."""
     profile_id = request.path_params["profile_id"]

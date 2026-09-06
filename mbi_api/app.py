@@ -36,6 +36,7 @@ from mbi_api.routes.profiles import (
     get_profile_by_id,
     get_profile_status,
     list_profiles,
+    profile_delete_preflight,
     remove_profile,
     update_profile,
 )
@@ -97,6 +98,7 @@ routes: list[BaseRoute] = [
     Route("/api/profiles", create_profile, methods=["POST"]),
     Route("/api/profiles/{profile_id}", get_profile_by_id, methods=["GET"]),
     Route("/api/profiles/{profile_id}", update_profile, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/delete-preflight", profile_delete_preflight, methods=["GET"]),
     Route("/api/profiles/{profile_id}", remove_profile, methods=["DELETE"]),
     # Nested Profile Control Plane
     Route("/api/profiles/{profile_id}/status", get_profile_status, methods=["GET"]),

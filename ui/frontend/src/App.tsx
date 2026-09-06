@@ -42,7 +42,7 @@ export const App: React.FC = () => {
         api.getProfiles(),
         api.getOperationSpecs(),
         api.getTelemetry(activeProfile),
-        api.getJobs(undefined, 30),
+        api.getJobs(activeProfile, 30),
       ]);
       setProfiles(profilesList);
       setSpecs(opSpecs);
@@ -88,7 +88,7 @@ export const App: React.FC = () => {
 
     const interval = setInterval(async () => {
       try {
-        const updatedJobs = await api.getJobs(undefined, 30);
+        const updatedJobs = await api.getJobs(activeProfile, 30);
         setJobs(updatedJobs);
       } catch {
         // ignore background poll errors
@@ -103,7 +103,7 @@ export const App: React.FC = () => {
     setActiveJobIdModal(job.id);
     setIsJobModalOpen(true);
     // Refresh jobs list
-    const updated = await api.getJobs(undefined, 30);
+    const updated = await api.getJobs(activeProfile, 30);
     setJobs(updated);
   };
 
@@ -202,6 +202,7 @@ export const App: React.FC = () => {
               onSelectProfile={setActiveProfile}
               onProfilesChanged={loadInitialData}
               onApplyDeployment={() => handleRunOperation('sync', true)}
+              onNavigate={(tab) => setActiveTab(tab)}
             />
           )}
 

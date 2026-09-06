@@ -7,6 +7,7 @@ import {
   Profile,
   ProfileInput,
   ProfileConfigData,
+  ProfileDeletePreflight,
   ProfilePromptsData,
   ProfileMutationResult,
   ProfileRuntimeStatus,
@@ -58,6 +59,11 @@ export const api = {
   async getProfileStatus(id: string): Promise<ProfileStatusData> {
     const pid = requireProfileId(id);
     return fetchJson<ProfileStatusData>(`${API_BASE}/profiles/${pid}/status`);
+  },
+
+  async getProfileDeletePreflight(id: string): Promise<ProfileDeletePreflight> {
+    const pid = requireProfileId(id);
+    return fetchJson<ProfileDeletePreflight>(`${API_BASE}/profiles/${pid}/delete-preflight`);
   },
 
   async createProfile(profile: ProfileInput): Promise<Profile> {
