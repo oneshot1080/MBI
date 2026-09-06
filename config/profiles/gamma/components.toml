@@ -1,7 +1,0 @@
-[components]
-source = "telegram"
-analyzer = "codex"
-renderer = "markdown"
-publisher = "telegram"
-state_store = "sqlite"
-report_store = "filesystem"
