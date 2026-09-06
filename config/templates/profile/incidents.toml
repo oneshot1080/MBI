@@ -1,5 +1,5 @@
 [incidents]
-mode = "enforce"
+mode = "shadow"
 identity_threshold = 0.95
 duplicate_threshold = 0.98
 attack_ttl_days = 90

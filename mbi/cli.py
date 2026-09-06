@@ -26,11 +26,6 @@ from mbi.composition.application import build_application, build_profile_applica
 from mbi.composition.builtins import open_audit_reader, run_state_migration
 from mbi.configuration.loader import load_production_config
 from mbi.configuration.models import ProductionConfig
-from mbi.configuration.profiles import (
-    get_profile,
-    load_profiles,
-    resolve_profile_config_path,
-)
 from mbi.deployment.systemd_compiler import SystemdCompiler
 from mbi.domain.models import Checkpoint, RunOutcome
 from mbi.errors import (
