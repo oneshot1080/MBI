@@ -15,6 +15,7 @@ dependencies = [
     "requests>=2.31,<3",
     "starlette>=0.36,<1",
     "telethon>=1.43,<2",
+    "toml>=0.10.2",
     "tzdata>=2025.2,<2027",
     "uvicorn>=0.27,<1",
 ]

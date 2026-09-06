@@ -7,9 +7,14 @@ rules entries in profile rulesets (e.g. config/profiles/<id>/rules.toml).
 from __future__ import annotations
 
 import copy
-from typing import Any, cast
+from typing import Any
 
 import toml  # type: ignore[import-untyped]
+
+try:
+    import tomllib
+except ImportError:
+    tomllib = None  # type: ignore[assignment]
 
 
 class RuleValidationError(ValueError):
@@ -19,7 +24,10 @@ class RuleValidationError(ValueError):
 def load_rules_doc(toml_content: str) -> dict[str, Any]:
     """Parse TOML content into a structured rules dictionary."""
     try:
-        data = toml.loads(toml_content)
+        if tomllib is not None:
+            data = tomllib.loads(toml_content)
+        else:
+            data = toml.loads(toml_content)
     except Exception as error:
         raise RuleValidationError(f"Invalid TOML format: {error}") from error
 
@@ -36,7 +44,7 @@ def load_rules_doc(toml_content: str) -> dict[str, Any]:
             "medium": 50,
             "low": 20,
         }
-    return cast("dict[str, Any]", data)
+    return data
 
 
 def get_rules(data: dict[str, Any]) -> list[dict[str, Any]]:
