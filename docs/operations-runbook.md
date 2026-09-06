@@ -6,7 +6,7 @@ Runbook này dành cho server `qcom-msm8953`, checkout `/home/user/SNI`, service
 
 - Không in nội dung `/etc/mbi/mbi.env`, `auth.json`, file `.session`, token, API hash hoặc chat ID.
 - Không mở/sao chép message source ra ticket hoặc tài liệu.
-- Không sửa file SQLite `/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`, manifest hay systemd unit bằng editor trong quy trình bình thường. Không sửa systemd unit trực tiếp.
+- Không sửa file SQLite `/var/lib/mti/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`, manifest hay systemd unit bằng editor trong quy trình bình thường. Không sửa systemd unit trực tiếp.
 - Không chạy `bootstrap`, rebase, batch thật hoặc restore nếu chưa xác nhận ảnh hưởng checkpoint/delivery.
 - `mbi-mti.service` và `mbi-sni.service` là oneshot; `inactive (dead)` giữa các mốc là bình thường.
 - Production hiện là `triggered`; các timer `mbi-mti.timer` và `mbi-sni.timer` phải active chờ lịch.
@@ -23,7 +23,8 @@ Runbook này dành cho server `qcom-msm8953`, checkout `/home/user/SNI`, service
 | Runtime active | `/var/lib/mbi/runtime` |
 | Runtime staging | `/var/lib/mbi/runtime.next` |
 | Config platform | `/var/lib/mbi/runtime/config/platform.toml` |
-| MTI State DB | `/var/lib/mti-state.sqlite` |
+| MTI State DB (vật lý) | `/var/lib/mti/mti-state.sqlite` |
+| MTI State DB (đường dẫn config) | `/var/lib/mti-state.sqlite` → symlink tới file vật lý |
 | SNI State DB | `/var/lib/sni/sni-state.sqlite` |
 | MTI Reports | `/var/lib/mti/reports` |
 | SNI Reports | `/var/lib/sni/reports` |
@@ -132,7 +133,7 @@ sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/p
 Tiêu chí đạt:
 - Command kết thúc với exit code 0;
 - Nhóm Telegram đích nhận được cả tin nhắn tóm tắt và file đính kèm Markdown;
-- Checkpoint trong database `/var/lib/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite` giữ nguyên.
+- Checkpoint trong database `/var/lib/mti/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite` giữ nguyên.
 
 ## 6. Kích hoạt batch thủ công
 
@@ -157,7 +158,7 @@ Kiểm tra số lượng bản ghi trong SQLite operational store của các pro
 sudo ./deploy.sh inspect-db
 ```
 
-Lệnh này kiểm tra tính nguyên vẹn, số lượng incidents, observations, runs, và checkpoint của `/var/lib/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite`.
+Lệnh này kiểm tra tính nguyên vẹn, số lượng incidents, observations, runs và checkpoint của `/var/lib/mti/mti-state.sqlite` và `/var/lib/sni/sni-state.sqlite`.
 
 ## 8. Quản lý di trú layout (Layout Migration)
 
@@ -280,7 +281,7 @@ Nếu không có tiến trình nào đang chạy thực tế, có thể xoá fil
 Khi gặp lỗi hỏng database SQLite hoặc checkpoint không hợp lệ:
 - Kiểm tra tính toàn vẹn:
   ```sh
-  sqlite3 /var/lib/mti-state.sqlite "PRAGMA integrity_check;"
+  sqlite3 /var/lib/mti/mti-state.sqlite "PRAGMA integrity_check;"
   sqlite3 /var/lib/sni/sni-state.sqlite "PRAGMA integrity_check;"
   ```
 - Kết quả mong đợi là `ok`. Nếu bị corrupt, khôi phục từ bản sao lưu gần nhất trong `/var/backups/mbi`.
@@ -349,7 +350,7 @@ Khi cần khôi phục trạng thái database từ file nén sao lưu:
 cd /home/user/SNI
 sudo systemctl stop mbi-mti.timer mbi-sni.timer mbi-admin.service
 sudo tar -xzf /var/backups/mbi/<backup-archive-name>.tar.gz -C /var/lib/
-sudo chown -R mbi:mbi /var/lib/mti-state.sqlite /var/lib/sni/
+sudo chown -R mbi:mbi /var/lib/mti/ /var/lib/sni/
 sudo ./deploy.sh check
 sudo systemctl start mbi-mti.timer mbi-sni.timer mbi-admin.service
 ```
@@ -383,7 +384,7 @@ Nếu có bản ghi `pending`, hệ thống sẽ tự động gửi trước khi
 
 ## 23. MBI Admin Console và phân quyền postmarketOS
 
-MBI cung cấp **Admin Console** (Decoupled Fullstack: FastAPI/Starlette backend + React 18 SPA frontend) phục vụ công tác quản trị và vận hành qua Tailscale trên thiết bị postmarketOS.
+MBI cung cấp **Admin Console** (Starlette ASGI backend + React 18 SPA frontend) phục vụ công tác quản trị và vận hành qua Tailscale trên thiết bị postmarketOS.
 
 ### 23.1 Topology và ranh giới an toàn
 
@@ -478,7 +479,7 @@ df -h /var/lib /var/backups /var/log
 
 ### 24.2 Kiểm tra kích thước database và log journal
 ```sh
-ls -lh /var/lib/mti-state.sqlite /var/lib/sni/sni-state.sqlite
+ls -lh /var/lib/mti/mti-state.sqlite /var/lib/sni/sni-state.sqlite
 sudo journalctl --disk-usage
 ```
 - Nếu systemd journal vượt quá 500MB, thực hiện dọn dẹp:
@@ -489,7 +490,7 @@ sudo journalctl --disk-usage
 ### 24.3 Tối ưu hóa SQLite database định kỳ
 Sau thời gian dài hoạt động với hàng nghìn sự cố và outbox items, database có thể phân mảnh:
 ```sh
-sudo sqlite3 /var/lib/mti-state.sqlite "PRAGMA optimize; VACUUM;"
+sudo sqlite3 /var/lib/mti/mti-state.sqlite "PRAGMA optimize; VACUUM;"
 sudo sqlite3 /var/lib/sni/sni-state.sqlite "PRAGMA optimize; VACUUM;"
 ```
 
@@ -520,4 +521,3 @@ Nếu file session của user client bị vô hiệu hóa hoặc hết hạn:
 | P2 — High | Một profile lỗi pipeline, missing message ids liên tục, outbox tồn đọng | 30 phút | Tạm dừng timer của profile đó, điều tra nguyên nhân prompt/LLM, chạy retry |
 | P3 — Medium | Admin Console không truy cập được, Tailscale listener bị ngắt | 2 giờ | Khởi động lại service `mbi-admin.service`, kiểm tra trạng thái tailscaled |
 | P4 — Low | Cần bổ sung rule mới, điều chỉnh prompt trích xuất | 1 ngày làm việc | Thực hiện qua quy trình thay đổi cấu hình tiêu chuẩn trên Admin Console hoặc Git |
-

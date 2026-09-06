@@ -2,7 +2,7 @@
 
 > Nền tảng **MBI — MB Intelligence** quản lý các kênh tình báo chuyên biệt theo kiến trúc Profile-First, hiện bao gồm **MTI — MB Threat Intelligence** (An ninh mạng & Mối đe doạ) và **SNI — Service Intelligence** (Chất lượng Dịch vụ & CSKH), với khả năng mở rộng thêm các kênh mới linh hoạt.
 
-Thư mục này là nguồn tài liệu active duy nhất của dự án. Mỗi tài liệu trả lời một nhóm câu hỏi riêng; nội dung lịch sử, kế hoạch triển khai đã hoàn tất và redirect tương thích đã được loại bỏ để người mới không phải đoán đâu là nguồn chân lý.
+Các file được liệt kê dưới đây là bộ tài liệu active và là nguồn chân lý của dự án. Tài liệu lịch sử hoặc kế hoạch triển khai không được dùng để suy luận trạng thái production hiện hành.
 
 ## Bộ tài liệu chuẩn
 
@@ -42,7 +42,7 @@ Kết quả mong đợi: có thể tạo hoặc cập nhật profile, sửa rule
 1. Xác nhận trạng thái hiện hành ở phần đầu [cơ chế kiểm soát và kích hoạt](control-and-activation.md).
 2. Mở đúng mục trong [runbook](operations-runbook.md).
 3. Thu thập exit code, status, timer, manifest và log trước khi sửa.
-4. Không đọc plan/spec cũ vì chúng không còn tồn tại trong handbook.
+4. Không dùng tài liệu lịch sử hoặc kế hoạch cũ làm runbook hay nguồn chân lý production.
 
 ### Reviewer
 
@@ -62,7 +62,7 @@ Kết quả mong đợi: có thể tạo hoặc cập nhật profile, sửa rule
 | Thứ tự pipeline hợp lệ | `AnalysisPipeline` và `PipelineConfiguration` | `architecture.md` |
 | JSON contract LLM | `mbi/schemas/*.schema.json` và validator | `software-design-learning.md` |
 | Unit systemd active | deployment plan compile từ profile config và `systemctl` | `control-and-activation.md` |
-| Checkpoint đã xử lý tới đâu | Bảng `checkpoint` trong SQLite store của profile (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`) | `operations-runbook.md` |
+| Checkpoint đã xử lý tới đâu | Bảng `checkpoint` trong SQLite store vật lý của profile (`/var/lib/mti/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`) | `operations-runbook.md` |
 | Trạng thái outbox và incident | Bảng `delivery_outbox` và `incidents` trong SQLite store | `incident-registry-spec.md` |
 | Cách xử lý sự cố | code/exit taxonomy cộng bằng chứng runtime | `operations-runbook.md` |
 

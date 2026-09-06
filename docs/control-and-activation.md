@@ -112,7 +112,7 @@ Systemd timers (`mbi-mti.timer`, `mbi-sni.timer`) chịu trách nhiệm kích ho
 
 ### 2.6 State & Audit control
 
-Toàn bộ checkpoint, run records, observations, và incidents được lưu trữ bền vững trong file SQLite riêng biệt của từng profile (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`).
+Toàn bộ checkpoint, run records, observations và incidents được lưu trữ bền vững trong file SQLite riêng biệt của từng profile (`/var/lib/mti/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`). Config MTI vẫn dùng đường dẫn logic `/var/lib/mti-state.sqlite`, được deploy tạo symlink tới file vật lý trên.
 
 ## 3. Vòng đời config
 

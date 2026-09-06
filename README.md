@@ -4,7 +4,7 @@
 > - **MTI — MB Threat Intelligence**: Giám sát và phân tích mối đe doạ an ninh mạng đối với MB.
 > - **SNI — Service Intelligence**: Giám sát và phân tích sự cố vận hành, hạ tầng dịch vụ số.
 
-MBI vận hành các profile hoàn toàn độc lập: mỗi profile có cấu hình bundle riêng, SQLite operational store riêng biệt, quy trình phân tích và báo cáo riêng, cũng như systemd service/timer độc lập. Nền tảng cung cấp một **Admin Console** tập trung (React + FastAPI) làm control plane để quản trị cấu hình, giám sát telemetry, duyệt sự cố Incident Registry và kích hoạt vận hành an toàn.
+MBI vận hành các profile hoàn toàn độc lập: mỗi profile có cấu hình bundle riêng, SQLite operational store riêng biệt, quy trình phân tích và báo cáo riêng, cũng như systemd service/timer độc lập. Nền tảng cung cấp một **Admin Console** tập trung (React + Starlette ASGI) làm control plane để quản trị cấu hình, giám sát telemetry, duyệt sự cố Incident Registry và kích hoạt vận hành an toàn.
 
 Core application được xây dựng theo phong cách **modular monolith và kiến trúc Ports and Adapters (Hexagonal Architecture)**. Core chỉ điều phối các use case qua interface (port) trừu tượng, không gắn chặt vào bất kỳ provider bên ngoài nào (Telegram, Codex, SQLite hay systemd).
 
@@ -26,6 +26,8 @@ Nguồn chân lý cấu hình nằm trong `config/platform.toml` và các bundle
 | SQLite database | `/var/lib/mti-state.sqlite` | `/var/lib/sni/sni-state.sqlite` |
 | Báo cáo output | `/var/lib/mti/reports` | `/var/lib/sni/reports` |
 | Control plane | **Admin Console** (`mbi-admin.service`, cổng 8501, Tailscale) | **Admin Console** (`mbi-admin.service`, cổng 8501, Tailscale) |
+
+`/var/lib/mti-state.sqlite` là đường dẫn logic trong config. Production tạo symlink tới file vật lý `/var/lib/mti/mti-state.sqlite` để SQLite có thể tạo WAL/SHM trong thư mục thuộc profile. SNI dùng trực tiếp `/var/lib/sni/sni-state.sqlite`.
 
 `realtime` là capability được thiết kế sẵn nhưng hiện tại không phải mode production. Mọi cấu hình realtime nếu có đều không tạo listener chạy nền khi `service.mode = "triggered"`.
 
@@ -99,7 +101,7 @@ MBI/
 │   ├── schemas/                JSON schemas cho output trích xuất
 │   ├── cli.py                  Giao diện dòng lệnh MBI CLI
 │   └── errors.py               Hệ thống exception phân cấp rõ ràng
-├── mbi_api/                    FastAPI Backend cho Admin Console
+├── mbi_api/                    Starlette ASGI backend cho Admin Console
 ├── ui/                         Control plane frontend và privileged backend
 │   ├── frontend/               Ứng dụng React 18 + TypeScript + Vite (Admin Console)
 │   └── _lib/                   Helper logic nghiệp vụ cho Admin Console

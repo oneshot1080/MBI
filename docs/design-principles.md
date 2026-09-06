@@ -333,7 +333,7 @@ Nếu chưa trả lời được, ưu tiên code cụ thể, rõ ràng và dễ 
 - Nới schema/validator để chấp nhận output thiếu ID.
 - Catch `Exception` rồi tiếp tục như thành công.
 - Commit checkpoint trước delivery hoặc trước durable manifest.
-- Sửa file SQLite `/var/lib/mti-state.sqlite` hay `/var/lib/sni/sni-state.sqlite` trực tiếp bằng editor trong quy trình bình thường.
+- Sửa file SQLite vật lý `/var/lib/mti/mti-state.sqlite` hay `/var/lib/sni/sni-state.sqlite` trực tiếp bằng editor trong quy trình bình thường.
 - Sửa unit trong `/etc/systemd/system` mà không sửa config/compiler.
 - Copy một use case cho triggered và realtime thay vì dùng chung `RunDigest`.
 - Tạo tài liệu mới để né cập nhật tài liệu owner hiện có.

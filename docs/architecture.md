@@ -12,7 +12,7 @@ MBI giải quyết bài toán giám sát thông tin đa kênh với yêu cầu k
 Telegram source channels (MTI source / SNI source / etc.)
         │ message, metadata, source URL
         ▼
-MBI Multi-Channel Intelligence Engine (Profiles: MTI, SNI, ...)
+MB Intelligence Engine (Profiles: MTI, SNI, ...)
         │ validated findings + summary + Markdown report
         ▼
 Telegram destination chats (MTI alert / SNI alert / etc.)
@@ -26,7 +26,7 @@ Hệ thống chịu trách nhiệm:
 - đối chiếu và loại trùng sự cố xuyên batch qua Incident Registry ở chế độ `incidents.mode = "enforce"`;
 - tạo report và evidence có thể truy ngược;
 - gửi summary và document tới đúng đích của từng profile qua cơ chế outbox an toàn;
-- commit checkpoint theo đúng thứ tự an toàn, cô lập trạng thái SQLite theo từng kênh (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`);
+- commit checkpoint theo đúng thứ tự an toàn, cô lập trạng thái SQLite vật lý theo từng kênh (`/var/lib/mti/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`);
 - tạo manifest cho mọi trạng thái quan trọng;
 - biên dịch config runtime thành deployment plan systemd độc lập (`mbi-mti.service`, `mbi-mti.timer`, `mbi-sni.service`, `mbi-sni.timer`).
 
@@ -131,7 +131,7 @@ MBI/
 │   ├── schemas/                 JSON Schema cho extract và synthesize
 │   ├── cli.py                   Giao diện dòng lệnh trung lập `python -m mbi`
 │   └── errors.py                Hệ thống exception phân cấp
-├── mbi_api/                     FastAPI / Starlette backend cho Admin Console
+├── mbi_api/                     Starlette ASGI backend cho Admin Console
 ├── ui/                          Control plane frontend (React 18 + Vite) và helpers
 ├── scripts/                     Công cụ quản trị, maintenance
 │   ├── migrate_mbi_layout.py    Di trú an toàn state SQLite và reports sang layout mới
@@ -192,7 +192,7 @@ MBI tổ chức các kênh nghiệp vụ theo mô hình **Profile-First**:
   - `service.toml`: Lịch trình kích hoạt riêng biệt (ví dụ: MTI 60 phút, SNI 10 phút).
   - `rules.toml`: Chứa bộ danh mục thực thể, từ khóa và thang điểm ưu tiên của kênh (MTI tập trung CVE/Malware, SNI tập trung gián đoạn dịch vụ số).
   - `providers.toml`: Nguồn đọc Telegram, nhóm đích Telegram, và LLM runner riêng cho profile.
-  - `runtime.toml`: Phân vùng thư mục lưu trữ độc lập (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`).
+  - `runtime.toml`: Khai báo đường dẫn state độc lập (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`). Trên production, đường dẫn MTI là symlink tới file vật lý `/var/lib/mti/mti-state.sqlite` để thư mục chứa WAL/SHM có quyền ghi phù hợp.
   - `prompts/extract.md` & `prompts/synthesize.md`: System prompt hướng dẫn LLM trích xuất và tổng hợp theo nghiệp vụ kênh.
 - **Cô lập trạng thái (State & Incident Isolation)**:
   - Mỗi profile sở hữu database SQLite riêng biệt, lưu trữ độc lập Checkpoint, Run Manifests, Delivery Outbox và Incident Registry.
@@ -359,7 +359,7 @@ Kết quả extract đã validate được tổng hợp. Schema synthesis tạo 
 
 `MarkdownReportAdapter` sắp xếp finding theo priority rank/confidence, tạo summary Telegram và báo cáo Markdown. `FilesystemReportAdapter` ghi report vào thư mục profile, áp dụng retention. `TelegramReportPublisher` gửi summary trước, document sau và chỉ trả `DeliveryReceipt` khi transport xác nhận.
 
-SQLite store (`/var/lib/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`) lưu trữ đồng thời:
+SQLite store vật lý (`/var/lib/mti/mti-state.sqlite`, `/var/lib/sni/sni-state.sqlite`) lưu trữ đồng thời:
 - Checkpoint đơn điệu;
 - Run audit history;
 - Incident registry và material revisions;

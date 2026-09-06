@@ -2,8 +2,8 @@
 
 ## 1. Trạng thái và mục tiêu
 
-- Trạng thái: thiết kế đã thống nhất, chưa triển khai.
-- Phạm vi: MTI modular monolith hiện tại.
+- Trạng thái: đã triển khai và đang chạy ở chế độ `incidents.mode = "enforce"` cho MTI và SNI.
+- Phạm vi: MBI modular monolith theo kiến trúc profile-first; mỗi profile có registry và SQLite store độc lập.
 - Mục tiêu chính: người quản trị không phải đọc lại cùng một vụ việc khi nhiều nguồn đăng lại ở các batch khác nhau.
 - Nguyên tắc an toàn: chỉ loại khi đủ bằng chứng; mọi trường hợp không chắc chắn tiếp tục được phân tích và giữ lại.
 
@@ -78,7 +78,7 @@ bằng chứng continuation.
 Không thêm incident database song song với `state.json`. Toàn bộ operational state được chuyển sang một SQLite database duy nhất:
 
 ```text
-/var/lib/mti-state.sqlite (hoặc /var/lib/sni/sni-state.sqlite)
+/var/lib/mti-state.sqlite (config MTI; symlink tới `/var/lib/mti/mti-state.sqlite`) hoặc `/var/lib/sni/sni-state.sqlite`
 ├── checkpoint
 ├── runs
 ├── observations
@@ -302,7 +302,7 @@ Runbook phải có hướng dẫn inspect incident, explain suppression, drain/r
 - Dual-LLM correlation và `suggested_relation`.
 - Vector database hoặc embedding model nặng.
 - Microservice/message broker bên ngoài.
-- Web UI quản trị incident.
+- Chỉnh sửa, merge hoặc xoá incident trực tiếp qua Admin Console; giao diện hiện chỉ phục vụ tra cứu và audit.
 - Tự động merge khi confidence thấp.
 - Exactly-once delivery tuyệt đối qua Telegram.
 - Dynamic plugin discovery ngoài registry đã kiểm soát.
@@ -326,7 +326,7 @@ Runbook phải có hướng dẫn inspect incident, explain suppression, drain/r
 | Single source of truth | Bắt buộc | Không dual-write JSON/SQLite; SQLite là operational authority duy nhất |
 | Auditability | Bắt buộc | Mỗi quyết định lưu reason, confidence, matched anchors, fact delta và source refs |
 
-Architecture gates hiện tại phải được mở rộng để kiểm tra:
+Architecture gates bảo vệ các điều kiện sau:
 
 - domain/application không import `sqlite3` hoặc adapter;
 - chỉ composition chọn concrete operational store;
@@ -336,14 +336,16 @@ Architecture gates hiện tại phải được mở rộng để kiểm tra:
 
 ## 9. Rollout
 
-### Giai đoạn 1: state foundation
+Ba giai đoạn dưới đây đã được thực hiện; production hiện ở giai đoạn enforce.
+
+### Giai đoạn 1: state foundation — hoàn tất
 
 - Tạo SQLite schema và migration.
 - Chuyển checkpoint/manifests sang SQLite.
 - Bật outbox nhưng chưa suppression.
 - Xác nhận không dual-write và transaction rollback đúng.
 
-### Giai đoạn 2: shadow mode
+### Giai đoạn 2: shadow mode — hoàn tất
 
 - Codex trả ObservationFeatures.
 - Resolver ghi quyết định và incident history.
@@ -351,7 +353,7 @@ Architecture gates hiện tại phải được mở rộng để kiểm tra:
 - Suppression counter và audit reason được ghi nhưng không thay đổi report projection.
 - So sánh quyết định với dữ liệu thực tế qua vài batch.
 
-### Giai đoạn 3: enforce mode
+### Giai đoạn 3: enforce mode — đang active
 
 - Bật loại high-confidence duplicate từ batch tiếp theo.
 - Bật material update và authoritative confirmation rendering.
@@ -380,10 +382,9 @@ Architecture gates hiện tại phải được mở rộng để kiểm tra:
 | Delivery retry trùng | Receipt theo từng phần, outbox, ghi delivery ambiguity |
 | Schema Codex phình lớn | Feature schema có enum/allowlist; không đưa toàn incident registry vào prompt |
 
-## 12. Ước lượng
+## 12. Bằng chứng triển khai
 
-- State migration và outbox: 2–3 ngày.
-- Feature contract và Codex mapping: khoảng 1 ngày.
-- Resolver, revision và authority policy: 2–3 ngày.
-- Shadow verification, production activation và tài liệu: 1–2 ngày.
-- Tổng dự kiến để production đủ an toàn: 7–9 ngày làm việc tập trung.
+- Cấu hình active của mỗi profile đặt `incidents.mode = "enforce"` trong `config/profiles/<id>/incidents.toml`.
+- `SQLiteOperationalStore` là nguồn operational state duy nhất cho checkpoint, run, outbox, observation và incident.
+- Admin Console cung cấp dữ liệu incident/audit để operator giải thích quyết định suppression.
+- Kiểm tra trạng thái thật bằng `sudo -n ./deploy.sh sample inspect-db`; không ghi số lượng động vào tài liệu.
