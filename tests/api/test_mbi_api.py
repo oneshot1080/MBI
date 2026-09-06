@@ -164,6 +164,13 @@ async def test_profile_endpoint_never_defaults_to_mti(client: AsgiClient) -> Non
 
 
 @pytest.mark.asyncio
+async def test_legacy_config_endpoint_requires_profile_id(client: AsgiClient) -> None:
+    response = await client.get("/api/config/files")
+    assert response.status_code == 400
+    assert "profile_id" in response.json()["error"]
+
+
+@pytest.mark.asyncio
 async def test_config_api_never_returns_secret_values(client: AsgiClient) -> None:
     response = await client.get("/api/profiles/mti/config")
     assert response.status_code == 200
@@ -340,7 +347,7 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
 
 @pytest.mark.asyncio
 async def test_config_endpoints(client: AsgiClient) -> None:
-    response = await client.get("/api/config/files")
+    response = await client.get("/api/config/files", params={"profile_id": "mti"})
     assert response.status_code == 200
     data = response.json()
     assert "files" in data

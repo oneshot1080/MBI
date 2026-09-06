@@ -8,6 +8,7 @@ import {
   ProfileInput,
   ProfileConfigData,
   ProfilePromptsData,
+  ProfileMutationResult,
   ProfileRuntimeStatus,
   ProfileStatusData,
   RuleEntry,
@@ -92,9 +93,9 @@ export const api = {
   async updateProfileConfig(
     profileId: string,
     payload: { files?: Record<string, string>; filename?: string; content?: string; actor?: string }
-  ): Promise<{ profile_id: string; commit: string; bundle_hash: string; message: string }> {
+  ): Promise<ProfileMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ profile_id: string; commit: string; bundle_hash: string; message: string }>(
+    return fetchJson<ProfileMutationResult>(
       `${API_BASE}/profiles/${pid}/config`,
       {
         method: 'PUT',
@@ -111,9 +112,9 @@ export const api = {
   async updateProfilePrompts(
     profileId: string,
     payload: { prompts?: Record<string, string>; name?: string; content?: string; actor?: string }
-  ): Promise<{ profile_id: string; commit: string; bundle_hash: string; message: string }> {
+  ): Promise<ProfileMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ profile_id: string; commit: string; bundle_hash: string; message: string }>(
+    return fetchJson<ProfileMutationResult>(
       `${API_BASE}/profiles/${pid}/prompts`,
       {
         method: 'PUT',
@@ -264,19 +265,24 @@ export const api = {
   },
 
   // Config
-  async getConfigFiles(): Promise<ConfigFileInfo[]> {
-    const data = await fetchJson<{ files: ConfigFileInfo[] }>(`${API_BASE}/config/files`);
+  async getConfigFiles(profileId: string): Promise<ConfigFileInfo[]> {
+    const pid = requireProfileId(profileId);
+    const data = await fetchJson<{ profile_id: string; files: ConfigFileInfo[] }>(
+      `${API_BASE}/config/files?profile_id=${encodeURIComponent(pid)}`
+    );
     return data.files;
   },
 
-  async getConfigFile(name: string): Promise<{ name: string; path: string; content: string; parsed_doc?: any }> {
+  async getConfigFile(profileId: string, name: string): Promise<{ name: string; path: string; content: string; parsed_doc?: any }> {
+    const pid = requireProfileId(profileId);
     return fetchJson<{ name: string; path: string; content: string; parsed_doc?: any }>(
-      `${API_BASE}/config/file?name=${encodeURIComponent(name)}`
+      `${API_BASE}/config/file?profile_id=${encodeURIComponent(pid)}&name=${encodeURIComponent(name)}`
     );
   },
 
-  async updateConfigFile(name: string, content?: string, parameters?: Record<string, any>): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/config/file`, {
+  async updateConfigFile(profileId: string, name: string, content?: string, parameters?: Record<string, any>): Promise<ProfileMutationResult> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<ProfileMutationResult>(`${API_BASE}/config/file?profile_id=${encodeURIComponent(pid)}`, {
       method: 'PUT',
       body: JSON.stringify({ name, content, parameters }),
     });

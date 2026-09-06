@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
-from typing import Any
+from pathlib import Path
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.configuration.discovery import load_profile
 from mbi.configuration.loader import load_profile_config
-from mbi.errors import ConfigError
 from mbi_api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
@@ -21,6 +18,7 @@ from mbi_api.profile_transactions import (
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 _SECRET_PLACEHOLDER_REGEX = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
+_PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 def _read_env_files() -> dict[str, str]:
@@ -44,6 +42,18 @@ def _read_env_files() -> dict[str, str]:
             except Exception:
                 pass
     return env_vars
+
+
+def _query_profile_id(request: Request) -> tuple[str | None, JSONResponse | None]:
+    """Resolve legacy query endpoints without falling back to a profile."""
+    profile_id = request.query_params.get("profile_id", "").strip().lower()
+    if not profile_id:
+        return None, JSONResponse(
+            {"error": "profile_id is required; select a profile explicitly."}, status_code=400
+        )
+    if not _PROFILE_ID_REGEX.fullmatch(profile_id):
+        return None, JSONResponse({"error": "Invalid profile_id"}, status_code=400)
+    return profile_id, None
 
 
 async def get_profile_config(request: Request) -> JSONResponse:
@@ -107,6 +117,8 @@ async def update_profile_config(request: Request) -> JSONResponse:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON payload must be an object"}, status_code=400)
 
     actor = body.get("actor", "admin")
     changes: dict[str, str] = {}
@@ -129,6 +141,7 @@ async def update_profile_config(request: Request) -> JSONResponse:
                 "profile_id": profile_id,
                 "commit": commit_hash,
                 "bundle_hash": bundle_hash,
+                "deployment_state": "pending",
                 "message": "Configuration updated and validated successfully",
             }
         )
@@ -182,6 +195,7 @@ async def update_profile_prompts(request: Request) -> JSONResponse:
                 "profile_id": profile_id,
                 "commit": commit_hash,
                 "bundle_hash": bundle_hash,
+                "deployment_state": "pending",
                 "message": "Prompts updated successfully",
             }
         )
@@ -193,10 +207,13 @@ async def update_profile_prompts(request: Request) -> JSONResponse:
 
 # Backward compatibility helpers for /api/config/*
 async def list_config_files(request: Request) -> JSONResponse:
-    profile_id = request.query_params.get("profile_id", "mti")
+    profile_id, error = _query_profile_id(request)
+    if error is not None:
+        return error
+    assert profile_id is not None
     profile_dir = _PROFILES_DIR / profile_id
     if not profile_dir.is_dir():
-        return JSONResponse({"files": []})
+        return JSONResponse({"error": f"Profile '{profile_id}' not found"}, status_code=404)
 
     files = []
     for f in sorted(profile_dir.glob("*.toml")):
@@ -210,11 +227,14 @@ async def list_config_files(request: Request) -> JSONResponse:
                 "summary": "",
             }
         )
-    return JSONResponse({"files": files})
+    return JSONResponse({"profile_id": profile_id, "files": files})
 
 
 async def get_config_file(request: Request) -> JSONResponse:
-    profile_id = request.query_params.get("profile_id", "mti")
+    profile_id, error = _query_profile_id(request)
+    if error is not None:
+        return error
+    assert profile_id is not None
     name = request.query_params.get("name")
     if not name:
         return JSONResponse({"error": "Missing name parameter"}, status_code=400)
@@ -233,11 +253,16 @@ async def get_config_file(request: Request) -> JSONResponse:
 
 
 async def update_config_file(request: Request) -> JSONResponse:
-    profile_id = request.query_params.get("profile_id", "mti")
+    profile_id, error = _query_profile_id(request)
+    if error is not None:
+        return error
+    assert profile_id is not None
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON payload must be an object"}, status_code=400)
 
     name = body.get("name")
     content = body.get("content", "")
@@ -249,9 +274,11 @@ async def update_config_file(request: Request) -> JSONResponse:
         commit_hash, bundle_hash = tx.commit(profile_id, {name: content})
         return JSONResponse(
             {
+                "profile_id": profile_id,
                 "message": f"Saved '{name}'",
                 "commit": commit_hash,
                 "bundle_hash": bundle_hash,
+                "deployment_state": "pending",
             }
         )
     except Exception as exc:

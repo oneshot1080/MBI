@@ -161,6 +161,14 @@ export interface ProfilePromptsData {
   prompts: Record<string, string>;
 }
 
+export interface ProfileMutationResult {
+  profile_id: string;
+  commit: string;
+  bundle_hash: string;
+  deployment_state: 'pending' | 'applied' | 'failed' | 'unknown';
+  message: string;
+}
+
 export interface JobRecord {
   id: string;
   profile_id: string;
