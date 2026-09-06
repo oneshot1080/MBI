@@ -12,6 +12,7 @@ from ui._lib import checkout as checkout_lib
 from ui._lib import rules_manager
 from ui._lib.config_bundle import is_safe_config_text
 from ui._lib.docs import doc_help
+from ui._lib.profiles_manager import load_profiles
 
 _CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
 
@@ -21,17 +22,20 @@ st.caption(
     help=doc_help("config_bundle.member"),
 )
 
-ruleset_option = st.selectbox(
+profiles = load_profiles()
+profile_map = {p.id: p for p in profiles if p.ruleset_file}
+profile_keys = list(profile_map.keys())
+
+selected_pid = st.selectbox(
     "Bộ quy tắc (Ruleset Profile)",
-    [
-        "MTI: mti_digest_rules.toml (An ninh mạng & Lỗ hổng)",
-        "SNI: sni_service_rules.toml (Chất lượng dịch vụ & CSKH)",
-    ],
+    profile_keys,
+    format_func=lambda pid: f"{profile_map[pid].name}: {profile_map[pid].ruleset_file} ({profile_map[pid].domain})",
     key="select_ruleset_profile",
 )
-is_sni = "sni_service_rules" in ruleset_option
-member_name = "sni_service_rules.toml" if is_sni else "mti_digest_rules.toml"
-entrypoint = "production_sni.toml" if is_sni else "production.toml"
+selected_profile = profile_map.get(selected_pid, profiles[0])
+member_name = selected_profile.ruleset_file
+entrypoint = selected_profile.config_file
+is_sni = selected_profile.is_service_domain
 
 environ = os.environ
 try:

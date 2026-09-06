@@ -32,7 +32,8 @@ selected_profile_id = st.radio(
     key="incidents_profile_selector",
 )
 selected_profile = profile_map.get(selected_profile_id)
-is_sni = selected_profile_id == "sni"
+is_service = selected_profile.is_service_domain if selected_profile else False
+is_sni = is_service
 current_config_path = (
     resolve_profile_config_path(selected_profile) if selected_profile else _CONFIG_PATH
 )
@@ -164,7 +165,9 @@ else:
             col_meta1, col_meta2 = st.columns(2)
             with col_meta1:
                 st.text(f"Mã sự việc: {card.incident_id}")
-                event_type_label = "Loại sự cố" if is_sni else "Loại sự việc"
+                event_type_label = (
+                    selected_profile.event_type_label if selected_profile else "Loại sự việc"
+                )
                 st.text(f"{event_type_label}: {card.event_type}")
                 st.text(f"Thời gian phát hiện: {card.first_seen_at[:19].replace('T', ' ')}")
                 st.text(f"Cập nhật lần cuối: {card.last_seen_at[:19].replace('T', ' ')}")

@@ -366,7 +366,7 @@ def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[st
     return candidate_sentences
 
 
-def _build_sni_summary(
+def _build_service_summary(
     event_type: str,
     targets: list[str],
     products: list[str],
@@ -382,16 +382,21 @@ def _build_sni_summary(
     return f"Ghi nhận phản ánh chất lượng dịch vụ MB Bank thuộc loại {event_type}."
 
 
+# Alias for backward compatibility with existing tests
+_build_sni_summary = _build_service_summary
+
+
 def _build_fallback_summary(
     event_type: str,
     threat_actor: str | None,
     targets: list[str],
     cves: list[str],
     products: list[str],
+    is_service: bool = False,
     is_sni: bool = False,
 ) -> str:
-    if is_sni:
-        return _build_sni_summary(event_type, targets, products)
+    if is_service or is_sni:
+        return _build_service_summary(event_type, targets, products)
 
     ev_lower = event_type.lower()
     cve_str = ", ".join(cves[:2])
@@ -430,6 +435,7 @@ def _derive_quick_summary(
     targets: list[str],
     cves: list[str],
     products: list[str],
+    is_service: bool = False,
     is_sni: bool = False,
 ) -> str:
     """Produce 1-2 concise, high-value summary sentences about the incident."""
@@ -449,7 +455,13 @@ def _derive_quick_summary(
         return summary_text
 
     return _build_fallback_summary(
-        event_type, threat_actor, targets, cves, products, is_sni=is_sni
+        event_type,
+        threat_actor,
+        targets,
+        cves,
+        products,
+        is_service=is_service,
+        is_sni=is_sni,
     )
 
 
@@ -583,7 +595,10 @@ def load_incident_cards(
         )
         rows = cursor.fetchall()
 
-        is_sni = profile_id == "sni"
+        from ui._lib.profiles_manager import get_profile
+
+        profile = get_profile(profile_id)
+        is_service = (profile.is_service_domain if profile else False) or (profile_id == "sni")
         cards: list[IncidentCard] = []
         for row in rows:
             inc_id = str(row[0])
@@ -603,7 +618,14 @@ def load_incident_cards(
             direct_url = format_source_url(source_channel, msg_id, canon_url)
             severity = _derive_severity(event_type, facts)
             summary = _derive_quick_summary(
-                event_type, facts, threat_actor, targets, cves, products, is_sni=is_sni
+                event_type,
+                facts,
+                threat_actor,
+                targets,
+                cves,
+                products,
+                is_service=is_service,
+                is_sni=(profile_id == "sni"),
             )
 
             cards.append(
@@ -696,6 +718,25 @@ def _inspect_state_json_checkpoint(state_json: Path) -> tuple[str, str]:
         return "None", "None"
 
 
+def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
+    """Dynamically resolve the provider TOML file from profile configuration."""
+    if profile and profile.config_file:
+        cfg_p = config_root / profile.config_file
+        if cfg_p.exists():
+            try:
+                import tomllib
+
+                cfg_doc = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
+                for inc in cfg_doc.get("includes", []):
+                    if "provider" in str(inc):
+                        candidate = config_root / str(inc)
+                        if candidate.exists():
+                            return candidate
+            except Exception:
+                pass
+    return config_root / "providers.toml"
+
+
 def get_source_and_vendor_status(
     config_root: Path | None = None,
     profile_id: str = "mti",
@@ -726,17 +767,15 @@ def get_source_and_vendor_status(
             result["source_type"] = components.get("source", "telegram")
             result["analyzer_vendor"] = components.get("analyzer", "codex")
 
-        prov_name = "providers_sni.toml" if profile_id == "sni" else "providers.toml"
-        prov_file = config_root / prov_name
-        if not prov_file.exists():
-            prov_file = config_root / "providers.toml"
+        from ui._lib.profiles_manager import get_profile, resolve_channel_value
+
+        profile = get_profile(profile_id)
+        prov_file = _resolve_provider_file(config_root, profile)
         if prov_file.exists():
             prov_data = tomllib.loads(prov_file.read_text(encoding="utf-8"))
             providers = prov_data.get("providers", {})
             tg = providers.get("telegram", {})
             raw_channel = tg.get("source_channel", "")
-            from ui._lib.profiles_manager import resolve_channel_value
-
             result["source_channel"] = resolve_channel_value(raw_channel, profile_id)
 
             codex = providers.get("codex", {})

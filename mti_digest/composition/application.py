@@ -166,7 +166,7 @@ class Application:
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text("# MTI recent sample\n\nRead: 0 messages\n", encoding="utf-8")
             return 0
-        policy = _analysis_policy(self.config)
+        policy = _analysis_policy(self.config, self.profile)
         run_dir = output_path.parent / ".runs" / "recent-sample"
         chunks = chunk_messages(
             messages, self.config.pipeline.messages_per_batch, self.config.pipeline.max_characters
@@ -210,7 +210,7 @@ class Application:
     ) -> tuple[RunDigestRequest, RunDigestDependencies]:
         directory = report_dir or self.config.runtime.report_directory
         request = RunDigestRequest(
-            policy=_analysis_policy(self.config),
+            policy=_analysis_policy(self.config, self.profile),
             batch=BatchWindow(
                 self.config.pipeline.messages_per_batch, self.config.pipeline.max_characters
             ),
@@ -312,11 +312,13 @@ def build_profile_application(
     if profile is None:
         raise ConfigError(f"unknown channel profile: {profile_id}")
     config_path = resolve_profile_config_path(profile, root)
-    resolved_state_dir = (
-        state_dir
-        if state_dir is not None
-        else (Path(environ["MTI_STATE_DIR"]) if "MTI_STATE_DIR" in environ else None)
-    )
+    if state_dir is not None:
+        resolved_state_dir = state_dir
+    elif "MTI_STATE_DIR" in environ:
+        base_state = Path(environ["MTI_STATE_DIR"])
+        resolved_state_dir = base_state / profile.id if profile.id != "mti" else base_state
+    else:
+        resolved_state_dir = None
     return build_application(
         config_path,
         environ,
@@ -326,7 +328,15 @@ def build_profile_application(
     )
 
 
-def _analysis_policy(config: ProductionConfig) -> AnalysisPolicy:
+def _analysis_policy(
+    config: ProductionConfig, profile: ChannelProfile | None = None
+) -> AnalysisPolicy:
+    prompts: dict[str, str] = {}
+    if profile is not None:
+        if profile.extract_prompt:
+            prompts["extract"] = profile.extract_prompt
+        if profile.synthesize_prompt:
+            prompts["synthesize"] = profile.synthesize_prompt
     return AnalysisPolicy(
         rules_hash=config.bundle_hash,
         rules=tuple(
@@ -337,6 +347,7 @@ def _analysis_policy(config: ProductionConfig) -> AnalysisPolicy:
         catalogs=_json_mapping(config.rules.catalogs),
         priorities=MappingProxyType(dict(config.rules.priorities)),
         evidence_policy=_json_mapping(config.rules.evidence_policy),
+        prompts=MappingProxyType(prompts),
     )
 
 

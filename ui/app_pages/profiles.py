@@ -11,6 +11,7 @@ import streamlit as st
 from ui._lib import checkout as checkout_lib
 from ui._lib import incident_feed, profiles_manager, rules_manager
 from ui._lib import operations as operations_lib
+from ui._lib.cli_runner import run_cli
 from ui._lib.config_bundle import is_safe_config_text
 from ui._lib.docs import doc_help
 from ui._lib.output import render_result
@@ -90,19 +91,12 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
                 ["codex", "opencode", "claude", "openai", "ollama"],
             )
             new_model = st.text_input("Tên mô hình AI", value="gpt-5.6-luna")
-            prompt_template = st.selectbox(
-                "Bộ Prompt khởi tạo",
-                [
-                    "MTI Security (extract.md & synthesize.md)",
-                    "SNI Service (extract_sni.md & synthesize_sni.md)",
-                ],
-            )
-            ruleset_template = st.selectbox(
-                "Bộ Ruleset khởi tạo",
-                [
-                    "mti_digest_rules.toml (An ninh mạng)",
-                    "sni_service_rules.toml (Chất lượng dịch vụ)",
-                ],
+            tmpl_labels = [f"{p.name} ({p.domain})" for p in profiles]
+            template_idx = st.selectbox(
+                "Mẫu cấu hình kênh kế thừa",
+                list(range(len(tmpl_labels))) if tmpl_labels else [0],
+                format_func=lambda i: tmpl_labels[i] if i < len(tmpl_labels) else "Mặc định",
+                key="new_profile_template_idx",
             )
 
         hours = st.text_input("Khung giờ giám sát", value="07:00 - 18:00")
@@ -123,27 +117,11 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
         elif any(p.id == new_id.strip().lower() for p in profiles):
             st.error("Configuration validation failed.")
         else:
-            is_mti_tmpl = "MTI Security" in prompt_template
-            extract_p = (
-                "mti_digest/prompts/extract.md"
-                if is_mti_tmpl
-                else "mti_digest/prompts/extract_sni.md"
-            )
-            synth_p = (
-                "mti_digest/prompts/synthesize.md"
-                if is_mti_tmpl
-                else "mti_digest/prompts/synthesize_sni.md"
-            )
-            rule_f = (
-                "mti_digest_rules.toml"
-                if "mti_digest_rules" in ruleset_template
-                else "sni_service_rules.toml"
-            )
-            cfg_f = (
-                "production.toml"
-                if "mti_digest_rules" in ruleset_template
-                else "production_sni.toml"
-            )
+            tmpl_p = profiles[template_idx] if template_idx < len(profiles) else profiles[0]
+            extract_p = tmpl_p.extract_prompt
+            synth_p = tmpl_p.synthesize_prompt
+            rule_f = tmpl_p.ruleset_file
+            cfg_f = tmpl_p.config_file
 
             new_profile = ChannelProfile(
                 id=new_id.strip().lower(),
@@ -836,6 +814,59 @@ with tab_schedule:
             st.success("Configuration change was committed successfully.")
             st.rerun()
 
+    st.divider()
+    st.subheader("Vận hành Thủ công Kênh (Batch Run & Dry Run)")
+    st.write(
+        f"Kích hoạt pipeline xử lý tin nhắn trực tiếp cho kênh '{profile.name}' (File cấu hình: {profile.config_file})."
+    )
+
+    with st.container(border=True):
+        st.write("**1. Chạy Thử Nghiệm Kênh (Dry Run)**")
+        st.text(
+            "Đọc và phân tích các tin nhắn mới trên kênh nguồn mà không thay đổi checkpoint và không gửi tin Telegram."
+        )
+        btn_dry_run = st.button(
+            "Chạy Thử Nghiệm Kênh (Dry Run)",
+            icon=":material/visibility:",
+            key=f"btn_dry_run_chan_{profile.id}",
+        )
+        if btn_dry_run:
+            with st.spinner("Đang chạy thử nghiệm pipeline cho kênh..."):
+                try:
+                    target_cfg = f"config/{profile.config_file}"
+                    res = run_cli(["run", "--config", target_cfg, "--dry-run"])
+                    render_result(res)
+                except Exception as err:
+                    st.error("Batch run failed.")
+                    st.text(f"Error detail: {err}")
+
+    with st.container(border=True):
+        st.write("**2. Kích Hoạt Batch Run (Chạy thật)**")
+        st.text(
+            "Đọc tin nhắn mới, phân tích trích xuất & tổng hợp sự việc, ghi nhận checkpoint và gửi báo cáo về kênh đích."
+        )
+        confirm_batch = st.checkbox(
+            f"Tôi xác nhận muốn kích hoạt Batch Run thực tế cho kênh {profile.name}",
+            key=f"confirm_batch_chan_{profile.id}",
+        )
+        btn_batch = st.button(
+            "Kích Hoạt Batch Run Kênh",
+            icon=":material/play_arrow:",
+            key=f"btn_batch_chan_{profile.id}",
+        )
+        if btn_batch:
+            if not confirm_batch:
+                st.warning("Vui lòng xác nhận trước khi lưu.")
+            else:
+                with st.spinner("Đang thực hiện batch run cho kênh..."):
+                    try:
+                        target_cfg = f"config/{profile.config_file}"
+                        res = run_cli(["run", "--config", target_cfg])
+                        render_result(res)
+                    except Exception as err:
+                        st.error("Batch run failed.")
+                        st.text(f"Error detail: {err}")
+
 # TAB 5: NHẬT KÝ SỰ VIỆC
 with tab_incidents:
     st.subheader("Nhật ký sự việc")
@@ -843,7 +874,10 @@ with tab_incidents:
         f"Theo dõi các sự việc thực tế được AI phát hiện từ kênh '{profile.name}', kèm liên kết nguồn tin gốc."
     )
 
-    cards = incident_feed.load_incident_cards(source_channel=metrics["effective_source_channel"])
+    cards = incident_feed.load_incident_cards(
+        source_channel=metrics["effective_source_channel"],
+        profile_id=profile.id,
+    )
     if not cards:
         st.info("No incidents recorded in the operational database.")
     else:
@@ -852,12 +886,20 @@ with tab_incidents:
             with st.container(border=True):
                 st.write(f"**[{card.severity.upper()}] {card.incident_id}** — {card.event_type}")
                 st.text(f"Phát hiện lúc: {card.first_seen_at} | Lần cuối: {card.last_seen_at}")
-                if card.threat_actor:
-                    st.text(f"Đối tượng tình nghi: {card.threat_actor}")
-                if card.cves:
-                    st.text(f"CVEs: {', '.join(card.cves)}")
-                if card.targets:
-                    st.text(f"Mục tiêu: {', '.join(card.targets)}")
+                if card.summary:
+                    st.text(f"Tóm tắt: {card.summary}")
+                if profile.is_service_domain:
+                    if card.affected_products:
+                        st.text(f"Dịch vụ / Sản phẩm: {', '.join(card.affected_products)}")
+                    if card.targets:
+                        st.text(f"Hiện tượng / Lỗi: {', '.join(card.targets)}")
+                else:
+                    if card.threat_actor:
+                        st.text(f"Đối tượng tình nghi: {card.threat_actor}")
+                    if card.cves:
+                        st.text(f"CVEs: {', '.join(card.cves)}")
+                    if card.targets:
+                        st.text(f"Mục tiêu: {', '.join(card.targets)}")
                 if card.source_url:
                     st.text(f"Link nguồn: {card.source_url}")
                 elif card.source_message_id:

@@ -58,6 +58,7 @@ class AnalysisPolicy:
     catalogs: Mapping[str, JsonValue] = MappingProxyType({})
     priorities: Mapping[str, int] = MappingProxyType({})
     evidence_policy: Mapping[str, JsonValue] = MappingProxyType({})
+    prompts: Mapping[str, str] = MappingProxyType({})
 
     def projection(self) -> Mapping[str, JsonValue]:
         """Return the immutable provider payload derived from trusted policy values."""
@@ -78,6 +79,7 @@ class AnalysisPolicy:
                 "catalogs": self.catalogs,
                 "priorities": self.priorities,
                 "evidence_policy": self.evidence_policy,
+                "prompts": self.prompts,
             }
         )
 

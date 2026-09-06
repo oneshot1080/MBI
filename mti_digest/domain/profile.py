@@ -28,6 +28,17 @@ class ChannelProfile:
     schedule_active_hours: str
     schedule_interval_minutes: int
 
+    @property
+    def is_service_domain(self) -> bool:
+        """Whether the profile represents customer service, service quality, or outage monitoring."""
+        domain_lower = self.domain.lower()
+        return any(k in domain_lower for k in ("service", "cskh", "quality", "chất lượng"))
+
+    @property
+    def event_type_label(self) -> str:
+        """Domain-appropriate label for event/incident types."""
+        return "Loại sự cố / Phản ánh" if self.is_service_domain else "Loại sự việc"
+
     def to_dict(self) -> dict[str, Any]:
         """Convert the profile to a serializable dictionary."""
         return asdict(self)

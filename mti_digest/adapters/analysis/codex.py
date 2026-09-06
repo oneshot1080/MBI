@@ -99,20 +99,20 @@ class CodexCliAnalyzer:
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
         prompt_file = self._prompts / f"{stage}.md"
-        catalogs = policy.get("catalogs") if isinstance(policy, Mapping) else None
-        rules = policy.get("rules") if isinstance(policy, Mapping) else None
-        if isinstance(catalogs, Mapping) and "banking_services" in catalogs:
-            sni_candidate = self._prompts / f"{stage}_sni.md"
-            if sni_candidate.is_file():
-                prompt_file = sni_candidate
-        elif isinstance(rules, (list, tuple)):
-            if any(
-                isinstance(r, Mapping) and str(r.get("id", "")).startswith("service-")
-                for r in rules
-            ):
-                sni_candidate = self._prompts / f"{stage}_sni.md"
-                if sni_candidate.is_file():
-                    prompt_file = sni_candidate
+        if isinstance(policy, Mapping):
+            prompts = policy.get("prompts")
+            if isinstance(prompts, Mapping) and stage in prompts:
+                target_str = str(prompts[stage]).strip()
+                if target_str:
+                    candidate = Path(target_str)
+                    if not candidate.is_absolute():
+                        root_candidate = Path(__file__).resolve().parents[2] / candidate
+                        if root_candidate.is_file():
+                            prompt_file = root_candidate
+                        elif (self._prompts / candidate.name).is_file():
+                            prompt_file = self._prompts / candidate.name
+                    elif candidate.is_file():
+                        prompt_file = candidate
         prompt = prompt_file.read_text(encoding="utf-8").strip()
         command = (
             self._config.providers.codex.binary.as_posix(),

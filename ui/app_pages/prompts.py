@@ -9,20 +9,25 @@ import streamlit as st
 
 from ui._lib.config_bundle import is_safe_config_text
 from ui._lib.docs import doc_help
+from ui._lib.profiles_manager import load_profiles
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROMPTS_DIR = _PROJECT_ROOT / "mti_digest" / "prompts"
 
-_PROMPT_MAP = {
-    "MTI: extract.md (Trích xuất sự việc An ninh mạng)": _PROMPTS_DIR / "extract.md",
-    "MTI: synthesize.md (Tổng hợp & Khử trùng lặp An ninh mạng)": _PROMPTS_DIR / "synthesize.md",
-    "SNI: extract_sni.md (Trích xuất phản ánh CSKH & Sự cố dịch vụ)": (
-        _PROMPTS_DIR / "extract_sni.md"
-    ),
-    "SNI: synthesize_sni.md (Tổng hợp sự cố dịch vụ & Phản ánh)": (
-        _PROMPTS_DIR / "synthesize_sni.md"
-    ),
-}
+_PROMPT_MAP: dict[str, Path] = {}
+for p in load_profiles():
+    if p.extract_prompt:
+        ep = _PROJECT_ROOT / p.extract_prompt
+        if ep.exists():
+            _PROMPT_MAP[f"{p.name}: Trích xuất ({ep.name})"] = ep
+    if p.synthesize_prompt:
+        sp = _PROJECT_ROOT / p.synthesize_prompt
+        if sp.exists():
+            _PROMPT_MAP[f"{p.name}: Tổng hợp ({sp.name})"] = sp
+
+if not _PROMPT_MAP and _PROMPTS_DIR.exists():
+    for f in sorted(_PROMPTS_DIR.glob("*.md")):
+        _PROMPT_MAP[f.name] = f
 
 st.header("Vendors & Prompts")
 st.caption(
