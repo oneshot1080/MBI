@@ -217,6 +217,12 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
     assert mti["config_state"] in {"enabled", "disabled"}
     assert mti["runtime_state"] in {"active", "inactive", "unknown"}
     assert mti["deployment_state"] in {"applied", "pending", "unknown"}
+    assert mti["mode"] == "triggered"
+    assert mti["analyzer"]["vendor"] == "codex"
+    assert mti["analyzer"]["model"] == "gpt-5.6-luna"
+    assert mti["schedule"]["trigger_interval_minutes"] == 60
+    assert mti["runtime"]["database"] == "/var/lib/mti-state.sqlite"
+    assert "effective_source_channel" in mti["metrics"]
 
     # Cannot delete profile without confirmation
     resp_del = await client.delete("/api/profiles/mti")

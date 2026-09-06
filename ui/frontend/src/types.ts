@@ -33,6 +33,13 @@ export interface Profile {
   config_state?: 'enabled' | 'disabled';
   runtime_state?: 'active' | 'inactive' | 'unknown';
   deployment_state?: 'applied' | 'pending' | 'unknown';
+  mode?: 'triggered' | 'realtime' | 'unknown';
+  timezone?: string;
+  active_days?: string[];
+  schedule?: ProfileSchedule;
+  source?: ProfileEndpoint;
+  destination?: ProfileEndpoint;
+  analyzer?: ProfileAnalyzer;
   source_channel?: string;
   destination_chat?: string;
   ruleset_file?: string;
@@ -43,6 +50,31 @@ export interface Profile {
   bundle_hash?: string;
   metrics?: ProfileMetrics;
   runtime?: ProfileRuntimeStatus;
+  files?: string[];
+}
+
+export interface ProfileSchedule {
+  trigger_schedule_type?: 'structured' | 'raw_calendar' | 'unknown';
+  trigger_interval_minutes?: number | null;
+  trigger_active_start?: string | null;
+  trigger_active_end?: string | null;
+  realtime_active_start?: string | null;
+  realtime_active_end?: string | null;
+  overnight_report_at?: string | null;
+  morning_report_at?: string | null;
+  dispatch_policy?: 'immediate' | 'micro_batch' | null;
+  micro_batch_interval_minutes?: number | null;
+}
+
+export interface ProfileEndpoint {
+  type?: string;
+  channel?: string;
+  chat?: string | number;
+}
+
+export interface ProfileAnalyzer {
+  vendor?: string;
+  model?: string;
 }
 
 export interface ProfileInput {

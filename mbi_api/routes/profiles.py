@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -58,12 +59,77 @@ def _profile_state_fields(profile: Any) -> dict[str, str]:
     }
 
 
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        value = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:
+    """Expose safe, non-secret profile bundle fields for the control plane."""
+    profile_dir = _PROFILES_DIR / profile_id
+    service = _read_toml(profile_dir / "service.toml").get("service", {})
+    components = _read_toml(profile_dir / "components.toml").get("components", {})
+    providers = _read_toml(profile_dir / "providers.toml").get("providers", {})
+    telegram = providers.get("telegram", {})
+    codex = providers.get("codex", {})
+    runtime = _read_toml(profile_dir / "runtime.toml").get("runtime", {})
+    trigger = service.get("trigger", {})
+    realtime = service.get("realtime", {})
+
+    return {
+        "mode": service.get("mode", "unknown"),
+        "timezone": service.get("timezone", "unknown"),
+        "active_days": service.get("active_days", []),
+        "schedule": {
+            "trigger_schedule_type": trigger.get("schedule_type", "unknown"),
+            "trigger_interval_minutes": trigger.get("every_minutes"),
+            "trigger_active_start": trigger.get("active_start"),
+            "trigger_active_end": trigger.get("active_end"),
+            "realtime_active_start": realtime.get("active_start"),
+            "realtime_active_end": realtime.get("active_end"),
+            "overnight_report_at": realtime.get("overnight_report_at"),
+            "morning_report_at": realtime.get("morning_report_at"),
+            "dispatch_policy": realtime.get("dispatch_policy"),
+            "micro_batch_interval_minutes": realtime.get("micro_batch_interval_minutes"),
+        },
+        "source": {
+            "type": components.get("source", "unknown"),
+            "channel": telegram.get("source_channel", ""),
+        },
+        "destination": {
+            "type": components.get("publisher", "unknown"),
+            "chat": telegram.get("destination_chat", ""),
+        },
+        "analyzer": {
+            "vendor": components.get("analyzer", "unknown"),
+            "model": codex.get("model", "unknown"),
+        },
+        "runtime": {
+            "database": runtime.get("database"),
+            "work_directory": runtime.get("work_directory"),
+            "report_directory": runtime.get("report_directory"),
+            "lock_directory": runtime.get("lock_directory"),
+        },
+        "files": sorted(
+            str(path.relative_to(profile_dir)).replace("\\", "/")
+            for path in profile_dir.rglob("*")
+            if path.is_file() and not path.name.startswith(".")
+        )
+        if profile_dir.is_dir()
+        else [],
+    }
+
+
 def _profile_payload(
     profile: Any,
     *,
     commit: str | None = None,
     bundle_hash: str | None = None,
 ) -> dict[str, Any]:
+    summary = _profile_bundle_summary(profile.id)
     item: dict[str, Any] = {
         "id": profile.id,
         "name": profile.name,
@@ -73,6 +139,18 @@ def _profile_payload(
         "config_version": profile.config_version,
         "status": "active" if profile.enabled else "disabled",
         **_profile_state_fields(profile),
+        "mode": summary["mode"],
+        "timezone": summary["timezone"],
+        "active_days": summary["active_days"],
+        "schedule": summary["schedule"],
+        "source": summary["source"],
+        "destination": summary["destination"],
+        "analyzer": summary["analyzer"],
+        "runtime": summary["runtime"],
+        "files": summary["files"],
+        "source_channel": summary["source"]["channel"],
+        "destination_chat": summary["destination"]["chat"],
+        "ruleset_file": "rules.toml",
     }
     try:
         item["metrics"] = get_profile_metrics(profile, root_dir=_PROJECT_ROOT)
