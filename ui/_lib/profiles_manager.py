@@ -409,6 +409,8 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
     config_dir = project_root / "config"
     state_dir = resolve_state_dir("", os.environ)
     profile_id = profile.id if hasattr(profile, "id") else str(profile)
+    source_channel = getattr(profile, "source_channel", "")
+    destination_chat = getattr(profile, "destination_chat", "")
 
     metrics: dict[str, Any] = {
         "rules_count": 0,
@@ -435,6 +437,15 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
         if rules_path.exists():
             rule_stats = _inspect_ruleset_metrics(rules_path)
             metrics.update(rule_stats)
+        providers_path = profile_dir / "providers.toml"
+        if providers_path.exists():
+            import tomllib
+
+            telegram = tomllib.loads(providers_path.read_text(encoding="utf-8")).get(
+                "providers", {}
+            ).get("telegram", {})
+            source_channel = telegram.get("source_channel", source_channel)
+            destination_chat = telegram.get("destination_chat", destination_chat)
     else:
         if getattr(profile, "extract_prompt", None):
             metrics["extract_prompt_exists"] = (project_root / profile.extract_prompt).exists()
@@ -448,13 +459,13 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
             rule_stats = _inspect_ruleset_metrics(config_dir / profile.ruleset_file)
             metrics.update(rule_stats)
 
-    if getattr(profile, "source_channel", None):
+    if source_channel:
         metrics["effective_source_channel"] = resolve_channel_value(
-            profile.source_channel, profile_id
+            source_channel, profile_id
         )
-    if getattr(profile, "destination_chat", None):
+    if destination_chat:
         metrics["effective_destination_chat"] = resolve_channel_value(
-            profile.destination_chat, profile_id
+            destination_chat, profile_id
         )
 
     chk, chk_time = _inspect_checkpoint_metrics(profile_id, state_dir)

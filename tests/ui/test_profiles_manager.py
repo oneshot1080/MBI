@@ -102,6 +102,22 @@ def test_get_profile_metrics() -> None:
     assert metrics["synthesize_prompt_exists"] is True
 
 
+def test_get_profile_metrics_resolves_channels_for_discovered_profile(
+    monkeypatch: object,
+) -> None:
+    from mbi.configuration.discovery import load_profile
+
+    root = Path(__file__).parents[2]
+    monkeypatch.setenv("MTI_SOURCE_CHANNEL", "@mti_source")  # type: ignore[attr-defined]
+    monkeypatch.setenv("MTI_DESTINATION_CHAT", "-100123")  # type: ignore[attr-defined]
+    profile = load_profile(root / "config" / "profiles", "mti")
+
+    metrics = get_profile_metrics(profile, root_dir=root)
+
+    assert metrics["effective_source_channel"] == "@mti_source"
+    assert metrics["effective_destination_chat"] == "-100123"
+
+
 def test_resolve_channel_value(monkeypatch: object) -> None:
     # 1. Plain channel string
     assert resolve_channel_value("@custom_feed", "custom") == "@custom_feed"
