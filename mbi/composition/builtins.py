@@ -63,8 +63,6 @@ class SqliteRepositories:
     operational_store: OperationalStore
 
 
-_SQLITE_STATE_FILENAME = "mti-state.sqlite"
-
 
 def create_builtin_registry() -> ComponentRegistry:
     """Create a fresh registry; it is safe to customize per application instance."""
@@ -170,10 +168,10 @@ class SqliteRunManifestStore:
         self._runs.put(manifest)
 
 
-def _sqlite_repositories(state_dir: Path) -> StateRepositories:
-    store = SQLiteOperationalStore(state_dir / _SQLITE_STATE_FILENAME)
-    if not (state_dir / "state.json").exists() or store.path.exists():
-        store.initialize()
+def _sqlite_repositories(target: Path) -> StateRepositories:
+    target_path = target if target.suffix in {".sqlite", ".db"} else target / "state.sqlite"
+    store = SQLiteOperationalStore(target_path)
+    store.initialize()
     return SqliteRepositories(
         checkpoints=SqliteCheckpointStore(store.checkpoints),
         manifests=SqliteRunManifestStore(store.runs),

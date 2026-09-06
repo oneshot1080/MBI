@@ -261,7 +261,7 @@ class ApplicationFactory:
         analyzer_settings = _provider_settings(config, config.components.analyzer)
         publisher_settings = _provider_settings(config, config.components.publisher)
         repositories = self._registry.state_stores.resolve(config.components.state_store)(
-            config.runtime.database.parent
+            config.runtime.database
         )
         operational_store = (
             repositories.operational_store
