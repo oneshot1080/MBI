@@ -209,6 +209,16 @@ export interface RuleEntry {
   criteria?: Record<string, any>;
 }
 
+export interface RuleMutationResult {
+  profile_id: string;
+  message: string;
+  commit: string;
+  bundle_hash: string;
+  deployment_state: 'pending' | 'applied' | 'failed' | 'unknown';
+  rule_id?: string;
+  catalog_name?: string;
+}
+
 export interface RulesData {
   profile_id: string;
   file_path: string;

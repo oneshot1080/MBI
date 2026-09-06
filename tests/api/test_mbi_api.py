@@ -346,6 +346,55 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_profile_rules_lifecycle_and_catalog_update(
+    client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mbi_api.profile_transactions as transactions
+    import mbi_api.routes.rules as rules_routes
+
+    profiles_dir = tmp_path / "config" / "profiles"
+    profiles_dir.mkdir(parents=True)
+    shutil.copytree(
+        Path(__file__).resolve().parents[2] / "config" / "templates" / "profile",
+        tmp_path / "config" / "templates" / "profile",
+    )
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"], cwd=tmp_path, check=True
+    )
+    monkeypatch.setattr(rules_routes, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(rules_routes, "_PROFILES_DIR", profiles_dir)
+    monkeypatch.setattr(transactions.shutil, "which", lambda _: None)
+    transactions.ProfileConfigTransaction(tmp_path).create_profile(
+        "gamma", "Gamma", "Testing", "Rules lifecycle", enabled=False
+    )
+
+    add = await client.post(
+        "/api/profiles/gamma/rules/entry",
+        json={"id": "new-rule", "priority": "high", "description": "New rule"},
+    )
+    assert add.status_code == 201, add.json()
+    assert add.json()["deployment_state"] == "pending"
+
+    update = await client.put(
+        "/api/profiles/gamma/rules/entry/new-rule",
+        json={"description": "Updated rule", "enabled": False},
+    )
+    assert update.status_code == 200
+
+    catalog = await client.put(
+        "/api/profiles/gamma/rules/catalog",
+        json={"name": "tracked_entities", "items": ["Telegram", "Codex"]},
+    )
+    assert catalog.status_code == 200
+    assert catalog.json()["catalog_name"] == "tracked_entities"
+
+    delete = await client.delete("/api/profiles/gamma/rules/entry/new-rule")
+    assert delete.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_config_endpoints(client: AsgiClient) -> None:
     response = await client.get("/api/config/files", params={"profile_id": "mti"})
     assert response.status_code == 200

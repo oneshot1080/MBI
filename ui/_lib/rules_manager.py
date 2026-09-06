@@ -116,13 +116,11 @@ def add_rule(
         "priority": priority,
         "description": description.strip(),
     }
-    if criteria:
-        # Clean up empty values in criteria
-        clean_criteria = {
-            k: v for k, v in criteria.items() if v is not None and v != "" and v != []
-        }
-        if clean_criteria:
-            entry["criteria"] = clean_criteria
+    # The validated profile schema requires every rule to own a criteria table.
+    clean_criteria = {
+        k: v for k, v in (criteria or {}).items() if v is not None and v != "" and v != []
+    }
+    entry["criteria"] = clean_criteria
 
     new_data["rules"]["entries"].append(entry)
     return new_data

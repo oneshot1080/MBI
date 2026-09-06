@@ -12,6 +12,7 @@ import {
   ProfileRuntimeStatus,
   ProfileStatusData,
   RuleEntry,
+  RuleMutationResult,
   RulesData,
   ScrapedArticle,
   TelemetryData,
@@ -185,42 +186,50 @@ export const api = {
     return fetchJson<{ raw_content: string }>(`${API_BASE}/profiles/${pid}/rules/raw`);
   },
 
-  async saveRawRules(profileId: string, raw_content: string): Promise<{ message: string }> {
+  async saveRawRules(profileId: string, raw_content: string): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/raw`, {
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/raw`, {
       method: 'PUT',
       body: JSON.stringify({ raw_content }),
     });
   },
 
-  async addRuleEntry(profileId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
+  async addRuleEntry(profileId: string, rule: Partial<RuleEntry>): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry`, {
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/entry`, {
       method: 'POST',
       body: JSON.stringify(rule),
     });
   },
 
-  async updateRuleEntry(profileId: string, ruleId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
+  async updateRuleEntry(profileId: string, ruleId: string, rule: Partial<RuleEntry>): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
       method: 'PUT',
       body: JSON.stringify(rule),
     });
   },
 
-  async deleteRuleEntry(profileId: string, ruleId: string): Promise<{ message: string }> {
+  async deleteRuleEntry(profileId: string, ruleId: string): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
       method: 'DELETE',
     });
   },
 
-  async toggleRuleEntry(profileId: string, ruleId: string, enabled: boolean): Promise<{ message: string }> {
+  async toggleRuleEntry(profileId: string, ruleId: string, enabled: boolean): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/toggle`, {
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/toggle`, {
       method: 'POST',
       body: JSON.stringify({ rule_id: ruleId, enabled }),
+    });
+  },
+
+  async updateCatalog(profileId: string, name: string, items: string[]): Promise<RuleMutationResult> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/catalog`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, items }),
     });
   },
 

@@ -484,7 +484,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         priority = _string(item, "priority", f"{path}.priority")
         if priority not in priority_values:
             raise ConfigValueError(f"{path}.priority must reference rules.priorities")
-        criteria = item.get("criteria")
+        criteria = item.get("criteria", {})
         if not isinstance(criteria, dict):
             raise ConfigValueError(f"{path}.criteria must be a table")
         if not _json_compatible(criteria):

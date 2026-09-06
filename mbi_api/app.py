@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -53,6 +52,7 @@ from mbi_api.routes.rules import (
     get_rules_data,
     save_raw_rules,
     toggle_rule_entry,
+    update_catalog_entry,
     update_rule_entry,
 )
 from mbi_api.routes.telemetry import get_telemetry
@@ -111,6 +111,7 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", update_rule_entry, methods=["PUT"]),
     Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", delete_rule_entry, methods=["DELETE"]),
     Route("/api/profiles/{profile_id}/rules/toggle", toggle_rule_entry, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/rules/catalog", update_catalog_entry, methods=["PUT"]),
     Route("/api/profiles/{profile_id}/incidents", list_incidents, methods=["GET"]),
     Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
