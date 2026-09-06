@@ -99,7 +99,7 @@ def save_config_change(
     except (OSError, ValueError) as error:
         raise ConfigError("configuration change was rejected") from error
     backup_path: Path | None = None
-    git_state = _SaveGitState(f"config/{member}")
+    git_state = _SaveGitState(active_target.relative_to(checkout).as_posix())
     try:
         backup_path = _backup(active_target, checkout / ".config-backups")
         _atomic_write(active_target, content)
@@ -153,7 +153,10 @@ def _stage_config_copy(config_dir: Path, staged_dir: Path) -> None:
     for member in declared_members(production_path):
         source = declared_member(production_path, member)
         _require_regular_file(source)
-        shutil.copy2(source, staged_dir / member)
+        dest = staged_dir / member
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+
 
 
 def _backup(source: Path, backup_dir: Path) -> Path:

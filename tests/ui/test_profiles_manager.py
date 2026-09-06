@@ -58,7 +58,8 @@ def test_get_profile(tmp_path: Path) -> None:
     mti = get_profile("mti", storage)
     assert mti is not None
     assert mti.id == "mti"
-    assert "mti_digest_rules.toml" in mti.ruleset_file
+    assert "rules.toml" in mti.ruleset_file
+
 
 
 def test_upsert_and_delete_profile(tmp_path: Path) -> None:

@@ -82,16 +82,28 @@ def load_production_config(
     merged: dict[str, Any] = {}
     raw_bundle: list[tuple[str, Mapping[str, Any]]] = []
     base = path.parent.resolve()
+    config_root = base
+    curr = base
+    while curr != curr.parent:
+        if (curr / "schema.json").is_file() or (curr / "channel_profiles.json").is_file():
+            config_root = curr
+            break
+        curr = curr.parent
+
     for index, include in enumerate(includes):
         if not isinstance(include, str) or not include:
             raise ConfigSchemaError(f"includes[{index}] must be a non-empty path")
         included_path = (base / include).resolve()
         try:
-            included_path.relative_to(base)
-        except ValueError as error:
-            raise ConfigSchemaError(
-                f"includes[{index}] must stay under config directory"
-            ) from error
+            included_path.relative_to(config_root)
+        except ValueError:
+            try:
+                included_path.relative_to(base)
+            except ValueError as error:
+                raise ConfigSchemaError(
+                    f"includes[{index}] must stay under config directory"
+                ) from error
+
         document = _document(included_path)
         _unknown(f"includes[{index}]", document, _RESPONSIBILITIES)
         if len(document) != 1:

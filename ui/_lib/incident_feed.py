@@ -720,21 +720,34 @@ def _inspect_state_json_checkpoint(state_json: Path) -> tuple[str, str]:
 
 def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
     """Dynamically resolve the provider TOML file from profile configuration."""
-    if profile and profile.config_file:
-        cfg_p = config_root / profile.config_file
-        if cfg_p.exists():
-            try:
-                import tomllib
+    if profile:
+        pid = getattr(profile, "id", "")
+        if pid:
+            std_p = config_root / "profiles" / pid / "providers.toml"
+            if std_p.exists():
+                return std_p
+        if getattr(profile, "config_file", ""):
+            cfg_p = config_root / profile.config_file
+            if cfg_p.exists():
+                try:
+                    import tomllib
 
-                cfg_doc = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
-                for inc in cfg_doc.get("includes", []):
-                    if "provider" in str(inc):
-                        candidate = config_root / str(inc)
-                        if candidate.exists():
-                            return candidate
-            except Exception:
-                pass
+                    cfg_doc = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
+                    for inc in cfg_doc.get("includes", []):
+                        if "provider" in str(inc):
+                            cand1 = (cfg_p.parent / str(inc)).resolve()
+                            if cand1.exists():
+                                return cand1
+                            cand2 = (config_root / str(inc)).resolve()
+                            if cand2.exists():
+                                return cand2
+                except Exception:
+                    pass
+    cand_mti = config_root / "profiles" / "mti" / "providers.toml"
+    if cand_mti.exists():
+        return cand_mti
     return config_root / "providers.toml"
+
 
 
 def get_source_and_vendor_status(

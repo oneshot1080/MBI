@@ -118,13 +118,64 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
             st.error("Configuration validation failed.")
         else:
             tmpl_p = profiles[template_idx] if template_idx < len(profiles) else profiles[0]
-            extract_p = tmpl_p.extract_prompt
-            synth_p = tmpl_p.synthesize_prompt
-            rule_f = tmpl_p.ruleset_file
-            cfg_f = tmpl_p.config_file
+            new_pid = new_id.strip().lower()
+
+            new_profile_dir = _CONFIG_DIR / "profiles" / new_pid
+            new_prompts_dir = new_profile_dir / "prompts"
+            new_profile_dir.mkdir(parents=True, exist_ok=True)
+            new_prompts_dir.mkdir(parents=True, exist_ok=True)
+
+            new_prod_toml = new_profile_dir / "production.toml"
+            if not new_prod_toml.exists():
+                new_prod_toml.write_text(
+                    'config_version = 2\nincludes = [\n  "../../service.toml",\n  "runtime.toml",\n  "../../components.toml",\n  "../../pipeline.toml",\n  "providers.toml",\n  "rules.toml",\n  "../../resilience.toml",\n  "../../retention.toml",\n  "../../incidents.toml",\n]\n',
+                    encoding="utf-8",
+                )
+
+            new_runtime_toml = new_profile_dir / "runtime.toml"
+            if not new_runtime_toml.exists():
+                new_runtime_toml.write_text(
+                    f'[runtime]\nstate_directory = "/var/lib/mti-digest/{new_pid}"\nwork_directory = "/var/lib/mti-digest/{new_pid}/work"\nreport_directory = "/var/lib/mti-digest/{new_pid}/reports"\n',
+                    encoding="utf-8",
+                )
+
+            new_providers_toml = new_profile_dir / "providers.toml"
+            if not new_providers_toml.exists():
+                new_providers_toml.write_text(
+                    f'[providers.telegram]\napi_id = "${{MTI_API_ID}}"\napi_hash = "${{MTI_API_HASH}}"\nsession = "${{MTI_SOURCE_SESSION}}"\nsource_channel = "{new_source_channel.strip()}"\nbot_token = "${{MTI_BOT_TOKEN}}"\ndestination_chat = "{new_destination.strip()}"\n\n[providers.codex]\nbinary = "${{MTI_CODEX_BIN}}"\nmodel = "{new_model.strip()}"\n',
+                    encoding="utf-8",
+                )
+
+            tmpl_dir = _CONFIG_DIR / "profiles" / tmpl_p.id
+            new_rules_toml = new_profile_dir / "rules.toml"
+            if not new_rules_toml.exists():
+                tmpl_rules = tmpl_dir / "rules.toml"
+                if tmpl_rules.exists():
+                    new_rules_toml.write_text(tmpl_rules.read_text(encoding="utf-8"), encoding="utf-8")
+                else:
+                    new_rules_toml.write_text(
+                        '[rules]\n[rules.priorities]\ncritical = 100\nhigh = 80\nmedium = 50\nlow = 20\n[rules.evidence_policy]\nmalware_novelty = "require-source-and-behavior"\n[rules.catalogs]\n[[rules.entries]]\nid = "default-rule"\npriority = "high"\ndescription = "Default rule"\nenabled = true\n',
+                        encoding="utf-8",
+                    )
+
+            tmpl_ext = tmpl_dir / "prompts" / "extract.md"
+            new_ext = new_prompts_dir / "extract.md"
+            if not new_ext.exists():
+                if tmpl_ext.exists():
+                    new_ext.write_text(tmpl_ext.read_text(encoding="utf-8"), encoding="utf-8")
+                elif (_PROJECT_ROOT / tmpl_p.extract_prompt).exists():
+                    new_ext.write_text((_PROJECT_ROOT / tmpl_p.extract_prompt).read_text(encoding="utf-8"), encoding="utf-8")
+
+            tmpl_synth = tmpl_dir / "prompts" / "synthesize.md"
+            new_synth = new_prompts_dir / "synthesize.md"
+            if not new_synth.exists():
+                if tmpl_synth.exists():
+                    new_synth.write_text(tmpl_synth.read_text(encoding="utf-8"), encoding="utf-8")
+                elif (_PROJECT_ROOT / tmpl_p.synthesize_prompt).exists():
+                    new_synth.write_text((_PROJECT_ROOT / tmpl_p.synthesize_prompt).read_text(encoding="utf-8"), encoding="utf-8")
 
             new_profile = ChannelProfile(
-                id=new_id.strip().lower(),
+                id=new_pid,
                 name=new_name.strip(),
                 domain=new_domain.strip(),
                 description=new_desc.strip(),
@@ -134,10 +185,10 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
                 destination_chat=new_destination.strip(),
                 analyzer_vendor=new_vendor,
                 analyzer_model=new_model.strip(),
-                extract_prompt=extract_p,
-                synthesize_prompt=synth_p,
-                ruleset_file=rule_f,
-                config_file=cfg_f,
+                extract_prompt=f"config/profiles/{new_pid}/prompts/extract.md",
+                synthesize_prompt=f"config/profiles/{new_pid}/prompts/synthesize.md",
+                ruleset_file=f"profiles/{new_pid}/rules.toml",
+                config_file=f"profiles/{new_pid}/production.toml",
                 schedule_active_hours=hours.strip(),
                 schedule_interval_minutes=int(interval_choice),
             )
@@ -146,6 +197,7 @@ if selected_label == "➕ Đăng ký hồ sơ kênh mới...":
             st.rerun()
 
     st.stop()
+
 
 # FIND SELECTED PROFILE
 selected_index = profile_labels.index(selected_label)

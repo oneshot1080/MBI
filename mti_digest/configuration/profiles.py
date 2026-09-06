@@ -45,10 +45,10 @@ DEFAULT_PROFILES: list[ChannelProfile] = [
         destination_chat="${MTI_DESTINATION_CHAT}",
         analyzer_vendor="codex",
         analyzer_model="gpt-5.6-luna",
-        extract_prompt="mti_digest/prompts/extract.md",
-        synthesize_prompt="mti_digest/prompts/synthesize.md",
-        ruleset_file="mti_digest_rules.toml",
-        config_file="production.toml",
+        extract_prompt="config/profiles/mti/prompts/extract.md",
+        synthesize_prompt="config/profiles/mti/prompts/synthesize.md",
+        ruleset_file="profiles/mti/rules.toml",
+        config_file="profiles/mti/production.toml",
         schedule_active_hours="07:00 - 18:00",
         schedule_interval_minutes=60,
     ),
@@ -66,14 +66,15 @@ DEFAULT_PROFILES: list[ChannelProfile] = [
         destination_chat="${SNI_DESTINATION_CHAT}",
         analyzer_vendor="codex",
         analyzer_model="gpt-5.6-luna",
-        extract_prompt="mti_digest/prompts/extract_sni.md",
-        synthesize_prompt="mti_digest/prompts/synthesize_sni.md",
-        ruleset_file="sni_service_rules.toml",
-        config_file="production_sni.toml",
+        extract_prompt="config/profiles/sni/prompts/extract.md",
+        synthesize_prompt="config/profiles/sni/prompts/synthesize.md",
+        ruleset_file="profiles/sni/rules.toml",
+        config_file="profiles/sni/production.toml",
         schedule_active_hours="08:00 - 19:00",
         schedule_interval_minutes=10,
     ),
 ]
+
 
 
 def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
@@ -137,19 +138,31 @@ def resolve_channel_value(
 def resolve_profile_config_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the absolute or configuration-relative path to a profile's entrypoint TOML."""
     root = config_root or _CONFIG_DIR
-    target = Path(profile.config_file)
+    target = Path(profile.config_file) if profile.config_file else Path(f"profiles/{profile.id}/production.toml")
     if target.is_absolute():
         return target
-    return root / target
+    candidate = root / target
+    if candidate.exists():
+        return candidate
+    fallback = root / "profiles" / profile.id / "production.toml"
+    if fallback.exists():
+        return fallback
+    return candidate
 
 
 def resolve_profile_ruleset_path(profile: ChannelProfile, config_root: Path | None = None) -> Path:
     """Resolve the path to a profile's ruleset TOML file."""
     root = config_root or _CONFIG_DIR
-    target = Path(profile.ruleset_file)
+    target = Path(profile.ruleset_file) if profile.ruleset_file else Path(f"profiles/{profile.id}/rules.toml")
     if target.is_absolute():
         return target
-    return root / target
+    candidate = root / target
+    if candidate.exists():
+        return candidate
+    fallback = root / "profiles" / profile.id / "rules.toml"
+    if fallback.exists():
+        return fallback
+    return candidate
 
 
 def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
@@ -162,26 +175,7 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
         items = data.get("profiles", [])
         loaded: list[ChannelProfile] = []
         for item in items:
-            loaded.append(
-                ChannelProfile(
-                    id=str(item.get("id", "")),
-                    name=str(item.get("name", "")),
-                    domain=str(item.get("domain", "")),
-                    description=str(item.get("description", "")),
-                    status=str(item.get("status", "Active")),
-                    source_type=str(item.get("source_type", "telegram")),
-                    source_channel=str(item.get("source_channel", "")),
-                    destination_chat=str(item.get("destination_chat", "")),
-                    analyzer_vendor=str(item.get("analyzer_vendor", "codex")),
-                    analyzer_model=str(item.get("analyzer_model", "")),
-                    extract_prompt=str(item.get("extract_prompt", "")),
-                    synthesize_prompt=str(item.get("synthesize_prompt", "")),
-                    ruleset_file=str(item.get("ruleset_file", "")),
-                    config_file=str(item.get("config_file", "")),
-                    schedule_active_hours=str(item.get("schedule_active_hours", "07:00 - 18:00")),
-                    schedule_interval_minutes=int(item.get("schedule_interval_minutes", 60)),
-                )
-            )
+            loaded.append(ChannelProfile.from_dict(item))
         return loaded if loaded else list(DEFAULT_PROFILES)
     except Exception:
         return list(DEFAULT_PROFILES)

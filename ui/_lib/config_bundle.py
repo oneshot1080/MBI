@@ -15,14 +15,32 @@ BUNDLE_FILES: tuple[str, ...] = (
     "components.toml",
     "pipeline.toml",
     "providers.toml",
+    "rules.toml",
     "mti_digest_rules.toml",
     "sni_service_rules.toml",
     "resilience.toml",
     "retention.toml",
     "incidents.toml",
+    "profiles/mti/runtime.toml",
+    "profiles/mti/providers.toml",
+    "profiles/mti/rules.toml",
+    "profiles/sni/runtime.toml",
+    "profiles/sni/providers.toml",
+    "profiles/sni/rules.toml",
 )
 
 BUNDLE_DOCS: dict[str, dict[str, Any]] = {
+    "rules.toml": {
+        "title": "Bộ quy tắc nghiệp vụ & Phát hiện (Operational Rules & Detection)",
+        "summary": "Quy tắc nghiệp vụ, danh mục thực thể theo dõi, chính sách điểm CVSS, trọng số mức ưu tiên và tiêu chí phát hiện theo từng kênh.",
+        "parameters": [
+            ("rules.priorities.critical", "Trọng số số học mức độ ưu tiên Khẩn cấp (Critical)."),
+            ("rules.priorities.high", "Trọng số số học mức độ ưu tiên Cao (High)."),
+            ("rules.priorities.medium", "Trọng số số học mức độ ưu tiên Trung bình (Medium)."),
+            ("rules.priorities.low", "Trọng số số học mức độ ưu tiên Thấp (Low)."),
+        ],
+    },
+
     "service.toml": {
         "title": "Cấu hình Lập lịch & Chế độ Dịch vụ (Service Scheduling & Modes)",
         "summary": "Quản lý chế độ kích hoạt tổng thể của dịch vụ, múi giờ hoạt động, các ngày trong tuần được phép chạy, chu kỳ quét tin định kỳ (Triggered) và các thông số cho chế độ bắt tin thời gian thực (Realtime micro-batching).",
@@ -628,7 +646,8 @@ def get_bundle_file_doc(name: str, content: str | None = None) -> dict[str, Any]
             "summary": doc_struct.summary,
             "parameters": [(p.key, p.doc) for p in doc_struct.parameters],
         }
-    return BUNDLE_DOCS.get(name)
+    return BUNDLE_DOCS.get(name) or BUNDLE_DOCS.get(Path(name).name)
+
 
 
 _DEFAULT_STATE_ROOT = Path("/var/lib/mti-digest")
@@ -644,9 +663,25 @@ _CONFIG_ENVIRONMENT_NAMES = (
 )
 
 
+def _find_config_root(base: Path) -> Path:
+    curr = base
+    while curr != curr.parent:
+        if (curr / "schema.json").is_file() or (curr / "channel_profiles.json").is_file():
+            return curr
+        curr = curr.parent
+    return base
+
+
 def bundle_file_path(config_path: Path, name: str) -> Path:
-    """Resolve one bundle member relative to the entrypoint config."""
-    return config_path.parent / name
+    """Resolve one bundle member relative to the entrypoint config or config root."""
+    target = (config_path.parent / name).resolve()
+    if target.exists():
+        return target
+    config_root = _find_config_root(config_path.parent)
+    cand = (config_root / name).resolve()
+    if cand.exists():
+        return cand
+    return target
 
 
 def read_bundle_file(config_path: Path, name: str) -> str:
@@ -663,17 +698,38 @@ def declared_members(config_path: Path) -> tuple[str, ...]:
     includes = document.get("includes")
     if not isinstance(includes, list) or any(not isinstance(item, str) for item in includes):
         raise ValueError("production configuration includes are invalid")
-    return tuple(name for name in BUNDLE_FILES if name in includes)
+    approved: list[str] = []
+    for item in includes:
+        base_name = Path(item).name
+        if item in BUNDLE_FILES or base_name in BUNDLE_FILES:
+            approved.append(item)
+    return tuple(approved)
 
 
 def declared_member(config_path: Path, name: str) -> Path:
     """Resolve one statically approved member that the entrypoint declares."""
-    if name not in declared_members(config_path):
+    members = declared_members(config_path)
+    matched: str | None = None
+    name_base = Path(name).name
+    for m in members:
+        if m == name or Path(m).name == name_base or m.endswith(name) or name.endswith(m):
+            matched = m
+            break
+    if matched is None:
         raise ValueError("configuration member is not declared")
-    target = bundle_file_path(config_path, name)
-    if target.is_symlink() or target.parent != config_path.parent:
+    target = (config_path.parent / matched).resolve()
+    config_root = _find_config_root(config_path.parent)
+    try:
+        target.relative_to(config_root)
+    except ValueError:
+        try:
+            target.relative_to(config_path.parent)
+        except ValueError:
+            raise ValueError("configuration member is unsafe")
+    if target.is_symlink():
         raise ValueError("configuration member is unsafe")
     return target
+
 
 
 def is_safe_config_text(content: str, environ: Mapping[str, str]) -> bool:
