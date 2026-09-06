@@ -33,7 +33,7 @@ Mỗi loại quyết định chỉ có một owner:
 | Mode, lịch, timezone | `config/service.toml` |
 | Component implementation | `config/components.toml` + `ComponentRegistry` |
 | Provider/model/secret path | `config/providers.toml` + environment allowlist |
-| Rule và catalog | `config/mti_digest_rules.toml` |
+| Rule và catalog | `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`) |
 | Thứ tự transaction batch | `RunDigest.execute()` |
 | Accounting contract | JSON schema + `application/stages.py` |
 | Dependency wiring | `composition/` |

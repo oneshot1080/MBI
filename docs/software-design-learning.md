@@ -222,7 +222,7 @@ Thay policy mà không sửa orchestration hay provider code.
 
 ### File theo thứ tự
 
-1. `config/mti_digest_rules.toml`: thêm/sửa `[[rules.entries]]`, catalog hoặc priority.
+1. `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`): thêm/sửa `[[rules.entries]]`, catalog hoặc priority.
 2. `tests/test_configuration.py`: type, unique ID, priority/catalog reference, numeric range.
 3. test analyzer/pipeline/acceptance có fixture đại diện nếu semantic mới dễ bị LLM bỏ sót.
 4. `docs/software-design-learning.md` nếu quy trình/loại criteria mới thay đổi cách mở rộng.

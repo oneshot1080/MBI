@@ -134,8 +134,10 @@ def test_update_toml_parameters_preserves_comments_and_structure() -> None:
 
 def test_parse_and_update_rules_toml_with_array_of_tables() -> None:
     root = Path(__file__).resolve().parents[2]
-    rules_content = (root / "config" / "mti_digest_rules.toml").read_text(encoding="utf-8")
-    doc_struct = config_bundle.parse_toml_doc(rules_content, "mti_digest_rules.toml")
+    rules_content = (root / "config" / "profiles" / "mti" / "rules.toml").read_text(
+        encoding="utf-8"
+    )
+    doc_struct = config_bundle.parse_toml_doc(rules_content, "profiles/mti/rules.toml")
 
     keys = [p.key for p in doc_struct.parameters]
     assert "rules.priorities.critical" in keys

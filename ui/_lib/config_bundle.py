@@ -15,9 +15,6 @@ BUNDLE_FILES: tuple[str, ...] = (
     "components.toml",
     "pipeline.toml",
     "providers.toml",
-    "rules.toml",
-    "mti_digest_rules.toml",
-    "sni_service_rules.toml",
     "resilience.toml",
     "retention.toml",
     "incidents.toml",
@@ -199,7 +196,7 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
             ),
         ],
     },
-    "mti_digest_rules.toml": {
+    "profiles/mti/rules.toml": {
         "title": "Bộ quy tắc nghiệp vụ An ninh mạng MTI (Cybersecurity Ruleset & Catalogs)",
         "summary": "Quy tắc nghiệp vụ an ninh mạng cho kênh MTI Security, chứa danh mục các thực thể/hãng công nghệ cần theo dõi (vendors, platforms, products), chính sách điểm CVSS, trọng số mức ưu tiên và các quy tắc phát hiện lỗ hổng/mã độc.",
         "parameters": [
@@ -245,7 +242,7 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
             ),
         ],
     },
-    "sni_service_rules.toml": {
+    "profiles/sni/rules.toml": {
         "title": "Bộ quy tắc Chất lượng Dịch vụ Ngân hàng SNI (Banking Service Rules & Catalogs)",
         "summary": "Quy tắc giám sát chất lượng dịch vụ ngân hàng cho kênh SNI Service, chứa danh mục các dịch vụ ngân hàng số, kênh giao dịch và từ khóa phản ánh sự cố gián đoạn/khiếu nại của khách hàng.",
         "parameters": [

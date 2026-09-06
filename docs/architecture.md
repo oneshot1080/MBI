@@ -155,7 +155,7 @@ Các path cần nhớ khi điều hướng hoặc truy vấn GitNexus:
 | `config/components.toml` | component selector |
 | `config/pipeline.toml` | giới hạn chunk |
 | `config/providers.toml` | provider/model/secret placeholder |
-| `config/mti_digest_rules.toml` | rule, catalog và priority |
+| `config/profiles/mti/rules.toml` | rule, catalog và priority theo profile |
 | `config/resilience.toml` | timeout/retry |
 | `config/retention.toml` | retention policy |
 | `mti_digest/domain/` | provider-neutral model |

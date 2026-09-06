@@ -56,7 +56,7 @@ Kết quả mong đợi: có thể thay một rule/config nhỏ mà không đưa
 | --- | --- | --- |
 | Mode, lịch, timezone | `config/service.toml` trong bundle đã deploy | `control-and-activation.md` |
 | Provider và component được chọn | `config/providers.toml`, `config/components.toml` | `architecture.md` |
-| Rule đang bật | `config/mti_digest_rules.toml` | `software-design-learning.md` |
+| Rule đang bật | `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`) | `software-design-learning.md` |
 | Thứ tự pipeline hợp lệ | `AnalysisPipeline` và `PipelineConfiguration` | `architecture.md` |
 | JSON contract LLM | `mti_digest/schemas/*.schema.json` và validator | `software-design-learning.md` |
 | Unit systemd active | deployment plan compile từ runtime config và `systemctl` | `control-and-activation.md` |

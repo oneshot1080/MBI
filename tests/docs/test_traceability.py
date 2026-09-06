@@ -95,7 +95,7 @@ ARCHITECTURE_PATHS = (
     "config/components.toml",
     "config/pipeline.toml",
     "config/providers.toml",
-    "config/mti_digest_rules.toml",
+    "config/profiles/mti/rules.toml",
     "config/resilience.toml",
     "config/retention.toml",
     "mti_digest/domain/",

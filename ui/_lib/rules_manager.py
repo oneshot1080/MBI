@@ -1,7 +1,7 @@
 """Security rules management library for MTI admin console.
 
 Provides structured parsing, querying, adding, updating, toggling, and deleting
-rules entries in config/mti_digest_rules.toml.
+rules entries in profile rulesets (e.g. config/profiles/<id>/rules.toml).
 """
 
 from __future__ import annotations
