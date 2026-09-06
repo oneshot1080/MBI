@@ -5,10 +5,14 @@ import {
   JobRecord,
   OperationSpec,
   Profile,
+  ProfileConfigData,
+  ProfilePromptsData,
+  ProfileRuntimeStatus,
   RuleEntry,
   RulesData,
   ScrapedArticle,
   TelemetryData,
+  requireProfileId,
 } from './types';
 
 const API_BASE = '/api';
@@ -42,8 +46,14 @@ export const api = {
   },
 
   async getProfile(id: string): Promise<Profile> {
-    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${id}`);
+    const pid = requireProfileId(id);
+    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${pid}`);
     return data.profile;
+  },
+
+  async getProfileStatus(id: string): Promise<{ profile: Profile; status: ProfileRuntimeStatus }> {
+    const pid = requireProfileId(id);
+    return fetchJson<{ profile: Profile; status: ProfileRuntimeStatus }>(`${API_BASE}/profiles/${pid}/status`);
   },
 
   async createProfile(profile: Partial<Profile>): Promise<Profile> {
@@ -55,7 +65,8 @@ export const api = {
   },
 
   async updateProfile(id: string, profile: Partial<Profile>): Promise<Profile> {
-    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${id}`, {
+    const pid = requireProfileId(id);
+    const data = await fetchJson<{ profile: Profile }>(`${API_BASE}/profiles/${pid}`, {
       method: 'PUT',
       body: JSON.stringify(profile),
     });
@@ -63,9 +74,49 @@ export const api = {
   },
 
   async deleteProfile(id: string): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${id}`, {
+    const pid = requireProfileId(id);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}`, {
       method: 'DELETE',
     });
+  },
+
+  // Profile-specific Config & Prompts
+  async getProfileConfig(profileId: string): Promise<ProfileConfigData> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<ProfileConfigData>(`${API_BASE}/profiles/${pid}/config`);
+  },
+
+  async updateProfileConfig(
+    profileId: string,
+    payload: { files?: Record<string, string>; filename?: string; content?: string; actor?: string }
+  ): Promise<{ profile_id: string; commit: string; bundle_hash: string; message: string }> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ profile_id: string; commit: string; bundle_hash: string; message: string }>(
+      `${API_BASE}/profiles/${pid}/config`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async getProfilePrompts(profileId: string): Promise<ProfilePromptsData> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<ProfilePromptsData>(`${API_BASE}/profiles/${pid}/prompts`);
+  },
+
+  async updateProfilePrompts(
+    profileId: string,
+    payload: { prompts?: Record<string, string>; name?: string; content?: string; actor?: string }
+  ): Promise<{ profile_id: string; commit: string; bundle_hash: string; message: string }> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ profile_id: string; commit: string; bundle_hash: string; message: string }>(
+      `${API_BASE}/profiles/${pid}/prompts`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   // Telemetry
@@ -75,15 +126,22 @@ export const api = {
   },
 
   // Operations & Jobs
-  async getOperationSpecs(): Promise<OperationSpec[]> {
+  async getOperationSpecs(profileId?: string): Promise<OperationSpec[]> {
+    if (profileId) {
+      const data = await fetchJson<{ profile_id: string; operations: OperationSpec[] }>(
+        `${API_BASE}/profiles/${encodeURIComponent(profileId)}/operations`
+      );
+      return data.operations;
+    }
     const data = await fetchJson<{ operations: OperationSpec[] }>(`${API_BASE}/operations/specs`);
     return data.operations;
   },
 
   async runOperation(key: string, profileId: string, confirmed: boolean = false): Promise<JobRecord> {
-    const data = await fetchJson<{ job: JobRecord }>(`${API_BASE}/operations/run`, {
+    const pid = requireProfileId(profileId);
+    const data = await fetchJson<{ job: JobRecord }>(`${API_BASE}/profiles/${pid}/operations/run`, {
       method: 'POST',
-      body: JSON.stringify({ key, profile_id: profileId, confirmed }),
+      body: JSON.stringify({ key, confirmed }),
     });
     return data.job;
   },
@@ -102,54 +160,61 @@ export const api = {
   },
 
   // Incidents
-  async getIncidents(profileId: string = 'mti', limit: number = 50, search?: string, severity?: string): Promise<IncidentCard[]> {
+  async getIncidents(profileId: string, limit: number = 50, search?: string, severity?: string): Promise<IncidentCard[]> {
+    const pid = requireProfileId(profileId);
     const params = new URLSearchParams();
-    params.append('profile_id', profileId);
     params.append('limit', limit.toString());
     if (search) params.append('search', search);
     if (severity) params.append('severity', severity);
-    const data = await fetchJson<{ incidents: IncidentCard[] }>(`${API_BASE}/incidents?${params}`);
+    const data = await fetchJson<{ incidents: IncidentCard[] }>(`${API_BASE}/profiles/${pid}/incidents?${params}`);
     return data.incidents;
   },
 
   // Rules
   async getRules(profileId: string): Promise<RulesData> {
-    return fetchJson<RulesData>(`${API_BASE}/rules/${profileId}`);
+    const pid = requireProfileId(profileId);
+    return fetchJson<RulesData>(`${API_BASE}/profiles/${pid}/rules`);
   },
 
   async getRawRules(profileId: string): Promise<{ raw_content: string }> {
-    return fetchJson<{ raw_content: string }>(`${API_BASE}/rules/${profileId}/raw`);
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ raw_content: string }>(`${API_BASE}/profiles/${pid}/rules/raw`);
   },
 
   async saveRawRules(profileId: string, raw_content: string): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/raw`, {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/raw`, {
       method: 'PUT',
       body: JSON.stringify({ raw_content }),
     });
   },
 
   async addRuleEntry(profileId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry`, {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry`, {
       method: 'POST',
       body: JSON.stringify(rule),
     });
   },
 
   async updateRuleEntry(profileId: string, ruleId: string, rule: Partial<RuleEntry>): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry/${ruleId}`, {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
       method: 'PUT',
       body: JSON.stringify(rule),
     });
   },
 
   async deleteRuleEntry(profileId: string, ruleId: string): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/entry/${ruleId}`, {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/entry/${ruleId}`, {
       method: 'DELETE',
     });
   },
 
   async toggleRuleEntry(profileId: string, ruleId: string, enabled: boolean): Promise<{ message: string }> {
-    return fetchJson<{ message: string }>(`${API_BASE}/rules/${profileId}/toggle`, {
+    const pid = requireProfileId(profileId);
+    return fetchJson<{ message: string }>(`${API_BASE}/profiles/${pid}/rules/toggle`, {
       method: 'POST',
       body: JSON.stringify({ rule_id: ruleId, enabled }),
     });
@@ -163,10 +228,23 @@ export const api = {
     });
   },
 
-  async draftReport(type: 'vulnerability' | 'malware', text: string, title?: string, url?: string, profileId?: string): Promise<{ type: string; report: any }> {
+  async getReports(profileId: string): Promise<any[]> {
+    const pid = requireProfileId(profileId);
+    const data = await fetchJson<{ profile_id: string; reports: any[] }>(`${API_BASE}/profiles/${pid}/reports`);
+    return data.reports;
+  },
+
+  async draftReport(
+    type: 'vulnerability' | 'malware',
+    text: string,
+    title?: string,
+    url?: string,
+    profileId?: string
+  ): Promise<{ type: string; report: any }> {
+    const pid = profileId ? requireProfileId(profileId) : undefined;
     return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
       method: 'POST',
-      body: JSON.stringify({ type, text, title, url, profile_id: profileId }),
+      body: JSON.stringify({ type, text, title, url, profile_id: pid }),
     });
   },
 

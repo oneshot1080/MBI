@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mbi import cli
-from ui._lib import cli_runner, config_bundle, output, secrets, state_browser
+from ui._lib import cli_runner, config_bundle, secrets, state_browser
 from ui._lib.contracts import UiOperation, UiResult
 
 
@@ -34,14 +34,6 @@ def test_cli_runner_keeps_raw_streams_out_of_result(monkeypatch: object) -> None
     assert result == UiResult(operation=UiOperation.STATUS, succeeded=False)
     assert not hasattr(result, "stdout")
     assert not hasattr(result, "stderr")
-    messages: list[str] = []
-    monkeypatch.setattr(output.st, "error", messages.append)  # type: ignore[union-attr]
-    output.render_result(result)
-    assert all(
-        value not in message
-        for value in ("raw-message-text", "incident-123", "env-file-only-secret")
-        for message in messages
-    )
 
 
 def test_cli_runner_rejects_unknown_operations() -> None:

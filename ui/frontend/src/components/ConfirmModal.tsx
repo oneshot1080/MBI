@@ -7,6 +7,9 @@ interface ConfirmModalProps {
   onConfirm: () => void;
   title: string;
   message: string;
+  profileId?: string;
+  systemdUnit?: string;
+  sideEffects?: string[];
   confirmText?: string;
   confirmVariant?: 'danger' | 'warning' | 'primary';
   isLoading?: boolean;
@@ -18,6 +21,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   title,
   message,
+  profileId,
+  systemdUnit,
+  sideEffects,
   confirmText = 'Xác nhận thực hiện',
   confirmVariant = 'warning',
   isLoading = false,
@@ -55,6 +61,33 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         </div>
 
         <p className="text-sm text-slate-300 leading-relaxed">{message}</p>
+
+        {(profileId || systemdUnit || (sideEffects && sideEffects.length > 0)) && (
+          <div className="p-3 bg-slate-950/80 rounded-lg border border-slate-800 text-xs space-y-1.5 font-mono">
+            {profileId && (
+              <div className="flex justify-between">
+                <span className="text-slate-400">Profile / Kênh:</span>
+                <span className="font-bold text-sky-400 uppercase">{profileId}</span>
+              </div>
+            )}
+            {systemdUnit && (
+              <div className="flex justify-between">
+                <span className="text-slate-400">Systemd Unit:</span>
+                <span className="text-amber-400">{systemdUnit}</span>
+              </div>
+            )}
+            {sideEffects && sideEffects.length > 0 && (
+              <div className="pt-1">
+                <span className="text-slate-400 block mb-1">Tác động hệ thống:</span>
+                <ul className="list-disc list-inside text-slate-300 space-y-0.5">
+                  {sideEffects.map((eff, i) => (
+                    <li key={i}>{eff}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="pt-3 flex items-center justify-end space-x-3">
           <button

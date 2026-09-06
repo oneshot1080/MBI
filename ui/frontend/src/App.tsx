@@ -151,6 +151,8 @@ export const App: React.FC = () => {
             <OverviewPage
               telemetry={telemetry}
               profile={currentProfileObj}
+              profiles={profiles}
+              onSelectProfile={(id) => setActiveProfile(id)}
               onNavigate={setActiveTab}
               onTriggerQuickOp={(key) => handleRunOperation(key, false)}
             />
@@ -190,7 +192,7 @@ export const App: React.FC = () => {
             <ReportGeneratorPage activeProfile={activeProfile} />
           )}
 
-          {activeTab === 'config' && <ConfigPage />}
+          {activeTab === 'config' && <ConfigPage activeProfile={activeProfile} />}
 
           {activeTab === 'docs' && <DocsPage />}
         </main>

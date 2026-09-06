@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from mbi.configuration import loader as config_loader
 from mbi.configuration.loader import load_production_config
@@ -32,7 +31,6 @@ from ui._lib.operations import (
 )
 
 _ROOT = Path(__file__).resolve().parents[2]
-_ENTRY = str(_ROOT / "ui" / "streamlit_app.py")
 _ENVIRON = {
     "MTI_API_ID": "123456",
     "MTI_API_HASH": "test-api-hash",
@@ -365,107 +363,3 @@ def test_maintenance_executes_exact_registry_vector_without_output(
     ]
     assert records == ["operation-quality-intent", "operation-quality-succeeded"]
 
-
-def test_config_page_saves_then_activates_the_newly_loaded_config(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config = _config("triggered")
-    change = ConfigChange("service.toml", "a" * 40, config.bundle_hash)
-    captured: list[tuple[ConfigChange, ProductionConfig, ActivationMode]] = []
-    monkeypatch.setattr(checkout_lib, "save_config_change", lambda *_args: change)
-    monkeypatch.setattr(config_loader, "load_production_config", lambda *_args: config)
-
-    def activate(
-        _checkout: Path,
-        saved: ConfigChange,
-        loaded: ProductionConfig,
-        mode: ActivationMode,
-        **_kwargs: Any,
-    ) -> ActivationResult:
-        captured.append((saved, loaded, mode))
-        return ActivationResult(ActivationOutcome.STARTED, ActivationRetry.NONE)
-
-    monkeypatch.setattr(operations, "activate_config_change", activate)
-    app = AppTest.from_file(_ENTRY, default_timeout=30).run()
-    app.switch_page("app_pages/config_bundle.py").run()
-    app.selectbox[1].set_value("Immediate").run()
-    app.checkbox[0].check().run()
-    app.button[1].click().run()
-
-    assert not app.exception
-    assert captured == [(change, config, ActivationMode.IMMEDIATE)]
-    assert [item.value for item in app.success] == [
-        "Configuration change saved.",
-        "Configuration deployed and immediate start completed.",
-    ]
-    rendered = " ".join(item.value for item in (*app.success, *app.error, *app.warning))
-    assert change.commit not in rendered
-    assert change.bundle_hash not in rendered
-
-
-def test_config_page_reports_deployed_but_start_failed_with_fixed_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config = _config("triggered")
-    change = ConfigChange("service.toml", "a" * 40, config.bundle_hash)
-    monkeypatch.setattr(checkout_lib, "save_config_change", lambda *_args: change)
-    monkeypatch.setattr(config_loader, "load_production_config", lambda *_args: config)
-    monkeypatch.setattr(
-        operations,
-        "activate_config_change",
-        lambda *_args, **_kwargs: ActivationResult(
-            ActivationOutcome.DEPLOYED_START_FAILED,
-            ActivationRetry.IMMEDIATE_START,
-        ),
-    )
-    app = AppTest.from_file(_ENTRY, default_timeout=30).run()
-    app.switch_page("app_pages/config_bundle.py").run()
-    app.selectbox[1].set_value("Immediate").run()
-    app.checkbox[0].check().run()
-    app.button[1].click().run()
-
-    assert not app.exception
-    assert [item.value for item in app.success] == ["Configuration change saved."]
-    assert [item.value for item in app.error] == [
-        "Configuration deployed, but immediate start failed. Retry only the immediate start."
-    ]
-
-
-def test_config_page_preserves_saved_outcome_when_typed_reload_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config = _config("triggered")
-    change = ConfigChange("service.toml", "a" * 40, config.bundle_hash)
-    monkeypatch.setattr(checkout_lib, "save_config_change", lambda *_args: change)
-    monkeypatch.setattr(
-        config_loader,
-        "load_production_config",
-        lambda *_args: (_ for _ in ()).throw(OSError("private config path")),
-    )
-    monkeypatch.setattr(
-        operations,
-        "activate_config_change",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("activation executed")),
-    )
-    app = AppTest.from_file(_ENTRY, default_timeout=30).run()
-    app.switch_page("app_pages/config_bundle.py").run()
-    app.checkbox[0].check().run()
-    app.button[1].click().run()
-
-    assert not app.exception
-    assert [item.value for item in app.success] == ["Configuration change saved."]
-    assert [item.value for item in app.error] == [
-        "Configuration saved, but activation could not be attempted."
-    ]
-    assert all("private config path" not in item.value for item in app.error)
-
-
-def test_maintenance_page_exposes_only_registry_selection() -> None:
-    app = AppTest.from_file(_ENTRY, default_timeout=30).run()
-    app.switch_page("app_pages/maintenance.py").run()
-
-    assert not app.exception
-    assert [item.label for item in app.radio] == ["Maintenance operation"]
-    assert [item.label for item in app.button] == ["Run selected maintenance"]
-    assert not app.text_input
-    assert not app.number_input

@@ -22,6 +22,26 @@ interface OperationsPageProps {
   isRunningAny: boolean;
 }
 
+function getSpecSystemdUnit(key: string, profileId: string): string {
+  if (key === 'realtime') return `mbi-${profileId}-realtime.service`;
+  if (key.includes('run') || key === 'status') return `mbi-${profileId}.service`;
+  return `mbi-${profileId}.service`;
+}
+
+function getSpecSideEffects(spec: OperationSpec, profileId: string): string[] {
+  const effects: string[] = [spec.impact];
+  if (spec.risk === 'checkpoint-change') {
+    effects.push(`Thay đổi hoặc dịch chuyển checkpoint xử lý của profile '${profileId}'.`);
+  }
+  if (spec.risk === 'external-delivery') {
+    effects.push(`Gửi bản tin cảnh báo ra kênh Telegram cấu hình của profile '${profileId}'.`);
+  }
+  if (spec.risk === 'local-artifact') {
+    effects.push(`Ghi file báo cáo hoặc log cục bộ trong thư mục state của profile '${profileId}'.`);
+  }
+  return effects;
+}
+
 export const OperationsPage: React.FC<OperationsPageProps> = ({
   specs,
   jobs,
@@ -40,6 +60,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   });
 
   const handleTriggerClick = (spec: OperationSpec) => {
+    if (!activeProfile) {
+      alert('Hãy chọn profile trước khi thao tác');
+      return;
+    }
     if (spec.confirmation_required) {
       setPendingConfirmSpec(spec);
     } else {
@@ -48,6 +72,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   };
 
   const execute = async (key: string, confirmed: boolean) => {
+    if (!activeProfile) return;
     try {
       setIsExecuting(true);
       await onRunOperation(key, confirmed);
@@ -94,6 +119,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
 
   return (
     <div className="space-y-8">
+      {!activeProfile && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center space-x-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Hãy chọn một profile từ thanh điều hướng trên cùng trước khi thao tác kích hoạt các tiến trình.</span>
+        </div>
+      )}
+
       {/* Header & Area Filter */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -164,8 +196,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
               </div>
               <button
                 onClick={() => handleTriggerClick(spec)}
-                disabled={isExecuting}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 active:scale-95 text-white transition shadow-sm flex items-center space-x-1.5"
+                disabled={!activeProfile || isExecuting}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 text-white transition shadow-sm flex items-center space-x-1.5"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Kích hoạt</span>
@@ -273,7 +305,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
           }
         }}
         title={`Xác nhận kích hoạt: ${pendingConfirmSpec?.label}`}
-        message={`Thao tác này có mức độ rủi ro '${pendingConfirmSpec?.risk}'. ${pendingConfirmSpec?.impact} Bạn có chắc chắn muốn thực hiện trên kênh [${activeProfile.toUpperCase()}] không?`}
+        message={`Thao tác này có mức độ rủi ro '${pendingConfirmSpec?.risk}'. ${pendingConfirmSpec?.impact}`}
+        profileId={activeProfile}
+        systemdUnit={pendingConfirmSpec ? getSpecSystemdUnit(pendingConfirmSpec.key, activeProfile) : undefined}
+        sideEffects={pendingConfirmSpec ? getSpecSideEffects(pendingConfirmSpec, activeProfile) : []}
         confirmText="Đồng ý thực thi"
         confirmVariant={pendingConfirmSpec?.risk === 'checkpoint-change' ? 'warning' : 'primary'}
         isLoading={isExecuting}

@@ -598,7 +598,7 @@ def load_incident_cards(
         from ui._lib.profiles_manager import get_profile
 
         profile = get_profile(profile_id)
-        is_service = (profile.is_service_domain if profile else False) or (profile_id == "sni")
+        is_service = getattr(profile, "is_service_domain", False) or (profile_id == "sni")
         cards: list[IncidentCard] = []
         for row in rows:
             inc_id = str(row[0])

@@ -1,3 +1,27 @@
+export interface ProfileRuntimeStatus {
+  service_mode?: string;
+  systemd_units?: string[];
+  systemd_managed?: string[];
+  database_path?: string | null;
+  work_directory?: string | null;
+  reports_directory?: string | null;
+  secrets_state?: Record<string, string>;
+  metrics?: ProfileMetrics;
+}
+
+export interface ProfileSummary {
+  id: string;
+  name: string;
+  domain: string;
+  enabled: boolean;
+  runtime: ProfileRuntimeStatus;
+}
+
+export function requireProfileId(profileId?: string): string {
+  if (!profileId) throw new Error("Hãy chọn profile trước khi thao tác");
+  return profileId;
+}
+
 export interface Profile {
   id: string;
   name: string;
@@ -11,6 +35,7 @@ export interface Profile {
   synthesize_prompt: string;
   description: string;
   metrics?: ProfileMetrics;
+  runtime?: ProfileRuntimeStatus;
 }
 
 export interface ProfileMetrics {
@@ -55,6 +80,27 @@ export interface OperationSpec {
   confirmation_required: boolean;
   area: 'operations' | 'maintenance';
   executor: 'cli' | 'script';
+  systemd_unit?: string;
+  side_effects?: string[];
+}
+
+export interface ProfileConfigFile {
+  name: string;
+  content: string;
+  exists: boolean;
+  size: number;
+}
+
+export interface ProfileConfigData {
+  profile_id: string;
+  bundle_hash: string;
+  files: ProfileConfigFile[];
+  secrets: Record<string, string>;
+}
+
+export interface ProfilePromptsData {
+  profile_id: string;
+  prompts: Record<string, string>;
 }
 
 export interface JobRecord {

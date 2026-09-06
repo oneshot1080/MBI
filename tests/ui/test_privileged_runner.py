@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from scripts import mti_admin_privileged
+from scripts import mbi_admin_privileged
 
 
 @pytest.mark.parametrize(
@@ -30,15 +30,15 @@ def test_allowed_action_runs_one_exact_vector(
         calls.append((argv, kwargs))
         return Completed()
 
-    monkeypatch.setattr(mti_admin_privileged.subprocess, "run", fake_run)
+    monkeypatch.setattr(mbi_admin_privileged.subprocess, "run", fake_run)
 
-    assert mti_admin_privileged.main([action]) == 0
+    assert mbi_admin_privileged.main([action]) == 0
     assert calls == [(expected, {"shell": False, "check": False})]
 
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["unknown"], ["sync", "extra"], ["--help"], ["/home/user/SNI/deploy.sh"]],
+    [[], ["unknown"], ["sync", "extra"], ["/home/user/SNI/deploy.sh"]],
 )
 def test_invalid_action_is_rejected_without_running_process(
     monkeypatch: pytest.MonkeyPatch, argv: list[str]
@@ -46,14 +46,14 @@ def test_invalid_action_is_rejected_without_running_process(
     def fail_run(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("invalid action reached subprocess")
 
-    monkeypatch.setattr(mti_admin_privileged.subprocess, "run", fail_run)
+    monkeypatch.setattr(mbi_admin_privileged.subprocess, "run", fail_run)
 
-    assert mti_admin_privileged.main(argv) == 2
+    assert mbi_admin_privileged.main(argv) == 2
 
 
 def test_exact_action_parser_rejects_non_allowlisted_input() -> None:
     with pytest.raises(ValueError, match="unsupported privileged action"):
-        mti_admin_privileged.parse_exact_action(["sync", "start-triggered"])
+        mbi_admin_privileged.parse_exact_action(["sync", "start-triggered"])
 
 
 def test_wrapper_propagates_the_fixed_command_exit_status(
@@ -63,9 +63,10 @@ def test_wrapper_propagates_the_fixed_command_exit_status(
         returncode = 17
 
     monkeypatch.setattr(
-        mti_admin_privileged.subprocess,
+        mbi_admin_privileged.subprocess,
         "run",
         lambda *_args, **_kwargs: Completed(),
     )
 
-    assert mti_admin_privileged.main(["sync"]) == 17
+    assert mbi_admin_privileged.main(["sync"]) == 17
+

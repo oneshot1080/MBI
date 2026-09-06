@@ -17,6 +17,8 @@ import { ActiveTab } from '../components/Sidebar';
 interface OverviewPageProps {
   telemetry: TelemetryData | null;
   profile: Profile | null;
+  profiles: Profile[];
+  onSelectProfile: (id: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onTriggerQuickOp: (key: string) => void;
 }
@@ -24,6 +26,8 @@ interface OverviewPageProps {
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   telemetry,
   profile,
+  profiles,
+  onSelectProfile,
   onNavigate,
   onTriggerQuickOp,
 }) => {
@@ -143,12 +147,99 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </div>
       </div>
 
+      {/* Per-Profile Cards Grid */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider">
+            Các Kênh Giám Sát (Profiles)
+          </h3>
+          <span className="text-xs text-slate-400">
+            {profiles.length} profile được nạp
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {profiles.map((p) => {
+            const isSelected = p.id === profile?.id;
+            const summary = telemetry?.profiles_summary.find((s) => s.id === p.id);
+            return (
+              <div
+                key={p.id}
+                className={`bg-slate-900/70 border rounded-xl p-5 flex flex-col justify-between transition shadow-sm ${
+                  isSelected
+                    ? 'border-sky-500/60 bg-sky-950/20 shadow-sky-500/5'
+                    : 'border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-xs font-bold uppercase tracking-wider text-sky-400">
+                        {p.id}
+                      </span>
+                      <h4 className="font-bold text-slate-100 text-sm mt-0.5">
+                        {p.name}
+                      </h4>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                        isSelected
+                          ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {isSelected ? 'Đang chọn' : p.status}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-400 line-clamp-2">
+                    {p.domain} — {p.description || 'Kênh giám sát độc lập'}
+                  </p>
+
+                  <div className="bg-slate-950/60 rounded-lg p-3 text-xs space-y-1.5 font-mono">
+                    <div className="flex justify-between text-slate-400">
+                      <span>Checkpoint:</span>
+                      <span className="text-slate-200 truncate max-w-[140px]">
+                        {summary?.checkpoint || p.metrics?.checkpoint || 'Chưa có'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span>Luật an toàn:</span>
+                      <span className="text-slate-200">
+                        {summary?.enabled_rules ?? p.metrics?.enabled_rules ?? 0} / {summary?.rules_count ?? p.metrics?.rules_count ?? 0}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    {p.source_channel ? `@${p.source_channel}` : 'No source'}
+                  </span>
+                  <button
+                    onClick={() => onSelectProfile(p.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-1.5 ${
+                      isSelected
+                        ? 'bg-sky-500 text-white shadow-sm'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span>{isSelected ? 'Đang kích hoạt' : 'Chọn quản lý'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Profiles Directory Table */}
       <div className="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-800 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider">
-              Danh Sách Kênh Giám Sát (Channel Profiles)
+              Bảng Tổng Hợp Kênh Giám Sát (Directory)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
               Các kênh được phân tách dữ liệu độc lập với ruleset và cấu hình riêng biệt.
@@ -165,15 +256,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 <th className="px-6 py-3">Lĩnh Vực Giám Sát</th>
                 <th className="px-6 py-3">Checkpoint</th>
                 <th className="px-6 py-3">Số Luật</th>
-                <th className="px-6 py-3">Trạng Thái</th>
+                <th className="px-6 py-3">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
               {telemetry?.profiles_summary.map((p) => (
                 <tr
                   key={p.id}
-                  className={`hover:bg-slate-800/30 transition ${
-                    p.id === profile?.id ? 'bg-sky-500/5' : ''
+                  onClick={() => onSelectProfile(p.id)}
+                  className={`hover:bg-slate-800/40 cursor-pointer transition ${
+                    p.id === profile?.id ? 'bg-sky-500/10' : ''
                   }`}
                 >
                   <td className="px-6 py-4 font-bold text-sky-400 uppercase tracking-wider">
@@ -192,15 +284,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     {p.rules_count ?? 0} quy tắc ({p.enabled_rules ?? 0} bật)
                   </td>
                   <td className="px-6 py-4 font-sans">
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                        p.status === 'active'
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                          : 'bg-slate-700/30 text-slate-400'
-                      }`}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectProfile(p.id);
+                      }}
+                      className="px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 hover:bg-sky-600 text-slate-300 hover:text-white transition"
                     >
-                      {p.status}
-                    </span>
+                      {p.id === profile?.id ? 'Đang chọn' : 'Chọn'}
+                    </button>
                   </td>
                 </tr>
               ))}

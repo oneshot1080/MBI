@@ -1,68 +1,130 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Settings,
   FileCode,
   Save,
   CheckCircle2,
   AlertCircle,
-  Code2,
-  SlidersHorizontal,
+  KeyRound,
+  FileText,
+  AlertTriangle,
+  Lock,
 } from 'lucide-react';
-import { ConfigFileInfo } from '../types';
+import { ProfileConfigFile } from '../types';
 import { api } from '../api';
 
-export const ConfigPage: React.FC = () => {
-  const [files, setFiles] = useState<ConfigFileInfo[]>([]);
-  const [selectedFile, setSelectedFile] = useState<string>('');
-  const [fileData, setFileData] = useState<{
-    name: string;
-    path: string;
-    content: string;
-    parsed_doc?: any;
-  } | null>(null);
-  const [rawContent, setRawContent] = useState('');
-  const [viewMode, setViewMode] = useState<'form' | 'raw'>('form');
+interface ConfigPageProps {
+  activeProfile: string;
+}
+
+export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
+  const [subTab, setSubTab] = useState<'config' | 'prompts' | 'secrets'>('config');
+
+  // Config files state
+  const [configFiles, setConfigFiles] = useState<ProfileConfigFile[]>([]);
+  const [selectedConfigFile, setSelectedConfigFile] = useState<string>('');
+  const [configContent, setConfigContent] = useState<string>('');
+
+  // Prompts state
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [selectedPrompt, setSelectedPrompt] = useState<string>('');
+  const [promptContent, setPromptContent] = useState<string>('');
+
+  // Secrets state
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
-  useEffect(() => {
-    loadFiles();
-  }, []);
-
-  const loadFiles = async () => {
+  const loadData = useCallback(async () => {
+    if (!activeProfile) return;
     try {
-      const list = await api.getConfigFiles();
-      setFiles(list);
-      if (list.length > 0 && !selectedFile) {
-        setSelectedFile(list[0].name);
-        loadFileContent(list[0].name);
+      setMessage(null);
+      const [cfgData, promptData] = await Promise.all([
+        api.getProfileConfig(activeProfile),
+        api.getProfilePrompts(activeProfile).catch(() => ({ profile_id: activeProfile, prompts: {} })),
+      ]);
+
+      setConfigFiles(cfgData.files);
+      setSecrets(cfgData.secrets || {});
+      if (cfgData.files.length > 0) {
+        const initialFile = cfgData.files.find((f) => f.name === selectedConfigFile) || cfgData.files[0];
+        setSelectedConfigFile(initialFile.name);
+        setConfigContent(initialFile.content);
+      }
+
+      const promptMap: Record<string, string> = promptData.prompts || {};
+      setPrompts(promptMap);
+      const promptKeys = Object.keys(promptMap);
+      if (promptKeys.length > 0) {
+        const initialPrompt = promptKeys.includes(selectedPrompt) ? selectedPrompt : promptKeys[0];
+        setSelectedPrompt(initialPrompt);
+        setPromptContent(promptMap[initialPrompt] || '');
       }
     } catch (err: any) {
-      console.error(err);
+      setMessage({ text: `Không thể tải cấu hình: ${err.message}`, isError: true });
+    }
+  }, [activeProfile]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleSelectConfigFile = (name: string) => {
+    setSelectedConfigFile(name);
+    const f = configFiles.find((file) => file.name === name);
+    if (f) {
+      setConfigContent(f.content);
     }
   };
 
-  const loadFileContent = async (name: string) => {
-    try {
-      setSelectedFile(name);
-      setMessage(null);
-      const data = await api.getConfigFile(name);
-      setFileData(data);
-      setRawContent(data.content);
-    } catch (err: any) {
-      setMessage({ text: `Không thể đọc file: ${err.message}`, isError: true });
-    }
+  const handleSelectPrompt = (name: string) => {
+    setSelectedPrompt(name);
+    setPromptContent(prompts[name] || '');
   };
 
-  const handleSaveRaw = async () => {
+  const handleSaveConfig = async () => {
+    if (!activeProfile) {
+      alert('Hãy chọn profile trước khi thao tác');
+      return;
+    }
     try {
       setIsSaving(true);
       setMessage(null);
-      await api.updateConfigFile(selectedFile, rawContent);
-      setMessage({ text: `Đã lưu cấu hình '${selectedFile}' thành công!`, isError: false });
-      loadFileContent(selectedFile);
+      await api.updateProfileConfig(activeProfile, {
+        filename: selectedConfigFile,
+        content: configContent,
+      });
+      setMessage({
+        text: `Đã cập nhật cấu hình '${selectedConfigFile}' thành công! (Git commit tự động)`,
+        isError: false,
+      });
+      loadData();
     } catch (err: any) {
-      setMessage({ text: `Lưu thất bại: ${err.message}`, isError: true });
+      setMessage({ text: `Lưu cấu hình thất bại: ${err.message}`, isError: true });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSavePrompt = async () => {
+    if (!activeProfile) {
+      alert('Hãy chọn profile trước khi thao tác');
+      return;
+    }
+    try {
+      setIsSaving(true);
+      setMessage(null);
+      await api.updateProfilePrompts(activeProfile, {
+        name: selectedPrompt,
+        content: promptContent,
+      });
+      setMessage({
+        text: `Đã cập nhật prompt '${selectedPrompt}' thành công!`,
+        isError: false,
+      });
+      loadData();
+    } catch (err: any) {
+      setMessage({ text: `Lưu prompt thất bại: ${err.message}`, isError: true });
     } finally {
       setIsSaving(false);
     }
@@ -71,14 +133,67 @@ export const ConfigPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h2 className="text-xl font-bold text-white tracking-wide">
-          Quản Lý Cấu Hình Hệ Thống (Config Bundle)
-        </h2>
-        <p className="text-xs text-slate-400 mt-1">
-          Xem và chỉnh sửa các file cấu hình sản xuất được bảo vệ an toàn với kiểm tra xác thực cú pháp.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center space-x-2">
+            <h2 className="text-xl font-bold text-white tracking-wide">
+              Quản Lý Cấu Hình & Prompts
+            </h2>
+            {activeProfile && (
+              <span className="px-2 py-0.5 rounded text-xs font-semibold uppercase bg-sky-500/10 text-sky-400 border border-sky-500/20">
+                {activeProfile.toUpperCase()}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            Chỉnh sửa file cấu hình TOML, Markdown prompts và kiểm tra tình trạng biến môi trường bảo mật của profile.
+          </p>
+        </div>
+
+        {/* SubTab Switcher */}
+        <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1 self-start">
+          <button
+            onClick={() => setSubTab('config')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center space-x-1.5 ${
+              subTab === 'config'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileCode className="w-3.5 h-3.5" />
+            <span>Cấu hình TOML</span>
+          </button>
+          <button
+            onClick={() => setSubTab('prompts')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center space-x-1.5 ${
+              subTab === 'prompts'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>System Prompts</span>
+          </button>
+          <button
+            onClick={() => setSubTab('secrets')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center space-x-1.5 ${
+              subTab === 'secrets'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Biến Bảo Mật (Secrets)</span>
+          </button>
+        </div>
       </div>
+
+      {!activeProfile && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center space-x-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Hãy chọn profile trước khi thao tác cấu hình hoặc chỉnh sửa prompts.</span>
+        </div>
+      )}
 
       {message && (
         <div
@@ -97,141 +212,170 @@ export const ConfigPage: React.FC = () => {
         </div>
       )}
 
-      {/* Main Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* Left Files List */}
-        <div className="lg:col-span-1 bg-slate-900/70 border border-slate-800 rounded-xl p-3 space-y-1.5 self-start">
-          <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Files Cấu Hình ({files.length})
-          </div>
-          {files.map((f) => (
-            <button
-              key={f.name}
-              onClick={() => loadFileContent(f.name)}
-              className={`w-full text-left p-2.5 rounded-lg text-xs transition flex flex-col space-y-1 ${
-                selectedFile === f.name
-                  ? 'bg-sky-600 text-white font-semibold shadow-sm'
-                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center space-x-2">
-                <FileCode className="w-4 h-4 shrink-0" />
-                <span className="truncate">{f.title || f.name}</span>
-              </div>
-              <span className="text-[11px] opacity-75 font-mono truncate pl-6">
-                {f.path}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {/* Right Editor / Form Area */}
-        <div className="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden flex flex-col shadow-sm">
-          {fileData ? (
-            <div className="flex-1 flex flex-col">
-              {/* Header Bar */}
-              <div className="p-4 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-sm font-bold text-white font-mono">
-                    {fileData.path}
-                  </h3>
-                  {fileData.parsed_doc?.summary && (
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {fileData.parsed_doc.summary}
-                    </p>
-                  )}
+      {/* Content based on subTab */}
+      {subTab === 'config' && (
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+          {/* Left Files List */}
+          <div className="lg:col-span-1 bg-slate-900/70 border border-slate-800 rounded-xl p-3 space-y-1.5 self-start">
+            <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Files Cấu Hình ({configFiles.length})
+            </div>
+            {configFiles.map((f) => (
+              <button
+                key={f.name}
+                onClick={() => handleSelectConfigFile(f.name)}
+                className={`w-full text-left p-2.5 rounded-lg text-xs transition flex flex-col space-y-1 ${
+                  selectedConfigFile === f.name
+                    ? 'bg-sky-600 text-white font-semibold shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center space-x-2">
+                  <FileCode className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{f.name}</span>
                 </div>
+                <span className="text-[11px] opacity-75 font-mono truncate pl-6">
+                  {f.size} bytes
+                </span>
+              </button>
+            ))}
+          </div>
 
-                <div className="flex items-center space-x-3">
-                  {fileData.parsed_doc && (
-                    <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
-                      <button
-                        onClick={() => setViewMode('form')}
-                        className={`px-3 py-1 rounded text-xs font-medium transition ${
-                          viewMode === 'form'
-                            ? 'bg-sky-600 text-white shadow-sm'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Thông số
-                      </button>
-                      <button
-                        onClick={() => setViewMode('raw')}
-                        className={`px-3 py-1 rounded text-xs font-medium transition ${
-                          viewMode === 'raw'
-                            ? 'bg-sky-600 text-white shadow-sm'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Mã nguồn
-                      </button>
-                    </div>
-                  )}
-
+          {/* Right Editor */}
+          <div className="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden flex flex-col shadow-sm">
+            {selectedConfigFile ? (
+              <div className="flex-1 flex flex-col">
+                <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-4">
+                  <span className="text-sm font-bold text-white font-mono">
+                    config/profiles/{activeProfile}/{selectedConfigFile}
+                  </span>
                   <button
-                    onClick={handleSaveRaw}
-                    disabled={isSaving}
-                    className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center space-x-1.5 shadow-sm"
+                    onClick={handleSaveConfig}
+                    disabled={!activeProfile || isSaving}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white transition flex items-center space-x-1.5 shadow-sm"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'Đang lưu...' : 'Lưu File'}</span>
+                    <span>{isSaving ? 'Đang xác thực & lưu...' : 'Lưu File Cấu Hình'}</span>
                   </button>
                 </div>
+                <textarea
+                  rows={24}
+                  value={configContent}
+                  onChange={(e) => setConfigContent(e.target.value)}
+                  disabled={!activeProfile}
+                  className="w-full h-full bg-slate-950 p-5 font-mono text-xs text-slate-200 focus:outline-none resize-none leading-relaxed"
+                  spellCheck={false}
+                />
               </div>
-
-              {/* Form Mode */}
-              {viewMode === 'form' && fileData.parsed_doc ? (
-                <div className="p-5 space-y-4 overflow-y-auto max-h-[600px]">
-                  <div className="space-y-4">
-                    {fileData.parsed_doc.parameters.map((param: any) => (
-                      <div
-                        key={param.key}
-                        className="p-4 bg-slate-950/60 rounded-xl border border-slate-800/80 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <div className="font-mono text-xs font-bold text-sky-400">
-                              {param.key}
-                            </div>
-                            {param.doc && (
-                              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                                {param.doc}
-                              </p>
-                            )}
-                          </div>
-                          <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-slate-800 text-slate-400">
-                            {param.value_type}
-                          </span>
-                        </div>
-                        <div className="font-mono text-xs text-slate-200 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                          {typeof param.value === 'object'
-                            ? JSON.stringify(param.value)
-                            : String(param.value)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                /* Raw Editor Mode */
-                <div className="flex-1 flex flex-col">
-                  <textarea
-                    rows={24}
-                    value={rawContent}
-                    onChange={(e) => setRawContent(e.target.value)}
-                    className="w-full h-full bg-slate-950 p-5 font-mono text-xs text-slate-200 focus:outline-none resize-none leading-relaxed"
-                    spellCheck={false}
-                  />
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="p-12 text-center text-slate-500 text-sm">
-              Chọn một file cấu hình bên trái để xem nội dung.
-            </div>
-          )}
+            ) : (
+              <div className="p-12 text-center text-slate-500 text-sm">
+                Chọn một file cấu hình bên trái để xem nội dung.
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {subTab === 'prompts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+          {/* Left Prompts List */}
+          <div className="lg:col-span-1 bg-slate-900/70 border border-slate-800 rounded-xl p-3 space-y-1.5 self-start">
+            <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              System Prompts ({Object.keys(prompts).length})
+            </div>
+            {Object.keys(prompts).map((name) => (
+              <button
+                key={name}
+                onClick={() => handleSelectPrompt(name)}
+                className={`w-full text-left p-2.5 rounded-lg text-xs transition flex flex-col space-y-1 ${
+                  selectedPrompt === name
+                    ? 'bg-sky-600 text-white font-semibold shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center space-x-2">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{name}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Right Prompt Editor */}
+          <div className="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden flex flex-col shadow-sm">
+            {selectedPrompt ? (
+              <div className="flex-1 flex flex-col">
+                <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-4">
+                  <span className="text-sm font-bold text-white font-mono">
+                    config/profiles/{activeProfile}/prompts/{selectedPrompt}
+                  </span>
+                  <button
+                    onClick={handleSavePrompt}
+                    disabled={!activeProfile || isSaving}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white transition flex items-center space-x-1.5 shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSaving ? 'Đang lưu...' : 'Lưu Prompt'}</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={24}
+                  value={promptContent}
+                  onChange={(e) => setPromptContent(e.target.value)}
+                  disabled={!activeProfile}
+                  className="w-full h-full bg-slate-950 p-5 font-mono text-xs text-slate-200 focus:outline-none resize-none leading-relaxed"
+                  spellCheck={false}
+                />
+              </div>
+            ) : (
+              <div className="p-12 text-center text-slate-500 text-sm">
+                Chọn một prompt bên trái để xem và chỉnh sửa.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'secrets' && (
+        <div className="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm p-6 space-y-4">
+          <div className="flex items-center space-x-2">
+            <Lock className="w-5 h-5 text-sky-400" />
+            <h3 className="text-sm font-bold text-white tracking-wide">
+              Trạng Thái Biến Môi Trường Bí Mật (Secrets Status)
+            </h3>
+          </div>
+          <p className="text-xs text-slate-400">
+            Theo nguyên tắc an toàn MBI, API chỉ hiển thị trạng thái cấu hình (configured/missing) và không bao giờ tiết lộ hoặc cho phép sửa trực tiếp giá trị bí mật qua web console.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+            {Object.entries(secrets).map(([key, state]) => (
+              <div
+                key={key}
+                className="p-4 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-between"
+              >
+                <div className="font-mono text-xs text-slate-200 truncate pr-2">
+                  {key}
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider ${
+                    state === 'configured'
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                  }`}
+                >
+                  {state}
+                </span>
+              </div>
+            ))}
+            {Object.keys(secrets).length === 0 && (
+              <div className="text-xs text-slate-500 py-4 col-span-full">
+                Không tìm thấy biến bí mật nào được định nghĩa cho profile này.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
