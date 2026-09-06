@@ -18,9 +18,9 @@ from mbi.application.analysis_pipeline import (
     SynthesisCall,
 )
 from mbi.application.stages import JsonObject, canonical_message_json
-from mbi.configuration.models import ProductionConfig
-from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult
-from mbi.errors import AnalysisError
+from mbi.configuration.models import ResilienceSettings
+from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
+from mbi.errors import AnalysisError, ConfigError
 
 _ENV_ALLOWLIST = ("PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE")
 _SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
@@ -40,8 +40,20 @@ class _Process(Protocol):
 class CodexCliAnalyzer:
     """Invoke Codex once and map its output into a JSON object."""
 
-    def __init__(self, config: ProductionConfig, *, platform: str | None = None) -> None:
-        self._config = config
+    def __init__(
+        self,
+        settings: Mapping[str, JsonValue],
+        resilience: ResilienceSettings,
+        *,
+        platform: str | None = None,
+    ) -> None:
+        try:
+            self._binary = Path(str(settings["binary"]))
+            self._model = str(settings["model"])
+            self._runtime_directory = Path(str(settings["runtime_directory"]))
+        except KeyError as error:
+            raise ConfigError(f"missing codex provider setting: {error.args[0]}") from error
+        self._timeout_seconds = resilience.codex_timeout_seconds
         self._platform = os.name if platform is None else platform
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
@@ -115,7 +127,7 @@ class CodexCliAnalyzer:
                         prompt_file = candidate
         prompt = prompt_file.read_text(encoding="utf-8").strip()
         command = (
-            self._config.providers.codex.binary.as_posix(),
+            self._binary.as_posix(),
             "exec",
             "--ephemeral",
             "--skip-git-repo-check",
@@ -124,7 +136,7 @@ class CodexCliAnalyzer:
             "--sandbox",
             "read-only",
             "--model",
-            self._config.providers.codex.model,
+            self._model,
             "--output-schema",
             str(schema_path),
             "--output-last-message",
@@ -146,7 +158,7 @@ class CodexCliAnalyzer:
                 ),
             )
             try:
-                async with asyncio.timeout(self._config.resilience.codex_timeout_seconds):
+                async with asyncio.timeout(self._timeout_seconds):
                     _, stderr = await process.communicate()
             except TimeoutError as error:
                 process.kill()
@@ -261,6 +273,7 @@ class CodexCliAnalyzer:
 
     def _child_environment(self) -> dict[str, str]:
         environment = {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}
+        environment["CODEX_HOME"] = str(self._runtime_directory)
         environment["RUST_LOG"] = "error"
         return environment
 
@@ -271,9 +284,6 @@ class CodexCliAnalyzer:
             raise AnalysisError(f"unable to restrict permissions on {path}") from error
 
     def _redact(self, value: str) -> str:
-        telegram = self._config.providers.telegram
-        for secret in (telegram.api_hash, telegram.bot_token):
-            value = value.replace(secret, "[REDACTED]")
         return _SECRET_NAME.sub("[REDACTED]", value)
 
 
@@ -304,9 +314,16 @@ class RetryingAnalysisBackend:
 class CodexAnalysisAdapter:
     """Composition-facing analyzer assembled from a transport and generic pipeline."""
 
-    def __init__(self, config: ProductionConfig) -> None:
+    def __init__(
+        self,
+        settings: Mapping[str, JsonValue],
+        resilience: ResilienceSettings,
+        _work_directory: Path,
+    ) -> None:
         self._pipeline = AnalysisPipeline(
-            RetryingAnalysisBackend(CodexCliAnalyzer(config), config.resilience.codex_max_attempts)
+            RetryingAnalysisBackend(
+                CodexCliAnalyzer(settings, resilience), resilience.codex_max_attempts
+            )
         )
 
     async def extract(

@@ -404,17 +404,6 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
         name: _string(raw, name, f"components.{name}")
         for name in ("source", "analyzer", "renderer", "publisher", "state_store", "report_store")
     }
-    allowed = {
-        "source": {"telegram"},
-        "analyzer": {"codex"},
-        "renderer": {"markdown"},
-        "publisher": {"telegram"},
-        "state_store": {"filesystem", "sqlite"},
-        "report_store": {"filesystem"},
-    }
-    for name, value in values.items():
-        if value not in allowed[name]:
-            raise ConfigValueError(f"components.{name} has unsupported component {value!r}")
     return ComponentConfig(**values)
 
 

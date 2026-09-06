@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tarfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -40,9 +41,9 @@ from mbi.composition.registry import (
     ComponentRegistry,
     StateRepositories,
 )
-from mbi.configuration.models import ProductionConfig
-from mbi.domain.models import Checkpoint, RunManifest
-from mbi.errors import StateError
+from mbi.configuration.models import ResilienceSettings, ServiceSettings, TelegramProviderConfig
+from mbi.domain.models import Checkpoint, JsonValue, RunManifest
+from mbi.errors import ConfigError, StateError
 from mbi.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
@@ -70,19 +71,22 @@ def create_builtin_registry() -> ComponentRegistry:
     registry = ComponentRegistry()
     registry.sources.register("telegram", _telegram_source)
     registry.analyzers.register("codex", _codex_analyzer)
-    registry.renderers.register("markdown", lambda _config: MarkdownReportAdapter())
+    registry.renderers.register("markdown", MarkdownReportAdapter)
     registry.publishers.register("telegram", _telegram_publisher)
     registry.state_stores.register("filesystem", _filesystem_repositories)
     registry.state_stores.register("sqlite", _sqlite_repositories)
     registry.report_stores.register("filesystem", _filesystem_report_store)
-    registry.dispatch_policies.register("immediate", lambda _config: ImmediateDispatchPolicy())
+    registry.dispatch_policies.register("immediate", lambda _service: ImmediateDispatchPolicy())
     registry.dispatch_policies.register("micro_batch", _micro_batch_policy)
     return registry
 
 
-def _telegram_publisher(config: ProductionConfig, http: aiohttp.ClientSession) -> ReportPublisher:
-    telegram = config.providers.telegram
-    resilience = config.resilience
+def _telegram_publisher(
+    settings: Mapping[str, JsonValue],
+    resilience: ResilienceSettings,
+    http: aiohttp.ClientSession,
+) -> ReportPublisher:
+    telegram = _telegram_settings(settings)
     return TelegramReportPublisher(
         telegram,
         http=http,
@@ -91,12 +95,28 @@ def _telegram_publisher(config: ProductionConfig, http: aiohttp.ClientSession) -
     )
 
 
-def _telegram_source(config: ProductionConfig) -> TelegramMessageSource:
-    return TelegramMessageSource(config.providers.telegram)
+def _telegram_source(settings: Mapping[str, JsonValue]) -> TelegramMessageSource:
+    return TelegramMessageSource(_telegram_settings(settings))
 
 
-def _codex_analyzer(config: ProductionConfig) -> Analyzer:
-    return CodexAnalysisAdapter(config)
+def _codex_analyzer(
+    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
+) -> Analyzer:
+    return CodexAnalysisAdapter(settings, resilience, work_directory)
+
+
+def _telegram_settings(settings: Mapping[str, JsonValue]) -> TelegramProviderConfig:
+    try:
+        return TelegramProviderConfig(
+            api_id=int(settings["api_id"]),
+            api_hash=str(settings["api_hash"]),
+            session=Path(str(settings["session"])),
+            source_channel=str(settings["source_channel"]),
+            bot_token=str(settings["bot_token"]),
+            destination_chat=int(settings["destination_chat"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ConfigError("invalid telegram provider settings") from error
 
 
 def _filesystem_repositories(state_dir: Path) -> StateRepositories:
@@ -190,9 +210,9 @@ def _filesystem_report_store(report_dir: Path, retention_days: int) -> ReportSto
     return FilesystemReportAdapter(report_dir, retention_days=retention_days)
 
 
-def _micro_batch_policy(config: ProductionConfig) -> MicroBatchDispatchPolicy:
+def _micro_batch_policy(service: ServiceSettings) -> MicroBatchDispatchPolicy:
     return MicroBatchDispatchPolicy(
-        timedelta(minutes=config.service.realtime.micro_batch_interval_minutes)
+        timedelta(minutes=service.realtime.micro_batch_interval_minutes)
     )
 
 

@@ -1,61 +1,55 @@
-"""Tests for profile-aware application factory and bootstrap functions."""
-
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
-from mbi.composition.application import (
-    ApplicationFactory,
-    build_profile_application,
-)
-from mbi.composition.builtins import create_builtin_registry
-from mbi.configuration.loader import load_production_config
-from mbi.configuration.profiles import DEFAULT_PROFILES
+from mbi.composition.application import build_profile_application
 from mbi.errors import ConfigError
 
+ROOT = Path(__file__).parents[2]
 ENV = {
-    "MTI_API_ID": "1",
-    "MTI_API_HASH": "hash",
-    "MTI_SOURCE_SESSION": "session",
-    "MTI_SOURCE_CHANNEL": "source",
-    "MTI_BOT_TOKEN": "token",
-    "MTI_DESTINATION_CHAT": "1",
-    "MTI_CODEX_BIN": "codex",
-    "SNI_SOURCE_CHANNEL": "sni_source",
-    "SNI_DESTINATION_CHAT": "sni_dest",
+    "MBI_TELEGRAM_API_ID": "1",
+    "MBI_TELEGRAM_API_HASH": "hash",
+    "EXAMPLE_SOURCE_SESSION": "/tmp/example.session",
+    "EXAMPLE_SOURCE_CHANNEL": "source",
+    "MBI_TELEGRAM_BOT_TOKEN": "token",
+    "EXAMPLE_DESTINATION_CHAT": "-1",
+    "MBI_CODEX_BIN": "/usr/bin/codex",
 }
 
 
-def test_factory_assigns_profile_to_application(tmp_path: Path) -> None:
-    config = load_production_config(Path("config/production.toml"), ENV)
-    profile = DEFAULT_PROFILES[0]
-    app = ApplicationFactory(create_builtin_registry(), tmp_path).create(config, profile=profile)
-
-    assert app.profile is profile
-    assert app.profile_id == "mti"
-
-
-def test_factory_default_profile_is_none(tmp_path: Path) -> None:
-    config = load_production_config(Path("config/production.toml"), ENV)
-    app = ApplicationFactory(create_builtin_registry(), tmp_path).create(config)
-
-    assert app.profile is None
-    assert app.profile_id == "mti"
+def _profile_root(tmp_path: Path) -> Path:
+    root = tmp_path / "profiles"
+    target = root / "alpha"
+    shutil.copytree(ROOT / "config" / "templates" / "profile", target)
+    manifest = (target / "profile.toml").read_text(encoding="utf-8")
+    (target / "profile.toml").write_text(
+        manifest.replace('id = "example"', 'id = "alpha"'), encoding="utf-8"
+    )
+    runtime = (target / "runtime.toml").read_text(encoding="utf-8")
+    runtime = runtime.replace("/var/lib/example", str(tmp_path / "alpha").replace("\\", "/"))
+    (target / "runtime.toml").write_text(runtime, encoding="utf-8")
+    return root
 
 
-def test_build_profile_application_mti(tmp_path: Path) -> None:
-    env = dict(ENV)
-    env["MTI_STATE_DIR"] = str(tmp_path)
-    app = build_profile_application("mti", environ=env)
+def test_application_requires_explicit_profile(tmp_path: Path) -> None:
+    app = build_profile_application("alpha", ENV, config_root=_profile_root(tmp_path))
 
-    assert app.profile is not None
-    assert app.profile.id == "mti"
-    assert app.profile_id == "mti"
-    assert app.config is not None
+    assert app.profile.id == "alpha"
+    assert app.profile_id == "alpha"
 
 
-def test_build_profile_application_unknown_raises_error() -> None:
-    with pytest.raises(ConfigError, match="unknown channel profile"):
-        build_profile_application("non_existent_profile_xyz", environ=ENV)
+def test_unknown_analyzer_fails_during_composition(tmp_path: Path) -> None:
+    root = _profile_root(tmp_path)
+    components = root / "alpha" / "components.toml"
+    components.write_text(
+        components.read_text(encoding="utf-8").replace(
+            'analyzer = "codex"', 'analyzer = "missing"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="unknown analyzer: missing"):
+        build_profile_application("alpha", ENV, config_root=root)

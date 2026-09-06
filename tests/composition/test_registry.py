@@ -22,5 +22,5 @@ def test_registry_rejects_duplicate_identifier() -> None:
 def test_registry_reports_component_path_for_unknown_identifier() -> None:
     registry: NamedRegistry[Callable[[], str]] = NamedRegistry("components.source")
 
-    with pytest.raises(ComponentResolutionError, match=r"components\.source.*missing"):
+    with pytest.raises(ComponentResolutionError, match="unknown source: missing"):
         registry.resolve("missing")

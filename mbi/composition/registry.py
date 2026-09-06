@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar, runtime_checkable
 
@@ -17,8 +18,9 @@ from mbi.application.ports import (
     ReportStore,
     RunManifestStore,
 )
-from mbi.configuration.models import ProductionConfig
-from mbi.domain.models import Checkpoint
+from mbi.configuration.models import ResilienceSettings, ServiceSettings
+from mbi.domain.models import Checkpoint, JsonValue
+from mbi.errors import ConfigError
 from mbi.runtime.dispatch import DispatchPolicy
 
 
@@ -26,7 +28,7 @@ class DuplicateComponentError(ValueError):
     """Raised when one registry key is registered more than once."""
 
 
-class ComponentResolutionError(ValueError):
+class ComponentResolutionError(ConfigError):
     """Raised when config selects an unavailable component."""
 
 
@@ -49,26 +51,33 @@ class NamedRegistry(Generic[T]):
         try:
             return self._builders[name]
         except KeyError as error:
-            raise ComponentResolutionError(
-                f"unknown component at {self._field_path}: {name!r}"
-            ) from error
+            kind = self._field_path.rsplit(".", 1)[-1]
+            raise ComponentResolutionError(f"unknown {kind}: {name}") from error
 
 
 class SourceBuilder(Protocol):
-    def __call__(self, config: ProductionConfig) -> MaintenanceMessageSource: ...
+    def __call__(self, settings: Mapping[str, JsonValue]) -> MaintenanceMessageSource: ...
 
 
 class AnalyzerBuilder(Protocol):
-    def __call__(self, config: ProductionConfig) -> Analyzer: ...
+    def __call__(
+        self,
+        settings: Mapping[str, JsonValue],
+        resilience: ResilienceSettings,
+        work_directory: Path,
+    ) -> Analyzer: ...
 
 
 class RendererBuilder(Protocol):
-    def __call__(self, config: ProductionConfig) -> ReportRenderer: ...
+    def __call__(self) -> ReportRenderer: ...
 
 
 class PublisherBuilder(Protocol):
     def __call__(
-        self, config: ProductionConfig, http: aiohttp.ClientSession
+        self,
+        settings: Mapping[str, JsonValue],
+        resilience: ResilienceSettings,
+        http: aiohttp.ClientSession,
     ) -> ReportPublisher: ...
 
 
@@ -101,7 +110,7 @@ class ReportStoreBuilder(Protocol):
 
 
 class DispatchPolicyBuilder(Protocol):
-    def __call__(self, config: ProductionConfig) -> DispatchPolicy: ...
+    def __call__(self, service: ServiceSettings) -> DispatchPolicy: ...
 
 
 class ComponentRegistry:
