@@ -166,6 +166,23 @@ export interface ProfileConfigFile {
   };
   component_values?: Record<string, string>;
   component_options?: Record<string, string[]>;
+  form_schema?: ConfigFormSchema;
+}
+
+export interface ConfigParameter {
+  key: string;
+  label: string;
+  description: string;
+  value: unknown;
+  control_type: 'select' | 'boolean' | 'integer' | 'number' | 'time' | 'string_list' | 'string';
+  required: boolean;
+  options: string[];
+}
+
+export interface ConfigFormSchema {
+  title: string;
+  summary: string;
+  parameters: ConfigParameter[];
 }
 
 export interface ProfileConfigData {

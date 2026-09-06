@@ -361,6 +361,31 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
 }
 
 
+CONFIG_FIELD_SCHEMA: dict[str, dict[str, Any]] = {
+    "service.mode": {"control_type": "select", "options": ["triggered", "realtime"], "required": True, "label": "Chế độ dịch vụ"},
+    "service.timezone": {"control_type": "string", "required": True, "label": "Múi giờ"},
+    "service.active_days": {"control_type": "string_list", "required": True, "label": "Ngày hoạt động"},
+    "service.trigger.schedule_type": {"control_type": "select", "options": ["structured"], "required": True, "label": "Kiểu lịch triggered"},
+    "service.trigger.every_minutes": {"control_type": "integer", "required": True, "label": "Chu kỳ triggered (phút)"},
+    "service.trigger.active_start": {"control_type": "time", "required": True, "label": "Giờ bắt đầu triggered"},
+    "service.trigger.active_end": {"control_type": "time", "required": True, "label": "Giờ kết thúc triggered"},
+    "service.realtime.dispatch_policy": {"control_type": "select", "options": ["micro_batch"], "required": True, "label": "Chính sách realtime"},
+    "service.realtime.micro_batch_interval_minutes": {"control_type": "integer", "required": True, "label": "Chu kỳ micro-batch (phút)"},
+    "service.realtime.active_start": {"control_type": "time", "required": True, "label": "Giờ bắt đầu realtime"},
+    "service.realtime.active_end": {"control_type": "time", "required": True, "label": "Giờ kết thúc realtime"},
+    "service.realtime.overnight_report_at": {"control_type": "time", "required": True, "label": "Giờ báo cáo qua đêm"},
+    "service.realtime.morning_report_at": {"control_type": "time", "required": True, "label": "Giờ báo cáo buổi sáng"},
+    "components.source": {"control_type": "select", "options": [], "required": True, "label": "Nguồn dữ liệu"},
+    "components.analyzer": {"control_type": "select", "options": [], "required": True, "label": "Động cơ phân tích"},
+    "components.renderer": {"control_type": "select", "options": [], "required": True, "label": "Bộ kết xuất"},
+    "components.publisher": {"control_type": "select", "options": [], "required": True, "label": "Kênh xuất bản"},
+    "components.state_store": {"control_type": "select", "options": [], "required": True, "label": "Kho trạng thái"},
+    "components.report_store": {"control_type": "select", "options": [], "required": True, "label": "Kho báo cáo"},
+    "pipeline.messages_per_batch": {"control_type": "integer", "required": True, "label": "Số tin mỗi batch"},
+    "pipeline.max_characters": {"control_type": "integer", "required": True, "label": "Số ký tự tối đa"},
+}
+
+
 @dataclass(frozen=True, slots=True)
 class TomlParamDoc:
     """Metadata and documentation for a single parameter in a TOML file."""
@@ -372,6 +397,10 @@ class TomlParamDoc:
     value: Any
     value_type: str
     raw_value: str
+    label: str
+    control_type: str
+    required: bool
+    options: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,13 +484,35 @@ def _parse_toml_value_and_type(raw_val_str: str, fallback_raw: str) -> tuple[Any
     return parsed_val, val_type
 
 
+def _inferred_control(value: Any, value_type: str) -> str:
+    if value_type == "bool":
+        return "boolean"
+    if value_type == "int":
+        return "integer"
+    if value_type == "float":
+        return "number"
+    if value_type == "list":
+        return "string_list"
+    return "string"
+
+
+def _field_metadata(key: str, value: Any, value_type: str) -> dict[str, Any]:
+    configured = CONFIG_FIELD_SCHEMA.get(key, {})
+    return {
+        "label": configured.get("label", key.rsplit(".", 1)[-1].replace("_", " ").title()),
+        "control_type": configured.get("control_type", _inferred_control(value, value_type)),
+        "required": bool(configured.get("required", False)),
+        "options": tuple(str(option) for option in configured.get("options", ())),
+    }
+
+
 def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
     """Dynamically parse structured doc comments (# @title, # @description, # @doc) from TOML."""
     title = ""
     summary = ""
     parameters: list[TomlParamDoc] = []
 
-    fallback_info = BUNDLE_DOCS.get(filename, {})
+    fallback_info = BUNDLE_DOCS.get(filename) or BUNDLE_DOCS.get(Path(filename).name, {})
     fallback_params: dict[str, str] = {
         str(k): str(d) for k, d in fallback_info.get("parameters", [])
     }
@@ -524,6 +575,7 @@ def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
             full_key = f"{current_section}.{key_name}" if current_section else key_name
             doc_text = " ".join(pending_docs) if pending_docs else fallback_params.get(full_key, "")
             pending_docs = []
+            field_metadata = _field_metadata(full_key, parsed_val, val_type)
 
             parameters.append(
                 TomlParamDoc(
@@ -534,6 +586,7 @@ def parse_toml_doc(content: str, filename: str = "") -> TomlDocStructure:
                     value=parsed_val,
                     value_type=val_type,
                     raw_value=raw_val_str,
+                    **field_metadata,
                 )
             )
             i += 1
@@ -631,6 +684,26 @@ def update_toml_parameters(content: str, updated_params: dict[str, Any]) -> str:
         i += 1
 
     return "\n".join(output_lines) + ("\n" if content.endswith("\n") else "")
+
+
+def serialize_toml_doc(doc: TomlDocStructure) -> dict[str, Any]:
+    """Return the safe typed form schema consumed by the admin console."""
+    return {
+        "title": doc.title,
+        "summary": doc.summary,
+        "parameters": [
+            {
+                "key": parameter.key,
+                "label": parameter.label,
+                "description": parameter.doc,
+                "value": parameter.value,
+                "control_type": parameter.control_type,
+                "required": parameter.required,
+                "options": list(parameter.options),
+            }
+            for parameter in doc.parameters
+        ],
+    }
 
 
 def get_bundle_file_doc(name: str, content: str | None = None) -> dict[str, Any] | None:
@@ -781,7 +854,7 @@ def resolve_profile_database(
         Path("/var/lib/mti/mti-state.sqlite") if profile_id == "mti" else None,
         Path(f"/var/lib/mbi/{profile_id}/{profile_id}-state.sqlite"),
         Path(f"/var/lib/mbi/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/mbi/mti-state.sqlite") if profile_id == "mti" else None,
+        Path("/var/lib/mbi/mti-state.sqlite") if profile_id == "mti" else None,
         sdir / profile_id / f"{profile_id}-state.sqlite",
         sdir / f"{profile_id}-state.sqlite",
         sdir / profile_id / "mti-state.sqlite",

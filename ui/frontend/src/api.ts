@@ -103,6 +103,7 @@ export const api = {
       files?: Record<string, string>;
       filename?: string;
       content?: string;
+      parameters?: Record<string, unknown>;
       component_values?: Record<string, string>;
       actor?: string;
     }

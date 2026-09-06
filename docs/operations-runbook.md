@@ -548,3 +548,40 @@ Nếu file session của user client bị vô hiệu hóa hoặc hết hạn:
 | P2 — High | Một profile lỗi pipeline, missing message ids liên tục, outbox tồn đọng | 30 phút | Tạm dừng timer của profile đó, điều tra nguyên nhân prompt/LLM, chạy retry |
 | P3 — Medium | Admin Console không truy cập được, Tailscale listener bị ngắt | 2 giờ | Khởi động lại service `mbi-admin.service`, kiểm tra trạng thái tailscaled |
 | P4 — Low | Cần bổ sung rule mới, điều chỉnh prompt trích xuất | 1 ngày làm việc | Thực hiện qua quy trình thay đổi cấu hình tiêu chuẩn trên Admin Console hoặc Git |
+
+## 27. Chỉnh cấu hình TOML qua Admin Console
+
+Tab `Cấu hình TOML` render mọi file TOML bằng form typed. Chọn file bên trái,
+đọc phần mô tả và hướng dẫn dưới từng trường, sau đó sửa giá trị trực tiếp trên
+control tương ứng. Không nhập JSON hoặc sửa cú pháp TOML trong luồng thông
+thường.
+
+### Quy trình thay đổi
+
+1. Chọn đúng profile trước khi mở tab cấu hình.
+2. Chọn file cần sửa, ví dụ `service.toml`, `runtime.toml`, `pipeline.toml`
+   hoặc `providers.toml`.
+3. Kiểm tra dấu `*`: đó là trường bắt buộc. Dropdown chỉ chứa lựa chọn hợp lệ
+   của profile hoặc ComponentRegistry.
+4. Với list, nhập mỗi giá trị trên một dòng; với thời gian dùng time control;
+   với số dùng numeric control.
+5. Bấm `Lưu File Cấu Hình`.
+6. Xác nhận thông báo `deployment_state = pending`. Thay đổi đã được commit và
+   validate nhưng chưa tự động thay đổi systemd runtime.
+7. Khi đã sẵn sàng áp dụng, chạy operation `sync` theo quy trình rollout.
+8. Kiểm tra `systemctl status`, bundle hash và log service sau khi sync.
+
+### Thêm field cấu hình mới
+
+Developer sửa TOML và thêm `@doc` trước key. Với key scalar/list thông thường,
+renderer tự suy ra control. Chỉ sửa `ui/_lib/config_bundle.py` khi cần dropdown,
+requiredness hoặc kiểu control đặc biệt; không sửa `ConfigPage` cho từng file.
+Sau đó chạy test parser/API và build frontend.
+
+### Giới hạn an toàn
+
+- Không nhập secret thật vào form hoặc commit secret vào TOML.
+- Không đổi `runtime.state_directory`, database path hoặc mode production nếu
+  chưa có kế hoạch rollback và cửa sổ triển khai.
+- Nếu API trả lỗi validation, không cố ép lưu bằng raw text; sửa giá trị theo
+  thông báo lỗi rồi gửi lại.

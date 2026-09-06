@@ -8,23 +8,18 @@ import {
   FileText,
   AlertTriangle,
   Lock,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { ProfileConfigFile } from '../types';
 import { api } from '../api';
+import { ConfigFieldEditor } from '../components/ConfigFieldEditor';
 
 interface ConfigPageProps {
   activeProfile: string;
 }
 
-const componentLabels: Record<string, string> = {
-  source: 'Nguồn dữ liệu',
-  analyzer: 'Động cơ phân tích AI',
-  renderer: 'Bộ kết xuất báo cáo',
-  publisher: 'Kênh xuất bản',
-  state_store: 'Kho checkpoint/trạng thái',
-  report_store: 'Kho lưu báo cáo',
-};
+const valuesFromFile = (file: ProfileConfigFile) => Object.fromEntries(
+  (file.form_schema?.parameters || []).map((parameter) => [parameter.key, parameter.value])
+);
 
 export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
   const [subTab, setSubTab] = useState<'config' | 'prompts' | 'secrets'>('config');
@@ -33,7 +28,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
   const [configFiles, setConfigFiles] = useState<ProfileConfigFile[]>([]);
   const [selectedConfigFile, setSelectedConfigFile] = useState<string>('');
   const [configContent, setConfigContent] = useState<string>('');
-  const [componentValues, setComponentValues] = useState<Record<string, string>>({});
+  const [parameterValues, setParameterValues] = useState<Record<string, unknown>>({});
 
   // Prompts state
   const [prompts, setPrompts] = useState<Record<string, string>>({});
@@ -61,7 +56,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
         const initialFile = cfgData.files.find((f) => f.name === selectedConfigFile) || cfgData.files[0];
         setSelectedConfigFile(initialFile.name);
         setConfigContent(initialFile.content);
-        setComponentValues(initialFile.component_values || {});
+        setParameterValues(valuesFromFile(initialFile));
       }
 
       const promptMap: Record<string, string> = promptData.prompts || {};
@@ -86,7 +81,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
     const f = configFiles.find((file) => file.name === name);
     if (f) {
       setConfigContent(f.content);
-      setComponentValues(f.component_values || {});
+      setParameterValues(valuesFromFile(f));
     }
   };
 
@@ -103,8 +98,9 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
     try {
       setIsSaving(true);
       setMessage(null);
-      await api.updateProfileConfig(activeProfile, selectedConfigFile === 'components.toml'
-        ? { filename: selectedConfigFile, content: configContent, component_values: componentValues }
+      const selectedFile = configFiles.find((file) => file.name === selectedConfigFile);
+      await api.updateProfileConfig(activeProfile, selectedFile?.form_schema
+        ? { filename: selectedConfigFile, parameters: parameterValues }
         : { filename: selectedConfigFile, content: configContent });
       setMessage({
         text: `Đã cập nhật cấu hình '${selectedConfigFile}' thành công! (Git commit tự động)`,
@@ -281,13 +277,12 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
                     {configFiles.find((file) => file.name === selectedConfigFile)?.metadata?.description}
                   </div>
                 )}
-                {selectedConfigFile === 'components.toml' && configFiles.find((file) => file.name === selectedConfigFile)?.component_options ? (
-                  <ComponentSelector
-                    values={componentValues}
-                    options={configFiles.find((file) => file.name === selectedConfigFile)?.component_options || {}}
-                    docs={configFiles.find((file) => file.name === selectedConfigFile)?.metadata?.docs || {}}
+                {configFiles.find((file) => file.name === selectedConfigFile)?.form_schema ? (
+                  <ConfigFieldEditor
+                    schema={configFiles.find((file) => file.name === selectedConfigFile)?.form_schema!}
+                    values={parameterValues}
                     disabled={!activeProfile || isSaving}
-                    onChange={(key, value) => setComponentValues({ ...componentValues, [key]: value })}
+                    onChange={(key, value) => setParameterValues({ ...parameterValues, [key]: value })}
                   />
                 ) : (
                   <textarea
@@ -412,31 +407,3 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
     </div>
   );
 };
-
-const ComponentSelector: React.FC<{
-  values: Record<string, string>;
-  options: Record<string, string[]>;
-  docs: Record<string, string>;
-  disabled: boolean;
-  onChange: (key: string, value: string) => void;
-}> = ({ values, options, docs, disabled, onChange }) => (
-  <div className="grid flex-1 grid-cols-1 content-start gap-4 bg-slate-950/40 p-5 md:grid-cols-2">
-    {Object.entries(options).map(([key, choices]) => (
-      <label key={key} className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <span className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-          <SlidersHorizontal className="h-4 w-4 text-sky-400" />
-          {componentLabels[key] || key}
-        </span>
-        <span className="mt-2 block text-xs leading-relaxed text-slate-400">{docs[key] || 'Chọn implementation đã đăng ký trong ComponentRegistry.'}</span>
-        <select
-          value={values[key] || ''}
-          disabled={disabled}
-          onChange={(event) => onChange(key, event.target.value)}
-          className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500 disabled:opacity-50"
-        >
-          {choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-        </select>
-      </label>
-    ))}
-  </div>
-);

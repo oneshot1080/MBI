@@ -492,6 +492,40 @@ Mọi mutation trả về `commit`, `bundle_hash` và `deployment_state = "pendi
 Không có màn hình nào được phép sửa secret; secret chỉ được kiểm tra trạng thái
 và thay đổi bằng SSH trên server.
 
+### Config bundle schema-driven UI
+
+Mọi file TOML trong profile bundle được hiển thị qua cùng một pipeline:
+
+```text
+TOML + @doc comments
+  → ui/_lib/config_bundle.py:parse_toml_doc
+  → ConfigFormSchema từ API
+  → React ConfigFieldEditor
+  → typed parameters
+  → update_toml_parameters (giữ comment/layout)
+  → ProfileConfigTransaction
+  → application validation
+  → deployment_state = pending
+```
+
+`components.toml` không còn là ngoại lệ kiến trúc. Các lựa chọn implementation
+của component vẫn được lấy động từ `ComponentRegistry`, còn các file khác dùng
+kiểu giá trị đã parse, metadata `@doc` và `CONFIG_FIELD_SCHEMA` để chọn control.
+Frontend không tự dựng TOML và không yêu cầu operator nhập JSON.
+
+Khi thêm một key cấu hình:
+
+1. Thêm key và `# @doc:` vào đúng file TOML.
+2. Nếu key là enum, có requiredness đặc biệt hoặc cần control riêng, thêm schema
+   entry trong `CONFIG_FIELD_SCHEMA`.
+3. Nếu chỉ là string, number, boolean hoặc list chuẩn, dùng type inference.
+4. Bổ sung test parser/API nếu key ảnh hưởng contract.
+5. UI tự hiển thị field sau khi API trả `form_schema`.
+
+API vẫn giữ nhánh nhận raw `content` cho script bảo trì hiện hữu; Config UI chỉ
+gửi `parameters` typed. Secrets không thuộc form schema và vẫn do system admin
+quản lý qua environment file trên server.
+
 Trước khi xoá, UI gọi `GET /api/profiles/{id}/delete-preflight`. Endpoint này
 chỉ đọc và trả về unit active/enabled, backup directory và các runtime path sẽ
 được giữ lại. Sau khi người quản trị xác nhận, transaction mới dừng/vô hiệu

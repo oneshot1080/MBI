@@ -124,6 +124,24 @@ def test_update_toml_parameters_preserves_comments_and_structure() -> None:
     assert parsed["service"]["active_days"] == ["monday", "tuesday", "saturday"]
 
 
+def test_toml_doc_exposes_typed_form_schema() -> None:
+    root = Path(__file__).resolve().parents[2]
+    content = (root / "config" / "service.toml").read_text(encoding="utf-8")
+    schema = config_bundle.serialize_toml_doc(
+        config_bundle.parse_toml_doc(content, "service.toml")
+    )
+
+    mode = next(item for item in schema["parameters"] if item["key"] == "service.mode")
+    days = next(item for item in schema["parameters"] if item["key"] == "service.active_days")
+    start = next(item for item in schema["parameters"] if item["key"] == "service.trigger.active_start")
+    assert mode["control_type"] == "select"
+    assert mode["required"] is True
+    assert mode["options"] == ["triggered", "realtime"]
+    assert days["control_type"] == "string_list"
+    assert days["value"] == ["monday", "tuesday", "wednesday", "thursday", "friday"]
+    assert start["control_type"] == "time"
+
+
 def test_parse_and_update_rules_toml_with_array_of_tables() -> None:
     root = Path(__file__).resolve().parents[2]
     rules_content = (root / "config" / "profiles" / "mti" / "rules.toml").read_text(

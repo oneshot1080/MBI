@@ -179,6 +179,12 @@ async def test_config_api_never_returns_secret_values(client: AsgiClient) -> Non
     assert "MTI_BOT_TOKEN" in secrets
     assert secrets["MTI_BOT_TOKEN"] in {"configured", "missing"}
 
+    sni_response = await client.get("/api/profiles/sni/config")
+    assert sni_response.status_code == 200
+    for file in sni_response.json()["files"]:
+        if file["name"].endswith(".toml"):
+            assert file["form_schema"]["parameters"]
+
 
 @pytest.mark.asyncio
 async def test_operations_run_validation(client: AsgiClient) -> None:
@@ -302,6 +308,10 @@ async def test_profile_create_and_delete_lifecycle(
         assert components["metadata"]["title"]
         assert components["metadata"]["docs"]["analyzer"]
         assert "codex" in components["component_options"]["analyzer"]
+        service = next(item for item in config_resp.json()["files"] if item["name"] == "service.toml")
+        mode = next(item for item in service["form_schema"]["parameters"] if item["key"] == "service.mode")
+        assert mode["control_type"] == "select"
+        assert mode["options"] == ["triggered", "realtime"]
 
         component_update = await client.put(
             "/api/profiles/gamma/config",
@@ -313,6 +323,19 @@ async def test_profile_create_and_delete_lifecycle(
         )
         assert component_update.status_code == 200
         assert component_update.json()["deployment_state"] == "pending"
+
+        typed_update = await client.put(
+            "/api/profiles/gamma/config",
+            json={"filename": "service.toml", "parameters": {"service.mode": "realtime"}},
+        )
+        assert typed_update.status_code == 200, typed_update.json()
+        assert 'mode = "realtime"' in (gamma_dir / "service.toml").read_text(encoding="utf-8")
+
+        invalid_update = await client.put(
+            "/api/profiles/gamma/config",
+            json={"filename": "service.toml", "parameters": {"service.mode": "invalid"}},
+        )
+        assert invalid_update.status_code == 400
 
         preflight = await client.get("/api/profiles/gamma/delete-preflight")
         assert preflight.status_code == 200

@@ -17,6 +17,7 @@ from mbi_api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
 )
+from ui._lib.config_bundle import parse_toml_doc, serialize_toml_doc, update_toml_parameters
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
@@ -74,6 +75,58 @@ def _update_component_document(content: str, values: dict[str, Any]) -> str:
             raise ValueError(f"components.{key} is not present in components.toml")
     tomllib.loads(updated)
     return updated
+
+
+def _form_schema(filename: str, content: str) -> dict[str, Any]:
+    schema = serialize_toml_doc(parse_toml_doc(content, filename))
+    if filename == "components.toml":
+        options = _component_options()
+        for parameter in schema["parameters"]:
+            field = parameter["key"].split(".")[-1]
+            if parameter["key"].startswith("components."):
+                parameter["options"] = options.get(field, [])
+    return schema
+
+
+def _validate_parameter_updates(filename: str, content: str, parameters: dict[str, Any]) -> str:
+    schema = _form_schema(filename, content)
+    fields = {field["key"]: field for field in schema["parameters"]}
+    unknown = set(parameters) - set(fields)
+    if unknown:
+        raise ValueError(f"Unsupported configuration fields: {', '.join(sorted(unknown))}")
+    for key, value in parameters.items():
+        field = fields[key]
+        control_type = field["control_type"]
+        options = field["options"]
+        if control_type == "select" and value not in options:
+            raise ValueError(f"{key} must be one of: {', '.join(options)}")
+        if control_type == "boolean" and not isinstance(value, bool):
+            raise ValueError(f"{key} must be boolean")
+        if control_type == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+            raise ValueError(f"{key} must be an integer")
+        if control_type == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise ValueError(f"{key} must be numeric")
+        if control_type == "string_list" and (
+            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+        ):
+            raise ValueError(f"{key} must be a list of strings")
+        if control_type in {"string", "time"} and not isinstance(value, str):
+            raise ValueError(f"{key} must be a string")
+    updated = update_toml_parameters(content, parameters)
+    tomllib.loads(updated)
+    return updated
+
+
+def _build_typed_config_change(profile_id: str, filename: Any, parameters: Any) -> str:
+    if not isinstance(filename, str) or not isinstance(parameters, dict):
+        raise ValueError("filename must be a string and parameters must be an object")
+    profile_root = (_PROFILES_DIR / profile_id).resolve()
+    current = (profile_root / filename).resolve()
+    if profile_root not in current.parents:
+        raise ValueError("Invalid configuration filename")
+    if not current.is_file() or current.suffix != ".toml":
+        raise FileNotFoundError(f"TOML file '{filename}' not found")
+    return _validate_parameter_updates(filename, current.read_text(encoding="utf-8"), parameters)
 
 
 def _read_env_files() -> dict[str, str]:
@@ -138,6 +191,8 @@ async def get_profile_config(request: Request) -> JSONResponse:
                         "content": content,
                         "metadata": metadata,
                     }
+                if file_path.suffix == ".toml":
+                    item["form_schema"] = _form_schema(rel_name, content)
                 if rel_name == "components.toml":
                     try:
                         item["component_values"] = tomllib.loads(content).get("components", {})
@@ -188,6 +243,15 @@ async def update_profile_config(request: Request) -> JSONResponse:
 
     if "files" in body and isinstance(body["files"], dict):
         changes.update(body["files"])
+    elif "filename" in body and "parameters" in body:
+        try:
+            changes[body["filename"]] = _build_typed_config_change(
+                profile_id, body["filename"], body["parameters"]
+            )
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
     elif "filename" in body and "content" in body:
         filename = body["filename"]
         content = body["content"]

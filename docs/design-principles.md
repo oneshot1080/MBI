@@ -369,3 +369,28 @@ Tốc độ phát triển quan trọng. Không cần tạo abstraction, mock ho�
 - khả năng xác định mode/lịch active.
 
 Đây là ranh giới giữa “test vừa đủ” và “bỏ guardrail production”.
+
+## 14. Schema-driven configuration
+
+Config UI là adapter của configuration contract, không phải nơi tự định nghĩa
+nghiệp vụ. TOML và application loader vẫn là nguồn sự thật; `config_bundle.py`
+chỉ cung cấp metadata, kiểu control, requiredness và lựa chọn an toàn để UI có
+thể render nhất quán.
+
+Nguyên tắc áp dụng:
+
+- Một renderer `ConfigFieldEditor` phục vụ mọi file TOML.
+- Metadata `@title`, `@description`, `@doc` là tài liệu hiển thị cho operator.
+- Enum phải có options rõ ràng; options của component lấy từ registry, không
+  hard-code lại ở React.
+- Frontend gửi giá trị typed; backend kiểm tra key, type, options và profile
+  path trước khi transaction.
+- `update_toml_parameters` thay giá trị tại chỗ để giữ comment và layout.
+- Profile không được nhìn thấy field/option chỉ tồn tại ở profile khác.
+
+### Khi nào cần mở rộng schema
+
+Nếu key mới chỉ là string, integer, number, boolean hoặc list string, parser có
+thể tự suy ra control. Nếu key có tập lựa chọn hữu hạn, bắt buộc đặc biệt, hoặc
+cần control như `time`, phải thêm một entry vào `CONFIG_FIELD_SCHEMA` và test
+contract tương ứng. Không tạo component UI riêng cho từng file cấu hình.
