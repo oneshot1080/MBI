@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from mbi.configuration.discovery import discover_profiles
-from ui._lib.config_bundle import resolve_state_dir
+from ui._lib.config_bundle import resolve_profile_database, resolve_state_dir
 
 
 @dataclass
@@ -363,13 +363,23 @@ def _read_state_json_checkpoint(state_json: Path) -> tuple[str, str] | None:
 
 
 def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, str]:
+    db_file = resolve_profile_database(profile_id, state_dir=state_dir)
+    if db_file and db_file.is_file():
+        res = _query_sqlite_checkpoint(db_file)
+        if res is not None:
+            return res
+
     candidate_dbs = []
     if profile_id != "mti":
         candidate_dbs.append(state_dir / profile_id / "mti-state.sqlite")
         candidate_dbs.append(state_dir / f"{profile_id}-state.sqlite")
         candidate_dbs.append(state_dir / profile_id / f"{profile_id}-state.sqlite")
+        candidate_dbs.append(Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"))
+        candidate_dbs.append(Path(f"/var/lib/{profile_id}-state.sqlite"))
     else:
         candidate_dbs.append(state_dir / "mti-state.sqlite")
+        candidate_dbs.append(Path("/var/lib/mti-state.sqlite"))
+        candidate_dbs.append(Path("/var/lib/mti/mti-state.sqlite"))
 
     for db_file in candidate_dbs:
         res = _query_sqlite_checkpoint(db_file)
@@ -380,8 +390,10 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
     if profile_id != "mti":
         candidate_jsons.append(state_dir / profile_id / "state.json")
         candidate_jsons.append(state_dir / f"state_{profile_id}.json")
+        candidate_jsons.append(Path(f"/var/lib/{profile_id}/work/state.json"))
     else:
         candidate_jsons.append(state_dir / "state.json")
+        candidate_jsons.append(Path("/var/lib/mti/work/state.json"))
 
     for state_json in candidate_jsons:
         res = _read_state_json_checkpoint(state_json)

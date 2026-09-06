@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ui._lib.config_bundle import resolve_state_dir
+from ui._lib.config_bundle import (
+    resolve_profile_database,
+    resolve_profile_reports_dir,
+    resolve_state_dir,
+)
 from ui._lib.redaction import redact_text
 from ui._lib.secrets import SECRET_NAMES
 from ui._lib.state_browser import list_markdown_files, read_markdown_text
@@ -47,6 +51,9 @@ class ReportFile:
 
 def _resolve_database_path(profile_id: str = "mti") -> Path:
     """Resolve SQLite database path for a given profile."""
+    resolved = resolve_profile_database(profile_id)
+    if resolved is not None:
+        return resolved
     state_dir = resolve_state_dir("", os.environ)
     if profile_id != "mti":
         candidate_dbs = [
@@ -61,10 +68,7 @@ def _resolve_database_path(profile_id: str = "mti") -> Path:
 
 def _resolve_reports_dir(profile_id: str = "mti") -> Path:
     """Resolve reports directory for a given profile."""
-    state_dir = resolve_state_dir("", os.environ)
-    if profile_id != "mti":
-        return state_dir / profile_id / "reports"
-    return state_dir / "reports"
+    return resolve_profile_reports_dir(profile_id)
 
 
 def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:

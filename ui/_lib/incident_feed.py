@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ui._lib.config_bundle import resolve_state_dir
+from ui._lib.config_bundle import resolve_profile_database, resolve_state_dir
 
 _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "production.toml"
 
@@ -558,18 +558,20 @@ def load_incident_cards(
     Guaranteed fail-safe: never raises an uncaught exception, returns empty list on error.
     """
     if database_path is None:
-        state_dir = resolve_state_dir("", os.environ)
-        if profile_id != "mti":
-            candidate_dbs = [
-                state_dir / profile_id / "mti-state.sqlite",
-                state_dir / f"{profile_id}-state.sqlite",
-            ]
-            database_path = next(
-                (p for p in candidate_dbs if p.exists()),
-                state_dir / profile_id / "mti-state.sqlite",
-            )
-        else:
-            database_path = state_dir / "mti-state.sqlite"
+        database_path = resolve_profile_database(profile_id)
+        if database_path is None:
+            state_dir = resolve_state_dir("", os.environ)
+            if profile_id != "mti":
+                candidate_dbs = [
+                    state_dir / profile_id / "mti-state.sqlite",
+                    state_dir / f"{profile_id}-state.sqlite",
+                ]
+                database_path = next(
+                    (p for p in candidate_dbs if p.exists()),
+                    state_dir / profile_id / "mti-state.sqlite",
+                )
+            else:
+                database_path = state_dir / "mti-state.sqlite"
 
     if not database_path.exists():
         return []
@@ -794,18 +796,20 @@ def get_source_and_vendor_status(
             result["analyzer_model"] = codex.get("model", "gpt-5.6-luna")
             result["analyzer_binary"] = codex.get("binary", "")
 
-        state_dir = resolve_state_dir("", os.environ)
-        if profile_id != "mti":
-            candidate_dbs = [
-                state_dir / profile_id / "mti-state.sqlite",
-                state_dir / f"{profile_id}-state.sqlite",
-            ]
-            target_db = next(
-                (p for p in candidate_dbs if p.exists()),
-                state_dir / profile_id / "mti-state.sqlite",
-            )
-        else:
-            target_db = state_dir / "mti-state.sqlite"
+        target_db = resolve_profile_database(profile_id)
+        if target_db is None or not target_db.exists():
+            state_dir = resolve_state_dir("", os.environ)
+            if profile_id != "mti":
+                candidate_dbs = [
+                    state_dir / profile_id / "mti-state.sqlite",
+                    state_dir / f"{profile_id}-state.sqlite",
+                ]
+                target_db = next(
+                    (p for p in candidate_dbs if p.exists()),
+                    state_dir / profile_id / "mti-state.sqlite",
+                )
+            else:
+                target_db = state_dir / "mti-state.sqlite"
 
         chk, chk_time, total_inc, total_obs = _inspect_db_metrics(target_db)
         result["source_checkpoint"] = chk
