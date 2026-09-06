@@ -1,6 +1,8 @@
 """Unit and integration tests for MBI Starlette REST API."""
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -223,13 +225,31 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_profile_create_and_delete_lifecycle(client: AsgiClient) -> None:
-    import shutil
+async def test_profile_create_and_delete_lifecycle(
+    client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mbi_api.profile_transactions as transactions
+    import mbi_api.routes.profiles as profile_routes
 
-    gamma_dir = Path(__file__).resolve().parents[2] / "config" / "profiles" / "gamma"
-    if gamma_dir.exists():
-        shutil.rmtree(gamma_dir, ignore_errors=True)
+    project_root = tmp_path
+    profiles_dir = project_root / "config" / "profiles"
+    profiles_dir.mkdir(parents=True)
+    shutil.copytree(
+        Path(__file__).resolve().parents[2] / "config" / "templates" / "profile",
+        project_root / "config" / "templates" / "profile",
+    )
+    subprocess.run(["git", "init"], cwd=project_root, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=project_root, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"],
+        cwd=project_root,
+        check=True,
+    )
+    monkeypatch.setattr(profile_routes, "_PROJECT_ROOT", project_root)
+    monkeypatch.setattr(profile_routes, "_PROFILES_DIR", profiles_dir)
+    monkeypatch.setattr(transactions.shutil, "which", lambda _: None)
 
+    gamma_dir = profiles_dir / "gamma"
     try:
         create_resp = await client.post(
             "/api/profiles",
