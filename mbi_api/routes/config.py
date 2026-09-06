@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import tomllib
 from pathlib import Path
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from mbi.composition.builtins import create_builtin_registry
 from mbi.configuration.loader import load_profile_config
 from mbi_api.profile_transactions import (
     ConfigTransactionError,
@@ -19,6 +22,58 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 _SECRET_PLACEHOLDER_REGEX = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 _PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_METADATA_REGEX = re.compile(r"^\s*#\s*@(?P<name>title|description|doc):\s*(?P<value>.*)$")
+_COMPONENT_FIELDS = ("source", "analyzer", "renderer", "publisher", "state_store", "report_store")
+
+
+def _toml_metadata(content: str) -> dict[str, Any]:
+    """Extract human-facing @title/@description/@doc comments from a TOML file."""
+    metadata: dict[str, Any] = {"title": "", "description": "", "docs": {}}
+    pending_doc: str | None = None
+    for line in content.splitlines():
+        match = _METADATA_REGEX.match(line)
+        if match:
+            name, value = match.group("name"), match.group("value").strip()
+            if name == "doc":
+                pending_doc = value
+            else:
+                metadata[name] = value
+            continue
+        key_match = re.match(r"^\s*([A-Za-z][A-Za-z0-9_-]*)\s*=", line)
+        if key_match and pending_doc is not None:
+            metadata["docs"][key_match.group(1)] = pending_doc
+            pending_doc = None
+    return metadata
+
+
+def _component_options() -> dict[str, list[str]]:
+    registry = create_builtin_registry()
+    return {
+        "source": list(registry.sources.names()),
+        "analyzer": list(registry.analyzers.names()),
+        "renderer": list(registry.renderers.names()),
+        "publisher": list(registry.publishers.names()),
+        "state_store": list(registry.state_stores.names()),
+        "report_store": list(registry.report_stores.names()),
+    }
+
+
+def _update_component_document(content: str, values: dict[str, Any]) -> str:
+    options = _component_options()
+    unknown = set(values) - set(_COMPONENT_FIELDS)
+    if unknown:
+        raise ValueError(f"Unsupported component fields: {', '.join(sorted(unknown))}")
+    for key, value in values.items():
+        if not isinstance(value, str) or value not in options[key]:
+            raise ValueError(f"components.{key} must be one of: {', '.join(options[key])}")
+    updated = content
+    for key, value in values.items():
+        pattern = re.compile(rf"(?m)^(\s*{re.escape(key)}\s*=\s*)\"[^\"\n]*\"")
+        updated, count = pattern.subn(rf'\1"{value}"', updated, count=1)
+        if count != 1:
+            raise ValueError(f"components.{key} is not present in components.toml")
+    tomllib.loads(updated)
+    return updated
 
 
 def _read_env_files() -> dict[str, str]:
@@ -75,14 +130,22 @@ async def get_profile_config(request: Request) -> JSONResponse:
                 # Scan placeholders
                 for var in _SECRET_PLACEHOLDER_REGEX.findall(content):
                     referenced_secrets.add(var)
-                files.append(
-                    {
+                metadata = _toml_metadata(content) if file_path.suffix == ".toml" else {}
+                item = {
                         "name": rel_name,
                         "path": str(file_path.relative_to(_PROJECT_ROOT)),
                         "size": file_path.stat().st_size,
                         "content": content,
+                        "metadata": metadata,
                     }
-                )
+                if rel_name == "components.toml":
+                    try:
+                        item["component_values"] = tomllib.loads(content).get("components", {})
+                        item["component_options"] = _component_options()
+                    except tomllib.TOMLDecodeError:
+                        item["component_values"] = {}
+                        item["component_options"] = _component_options()
+                files.append(item)
             except Exception:
                 pass
 
@@ -126,7 +189,21 @@ async def update_profile_config(request: Request) -> JSONResponse:
     if "files" in body and isinstance(body["files"], dict):
         changes.update(body["files"])
     elif "filename" in body and "content" in body:
-        changes[body["filename"]] = body["content"]
+        filename = body["filename"]
+        content = body["content"]
+        if filename == "components.toml" and "component_values" in body:
+            current = _PROFILES_DIR / profile_id / filename
+            if not current.is_file():
+                return JSONResponse({"error": f"File '{filename}' not found"}, status_code=404)
+            if not isinstance(body["component_values"], dict):
+                return JSONResponse({"error": "component_values must be an object"}, status_code=400)
+            try:
+                content = _update_component_document(
+                    current.read_text(encoding="utf-8"), body["component_values"]
+                )
+            except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+        changes[filename] = content
     else:
         return JSONResponse(
             {"error": "Payload must specify 'files' or ('filename', 'content')"},

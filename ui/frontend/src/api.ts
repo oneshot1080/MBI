@@ -99,7 +99,13 @@ export const api = {
 
   async updateProfileConfig(
     profileId: string,
-    payload: { files?: Record<string, string>; filename?: string; content?: string; actor?: string }
+    payload: {
+      files?: Record<string, string>;
+      filename?: string;
+      content?: string;
+      component_values?: Record<string, string>;
+      actor?: string;
+    }
   ): Promise<ProfileMutationResult> {
     const pid = requireProfileId(profileId);
     return fetchJson<ProfileMutationResult>(

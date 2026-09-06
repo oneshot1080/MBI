@@ -23,3 +23,44 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+
+.markdown-content {
+  max-width: 82ch;
+  color: #cbd5e1;
+  font-size: 0.82rem;
+  line-height: 1.75;
+}
+
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3,
+.markdown-content h4 {
+  color: #f8fafc;
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 1.6rem 0 0.65rem;
+}
+
+.markdown-content h1 { font-size: 1.45rem; }
+.markdown-content h2 { font-size: 1.15rem; border-bottom: 1px solid #1e293b; padding-bottom: 0.35rem; }
+.markdown-content h3 { font-size: 1rem; color: #bae6fd; }
+.markdown-content h4 { font-size: 0.9rem; }
+.markdown-content h1:first-child { margin-top: 0; }
+.markdown-content p { margin: 0.75rem 0; }
+.markdown-content a { color: #7dd3fc; text-decoration: underline; text-underline-offset: 2px; }
+.markdown-content strong { color: #f1f5f9; font-weight: 700; }
+.markdown-content ul,
+.markdown-content ol { margin: 0.75rem 0; padding-left: 1.5rem; }
+.markdown-content ul { list-style: disc; }
+.markdown-content ol { list-style: decimal; }
+.markdown-content li { margin: 0.25rem 0; }
+.markdown-content blockquote { border-left: 3px solid #0ea5e9; color: #94a3b8; margin: 1rem 0; padding-left: 1rem; }
+.markdown-content code { background: #0f172a; border: 1px solid #1e293b; border-radius: 0.25rem; color: #bae6fd; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; padding: 0.1rem 0.3rem; }
+.markdown-content pre { background: #020617; border: 1px solid #1e293b; border-radius: 0.6rem; margin: 1rem 0; overflow-x: auto; padding: 1rem; }
+.markdown-content pre code { background: transparent; border: 0; padding: 0; }
+.markdown-content table { border-collapse: collapse; margin: 1rem 0; min-width: 100%; font-size: 0.75rem; }
+.markdown-content th,
+.markdown-content td { border: 1px solid #1e293b; padding: 0.5rem 0.65rem; text-align: left; vertical-align: top; }
+.markdown-content th { background: #0f172a; color: #e2e8f0; font-weight: 700; }
+.markdown-content hr { border: 0; border-top: 1px solid #1e293b; margin: 1.5rem 0; }
+.markdown-content img { border: 1px solid #1e293b; border-radius: 0.5rem; max-width: 100%; }

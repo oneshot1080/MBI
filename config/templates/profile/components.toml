@@ -1,7 +1,18 @@
+# ============================================================================
+# @title: Cấu hình Thành phần Module & Plugins (Pluggable Architecture)
+# @description: Chọn implementation đã đăng ký cho từng capability của pipeline.
+# ============================================================================
+
 [components]
+# @doc: Plugin lấy dữ liệu nguồn vào (ví dụ: telegram, discord, rss).
 source = "telegram"
+# @doc: Động cơ AI dùng để trích xuất và tổng hợp tin.
 analyzer = "codex"
+# @doc: Module định dạng và kết xuất báo cáo.
 renderer = "markdown"
+# @doc: Module xuất bản báo cáo tới kênh đích.
 publisher = "telegram"
+# @doc: Kho lưu trạng thái xử lý và checkpoint.
 state_store = "sqlite"
+# @doc: Kho lưu hồ sơ báo cáo đầu ra.
 report_store = "filesystem"

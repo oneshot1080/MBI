@@ -159,6 +159,13 @@ export interface ProfileConfigFile {
   content: string;
   exists: boolean;
   size: number;
+  metadata?: {
+    title?: string;
+    description?: string;
+    docs?: Record<string, string>;
+  };
+  component_values?: Record<string, string>;
+  component_options?: Record<string, string[]>;
 }
 
 export interface ProfileConfigData {

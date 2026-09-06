@@ -54,6 +54,10 @@ class NamedRegistry(Generic[T]):
             kind = self._field_path.rsplit(".", 1)[-1]
             raise ComponentResolutionError(f"unknown {kind}: {name}") from error
 
+    def names(self) -> tuple[str, ...]:
+        """Return registered keys for discovery surfaces such as Admin Console."""
+        return tuple(sorted(self._builders))
+
 
 class SourceBuilder(Protocol):
     def __call__(self, settings: Mapping[str, JsonValue]) -> MaintenanceMessageSource: ...

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, FileText, Search, ExternalLink, Copy, Check } from 'lucide-react';
+import { BookOpen, FileText, Search, Copy, Check } from 'lucide-react';
 import { DocItem } from '../types';
 import { api } from '../api';
+import { MarkdownContent } from '../components/MarkdownContent';
 
 export const DocsPage: React.FC = () => {
   const [docs, setDocs] = useState<DocItem[]>([]);
@@ -126,8 +127,8 @@ export const DocsPage: React.FC = () => {
             </button>
           </div>
 
-          <div className="p-6 overflow-y-auto max-h-[700px] text-xs font-mono text-slate-200 whitespace-pre-wrap leading-relaxed select-text bg-slate-950/40">
-            {docContent}
+          <div className="p-6 overflow-y-auto max-h-[700px] select-text bg-slate-950/40">
+            <MarkdownContent content={docContent} />
           </div>
         </div>
       </div>

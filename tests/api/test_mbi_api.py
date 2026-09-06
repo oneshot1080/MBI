@@ -242,6 +242,7 @@ async def test_profile_create_and_delete_lifecycle(
     client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import mbi_api.profile_transactions as transactions
+    import mbi_api.routes.config as config_routes
     import mbi_api.routes.profiles as profile_routes
 
     project_root = tmp_path
@@ -260,6 +261,8 @@ async def test_profile_create_and_delete_lifecycle(
     )
     monkeypatch.setattr(profile_routes, "_PROJECT_ROOT", project_root)
     monkeypatch.setattr(profile_routes, "_PROFILES_DIR", profiles_dir)
+    monkeypatch.setattr(config_routes, "_PROJECT_ROOT", project_root)
+    monkeypatch.setattr(config_routes, "_PROFILES_DIR", profiles_dir)
     monkeypatch.setattr(transactions.shutil, "which", lambda _: None)
 
     gamma_dir = profiles_dir / "gamma"
@@ -292,6 +295,24 @@ async def test_profile_create_and_delete_lifecycle(
         assert updated["id"] == "gamma"
         assert updated["name"] == "Gamma Updated"
         assert updated["enabled"] is True
+
+        config_resp = await client.get("/api/profiles/gamma/config")
+        assert config_resp.status_code == 200
+        components = next(item for item in config_resp.json()["files"] if item["name"] == "components.toml")
+        assert components["metadata"]["title"]
+        assert components["metadata"]["docs"]["analyzer"]
+        assert "codex" in components["component_options"]["analyzer"]
+
+        component_update = await client.put(
+            "/api/profiles/gamma/config",
+            json={
+                "filename": "components.toml",
+                "content": components["content"],
+                "component_values": {"analyzer": "codex"},
+            },
+        )
+        assert component_update.status_code == 200
+        assert component_update.json()["deployment_state"] == "pending"
 
         preflight = await client.get("/api/profiles/gamma/delete-preflight")
         assert preflight.status_code == 200
