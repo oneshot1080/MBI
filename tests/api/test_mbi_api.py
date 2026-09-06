@@ -264,6 +264,7 @@ async def test_telemetry_endpoint(client: AsgiClient) -> None:
     assert data["active_profile"] == "mti"
     assert "profile_metrics" in data
     assert "profiles_summary" in data
+    assert data["total_incidents"] == data["source_and_vendor"]["total_incidents"]
 
 
 @pytest.mark.asyncio

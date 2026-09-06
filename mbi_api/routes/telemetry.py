@@ -83,5 +83,6 @@ async def get_telemetry(request: Request) -> JSONResponse:
             "profile_metrics": profile_metrics,
             "profiles_summary": all_profiles_summary,
             "source_and_vendor": source_vendor,
+            "total_incidents": source_vendor["total_incidents"],
         }
     )
