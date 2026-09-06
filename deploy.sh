@@ -114,6 +114,16 @@ ensure_layout() {
             install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0600 "/home/user/.codex/auth.json" "$CODEX_HOME/auth.json" 2>/dev/null || :
         fi
     fi
+
+    if [ -f "/var/lib/mti-state.sqlite" ] && [ ! -L "/var/lib/mti-state.sqlite" ]; then
+        mv "/var/lib/mti-state.sqlite" "/var/lib/mti/mti-state.sqlite"
+        ln -sf "/var/lib/mti/mti-state.sqlite" "/var/lib/mti-state.sqlite"
+        chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti/mti-state.sqlite"
+        chmod 0660 "/var/lib/mti/mti-state.sqlite"
+        chown -h "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti-state.sqlite" 2>/dev/null || :
+    elif [ -f "/var/lib/mti/mti-state.sqlite" ] && [ ! -e "/var/lib/mti-state.sqlite" ]; then
+        ln -sf "/var/lib/mti/mti-state.sqlite" "/var/lib/mti-state.sqlite"
+    fi
 }
 
 verify_credentials() {
@@ -1261,9 +1271,17 @@ migrate_layout() {
         --backup "$BACKUP_DIR" \
         --backup-marker "$LAST_LAYOUT_BACKUP_MARKER"
 
-    chown "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti-state.sqlite" 2>/dev/null || :
+    if [ -f "$DESTINATION_DIR/mti-state.sqlite" ] && [ ! -L "$DESTINATION_DIR/mti-state.sqlite" ]; then
+        mv "$DESTINATION_DIR/mti-state.sqlite" "$DESTINATION_DIR/mti/mti-state.sqlite"
+        ln -sf "$DESTINATION_DIR/mti/mti-state.sqlite" "$DESTINATION_DIR/mti-state.sqlite"
+        chown "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti/mti-state.sqlite"
+        chmod 0660 "$DESTINATION_DIR/mti/mti-state.sqlite"
+        chown -h "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti-state.sqlite" 2>/dev/null || :
+    elif [ -f "$DESTINATION_DIR/mti/mti-state.sqlite" ] && [ ! -e "$DESTINATION_DIR/mti-state.sqlite" ]; then
+        ln -sf "$DESTINATION_DIR/mti/mti-state.sqlite" "$DESTINATION_DIR/mti-state.sqlite"
+    fi
     chown -R "$SERVICE_USER:$SERVICE_USER" "$DESTINATION_DIR/mti" "$DESTINATION_DIR/sni" 2>/dev/null || :
-    chmod 0660 "$DESTINATION_DIR/mti-state.sqlite" 2>/dev/null || :
+    chmod 0660 "$DESTINATION_DIR/mti/mti-state.sqlite" 2>/dev/null || :
     chmod 0660 "$DESTINATION_DIR/sni/sni-state.sqlite" 2>/dev/null || :
 }
 
