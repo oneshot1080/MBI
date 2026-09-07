@@ -242,6 +242,15 @@ def test_checked_in_units_use_clean_codex_home_and_hardening() -> None:
         assert directive in service
 
 
+def test_deploy_repairs_ownership_for_all_profile_runtime_paths() -> None:
+    deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    layout = deploy.split("ensure_layout() {", 1)[1].split("\n}", 1)[0]
+
+    assert '"/var/lib/mti/locks/run.lock" "/var/lib/sni/locks/run.lock"' in layout
+    assert '"/var/lib/mti/mti-state.sqlite"* "/var/lib/sni/sni-state.sqlite"*' in layout
+    assert '"/var/lib/mti/reports/.runs" "/var/lib/sni/reports/.runs"' in layout
+
+
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     runbook = (ROOT / "docs" / "operations-runbook.md").read_text(encoding="utf-8")
     for path in (
