@@ -21,6 +21,7 @@ from ui._lib.report_generator.contracts import (
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.iocs_processor import extract_iocs
+from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
 
 _VULN_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
 Nhiệm vụ của bạn là đọc nội dung bài viết kỹ thuật/advisory và trích xuất/soạn thảo báo cáo Lỗ hổng bảo mật (Vulnerability Alert) bằng tiếng Việt chuẩn.
@@ -28,10 +29,11 @@ Nhiệm vụ của bạn là đọc nội dung bài viết kỹ thuật/advisory
 Quy tắc biên tập:
 1. Ngôn ngữ: Tiếng Việt nghiệp vụ khách quan, nghiêm túc, chuẩn xác. Dùng từ "tin tặc" (KHÔNG dùng hacker, attacker).
 2. Giữ nguyên thuật ngữ kỹ thuật chuyên sâu bằng tiếng Anh (RCE, privilege escalation, bypass, sandbox escape, heap overflow, deserialization, AST,...).
-3. Phần chi tiết lỗ hổng (detail_paragraphs) phải là các đoạn văn liền mạch giải thích nguyên nhân gốc rễ (root cause), endpoint, luồng thực thi (execution flow).
-4. Phần kịch bản tấn công (attack_scenarios) liệt kê các bước theo trình tự rõ ràng.
-5. Điều kiện khai thác (conditions_list) nêu rõ phiên bản, cấu hình hoặc quyền hạn cần thiết.
-6. Phiên bản ảnh hưởng (versions_list) và Khuyến cáo (recommendations_list) rõ ràng, cụ thể.
+3. Bắt buộc dùng cụm "leo thang đặc quyền"; không dùng cụm "nâng quyền".
+4. Phần chi tiết lỗ hổng (detail_paragraphs) phải là các đoạn văn liền mạch giải thích nguyên nhân gốc rễ (root cause), endpoint, luồng thực thi (execution flow).
+5. Phần kịch bản tấn công (attack_scenarios) liệt kê các bước theo trình tự rõ ràng.
+6. Điều kiện khai thác (conditions_list) nêu rõ phiên bản, cấu hình hoặc quyền hạn cần thiết.
+7. Phiên bản ảnh hưởng (versions_list) và Khuyến cáo (recommendations_list) rõ ràng, cụ thể.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
 {
@@ -328,7 +330,7 @@ class CodexCliDraftingAdapter:
             )
 
         prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
-        parsed_json = await self._run_codex(prompt_input)
+        parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
@@ -394,7 +396,7 @@ class CodexCliDraftingAdapter:
             )
 
         prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
-        parsed_json = await self._run_codex(prompt_input)
+        parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo mã độc không đúng schema")
 

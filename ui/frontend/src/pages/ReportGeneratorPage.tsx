@@ -14,6 +14,14 @@ import {
 import { ScrapedArticle } from '../types';
 import { api } from '../api';
 
+const QUALIFIER_OPTIONS = [
+  { value: '', label: 'None' },
+  { value: 'Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc.', label: 'Đang được khai thác thực tế' },
+  { value: 'Lỗ hổng hiện chưa có bản vá từ nhà phát hành.', label: 'Chưa có bản vá từ nhà phát hành' },
+  { value: 'Lỗ hổng đã có mã khai thác được công bố trên không gian mạng.', label: 'Đã công bố mã khai thác' },
+  { value: 'Lỗ hổng đã có phân tích chi tiết được công bố trên không gian mạng.', label: 'Đã công bố phân tích chi tiết' },
+];
+
 interface ReportGeneratorPageProps {
   activeProfile: string;
 }
@@ -348,12 +356,15 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Câu Định Tính Hậu Quả</label>
-                <input
-                  type="text"
+                <select
                   value={draftData.qualifier_sentence || ''}
                   onChange={(e) => setDraftData({ ...draftData, qualifier_sentence: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-                />
+                >
+                  {QUALIFIER_OPTIONS.map((option) => (
+                    <option key={option.value || 'none'} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
               </div>
 
               {/* CVEs List */}

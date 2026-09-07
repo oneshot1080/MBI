@@ -63,7 +63,7 @@ def test_sentence_builder_all_combinations() -> None:
     s_np_poc = build_vulnerability_qualifier_sentence(
         actively_exploited=False, has_poc=True, no_patch=True
     )
-    assert "chưa có bản vá chính thức" in s_np_poc
+    assert "chưa có bản vá từ nhà phát hành" in s_np_poc
     assert "đã có mã khai thác được công bố" in s_np_poc
 
     # 4. Exploited only
@@ -76,7 +76,7 @@ def test_sentence_builder_all_combinations() -> None:
 
     # 6. No patch only
     s_np = build_vulnerability_qualifier_sentence(no_patch=True)
-    assert s_np == "Lỗ hổng hiện chưa có bản vá chính thức."
+    assert s_np == "Lỗ hổng hiện chưa có bản vá từ nhà phát hành."
 
     # 7. None
     assert build_vulnerability_qualifier_sentence() == ""
@@ -224,6 +224,48 @@ async def test_codex_adapter_rejects_invalid_structured_output() -> None:
             )
 
 
+async def test_codex_adapter_uses_canonical_privilege_escalation_term() -> None:
+    adapter = CodexCliDraftingAdapter(binary_path="codex")
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Advisory",
+        raw_text="Non-empty Markdown source content.",
+    )
+    payload = {
+        "title": "Lỗ hổng nâng quyền trên sản phẩm",
+        "products": "Sản phẩm",
+        "summary": "Tin tặc nâng quyền thành công.",
+        "cve_list": [
+            {
+                "cve_id": "CVE-2026-0001",
+                "name": "nâng quyền",
+                "product": "Sản phẩm",
+                "cvss": "9.0",
+                "detail_paragraphs": ["Chi tiết nâng quyền."],
+                "attack_scenarios": ["Tin tặc nâng quyền."],
+            }
+        ],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_codex", new=AsyncMock(return_value=payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0709202601",
+        )
+
+    assert "nâng quyền" not in result.title
+    assert "leo thang đặc quyền" in result.title
+    assert "leo thang đặc quyền" in result.cve_list[0].name
+
+
 def test_sanitize_filename() -> None:
     assert sanitize_filename('test/file:name*with?bad"chars|') == "test_file_name_with_bad_chars_"
 
@@ -236,8 +278,8 @@ def test_render_vulnerability_report() -> None:
         out_file = Path(tmp_dir) / "output_vuln.docx"
         data = VulnerabilityReportData(
             report_id="MTI-0509202601",
-            date_str="0509202601",
-            title="lỗ hổng thực thi mã từ xa trên Langflow",
+            date_str="ngày 05 tháng 09 năm 2026",
+            title="lỗ hổng nâng quyền và thực thi mã từ xa trên Langflow",
             severity=Severity.CRITICAL,
             products="Langflow",
             summary="Khai thác lỗ hổng thành công cho phép tin tặc thực thi mã từ xa.",
@@ -245,7 +287,7 @@ def test_render_vulnerability_report() -> None:
             cve_list=[
                 CveItem(
                     cve_id="CVE-2026-33017",
-                    name="thực thi mã từ xa",
+                    name="nâng quyền và thực thi mã từ xa",
                     product="Langflow",
                     cvss="9.3",
                     detail_paragraphs=["Chi tiết kỹ thuật 1.", "Chi tiết kỹ thuật 2."],
@@ -268,16 +310,28 @@ def test_render_vulnerability_report() -> None:
         assert "CVE-2026-33017" in full_text
         assert "Langflow" in full_text
         assert "Nghiêm trọng" in full_text
+        assert "leo thang đặc quyền" in full_text
+        assert "nâng quyền" not in full_text
         # Assert no leftover jinja tags
         assert "{{" not in full_text
         assert "{%" not in full_text
 
         rendered = {p.text: p for p in doc.paragraphs}
-        assert _numbering(rendered["CVE-2026-33017: Lỗ hổng thực thi mã từ xa trên Langflow"]) == (
+        assert _numbering(
+            rendered["CVE-2026-33017: Lỗ hổng leo thang đặc quyền và thực thi mã từ xa trên Langflow"]
+        ) == (
             "1",
             "0",
         )
         assert rendered["Chi tiết kỹ thuật 1."]._p.pPr.ind.get(qn("w:left")) == "924"
+
+        empty_out = Path(tmp_dir) / "output_vuln_without_qualifier.docx"
+        data.qualifier_sentence = ""
+        render_vulnerability_report(data, template_path, empty_out)
+        empty_doc = docx.Document(str(empty_out))
+        assert "Lỗ hổng đã có mã khai thác được công bố trên không gian mạng." not in (
+            "\n".join(p.text for p in empty_doc.paragraphs)
+        )
 
 
 def test_vulnerability_template_keeps_reference_list_format() -> None:
@@ -314,7 +368,7 @@ def test_render_malware_report() -> None:
         out_file = Path(tmp_dir) / "output_malware.docx"
         data = MalwareReportData(
             report_id="MTI-0509202601",
-            date_str="0509202601",
+            date_str="ngày 05 tháng 09 năm 2026",
             name="chiến dịch phát tán mã độc JADEPUFFER",
             severity=Severity.HIGH,
             summary="Mã độc tấn công tống tiền tự động.",

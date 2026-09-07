@@ -26,6 +26,7 @@ from ui._lib.report_generator.docx_renderer import (
     render_vulnerability_report,
     sanitize_filename,
 )
+from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
 from ui._lib.report_generator.web_scraper import scrape_article
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -135,12 +136,13 @@ async def draft_report(request: Request) -> JSONResponse:
         sev_enum = Severity.CRITICAL
 
     now = datetime.now()
-    date_str = body.get("date_str") or f"ngày {now.day:02d} tháng {now.month:02d} năm {now.year}"
-    report_prefix = (profile_id or "mti").upper()
-    qualifier_sentence = body.get(
-        "qualifier_sentence",
-        "Khai thác thành công lỗ hổng có thể cho phép kẻ tấn công thực thi mã từ xa.",
-    )
+    date_str = _text_value(body.get("date_str")) or f"ngày {now.day:02d} tháng {now.month:02d} năm {now.year}"
+    report_prefix = profile_id.upper()
+    report_id = _text_value(body.get("report_id")) or f"{report_prefix}-{now:%d%m%Y}01"
+    report_date_code = f"{now:%d%m%Y}01"
+    qualifier_sentence = _text_value(body.get("qualifier_sentence"))
+    if qualifier_sentence not in QUALIFIER_SENTENCES:
+        qualifier_sentence = ""
 
     adapter = get_available_drafting_adapter()
 
@@ -150,7 +152,7 @@ async def draft_report(request: Request) -> JSONResponse:
             result = await adapter.draft_malware(
                 article,
                 severity=sev_enum,
-                date_str=date_str,
+                date_str=report_date_code,
                 report_prefix=report_prefix,
             )
         else:
@@ -158,9 +160,12 @@ async def draft_report(request: Request) -> JSONResponse:
                 article,
                 severity=sev_enum,
                 qualifier_sentence=qualifier_sentence,
-                date_str=date_str,
+                date_str=report_date_code,
                 report_prefix=report_prefix,
             )
+
+        result.report_id = report_id
+        result.date_str = date_str
 
         # Convert dataclass to dict
         data = asdict(result)

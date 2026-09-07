@@ -1,6 +1,7 @@
 """Unit and integration tests for MBI Starlette REST API."""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -550,6 +551,7 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
     class FakeAdapter:
         async def draft_vulnerability(self, article, *, severity, qualifier_sentence, date_str, report_prefix):
             assert article.raw_text == source.raw_text
+            assert qualifier_sentence == ""
             return VulnerabilityReportData(
                 title="Drafted advisory",
                 severity=severity,
@@ -571,6 +573,10 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
 
     assert response.status_code == 200
     assert response.json()["report"]["title"] == "Drafted advisory"
+    report = response.json()["report"]
+    assert re.fullmatch(r"MTI-\d{8}01", report["report_id"])
+    assert re.fullmatch(r"ngày \d{2} tháng \d{2} năm \d{4}", report["date_str"])
+    assert report["qualifier_sentence"] == ""
 
 
 @pytest.mark.asyncio

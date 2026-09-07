@@ -16,6 +16,7 @@ from ui._lib.report_generator.contracts import (
     MalwareReportData,
     VulnerabilityReportData,
 )
+from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
 
 
 def _normalize_image_for_docx(path: str) -> str:
@@ -61,7 +62,8 @@ def render_vulnerability_report(
             }
         )
 
-    context = {
+    context = canonicalize_security_terms({
+        "report_id": data.report_id,
         "date_str": data.date_str,
         "title": data.title,
         "severity": data.severity.value,
@@ -73,7 +75,7 @@ def render_vulnerability_report(
         "versions_list": data.versions_list,
         "recommendations_list": data.recommendations_list,
         "reference_urls": data.reference_urls,
-    }
+    })
 
     doc.render(context, autoescape=True)
     doc.save(str(output_path))
@@ -110,7 +112,8 @@ def render_malware_report(
 
     full_summary = f"{data.summary} {data.default_malware_sentence}".strip()
 
-    context = {
+    context = canonicalize_security_terms({
+        "report_id": data.report_id,
         "date_str": data.date_str,
         "name": data.name,
         "summary": full_summary,
@@ -123,7 +126,7 @@ def render_malware_report(
         "domains_list": data.domains_list,
         "ips_list": data.ips_list,
         "recommendations": data.recommendations,
-    }
+    })
 
     doc.render(context, autoescape=True)
     doc.save(str(output_path))
