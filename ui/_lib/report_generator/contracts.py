@@ -38,6 +38,7 @@ class ScrapedArticle:
     raw_text: str
     paragraphs: list[str] = field(default_factory=list)
     images: list[ExtractedImage] = field(default_factory=list)
+    error: str | None = None
 
 
 @dataclass(slots=True)

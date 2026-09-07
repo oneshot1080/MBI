@@ -35,19 +35,29 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [draftData, setDraftData] = useState<any>(null);
 
   const handleScrape = async () => {
-    if (!sourceUrl && !rawSourceText) {
+    const url = sourceUrl.trim();
+    const text = rawSourceText.trim();
+    if (!url && !text) {
       alert('Vui lòng nhập URL bài viết hoặc dán văn bản phân tích kỹ thuật.');
       return;
     }
     try {
       setIsScraping(true);
       setStatusMessage(null);
-      const article = await api.scrapeContent(sourceUrl, rawSourceText);
+      setScrapedData(null);
+      if (url) setRawSourceText('');
+      const article = await api.scrapeContent(url || undefined, url ? undefined : text);
+      if (!article.raw_text?.trim()) {
+        throw new Error('Không trích xuất được nội dung bài viết.');
+      }
       setScrapedData(article);
-      if (!rawSourceText && article.raw_text) {
+      if (url) {
         setRawSourceText(article.raw_text);
       }
-      setStatusMessage({ text: `Đã thu thập bài viết: "${article.title}"`, isError: false });
+      setStatusMessage({
+        text: `Đã trích xuất ${article.raw_text.length.toLocaleString()} ký tự Markdown từ "${article.title}"`,
+        isError: false,
+      });
     } catch (err: any) {
       setStatusMessage({ text: `Lỗi cào dữ liệu: ${err.message}`, isError: true });
     } finally {
@@ -56,7 +66,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   };
 
   const handleDraft = async () => {
-    const textToUse = rawSourceText || scrapedData?.raw_text;
+    const textToUse = rawSourceText.trim() || scrapedData?.raw_text?.trim();
     if (!textToUse) {
       alert('Chưa có nội dung văn bản để AI phân tích và soạn thảo.');
       return;
@@ -193,18 +203,18 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               />
               <button
                 onClick={handleScrape}
-                disabled={isScraping || !sourceUrl}
+                disabled={isScraping || (!sourceUrl.trim() && !rawSourceText.trim())}
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1.5"
               >
                 {isScraping && <span className="w-3.5 h-3.5 border-2 border-slate-400 border-t-white rounded-full animate-spin" />}
-                <span>Tải trang</span>
+                <span>{sourceUrl.trim() ? 'Tải & trích xuất' : 'Chuẩn hoá nội dung'}</span>
               </button>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Nội dung văn bản phân tích
+              Nội dung Markdown phân tích
             </label>
             <textarea
               rows={4}

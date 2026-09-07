@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
+import logging
 import os
 import re
+import socket
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import requests
+import trafilatura
 from bs4 import BeautifulSoup, Tag
 from PIL import Image as PillowImage
 
@@ -25,6 +29,78 @@ _HEADERS = {
 _EXCLUDED_IMG_PATTERNS = re.compile(
     r"(?i)(?:avatar|logo|icon|badge|button|pixel|banner|sponsor|ad-|social|gravatar|footer)"
 )
+_ALLOWED_CONTENT_TYPES = {"text/html", "application/xhtml+xml"}
+_MAX_RESPONSE_BYTES = 2_000_000
+_MAX_REDIRECTS = 5
+_MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
+_LOGGER = logging.getLogger(__name__)
+
+
+class ArticleScrapeError(ValueError):
+    """Raised when a URL cannot be safely fetched or meaningfully extracted."""
+
+
+def _validate_public_url(target_url: str) -> None:
+    parsed = urlparse(target_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ArticleScrapeError("URL phải dùng giao thức http hoặc https hợp lệ")
+
+    try:
+        addresses = {
+            item[4][0].split("%", 1)[0]
+            for item in socket.getaddrinfo(
+                parsed.hostname,
+                parsed.port or (443 if parsed.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+        }
+    except OSError as error:
+        raise ArticleScrapeError("Không thể phân giải máy chủ của URL") from error
+
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise ArticleScrapeError("URL trỏ tới địa chỉ mạng nội bộ hoặc không được phép")
+
+
+def _fetch_html(target_url: str) -> tuple[str, str]:
+    current_url = target_url
+    for redirect_number in range(_MAX_REDIRECTS + 1):
+        _validate_public_url(current_url)
+        response = requests.get(
+            current_url,
+            headers=_HEADERS,
+            timeout=25,
+            stream=True,
+            allow_redirects=False,
+        )
+        try:
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("location")
+                if not location or redirect_number == _MAX_REDIRECTS:
+                    raise ArticleScrapeError("URL chuyển hướng quá nhiều hoặc không hợp lệ")
+                current_url = urljoin(current_url, location)
+                continue
+
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if content_type and content_type not in _ALLOWED_CONTENT_TYPES:
+                raise ArticleScrapeError("URL không trả về nội dung HTML")
+
+            chunks: list[bytes] = []
+            total_bytes = 0
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_RESPONSE_BYTES:
+                    raise ArticleScrapeError("Nội dung URL vượt quá giới hạn cho phép")
+                chunks.append(chunk)
+
+            encoding = getattr(response, "encoding", None) or "utf-8"
+            return current_url, b"".join(chunks).decode(encoding, errors="replace")
+        finally:
+            response.close()
+
+    raise ArticleScrapeError("Không thể tải URL sau nhiều lần chuyển hướng")
 
 
 def _extract_title(soup: BeautifulSoup) -> str:
@@ -51,6 +127,11 @@ def _download_and_validate_image(
     full_img_url: str,
     cache_dir: Path,
 ) -> tuple[str, int, int] | None:
+    try:
+        _validate_public_url(full_img_url)
+    except ArticleScrapeError:
+        return None
+
     parsed_img = urlparse(full_img_url)
     path_lower = parsed_img.path.lower()
     if path_lower.endswith((".svg", ".ico", ".gif")) or _EXCLUDED_IMG_PATTERNS.search(full_img_url):
@@ -77,41 +158,38 @@ def _download_and_validate_image(
         return None
 
 
-def _discover_and_cache_images(
-    container: Tag | BeautifulSoup,
-    target_url: str,
-    cache_dir: Path,
-) -> list[ExtractedImage]:
+def _cache_markdown_images(markdown: str, target_url: str, cache_dir: Path) -> list[ExtractedImage]:
     images: list[ExtractedImage] = []
     seen_urls: set[str] = set()
-
-    for img in container.find_all("img"):
-        src = img.get("src") or img.get("data-src") or img.get("data-original")
-        if not src or not isinstance(src, str):
-            continue
-        full_img_url = urljoin(target_url, src.strip())
+    for alt_text, source in _MARKDOWN_IMAGE_PATTERN.findall(markdown):
+        full_img_url = urljoin(target_url, source)
         if full_img_url in seen_urls:
             continue
         seen_urls.add(full_img_url)
-
-        raw_alt = img.get("alt")
-        alt_str = raw_alt.strip() if isinstance(raw_alt, str) else ""
-
         result = _download_and_validate_image(full_img_url, cache_dir)
         if result is None:
             continue
-        local_path, w, h = result
-
+        local_path, width, height = result
         images.append(
             ExtractedImage(
                 url=full_img_url,
                 local_path=local_path,
-                alt_text=alt_str or f"Ảnh minh hoạ {len(images) + 1}",
-                width=w,
-                height=h,
+                alt_text=alt_text.strip() or f"Ảnh minh hoạ {len(images) + 1}",
+                width=width,
+                height=height,
             )
         )
     return images
+
+
+def _fallback_markdown(soup: BeautifulSoup) -> str:
+    for selector in (".post-body", "[itemprop='articleBody']", "main", "body"):
+        container = soup.select_one(selector)
+        if container is not None:
+            paragraphs = _extract_paragraphs(container)
+            if paragraphs:
+                return "\n\n".join(paragraphs)
+    return ""
 
 
 def scrape_article(
@@ -135,16 +213,16 @@ def scrape_article(
 
     target_url = url_or_text.strip()
     try:
-        response = requests.get(target_url, headers=_HEADERS, timeout=25)
-        response.raise_for_status()
-        html = response.text
+        final_url, html = _fetch_html(target_url)
     except Exception as err:
+        _LOGGER.warning("Article fetch failed for %s: %s", target_url, err)
         return ScrapedArticle(
             url=target_url,
             title="Lỗi tải URL",
-            raw_text=f"Không thể tải nội dung từ URL {target_url}: {err}",
+            raw_text="",
             paragraphs=[],
             images=[],
+            error=str(err),
         )
 
     soup = BeautifulSoup(html, "html.parser")
@@ -153,23 +231,35 @@ def scrape_article(
     for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
         tag.decompose()
 
-    main_elem = (
-        soup.find("article")
-        or soup.find("main")
-        or soup.find("div", class_=re.compile(r"content|post|article|body"))
-        or soup.body
-        or soup
-    )
+    raw_text = trafilatura.extract(
+        str(soup),
+        url=final_url,
+        output_format="markdown",
+        include_links=True,
+        include_images=True,
+        include_comments=False,
+        favor_recall=True,
+    ) or ""
+    if not raw_text.strip():
+        raw_text = _fallback_markdown(soup)
+    if not raw_text.strip():
+        return ScrapedArticle(
+            url=final_url,
+            title=title,
+            raw_text="",
+            paragraphs=[],
+            images=[],
+            error="Không trích xuất được nội dung bài viết từ URL",
+        )
 
-    paragraphs = _extract_paragraphs(main_elem)
-    raw_text = "\n\n".join(paragraphs)
+    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", raw_text) if block.strip()]
 
     effective_cache_dir = cache_dir or Path("/tmp/mti-report-images")
     effective_cache_dir.mkdir(parents=True, exist_ok=True)
-    images = _discover_and_cache_images(main_elem, target_url, effective_cache_dir)
+    images = _cache_markdown_images(raw_text, final_url, effective_cache_dir)
 
     return ScrapedArticle(
-        url=target_url,
+        url=final_url,
         title=title,
         raw_text=raw_text,
         paragraphs=paragraphs,

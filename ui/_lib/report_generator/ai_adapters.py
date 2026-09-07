@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
 from pathlib import Path
 from typing import Any, Protocol
+
+from jsonschema import ValidationError, validate
 
 from ui._lib.report_generator.contracts import (
     CveItem,
@@ -74,6 +77,76 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
   "recommendations": "Khuyến cáo đặc thù cho chiến dịch hoặc mã độc này."
 }
 """
+
+_VULNERABILITY_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": [
+        "title",
+        "products",
+        "summary",
+        "cve_list",
+        "conditions_list",
+        "versions_list",
+        "recommendations_list",
+        "reference_urls",
+    ],
+    "properties": {
+        "title": {"type": "string"},
+        "products": {"type": "string"},
+        "summary": {"type": "string"},
+        "cve_list": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "cve_id",
+                    "name",
+                    "product",
+                    "cvss",
+                    "detail_paragraphs",
+                    "attack_scenarios",
+                ],
+                "properties": {
+                    "cve_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "product": {"type": "string"},
+                    "cvss": {"type": "string"},
+                    "detail_paragraphs": {"type": "array", "items": {"type": "string"}},
+                    "attack_scenarios": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        },
+        "conditions_list": {"type": "array", "items": {"type": "string"}},
+        "versions_list": {"type": "array", "items": {"type": "string"}},
+        "recommendations_list": {"type": "array", "items": {"type": "string"}},
+        "reference_urls": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+_MALWARE_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": ["name", "summary", "region", "analysis_paragraphs", "recommendations"],
+    "properties": {
+        "name": {"type": "string"},
+        "summary": {"type": "string"},
+        "region": {"type": "string"},
+        "analysis_paragraphs": {"type": "array", "items": {"type": "string"}},
+        "recommendations": {"type": "string"},
+    },
+}
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _valid_draft_payload(payload: dict[str, Any] | None, schema: dict[str, Any]) -> bool:
+    if payload is None:
+        return False
+    try:
+        validate(payload, schema)
+    except ValidationError as error:
+        _LOGGER.warning("Codex draft failed schema validation: %s", error.message)
+        return False
+    return True
 
 
 class ReportDraftingPort(Protocol):
@@ -242,7 +315,10 @@ class CodexCliDraftingAdapter:
         date_str: str,
         report_prefix: str = "MBI",
     ) -> VulnerabilityReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
         if not self.is_available():
+            _LOGGER.warning("Codex binary is unavailable; using local vulnerability fallback")
             return await self._fallback.draft_vulnerability(
                 article,
                 severity=severity,
@@ -253,14 +329,8 @@ class CodexCliDraftingAdapter:
 
         prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
         parsed_json = await self._run_codex(prompt_input)
-        if not parsed_json:
-            return await self._fallback.draft_vulnerability(
-                article,
-                severity=severity,
-                qualifier_sentence=qualifier_sentence,
-                date_str=date_str,
-                report_prefix=report_prefix,
-            )
+        if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
+            raise RuntimeError("Codex trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
         cve_items: list[CveItem] = []
         for c in parsed_json.get("cve_list", []):
@@ -312,7 +382,10 @@ class CodexCliDraftingAdapter:
         date_str: str,
         report_prefix: str = "MBI",
     ) -> MalwareReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
         if not self.is_available():
+            _LOGGER.warning("Codex binary is unavailable; using local malware fallback")
             return await self._fallback.draft_malware(
                 article,
                 severity=severity,
@@ -322,13 +395,8 @@ class CodexCliDraftingAdapter:
 
         prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
         parsed_json = await self._run_codex(prompt_input)
-        if not parsed_json:
-            return await self._fallback.draft_malware(
-                article,
-                severity=severity,
-                date_str=date_str,
-                report_prefix=report_prefix,
-            )
+        if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
+            raise RuntimeError("Codex trả về dữ liệu báo cáo mã độc không đúng schema")
 
         iocs = extract_iocs(article.raw_text)
         analysis_paragraphs = [
@@ -376,15 +444,24 @@ class CodexCliDraftingAdapter:
             )
             stdout, stderr = await proc.communicate()
             if proc.returncode != 0:
+                _LOGGER.warning(
+                    "Codex exited with status %s: %s",
+                    proc.returncode,
+                    stderr.decode("utf-8", errors="replace")[-500:],
+                )
                 return None
             text_out = stdout.decode("utf-8", errors="replace")
-            # Extract JSON block
-            json_match = re.search(r"(\{[\s\S]*\})", text_out)
-            if json_match:
-                parsed = json.loads(json_match.group(1))
+            decoder = json.JSONDecoder()
+            for match in re.finditer(r"\{", text_out):
+                try:
+                    parsed, _ = decoder.raw_decode(text_out[match.start() :])
+                except json.JSONDecodeError:
+                    continue
                 if isinstance(parsed, dict):
                     return parsed
-        except Exception:
+            _LOGGER.warning("Codex returned no JSON object")
+        except Exception as error:
+            _LOGGER.warning("Codex invocation failed: %s", error)
             return None
         return None
 

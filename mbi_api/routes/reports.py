@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 import os
 from pathlib import Path
@@ -31,22 +32,38 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TEMPLATES_DIR = _PROJECT_ROOT / "templates" / "reports"
 
 
+def _text_value(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 async def scrape_content(request: Request) -> JSONResponse:
     """Scrape article content from URL or raw text."""
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON body must be an object"}, status_code=400)
 
-    url = body.get("url", "").strip()
-    text = body.get("text", "").strip()
+    url = _text_value(body.get("url"))
+    text = _text_value(body.get("text"))
 
     if url:
-        article = scrape_article(url, is_url=True)
+        article = await asyncio.to_thread(scrape_article, url, is_url=True)
     elif text:
-        article = scrape_article(text, is_url=False)
+        article = await asyncio.to_thread(scrape_article, text, is_url=False)
     else:
         return JSONResponse({"error": "Either 'url' or 'text' is required"}, status_code=400)
+
+    if article.error or not article.raw_text.strip():
+        return JSONResponse(
+            {
+                "error": article.error or "Không trích xuất được nội dung bài viết",
+                "url": article.url,
+                "title": article.title,
+            },
+            status_code=422,
+        )
 
     images_data = [
         {
@@ -76,20 +93,38 @@ async def draft_report(request: Request) -> JSONResponse:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON body must be an object"}, status_code=400)
 
-    report_type = body.get("type", "vulnerability").lower()
-    url = body.get("url", "").strip()
-    raw_text = body.get("text", "").strip()
-    title = body.get("title", "").strip()
-    profile_id = body.get("profile_id", "mti")
+    report_type = _text_value(body.get("type", "vulnerability")).lower()
+    url = _text_value(body.get("url"))
+    raw_text = _text_value(body.get("text"))
+    title = _text_value(body.get("title"))
+    profile_id = _text_value(body.get("profile_id")) or "mti"
 
-    article = ScrapedArticle(
-        url=url,
-        title=title or "Báo cáo phân tích kỹ thuật",
-        raw_text=raw_text,
-        paragraphs=[p.strip() for p in raw_text.split("\n\n") if p.strip()],
-        images=[],
-    )
+    if raw_text:
+        article = ScrapedArticle(
+            url=url,
+            title=title or "Báo cáo phân tích kỹ thuật",
+            raw_text=raw_text,
+            paragraphs=[p.strip() for p in raw_text.split("\n\n") if p.strip()],
+            images=[],
+        )
+    elif url:
+        article = await asyncio.to_thread(scrape_article, url, is_url=True)
+        if article.error or not article.raw_text.strip():
+            return JSONResponse(
+                {
+                    "error": article.error or "Không trích xuất được nội dung bài viết",
+                    "url": article.url,
+                    "title": article.title,
+                },
+                status_code=422,
+            )
+        if title:
+            article.title = title
+    else:
+        return JSONResponse({"error": "Either 'url' or 'text' is required"}, status_code=422)
 
     from datetime import datetime
 

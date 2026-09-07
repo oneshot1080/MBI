@@ -5,10 +5,12 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from mbi_api.app import app
+from ui._lib.report_generator.contracts import ScrapedArticle, VulnerabilityReportData
 
 
 class AsgiResponse:
@@ -516,6 +518,59 @@ async def test_reports_endpoints(client: AsgiClient) -> None:
         in resp_render.headers.get("content-type", "")
     )
     assert len(resp_render.content) > 1000
+
+
+@pytest.mark.asyncio
+async def test_scrape_endpoint_rejects_successful_empty_extraction(client: AsgiClient) -> None:
+    empty_article = ScrapedArticle(
+        url="https://example.com/empty",
+        title="Empty",
+        raw_text="",
+        error="Không trích xuất được nội dung bài viết từ URL",
+    )
+    with patch("mbi_api.routes.reports.scrape_article", return_value=empty_article):
+        response = await client.post(
+            "/api/reports/scrape",
+            json={"url": "https://example.com/empty"},
+        )
+
+    assert response.status_code == 422
+    assert "Không trích xuất" in response.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient) -> None:
+    source = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Fetched advisory",
+        raw_text="Markdown article content with technical details.",
+        paragraphs=["Markdown article content with technical details."],
+    )
+
+    class FakeAdapter:
+        async def draft_vulnerability(self, article, *, severity, qualifier_sentence, date_str, report_prefix):
+            assert article.raw_text == source.raw_text
+            return VulnerabilityReportData(
+                title="Drafted advisory",
+                severity=severity,
+                summary="Summary",
+                qualifier_sentence=qualifier_sentence,
+            )
+
+        async def draft_malware(self, article, *, severity, date_str, report_prefix):
+            raise AssertionError("malware adapter should not be called")
+
+    with (
+        patch("mbi_api.routes.reports.scrape_article", return_value=source),
+        patch("mbi_api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()),
+    ):
+        response = await client.post(
+            "/api/reports/draft",
+            json={"type": "vulnerability", "url": source.url},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["report"]["title"] == "Drafted advisory"
 
 
 @pytest.mark.asyncio

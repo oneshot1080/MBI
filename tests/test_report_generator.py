@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import docx
+import pytest
 
-from ui._lib.report_generator.ai_adapters import LocalRuleDraftingAdapter
+from ui._lib.report_generator.ai_adapters import CodexCliDraftingAdapter, LocalRuleDraftingAdapter
 from ui._lib.report_generator.contracts import (
     CveItem,
     MalwareReportData,
@@ -24,6 +26,7 @@ from ui._lib.report_generator.iocs_processor import defang, extract_iocs, refang
 from ui._lib.report_generator.sentence_builder import (
     build_vulnerability_qualifier_sentence,
 )
+from ui._lib.report_generator.web_scraper import scrape_article
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates" / "reports"
 
@@ -93,6 +96,68 @@ def test_iocs_processor_extraction() -> None:
     assert not any("github" in d for d in iocs["domains"])
 
 
+class _FakeHttpResponse:
+    def __init__(self, html: str) -> None:
+        self.status_code = 200
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.text = html
+        self.content = html.encode("utf-8")
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield self.content
+
+    def close(self) -> None:
+        return None
+
+
+def test_scrape_article_uses_readable_content_not_first_unrelated_article() -> None:
+    html = """
+    <html><head><title>Fallback title</title></head><body>
+      <article class="latest cf"><a href="/other">Related story</a></article>
+      <article class="latest cf"><p>Another related story.</p></article>
+      <main><div class="post-body">
+        <h1>Actual security advisory</h1>
+        <p>The vulnerable service accepts a crafted request from an unauthenticated network client.</p>
+        <p>Read the <a href="/advisory">vendor advisory</a> for remediation details.</p>
+      </div></main>
+    </body></html>
+    """
+    with patch(
+        "ui._lib.report_generator.web_scraper.requests.get",
+        return_value=_FakeHttpResponse(html),
+    ):
+        article = scrape_article("https://example.com/advisory")
+
+    assert article.error is None
+    assert "crafted request" in article.raw_text
+    assert "vendor advisory" in article.raw_text
+    assert article.raw_text != ""
+
+
+def test_scrape_article_rejects_private_url_before_fetching() -> None:
+    with patch("ui._lib.report_generator.web_scraper.requests.get") as get:
+        article = scrape_article("http://127.0.0.1:8501/")
+
+    get.assert_not_called()
+    assert article.error is not None
+    assert article.raw_text == ""
+
+
+def test_scrape_article_reports_empty_extraction() -> None:
+    html = "<html><body><nav>Navigation only</nav></body></html>"
+    with patch(
+        "ui._lib.report_generator.web_scraper.requests.get",
+        return_value=_FakeHttpResponse(html),
+    ):
+        article = scrape_article("https://example.com/empty")
+
+    assert article.error is not None
+    assert article.raw_text == ""
+
+
 async def test_local_rule_drafting_adapter() -> None:
     adapter = LocalRuleDraftingAdapter()
     sample_text = """
@@ -126,6 +191,26 @@ async def test_local_rule_drafting_adapter() -> None:
     assert mal_data.date_str == "0509202601"
     assert mal_data.severity == Severity.HIGH
     assert len(mal_data.analysis_paragraphs) >= 1
+
+
+async def test_codex_adapter_rejects_invalid_structured_output() -> None:
+    adapter = CodexCliDraftingAdapter(binary_path="codex")
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Advisory",
+        raw_text="Non-empty Markdown source content.",
+    )
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_codex", new=AsyncMock(return_value={"title": "incomplete"})),
+    ):
+        with pytest.raises(RuntimeError, match="không đúng schema"):
+            await adapter.draft_vulnerability(
+                article,
+                severity=Severity.CRITICAL,
+                qualifier_sentence="",
+                date_str="0709202601",
+            )
 
 
 def test_sanitize_filename() -> None:

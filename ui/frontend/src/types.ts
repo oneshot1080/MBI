@@ -282,6 +282,7 @@ export interface ScrapedArticle {
   url: string;
   title: string;
   raw_text: string;
+  error?: string;
   paragraphs: string[];
   images: {
     url: string;
