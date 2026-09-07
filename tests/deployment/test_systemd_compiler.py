@@ -67,7 +67,8 @@ def test_compiler_generates_profile_scoped_units() -> None:
     assert tuple(unit.name for unit in plan.units) == ("mbi-alpha.service", "mbi-alpha.timer")
     service = plan.unit("mbi-alpha.service").content
     assert "python -m mbi run --profile alpha" in service
-    assert "CODEX_HOME" not in service
+    assert "Environment=HOME=/var/lib/mbi" in service
+    assert "Environment=CODEX_HOME=/var/lib/mbi/codex-runtime" in service
     assert "User=mbi" in service
     assert "EnvironmentFile=/etc/mbi/mbi.env" in service
     assert "Environment=MBI_CONFIG_ROOT=/var/lib/mbi/runtime/config/profiles" in service
@@ -116,7 +117,8 @@ def test_realtime_compilation_emits_profile_scoped_units_without_codex_coupling(
     realtime = plan.unit("mbi-mti-realtime.service").content
     assert "Restart=on-failure" in realtime
     assert "python -m mbi realtime --profile mti" in realtime
-    assert "CODEX_HOME" not in realtime
+    assert "Environment=HOME=/var/lib/mbi" in realtime
+    assert "Environment=CODEX_HOME=/var/lib/mbi/codex-runtime" in realtime
 
 
 def test_compile_platform_aggregates_all_profile_units() -> None:

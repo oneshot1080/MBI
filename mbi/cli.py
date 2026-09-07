@@ -813,7 +813,9 @@ def _exit_code(error: Exception) -> int:
 
 
 def _safe_error(error: Exception) -> str:
-    return str(error) if isinstance(error, DigestError) else "unexpected internal error"
+    if isinstance(error, DigestError):
+        return str(error)
+    return f"{type(error).__name__}: {error}"
 
 
 def _write(stream: TextIO, value: str) -> None:

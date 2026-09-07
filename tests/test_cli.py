@@ -86,6 +86,19 @@ def test_validate_loads_config_once_and_calls_no_runtime_operation(cli) -> None:
     assert "configuration valid" in stdout.getvalue()
 
 
+def test_cli_preserves_unexpected_error_details_for_operations() -> None:
+    stderr = StringIO()
+    deps = CliDependencies(
+        environ={},
+        load_profile_application=Mock(side_effect=PermissionError("database path")),
+        stdout=StringIO(),
+        stderr=stderr,
+    )
+
+    assert main(["run", "--profile", "mti"], deps) == 1
+    assert "PermissionError: database path" in stderr.getvalue()
+
+
 def test_run_dispatches_to_immutable_application_with_dry_run(cli) -> None:
     deps, application, _load_application, _load_config, stdout, _stderr = cli
     assert main(["run", "--dry-run", "--profile", "mti"], deps) == 0

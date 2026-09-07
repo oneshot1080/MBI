@@ -205,6 +205,8 @@ class SystemdCompiler:
             f"[Unit]\nDescription={desc}\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n"
             f"Type={'simple' if realtime else 'oneshot'}\nUser={paths.service_user}\nGroup={paths.service_group}\n"
             f"WorkingDirectory={spec.work_directory}\nEnvironmentFile={paths.environment_file}\n"
+            f"Environment=HOME={paths.runtime_directory.parent}\n"
+            f"Environment=CODEX_HOME={paths.runtime_directory.parent / 'codex-runtime'}\n"
             f"Environment=MBI_CONFIG_ROOT={paths.runtime_directory / 'config/profiles'}\n"
             f"Environment=PYTHONPATH={paths.runtime_directory}\n"
             "UMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=tmpfs\n"
