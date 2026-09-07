@@ -7,3 +7,4 @@ mbi-admin ALL=(root) NOPASSWD: /usr/local/libexec/mbi-admin-privileged start-tri
 mbi-admin ALL=(root) NOPASSWD: /usr/local/libexec/mbi-admin-privileged start-realtime
 mbi-admin ALL=(root) NOPASSWD: /usr/local/libexec/mbi-admin-privileged status
 mbi-admin ALL=(root) NOPASSWD: /usr/local/libexec/mbi-admin-privileged reset-checkpoint
+mbi-admin ALL=(root) NOPASSWD: /usr/local/libexec/mbi-admin-privileged apply-profile-transaction

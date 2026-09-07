@@ -60,8 +60,15 @@ def test_admin_sudoers_policy_is_least_privilege() -> None:
     assert "mbi-admin" in sudoers
     assert "/usr/local/libexec/mbi-admin-privileged" in sudoers
 
-    # Must enumerate exactly the approved actions: sync, start-triggered, start-realtime, status, reset-checkpoint
-    expected_actions = {"sync", "start-triggered", "start-realtime", "status", "reset-checkpoint"}
+    # Must enumerate exactly the approved actions, including the fixed profile transaction bridge.
+    expected_actions = {
+        "sync",
+        "start-triggered",
+        "start-realtime",
+        "status",
+        "reset-checkpoint",
+        "apply-profile-transaction",
+    }
     for action in expected_actions:
         assert f"/usr/local/libexec/mbi-admin-privileged {action}" in sudoers
 

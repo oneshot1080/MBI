@@ -15,11 +15,11 @@ from mbi.composition.builtins import create_builtin_registry
 from mbi.configuration.loader import load_profile_config
 from mbi_api.profile_transactions import (
     ConfigTransactionError,
-    ProfileConfigTransaction,
+    create_profile_config_transaction,
 )
 from ui._lib.config_bundle import parse_toml_doc, serialize_toml_doc, update_toml_parameters
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve().parents[2]))
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 _SECRET_PLACEHOLDER_REGEX = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 _PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -274,7 +274,7 @@ async def update_profile_config(request: Request) -> JSONResponse:
             status_code=400,
         )
 
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
         return JSONResponse(
@@ -328,7 +328,7 @@ async def update_profile_prompts(request: Request) -> JSONResponse:
     else:
         return JSONResponse({"error": "Payload must specify 'prompts' or ('name', 'content')"}, status_code=400)
 
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
         return JSONResponse(
@@ -410,7 +410,7 @@ async def update_config_file(request: Request) -> JSONResponse:
     if not name:
         return JSONResponse({"error": "Missing 'name' in body"}, status_code=400)
 
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, {name: content})
         return JSONResponse(

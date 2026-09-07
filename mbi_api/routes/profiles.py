@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tomllib
@@ -17,11 +18,12 @@ from mbi.errors import ConfigError
 from mbi_api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
+    create_profile_config_transaction,
     profile_unit_names,
 )
 from ui._lib.profiles_manager import get_profile_metrics
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve().parents[2]))
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 def _profile_runtime_state(profile_id: str) -> str:
@@ -256,7 +258,7 @@ async def create_profile(request: Request) -> JSONResponse:
     actor = body.get("actor", "admin")
     custom_files = body.get("custom_files")
 
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.create_profile(
             profile_id=profile_id,
@@ -325,7 +327,7 @@ async def update_profile(request: Request) -> JSONResponse:
     }
     actor = body.get("actor", "admin")
 
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
         profile = load_profile(_PROFILES_DIR, profile_id)

@@ -12,6 +12,8 @@ WorkingDirectory=/var/lib/mbi/runtime
 EnvironmentFile=/etc/mbi-admin/mbi-admin.env
 EnvironmentFile=-/etc/mbi/mbi.env
 Environment=HOME=/home/mbi-admin
+Environment=MBI_CONFIG_SOURCE=/home/user/SNI
+Environment=MBI_PROFILE_TRANSACTION_MODE=privileged
 UMask=0007
 ExecStart=/var/lib/mbi/runtime/.venv/bin/python -m uvicorn mbi_api.app:app --host ${MBI_ADMIN_TAILSCALE_IP} --port 8501 --app-dir /var/lib/mbi/runtime
 Restart=on-failure

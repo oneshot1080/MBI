@@ -4,7 +4,11 @@ import subprocess
 
 import pytest
 
-from mbi_api.profile_transactions import ConfigTransactionError, ProfileConfigTransaction
+from mbi_api.profile_transactions import (
+    ConfigTransactionError,
+    ProfileConfigTransaction,
+    create_profile_config_transaction,
+)
 
 
 def test_deactivate_profile_units_stops_active_and_disables_enabled_units(
@@ -48,3 +52,46 @@ def test_deactivate_profile_units_aborts_when_stop_fails(
 
     with pytest.raises(ConfigTransactionError, match="stop"):
         ProfileConfigTransaction()._deactivate_profile_units("alpha")
+
+
+def test_transaction_factory_uses_fixed_privileged_wrapper_for_admin_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBI_PROFILE_TRANSACTION_MODE", "privileged")
+    tx = create_profile_config_transaction()
+
+    assert tx._command == (
+        "sudo",
+        "-n",
+        "/usr/local/libexec/mbi-admin-privileged",
+        "apply-profile-transaction",
+    )
+
+
+def test_privileged_transaction_forwards_only_serialized_profile_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBI_PROFILE_TRANSACTION_MODE", "privileged")
+    captured: dict[str, object] = {}
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        captured["argv"] = argv
+        captured["input"] = kwargs["input"]
+        return subprocess.CompletedProcess(argv, 0, stdout='{"commit":"abc123", "bundle_hash":"hash"}')
+
+    monkeypatch.setattr("mbi_api.profile_transactions.subprocess.run", fake_run)
+    commit, bundle_hash = create_profile_config_transaction().commit(
+        "mti", {"service.toml": "[service]\nmode = \"triggered\"\n"}, actor="console"
+    )
+
+    assert (commit, bundle_hash) == ("abc123", "hash")
+    assert captured["argv"] == [
+        "sudo",
+        "-n",
+        "/usr/local/libexec/mbi-admin-privileged",
+        "apply-profile-transaction",
+    ]
+    assert captured["input"] == (
+        '{"actor": "console", "changes": {"service.toml": "[service]\\nmode = \\"triggered\\"\\n"}, '
+        '"operation": "commit", "profile_id": "mti"}'
+    )

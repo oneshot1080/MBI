@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ from starlette.responses import JSONResponse
 
 from mbi_api.profile_transactions import (
     ConfigTransactionError,
-    ProfileConfigTransaction,
+    create_profile_config_transaction,
 )
 from ui._lib.rules_manager import (
     RuleValidationError,
@@ -26,7 +27,7 @@ from ui._lib.rules_manager import (
     update_rule,
 )
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve().parents[2]))
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 
@@ -151,7 +152,7 @@ async def save_raw_rules(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Missing 'raw_content' in payload"}, status_code=400)
 
     actor = body.get("actor", "admin")
-    tx = ProfileConfigTransaction(_PROJECT_ROOT)
+    tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": raw_content}, actor=actor)
         return _mutation_response(
@@ -190,7 +191,7 @@ async def add_rule_entry(request: Request) -> JSONResponse:
         )
         updated_content = serialize_rules(data)
 
-        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        tx = create_profile_config_transaction(_PROJECT_ROOT)
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
         return _mutation_response(
             profile_id,
@@ -231,7 +232,7 @@ async def update_rule_entry(request: Request) -> JSONResponse:
         data = update_rule(data, rule_id, **update_fields)
         updated_content = serialize_rules(data)
 
-        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        tx = create_profile_config_transaction(_PROJECT_ROOT)
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
         return _mutation_response(
             profile_id,
@@ -261,7 +262,7 @@ async def delete_rule_entry(request: Request) -> JSONResponse:
         data = delete_rule(data, rule_id)
         updated_content = serialize_rules(data)
 
-        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        tx = create_profile_config_transaction(_PROJECT_ROOT)
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
         return _mutation_response(
             profile_id,
@@ -302,7 +303,7 @@ async def toggle_rule_entry(request: Request) -> JSONResponse:
         data = toggle_rule(data, rule_id, bool(enabled))
         updated_content = serialize_rules(data)
 
-        tx = ProfileConfigTransaction(_PROJECT_ROOT)
+        tx = create_profile_config_transaction(_PROJECT_ROOT)
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": updated_content})
         return _mutation_response(
             profile_id,
@@ -341,7 +342,7 @@ async def update_catalog_entry(request: Request) -> JSONResponse:
         current_content = rules_file.read_text(encoding="utf-8")
         data = update_catalog(load_rules_doc(current_content), catalog_name, items)
         updated_content = serialize_rules(data)
-        commit_hash, bundle_hash = ProfileConfigTransaction(_PROJECT_ROOT).commit(
+        commit_hash, bundle_hash = create_profile_config_transaction(_PROJECT_ROOT).commit(
             profile_id, {"rules.toml": updated_content}, actor=body.get("actor", "admin")
         )
         return _mutation_response(

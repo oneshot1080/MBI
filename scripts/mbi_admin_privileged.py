@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-side parser for the exact MTI admin privileged actions."""
+"""Root-side parser for the exact MBI admin privileged actions."""
 
 from __future__ import annotations
 
@@ -8,7 +8,14 @@ import sys
 from collections.abc import Collection, Sequence
 
 ALLOWED_ACTIONS = frozenset(
-    {"sync", "start-triggered", "start-realtime", "status", "reset-checkpoint"}
+    {
+        "sync",
+        "start-triggered",
+        "start-realtime",
+        "status",
+        "reset-checkpoint",
+        "apply-profile-transaction",
+    }
 )
 _COMMANDS = {
     "sync": ("/home/user/SNI/deploy.sh", "sync"),
@@ -16,6 +23,25 @@ _COMMANDS = {
     "start-realtime": ("systemctl", "start", "mti-digest-realtime.service"),
     "status": ("/home/user/SNI/deploy.sh", "check"),
     "reset-checkpoint": ("/home/user/SNI/deploy.sh", "sample", "reset"),
+    "apply-profile-transaction": (
+        "/usr/sbin/runuser",
+        "-u",
+        "user",
+        "--",
+        "env",
+        "HOME=/home/user",
+        "PYTHONPATH=/home/user/SNI",
+        "MBI_PROFILE_TRANSACTION_SOURCE=/home/user/SNI",
+        "MBI_PROFILE_TRANSACTION_GIT_DIR=/home/user/repo/SNI.git",
+        "GIT_AUTHOR_NAME=MBI Admin Console",
+        "GIT_AUTHOR_EMAIL=mbi-admin@localhost",
+        "GIT_COMMITTER_NAME=MBI Admin Console",
+        "GIT_COMMITTER_EMAIL=mbi-admin@localhost",
+        "/usr/bin/python3",
+        "-m",
+        "mbi_api.profile_transactions",
+        "--privileged-transaction",
+    ),
 }
 
 
