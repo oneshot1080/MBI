@@ -70,6 +70,7 @@ def test_compiler_generates_profile_scoped_units() -> None:
     assert "CODEX_HOME" not in service
     assert "User=mbi" in service
     assert "EnvironmentFile=/etc/mbi/mbi.env" in service
+    assert "Environment=MBI_CONFIG_ROOT=/var/lib/mbi/runtime/config/profiles" in service
 
 
 def test_mti_schedule_generates_twelve_hourly_calendars() -> None:

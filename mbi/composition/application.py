@@ -307,10 +307,11 @@ def build_profile_application(
     profile_id: str,
     environ: Mapping[str, str],
     *,
-    config_root: Path = Path("config/profiles"),
+    config_root: Path | None = None,
     registry: ComponentRegistry | None = None,
 ) -> Application:
     """Load and compose exactly one explicitly selected profile."""
+    config_root = config_root or Path(environ.get("MBI_CONFIG_ROOT", "config/profiles"))
     config = load_profile_config(config_root / profile_id, environ)
     return ApplicationFactory(registry or create_builtin_registry()).create(config.metadata, config)
 

@@ -41,6 +41,13 @@ def test_application_requires_explicit_profile(tmp_path: Path) -> None:
     assert app.profile_id == "alpha"
 
 
+def test_application_reads_profile_root_from_environment(tmp_path: Path) -> None:
+    root = _profile_root(tmp_path)
+    app = build_profile_application("alpha", {**ENV, "MBI_CONFIG_ROOT": str(root)})
+
+    assert app.profile_id == "alpha"
+
+
 def test_unknown_analyzer_fails_during_composition(tmp_path: Path) -> None:
     root = _profile_root(tmp_path)
     components = root / "alpha" / "components.toml"
