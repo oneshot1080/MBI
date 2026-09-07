@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import docx
 import pytest
+from docx.oxml.ns import qn
 
 from ui._lib.report_generator.ai_adapters import CodexCliDraftingAdapter, LocalRuleDraftingAdapter
 from ui._lib.report_generator.contracts import (
@@ -29,6 +30,16 @@ from ui._lib.report_generator.sentence_builder import (
 from ui._lib.report_generator.web_scraper import scrape_article
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates" / "reports"
+
+
+def _numbering(paragraph: docx.text.paragraph.Paragraph) -> tuple[str, str] | None:
+    num_pr = paragraph._p.pPr.numPr if paragraph._p.pPr is not None else None
+    if num_pr is None:
+        return None
+    return (
+        num_pr.numId.get(qn("w:val")),
+        num_pr.ilvl.get(qn("w:val")),
+    )
 
 
 def test_sentence_builder_all_combinations() -> None:
@@ -260,6 +271,39 @@ def test_render_vulnerability_report() -> None:
         # Assert no leftover jinja tags
         assert "{{" not in full_text
         assert "{%" not in full_text
+
+        rendered = {p.text: p for p in doc.paragraphs}
+        assert _numbering(rendered["CVE-2026-33017: Lỗ hổng thực thi mã từ xa trên Langflow"]) == (
+            "1",
+            "0",
+        )
+        assert rendered["Chi tiết kỹ thuật 1."]._p.pPr.ind.get(qn("w:left")) == "924"
+
+
+def test_vulnerability_template_keeps_reference_list_format() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    doc = docx.Document(str(template_path))
+
+    paragraphs = {p.text: p for p in doc.paragraphs}
+    summary = paragraphs[
+        "TT.ATTT cảnh báo lỗ hổng mức {{ severity }} trên {{ products }}. {{ summary }}"
+    ]
+    assert summary.style.style_id == "NormalWeb"
+    assert summary._p.pPr.ind.get(qn("w:firstLine")) == "567"
+    assert paragraphs["{{ p }}"]._p.pPr.ind.get(qn("w:left")) == "924"
+    cve = paragraphs["{{ cve.cve_id }}: Lỗ hổng {{ cve.name }} trên {{ cve.product }}"]
+    assert _numbering(cve) == ("1", "0")
+    cvss = paragraphs["Điểm CVSS: {{ cve.cvss }}"]
+    assert _numbering(cvss) == ("1", "0")
+
+    dynamic_lists = [
+        p
+        for p in doc.paragraphs
+        if any(token in p.text for token in ("{{ c }}", "{{ v }}", "{{ r }}", "{{ s }}"))
+    ]
+    assert dynamic_lists
+    assert all(_numbering(p) == ("1", "0") for p in dynamic_lists)
+    assert all("•" not in p.text for p in dynamic_lists)
 
 
 def test_render_malware_report() -> None:
