@@ -172,12 +172,13 @@ class IncidentResolver:
         features: ObservationFeatures,
         candidates: tuple[Incident, ...],
         observed_at: datetime,
+        source_url: str | None = None,
     ) -> IncidentMutationPlan:
         ordered = tuple(sorted(candidates, key=lambda item: item.incident_id))
         candidate_ids = tuple(item.incident_id for item in ordered)
         observation = Observation(
             message_id=features.message_id,
-            canonical_url=None,
+            canonical_url=source_url,
             content_hash=_content_hash(features),
             features=features,
         )

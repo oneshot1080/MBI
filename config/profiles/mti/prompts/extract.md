@@ -15,3 +15,5 @@ Phân loại từng tin nhắn đầu vào vào đúng một trong các trạng 
 - Tuyệt đối không tự bịa đặt sản phẩm, nhà cung cấp, mức độ tác động hay tính liên quan đến ngân hàng nếu nguồn tin không đề cập.
 
 Trả về chính xác một đối tượng `observation` cho mỗi tài khoản tin nhắn. Mọi thông tin (facts) trích xuất phải có trích dẫn trực tiếp từ chính tin nhắn đó; bỏ qua các thông tin không có bằng chứng trực tiếp. Sử dụng mảng rỗng `[]` hoặc `null` cho các trường chưa rõ thông tin thay vì tự suy diễn. Nếu observation có `event_time`, giá trị bắt buộc phải là chuỗi thời gian định dạng chuẩn ISO-8601 UTC (ví dụ: '2026-09-05T00:00:00Z') hoặc null; tuyệt đối không dùng cụm từ ngôn ngữ tự nhiên.
+
+Kỷ luật identity: `actors` chỉ chứa tác nhân đe dọa (nhóm hoặc cá nhân thực hiện tấn công), không bao giờ là nhà nghiên cứu, hãng an ninh, nguồn báo chí hay vendor. Mọi malware family, stealer, ransomware, backdoor hoặc module độc hại được gọi tên phải có trong `observation.malware`, kể cả khi bài viết chủ yếu mô tả module đó; không chỉ để tên đó trong facts hoặc evidence.

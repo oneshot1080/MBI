@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import tomllib
 from dataclasses import asdict
 from pathlib import Path
-import tomllib
-from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -17,6 +17,20 @@ from ui._lib.incident_feed import load_incident_cards
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
+
+
+def _source_channel(profile_id: str) -> str | None:
+    """Return the configured Telegram source channel without exposing secrets."""
+    try:
+        providers = tomllib.loads(
+            (_PROFILES_DIR / profile_id / "providers.toml").read_text(encoding="utf-8")
+        )
+        raw = providers["providers"]["telegram"]["source_channel"].strip()
+    except (KeyError, OSError, tomllib.TOMLDecodeError, AttributeError):
+        return None
+    if raw.startswith("${") and raw.endswith("}"):
+        return os.environ.get(raw[2:-1])
+    return raw or None
 
 
 def _resolve_profile_database(profile_id: str) -> Path | None:
@@ -34,7 +48,6 @@ def _resolve_profile_database(profile_id: str) -> Path | None:
             pass
 
     # Fallback to local and system state directories
-    import os
     state_dir = resolve_state_dir("", os.environ)
     candidates = [
         state_dir / profile_id / f"{profile_id}-state.sqlite",
@@ -80,6 +93,7 @@ async def list_incidents(request: Request) -> JSONResponse:
     # Load incident cards
     cards = load_incident_cards(
         database_path=db_path,
+        source_channel=_source_channel(profile_id),
         limit=limit,
         profile_id=profile_id,
     )

@@ -14,6 +14,7 @@ Debt locked by this file:
 
 from __future__ import annotations
 
+import sqlite3
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -91,12 +92,12 @@ class State:
         self.manifests.append(manifest)
 
 
-def _message(message_id: int) -> Message:
+def _message(message_id: int, url: str | None = None) -> Message:
     return Message(
         message_id,
         datetime(2026, 8, 25, tzinfo=UTC),
         f"incident body {message_id}",
-        None,
+        url,
         None,
         None,
         None,
@@ -360,6 +361,44 @@ async def test_production_path_persists_real_decision_kinds(tmp_path: Path) -> N
     database = tmp_path / "mti-state.sqlite"
     assert read_observation_decision(database, 42) == "new_incident"
     assert read_observation_decision(database, 43) == "duplicate_observation"
+
+
+@pytest.mark.asyncio
+async def test_same_batch_merges_matching_incident_and_keeps_source_urls(tmp_path: Path) -> None:
+    """A later observation can match the incident planned earlier in its batch."""
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    state = State()
+    reports = Reports(tmp_path / "reports")
+    messages = (
+        _message(42, "https://t.me/c/1640733377/42"),
+        _message(43, "https://t.me/c/1640733377/43"),
+    )
+
+    outcome = await RunDigest().execute(
+        _request(tmp_path, "enforce"),
+        _deps(
+            tmp_path,
+            state,
+            store,
+            messages,
+            _analyzer_for("duplicate_observation"),
+            reports,
+            "enforce",
+        ),
+    )
+
+    assert outcome.incident_counts.new_incidents == 1
+    assert outcome.incident_counts.duplicate_observations == 1
+    assert read_observation_decision(tmp_path / "mti-state.sqlite", 43) == "duplicate_observation"
+    with sqlite3.connect(tmp_path / "mti-state.sqlite") as connection:
+        source_rows = connection.execute(
+            "SELECT message_id, canonical_url FROM incident_sources ORDER BY message_id"
+        ).fetchall()
+    assert source_rows == [
+        (42, "https://t.me/c/1640733377/42"),
+        (43, "https://t.me/c/1640733377/43"),
+    ]
 
 
 @pytest.mark.asyncio

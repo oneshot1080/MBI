@@ -30,6 +30,7 @@ from mbi.application.ports import (
 from mbi.application.stages import canonical_message_json, chunk_messages
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
+    Incident,
     IncidentCounts,
     IncidentDecision,
     IncidentMutationPlan,
@@ -292,17 +293,31 @@ class RunDigest:
         if store is None or resolver is None:
             return (), ()
         plans: list[IncidentMutationPlan] = []
+        planned_incidents: dict[str, Incident] = {}
+        source_urls = {item.id: item.url for item in messages}
         observed_ids: set[int] = set()
         for features in observations:
             observed_ids.add(features.message_id)
             try:
-                candidates = store.incidents.candidates(features, observed_at)
+                persisted = store.incidents.candidates(features, observed_at)
             except Exception:
-                candidates = ()
+                persisted = ()
+            candidates = tuple(
+                {
+                    item.incident_id: item for item in (*persisted, *planned_incidents.values())
+                }.values()
+            )
             try:
-                plans.append(resolver.resolve(features, candidates, observed_at))
+                plan = resolver.resolve(
+                    features, candidates, observed_at, source_urls.get(features.message_id)
+                )
             except Exception:
-                plans.append(_uncertain_plan(features, "resolver_error"))
+                plan = _uncertain_plan(
+                    features, "resolver_error", source_urls.get(features.message_id)
+                )
+            plans.append(plan)
+            if plan.incident is not None:
+                planned_incidents[plan.incident.incident_id] = plan.incident
         orphans = tuple(
             (
                 item.id,
@@ -472,11 +487,13 @@ class RunDigest:
         return DeliveryReceipt(current.summary_message_id, current.document_message_id)
 
 
-def _uncertain_plan(features: ObservationFeatures, reason: str) -> IncidentMutationPlan:
+def _uncertain_plan(
+    features: ObservationFeatures, reason: str, source_url: str | None = None
+) -> IncidentMutationPlan:
     """Fail-open plan when the resolver itself cannot decide; stays visible."""
     observation = Observation(
         message_id=features.message_id,
-        canonical_url=None,
+        canonical_url=source_url,
         content_hash=f"unresolved-{features.message_id}",
         features=features,
     )

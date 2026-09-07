@@ -182,6 +182,10 @@ def test_load_incident_cards_with_database(tmp_path: Path) -> None:
     assert "Financial Institutions" in card.targets
     assert card.source_message_id == 999
     assert card.source_url == "https://t.me/cyber_sec_channel/999"
+    assert (
+        load_incident_cards(db_path, source_channel="-1001640733377")[0].source_url
+        == "https://t.me/c/1640733377/999"
+    )
     assert "CVE-2026-1234" in card.summary and "Exchange Server" in card.summary
 
 
