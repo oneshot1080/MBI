@@ -45,7 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'incidents' as ActiveTab,
-      label: 'Dòng sự kiện (Incidents)',
+      label: 'Incidents',
       icon: AlertOctagon,
       badge: unreadIncidentsCount > 0 ? unreadIncidentsCount : undefined,
     },

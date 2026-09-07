@@ -39,6 +39,8 @@ class ObservationFeatures:
     exploitation: tuple[str, ...]
     source_role: str
     confidence: float
+    matched_rule_ids: tuple[str, ...] = ()
+    priority: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

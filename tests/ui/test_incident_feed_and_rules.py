@@ -270,6 +270,31 @@ def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:
     assert [c.incident_id for c in cards] == ["inc-crit", "inc-high", "inc-med"]
 
 
+def test_load_incident_cards_uses_stored_rule_priority(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-stored-priority.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE incidents(incident_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, identity_json TEXT NOT NULL, current_facts_json TEXT NOT NULL);
+        CREATE TABLE observations(message_id INTEGER PRIMARY KEY, incident_id TEXT, features_json TEXT NOT NULL, decision TEXT NOT NULL, audit_json TEXT NOT NULL);
+        CREATE TABLE incident_revisions(revision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, observed_at TEXT NOT NULL, material_facts_json TEXT NOT NULL, source_message_id INTEGER NOT NULL);
+        CREATE TABLE incident_sources(incident_id TEXT NOT NULL, message_id INTEGER NOT NULL, canonical_url TEXT, source_role TEXT NOT NULL, PRIMARY KEY(incident_id, message_id));
+        """
+    )
+    conn.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-rule", "general_note", "2026-09-03T10:00:00Z", "2026-09-03T10:00:00Z", "[]", "[]"),
+    )
+    conn.execute(
+        "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+        (1, "inc-rule", json.dumps({"priority": "critical"}), "new_incident", "{}"),
+    )
+    conn.commit()
+    conn.close()
+
+    assert load_incident_cards(db_path)[0].severity == "CRITICAL"
+
+
 def test_load_incident_cards_extracts_cves_and_products_from_features_and_text(
     tmp_path: Path,
 ) -> None:

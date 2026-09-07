@@ -547,6 +547,15 @@ def severity_rank(sev: str) -> int:
     return SEVERITY_ORDER.get(sev.strip().upper(), 99)
 
 
+def _stored_severity(features_list: list[dict[str, Any]]) -> str | None:
+    priorities = [
+        str(features.get("priority", "")).upper()
+        for features in features_list
+        if str(features.get("priority", "")).upper() in SEVERITY_ORDER
+    ]
+    return min(priorities, key=severity_rank) if priorities else None
+
+
 def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
@@ -618,7 +627,7 @@ def load_incident_cards(
             )
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
-            severity = _derive_severity(event_type, facts)
+            severity = _stored_severity(obs_features) or _derive_severity(event_type, facts)
             summary = _derive_quick_summary(
                 event_type,
                 facts,

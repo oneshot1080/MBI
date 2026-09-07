@@ -162,6 +162,8 @@ class AnalysisPipeline:
                 {message.id for message in chunk.messages},
                 {rule.id for rule in policy.rules},
                 _schema_dir(),
+                {rule.id: rule.priority for rule in policy.rules},
+                policy.priorities,
             )
             results.append(replace(result, chunk_index=index))
         (artifacts.stage("accounting-validation") / "validated-chunks.txt").write_text(
@@ -183,6 +185,8 @@ class AnalysisPipeline:
             _schema_dir(),
             source_links,
             set(policy.priorities) or None,
+            {rule.id: rule.priority for rule in policy.rules},
+            policy.priorities,
         )
         (artifacts.stage("final-validation") / "accounted-message-ids.txt").write_text(
             "\n".join(map(str, (*result.processed_message_ids, *result.excluded_message_ids))),

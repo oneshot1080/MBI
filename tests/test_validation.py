@@ -357,6 +357,22 @@ def test_extraction_handles_freeform_event_time_gracefully(schema_dir: Path) -> 
     assert result.observations[0].event_time is None
 
 
+def test_extraction_derives_highest_matched_rule_priority(schema_dir: Path) -> None:
+    payload = extraction_payload(rule_id="rule-low")
+    payload["accounts"][0]["matched_rule_ids"] = ["rule-low", "rule-critical"]
+
+    result = validate_extraction(
+        payload,
+        {1},
+        {"rule-low", "rule-critical"},
+        schema_dir,
+        {"rule-low": "low", "rule-critical": "critical"},
+        {"critical": 100, "high": 80, "medium": 50, "low": 20},
+    )
+
+    assert result.observations[0].priority == "critical"
+
+
 def test_synthesis_normalizes_uppercase_priority(schema_dir: Path) -> None:
     payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
     payload["findings"][0]["priority"] = "HIGH"
@@ -368,3 +384,21 @@ def test_synthesis_normalizes_uppercase_priority(schema_dir: Path) -> None:
         allowed_priorities={"critical", "high", "medium", "low"},
     )
     assert result.findings[0].priority == "high"
+
+
+def test_synthesis_derives_highest_matched_rule_priority(schema_dir: Path) -> None:
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["rule-low"])
+    payload["findings"][0]["matched_rule_ids"] = ["rule-low", "rule-critical"]
+    payload["findings"][0]["priority"] = "low"
+
+    result = validate_synthesis(
+        payload,
+        {1},
+        {"rule-low", "rule-critical"},
+        schema_dir,
+        allowed_priorities={"critical", "high", "medium", "low"},
+        rule_priorities={"rule-low": "low", "rule-critical": "critical"},
+        priority_ranks={"critical": 100, "high": 80, "medium": 50, "low": 20},
+    )
+
+    assert result.findings[0].priority == "critical"

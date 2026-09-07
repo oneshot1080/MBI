@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   AlertOctagon,
@@ -8,6 +8,8 @@ import {
   Calendar,
   Layers,
   Info,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { IncidentCard } from '../types';
 
@@ -26,6 +28,14 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
+  const pageCount = Math.max(1, Math.ceil(incidents.length / pageSize));
+  const visibleIncidents = incidents.slice((page - 1) * pageSize, page * pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [incidents]);
 
   const handleSearchChange = (val: string) => {
     setSearchTerm(val);
@@ -100,7 +110,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
 
           {/* Severity Filter */}
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
-            {['all', 'critical', 'high', 'medium'].map((s) => (
+            {['all', 'critical', 'high', 'medium', 'low'].map((s) => (
               <button
                 key={s}
                 onClick={() => handleSeverityChange(s)}
@@ -125,7 +135,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {incidents.map((card) => (
+          {visibleIncidents.map((card) => (
             <div
               key={card.incident_id}
               className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition space-y-3.5 shadow-sm"
@@ -222,6 +232,27 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               )}
             </div>
           ))}
+          {pageCount > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-slate-400">
+              <span>Trang {page} / {pageCount} · {incidents.length} incidents</span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={page === 1}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 disabled:cursor-not-allowed disabled:opacity-40 hover:border-slate-500"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Trước
+                </button>
+                <button
+                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                  disabled={page === pageCount}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 disabled:cursor-not-allowed disabled:opacity-40 hover:border-slate-500"
+                >
+                  Sau <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

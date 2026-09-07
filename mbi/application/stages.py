@@ -97,7 +97,12 @@ def chunk_messages(
 
 
 def validate_extraction(
-    payload: JsonObject, expected_ids: set[int], enabled_rule_ids: set[str], schema_dir: Path
+    payload: JsonObject,
+    expected_ids: set[int],
+    enabled_rule_ids: set[str],
+    schema_dir: Path,
+    rule_priorities: Mapping[str, str] | None = None,
+    priority_ranks: Mapping[str, int] | None = None,
 ) -> ChunkResult:
     _validate_schema(payload, "extraction.schema.json", schema_dir)
     accounts = _objects(payload, "accounts")
@@ -111,7 +116,9 @@ def validate_extraction(
             _raise("matched disposition requires at least one rule id")
         if disposition in {"excluded", "duplicate"} and rule_ids:
             _raise(f"{disposition} disposition cannot have rule ids")
-    observations = tuple(_observation(account) for account in accounts)
+    observations = tuple(
+        _observation(account, rule_priorities, priority_ranks) for account in accounts
+    )
     return ChunkResult(
         0,
         tuple(_integer(account, "message_id") for account in accounts),
@@ -120,7 +127,11 @@ def validate_extraction(
     )
 
 
-def _observation(account: JsonObject) -> ObservationFeatures:
+def _observation(
+    account: JsonObject,
+    rule_priorities: Mapping[str, str] | None,
+    priority_ranks: Mapping[str, int] | None,
+) -> ObservationFeatures:
     message_id = _integer(account, "message_id")
     value = _object(account, "observation")
     event_time = _parse_event_time(value.get("event_time"))
@@ -148,6 +159,10 @@ def _observation(account: JsonObject) -> ObservationFeatures:
         exploitation=_strings(value, "exploitation"),
         source_role=_string(value, "source_role"),
         confidence=confidence,
+        matched_rule_ids=_strings(account, "matched_rule_ids"),
+        priority=_highest_matched_rule_priority(
+            _strings(account, "matched_rule_ids"), rule_priorities, priority_ranks
+        ),
     )
 
 
@@ -184,6 +199,8 @@ def validate_synthesis(
     schema_dir: Path,
     source_links: Mapping[int, str | None] | None = None,
     allowed_priorities: set[str] | None = None,
+    rule_priorities: Mapping[str, str] | None = None,
+    priority_ranks: Mapping[str, int] | None = None,
 ) -> AnalysisResult:
     _validate_schema(payload, "synthesis.schema.json", schema_dir)
     processed = _integers(payload, "processed_message_ids")
@@ -202,7 +219,10 @@ def validate_synthesis(
         _objects(payload, "duplicate_groups"), expected_ids, source_links
     )
     return AnalysisResult(
-        findings=tuple(_finding(item, expected_ids, source_links) for item in findings),
+        findings=tuple(
+            _finding(item, expected_ids, source_links, rule_priorities, priority_ranks)
+            for item in findings
+        ),
         summary=_string(payload, "overview"),
         duplicate_groups=duplicate_groups,
         processed_message_ids=tuple(processed),
@@ -268,13 +288,20 @@ def _validate_exact_ids(actual: Iterable[int], expected: set[int]) -> None:
 
 
 def _finding(
-    value: JsonObject, expected_ids: set[int], links: Mapping[int, str | None] | None
+    value: JsonObject,
+    expected_ids: set[int],
+    links: Mapping[int, str | None] | None,
+    rule_priorities: Mapping[str, str] | None,
+    priority_ranks: Mapping[str, int] | None,
 ) -> Finding:
     refs = _source_refs(_objects(value, "source_refs"), expected_ids, links)
     confidence = value["confidence"]
     return Finding(
         _string(value, "rule_id"),
-        _string(value, "priority").casefold(),
+        _highest_matched_rule_priority(
+            _strings(value, "matched_rule_ids"), rule_priorities, priority_ranks
+        )
+        or _string(value, "priority").casefold(),
         _string(value, "summary"),
         _strings(value, "evidence"),
         refs,
@@ -291,6 +318,17 @@ def _finding(
         _strings(value, "targets"),
         _strings(value, "malware_or_actor"),
     )
+
+
+def _highest_matched_rule_priority(
+    rule_ids: tuple[str, ...],
+    rule_priorities: Mapping[str, str] | None,
+    priority_ranks: Mapping[str, int] | None,
+) -> str | None:
+    if not rule_priorities or not priority_ranks:
+        return None
+    priorities = [rule_priorities[rule_id].casefold() for rule_id in rule_ids]
+    return max(priorities, key=lambda priority: priority_ranks[priority]) if priorities else None
 
 
 def _duplicate_groups(
