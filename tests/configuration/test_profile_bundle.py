@@ -13,6 +13,7 @@ ENV = {
     "MTI_API_ID": "1",
     "MTI_API_HASH": "hash",
     "MTI_SOURCE_SESSION": "/tmp/source.session",
+    "SNI_SOURCE_SESSION": "/tmp/service.session",
     "MTI_SOURCE_CHANNEL": "source",
     "SNI_SOURCE_CHANNEL": "service-source",
     "MTI_BOT_TOKEN": "token",
@@ -54,6 +55,15 @@ def test_enabled_profiles_cannot_share_database_path(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="database path is shared"):
         load_platform_inventory(profiles, ENV)
+
+
+def test_mti_and_sni_resolve_distinct_telegram_sessions() -> None:
+    mti = load_profile_config(ROOT / "config/profiles/mti", ENV)
+    sni = load_profile_config(ROOT / "config/profiles/sni", ENV)
+
+    assert mti.providers["telegram"]["session"] == ENV["MTI_SOURCE_SESSION"]
+    assert sni.providers["telegram"]["session"] == ENV["SNI_SOURCE_SESSION"]
+    assert mti.providers["telegram"]["session"] != sni.providers["telegram"]["session"]
 
 
 def test_neutral_profile_template_is_complete(tmp_path: Path) -> None:

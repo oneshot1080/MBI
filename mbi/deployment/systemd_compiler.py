@@ -27,6 +27,7 @@ def spec_for_profile(
         reports = PurePosixPath(str(config.runtime.report_directory))
         locks = PurePosixPath(str(getattr(config.runtime, "lock_directory", work / "locks")))
         paths = {work, db, reports, locks}
+        paths.add(PurePosixPath(str(config.providers.telegram.session)).parent)
         if db.parent not in (PurePosixPath("/"), PurePosixPath("/var")):
             paths.add(db.parent)
     else:

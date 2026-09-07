@@ -34,6 +34,7 @@ _PLACEHOLDERS = {
     "MTI_API_ID": "1",
     "MTI_API_HASH": "placeholder-api-hash",
     "MTI_SOURCE_SESSION": "/var/lib/mti-digest/telegram/placeholder.session",
+    "SNI_SOURCE_SESSION": "/var/lib/sni/placeholder.session",
     "MTI_SOURCE_CHANNEL": "placeholder-channel",
     "MTI_BOT_TOKEN": "placeholder-bot-token",
     "MTI_DESTINATION_CHAT": "1",

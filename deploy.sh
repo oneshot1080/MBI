@@ -133,20 +133,57 @@ ensure_layout() {
     fi
 }
 
+set_environment_value() {
+    variable=$1
+    value=$2
+    if grep -q "^${variable}=" "$ENV_FILE"; then
+        sed -i "s|^${variable}=.*|${variable}=${value}|" "$ENV_FILE"
+    else
+        echo "${variable}=${value}" >> "$ENV_FILE"
+    fi
+}
+
+migrate_profile_sessions() {
+    load_environment
+    legacy_session=/var/lib/mti-digest/telegram.session
+    mti_session=${MTI_SOURCE_SESSION:-/var/lib/mti/telegram.session}
+    sni_session=${SNI_SOURCE_SESSION:-/var/lib/sni/telegram.session}
+
+    [ "$mti_session" = "$legacy_session" ] && mti_session=/var/lib/mti/telegram.session
+    [ "$sni_session" = "$legacy_session" ] && sni_session=/var/lib/sni/telegram.session
+    [ "${MTI_SOURCE_SESSION:-}" = "$mti_session" ] || set_environment_value MTI_SOURCE_SESSION "$mti_session"
+    [ "${SNI_SOURCE_SESSION:-}" = "$sni_session" ] || set_environment_value SNI_SOURCE_SESSION "$sni_session"
+
+    if [ ! -f "$mti_session" ] && [ -f "$legacy_session" ]; then
+        install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0660 "$legacy_session" "$mti_session"
+    fi
+    if [ ! -f "$sni_session" ]; then
+        if [ -f "$legacy_session" ]; then
+            install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0660 "$legacy_session" "$sni_session"
+        elif [ -f "$mti_session" ]; then
+            install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0660 "$mti_session" "$sni_session"
+        fi
+    fi
+}
+
 verify_credentials() {
     load_environment
     : "${MTI_SOURCE_SESSION:?MTI_SOURCE_SESSION is required}"
+    : "${SNI_SOURCE_SESSION:?SNI_SOURCE_SESSION is required}"
     : "${MTI_CODEX_BIN:?MTI_CODEX_BIN is required}"
     case "$MTI_CODEX_BIN" in
         /*) ;;
         *) die "MTI_CODEX_BIN must be an absolute path." ;;
     esac
-    [ -r "$MTI_SOURCE_SESSION" ] || die "Telegram session file is missing or unreadable by root."
-    case "$MTI_SOURCE_SESSION" in
-        "$STATE_DIR"/*|/var/lib/*) ;;
-        *) die "MTI_SOURCE_SESSION must be inside state directory." ;;
-    esac
-    run_as_service_user test -r "$MTI_SOURCE_SESSION" || die "Telegram session is not readable by $SERVICE_USER."
+    for session_name in MTI_SOURCE_SESSION SNI_SOURCE_SESSION; do
+        session_path=$(eval "echo \${$session_name}")
+        [ -r "$session_path" ] || die "$session_name file is missing or unreadable by root."
+        case "$session_path" in
+            "$STATE_DIR"/*|/var/lib/*) ;;
+            *) die "$session_name must be inside state directory." ;
+        esac
+        run_as_service_user test -r "$session_path" || die "$session_name is not readable by $SERVICE_USER."
+    done
     [ -d "$CODEX_HOME" ] || die "Codex home directory is missing."
     run_as_service_user test -r "$CODEX_HOME/auth.json" || die "Codex login is missing for $SERVICE_USER."
     run_as_service_user test -x "$MTI_CODEX_BIN" || die "Configured Codex binary is not executable by $SERVICE_USER."
@@ -530,6 +567,7 @@ init() {
     require_command "$SYSTEMCTL"
     require_service_runner
     ensure_layout
+    migrate_profile_sessions
     sync_dependencies "$STAGED_RUNTIME_DIR"
     validate_application "$STAGED_RUNTIME_DIR"
     compile_and_verify_units "$STAGED_RUNTIME_DIR"
@@ -542,6 +580,7 @@ sync() {
     require_command "$SYSTEMCTL"
     require_command tar
     ensure_layout
+    migrate_profile_sessions
     if [ ! -f "/var/lib/mti-state.sqlite" ] && [ -f "$LEGACY_STATE_DIR/mti-state.sqlite" ]; then
         for u in mti-digest.timer mti-digest.service mti-digest-realtime.service mti-admin.service; do
             "$SYSTEMCTL" stop "$u" 2>/dev/null || :
@@ -681,7 +720,7 @@ if env_file.is_file():
             k, v = line.split('=', 1)
             env[k.strip()] = v.strip().strip('\"\'')
 for key in [
-    'MTI_API_ID', 'MTI_API_HASH', 'MTI_SOURCE_SESSION', 'MTI_BOT_TOKEN', 'MTI_CODEX_BIN',
+    'MTI_API_ID', 'MTI_API_HASH', 'MTI_SOURCE_SESSION', 'SNI_SOURCE_SESSION', 'MTI_BOT_TOKEN', 'MTI_CODEX_BIN',
     'MTI_SOURCE_CHANNEL', 'MTI_DESTINATION_CHAT',
     'SNI_SOURCE_CHANNEL', 'SNI_DESTINATION_CHAT'
 ]:

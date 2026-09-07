@@ -23,7 +23,7 @@ ENV = {
     "MTI_CODEX_BIN": "/usr/local/bin/codex",
     "SNI_API_ID": "1",
     "SNI_API_HASH": "hash",
-    "SNI_SOURCE_SESSION": "session",
+    "SNI_SOURCE_SESSION": "sni-session",
     "SNI_SOURCE_CHANNEL": "source",
     "SNI_BOT_TOKEN": "token",
     "SNI_DESTINATION_CHAT": "-1",
@@ -72,6 +72,25 @@ def test_compiler_generates_profile_scoped_units() -> None:
     assert "User=mbi" in service
     assert "EnvironmentFile=/etc/mbi/mbi.env" in service
     assert "Environment=MBI_CONFIG_ROOT=/var/lib/mbi/runtime/config/profiles" in service
+
+
+def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
+    compiler = SystemdCompiler()
+    metadata, config = _sni_bundle()
+    config = replace(
+        config,
+        providers=replace(
+            config.providers,
+            telegram=replace(
+                config.providers.telegram,
+                session=Path("/var/lib/shared/telegram.session"),
+            ),
+        ),
+    )
+
+    service = compiler.compile_profile(metadata, config).unit("mbi-sni.service").content
+
+    assert "ReadWritePaths=/var/lib/shared" in service
 
 
 def test_mti_schedule_generates_twelve_hourly_calendars() -> None:

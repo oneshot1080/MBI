@@ -256,7 +256,7 @@ sudo ls -l /var/lib/mbi/runtime/config/platform.toml /var/lib/mbi/runtime/config
 sudo sh -c 'set -a
 . /etc/mbi/mbi.env
 set +a
-for name in MTI_API_ID MTI_API_HASH MTI_SOURCE_SESSION MTI_SOURCE_CHANNEL MTI_BOT_TOKEN MTI_DESTINATION_CHAT MTI_CODEX_BIN; do eval "value=\${$name-}"; if [ -n "$value" ]; then echo "$name=set"; else echo "$name=missing"; fi; done'
+for name in MTI_API_ID MTI_API_HASH MTI_SOURCE_SESSION SNI_SOURCE_SESSION MTI_SOURCE_CHANNEL MTI_BOT_TOKEN MTI_DESTINATION_CHAT MTI_CODEX_BIN; do eval "value=\${$name-}"; if [ -n "$value" ]; then echo "$name=set"; else echo "$name=missing"; fi; done'
 ```
 
 Không dùng giá trị `dummy` cho field integer khi thử loader; test existence riêng hoặc dùng environment production qua validation command:
@@ -264,6 +264,13 @@ Không dùng giá trị `dummy` cho field integer khi thử loader; test existen
 ```sh
 sudo -u mbi env PYTHONPATH=/var/lib/mbi/runtime /var/lib/mbi/runtime/.venv/bin/python -m mbi validate --profile mti
 ```
+
+MTI và SNI dùng hai phiên Telegram MTProto riêng để tránh SQLite session bị khóa khi hai profile chạy gần nhau:
+
+- `MTI_SOURCE_SESSION=/var/lib/mti/telegram.session`
+- `SNI_SOURCE_SESSION=/var/lib/sni/telegram.session`
+
+Khi nâng cấp từ bản cũ, `deploy.sh sync` tự sao chép session cũ `/var/lib/mti-digest/telegram.session` sang hai vị trí mới và giữ nguyên file cũ để có thể đối chiếu/khôi phục. Không cho hai profile dùng chung một file `.session`.
 
 ### Lỗi missing message ids
 

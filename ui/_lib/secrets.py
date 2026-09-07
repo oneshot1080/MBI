@@ -8,6 +8,7 @@ SECRET_NAMES: tuple[str, ...] = (
     "MTI_API_ID",
     "MTI_API_HASH",
     "MTI_SOURCE_SESSION",
+    "SNI_SOURCE_SESSION",
     "MTI_SOURCE_CHANNEL",
     "MTI_BOT_TOKEN",
     "MTI_DESTINATION_CHAT",

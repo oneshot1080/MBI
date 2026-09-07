@@ -57,7 +57,7 @@ _RESPONSIBILITIES = {
 _ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
     "providers.telegram.api_id": ("MTI_API_ID",),
     "providers.telegram.api_hash": ("MTI_API_HASH",),
-    "providers.telegram.session": ("MTI_SOURCE_SESSION",),
+    "providers.telegram.session": ("MTI_SOURCE_SESSION", "SNI_SOURCE_SESSION"),
     "providers.telegram.source_channel": ("MTI_SOURCE_CHANNEL", "SNI_SOURCE_CHANNEL"),
     "providers.telegram.bot_token": ("MTI_BOT_TOKEN",),
     "providers.telegram.destination_chat": ("MTI_DESTINATION_CHAT", "SNI_DESTINATION_CHAT"),
