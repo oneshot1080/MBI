@@ -208,7 +208,9 @@ class SystemdCompiler:
         restart = "Restart=on-failure\nRestartSec=30s\n" if realtime else ""
         paths = self._paths
         desc = f"MBI {profile.name} service"
-        writable = " ".join(str(p) for p in spec.writable_paths)
+        writable_paths = set(spec.writable_paths)
+        writable_paths.add(paths.runtime_directory.parent / "codex-runtime")
+        writable = " ".join(str(p) for p in sorted(writable_paths, key=str))
         content = (
             f"[Unit]\nDescription={desc}\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n"
             f"Type={'simple' if realtime else 'oneshot'}\nUser={paths.service_user}\nGroup={paths.service_group}\n"

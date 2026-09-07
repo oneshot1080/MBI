@@ -91,6 +91,7 @@ def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
     service = compiler.compile_profile(metadata, config).unit("mbi-sni.service").content
 
     assert "ReadWritePaths=/var/lib/shared" in service
+    assert "/var/lib/mbi/codex-runtime" in service
 
 
 def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
