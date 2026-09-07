@@ -22,6 +22,7 @@ class UiOperation(str, Enum):
     EXPORT_UNREAD = "export-unread"
     READINESS = "readiness"
     QUALITY = "quality"
+    JOB_PROGRESS = "job-progress"
     RESET_CHECKPOINT = "reset-checkpoint"
     SYNC = "sync"
 

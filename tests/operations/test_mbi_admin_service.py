@@ -103,6 +103,7 @@ def test_deploy_sh_sync_dependencies_copies_ui_and_docs() -> None:
     sync_body = deploy.split("sync_dependencies() {", 1)[1].split("\n}", 1)[0]
     assert '"$CHECKOUT_DIR/ui"' in sync_body
     assert '"$CHECKOUT_DIR/docs"' in sync_body
+    assert '"$CHECKOUT_DIR/scripts"' in sync_body
 
 
 def test_deploy_sh_admin_install_validates_tailscale_ip_and_modes() -> None:

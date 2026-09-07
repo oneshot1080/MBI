@@ -267,6 +267,17 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             OperationArea.MAINTENANCE,
             OperationExecutor.SCRIPT,
         ),
+        "job-progress": OperationSpec(
+            "job-progress",
+            "Check current job progress",
+            (sys.executable, "scripts/check_job_progress.py"),
+            "Reads one current pipeline progress snapshot without changing state.",
+            OperationRisk.READ_ONLY,
+            False,
+            UiOperation.JOB_PROGRESS,
+            OperationArea.OPERATIONS,
+            OperationExecutor.SCRIPT,
+        ),
         "quality": OperationSpec(
             "quality",
             "Run development quality gate",

@@ -59,6 +59,7 @@ def test_registry_preserves_only_current_operations_with_risk_metadata() -> None
         "bootstrap",
         "sync",
         "reset-checkpoint",
+        "job-progress",
     )
     assert operation_spec("status").risk is OperationRisk.READ_ONLY
     assert operation_spec("run").confirmation_required is True

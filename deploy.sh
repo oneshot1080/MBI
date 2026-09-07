@@ -194,7 +194,7 @@ sync_dependencies() {
     runtime_dir=$1
     rm -rf "$runtime_dir"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$runtime_dir"
-    cp -a "$CHECKOUT_DIR/mbi" "$CHECKOUT_DIR/mbi_api" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
+    cp -a "$CHECKOUT_DIR/mbi" "$CHECKOUT_DIR/mbi_api" "$CHECKOUT_DIR/config" "$CHECKOUT_DIR/ui" "$CHECKOUT_DIR/docs" "$CHECKOUT_DIR/scripts" "$CHECKOUT_DIR/templates" "$CHECKOUT_DIR/pyproject.toml" "$CHECKOUT_DIR/uv.lock" "$runtime_dir/"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$runtime_dir"
     run_as_service_user "$UV_BIN" sync --frozen --project "$runtime_dir"
     chmod -R a+rX "$runtime_dir"
