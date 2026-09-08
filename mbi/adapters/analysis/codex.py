@@ -203,7 +203,7 @@ class CodexCliAnalyzer:
             raise AnalysisError(f"unable to invoke Codex: {error}") from error
         if process.returncode != 0:
             raise AnalysisError(
-                f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[:_STDERR_LIMIT]}"
+                f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]}"
             )
         self._restrict(result_path)
         try:

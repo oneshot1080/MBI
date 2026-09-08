@@ -192,6 +192,22 @@ def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
 
 
 @pytest.mark.asyncio
+async def test_nonzero_exit_keeps_stderr_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class FailingProcess(_FakeCodexProcess):
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", (b"prompt echo\n" * 1_000) + b"root-cause-at-end"
+
+    async def fake_exec(*_args: str, **_kwargs: object) -> FailingProcess:
+        return FailingProcess(1)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna"})
+
+    with pytest.raises(AnalysisError, match="root-cause-at-end"):
+        await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+
+@pytest.mark.asyncio
 async def test_timeout_error_identifies_stage_model_and_input_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
