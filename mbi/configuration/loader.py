@@ -16,6 +16,8 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mbi.configuration.discovery import discover_profiles, load_profile
+from mbi.application.summary_contract import SummaryContract
+from mbi.errors import ValidationError
 
 from .models import (
     CodexProviderConfig,
@@ -90,6 +92,7 @@ def load_profile_config(
     """Load one complete profile without consulting parent defaults."""
     environment = os.environ if environ is None else environ
     metadata = load_profile(profile_directory.parent, profile_directory.name)
+    _validate_profile_summary_contract(profile_directory)
     documents: dict[str, Mapping[str, Any]] = {}
     hash_input: list[tuple[str, Mapping[str, Any]]] = []
     for responsibility in _PROFILE_FILES:
@@ -113,6 +116,22 @@ def load_profile_config(
         rules=_rules_config(documents["rules"]),
         bundle_hash=_hash({"profile": metadata.id}, hash_input),
     )
+
+
+def _validate_profile_summary_contract(profile_directory: Path) -> None:
+    path = profile_directory / "schemas" / "synthesis.schema.json"
+    if not path.exists():
+        return
+    try:
+        schema = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigValueError("schemas.synthesis: unable to load") from error
+    if "x-mbi-summary" not in schema:
+        return
+    try:
+        SummaryContract.from_schema(path)
+    except ValidationError as error:
+        raise ConfigValueError(f"schemas.synthesis: {error}") from error
 
 
 def load_platform_inventory(

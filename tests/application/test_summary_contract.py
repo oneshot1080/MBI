@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -41,3 +42,40 @@ def test_summary_contract_loads_profile_schema(profile: str) -> None:
     contract = SummaryContract.from_schema(schema)
 
     assert contract.fields
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (
+            lambda schema: schema["x-mbi-summary"].update(
+                {"fields": ["subject", "subject"]}
+            ),
+            "duplicate",
+        ),
+        (
+            lambda schema: schema["properties"]["findings"]["items"]["properties"][
+                "summary_components"
+            ]["properties"].pop("status"),
+            "status",
+        ),
+        (
+            lambda schema: schema["x-mbi-summary"].update(
+                {"template": "{subject}: {undeclared}"}
+            ),
+            "undeclared",
+        ),
+    ],
+)
+def test_summary_contract_rejects_invalid_schema_metadata(
+    tmp_path: Path, mutate, message: str
+) -> None:
+    schema = json.loads(
+        Path("config/profiles/mti/schemas/synthesis.schema.json").read_text(encoding="utf-8")
+    )
+    mutate(schema)
+    path = tmp_path / "synthesis.schema.json"
+    path.write_text(json.dumps(schema), encoding="utf-8")
+
+    with pytest.raises(ValidationError, match=message):
+        SummaryContract.from_schema(path)

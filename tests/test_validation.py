@@ -310,6 +310,36 @@ def test_synthesis_accepts_each_profile_summary_contract(
     assert result.findings[0].summary.startswith(expected_summary)
 
 
+@pytest.mark.parametrize(
+    ("profile", "components"),
+    [
+        (
+            "mti",
+            {"subject": "CVE", "technical_change": "lỗi", "impact": "ảnh hưởng", "status": ""},
+        ),
+        (
+            "sni",
+            {"service": "Ứng dụng", "symptom": "lỗi", "scope": "cá nhân", "status": ""},
+        ),
+    ],
+)
+def test_profile_synthesis_schema_rejects_blank_summary_component(
+    profile: str, components: dict[str, str]
+) -> None:
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    finding = payload["findings"][0]
+    finding.pop("summary")
+    finding["summary_components"] = components
+
+    with pytest.raises(ValidationError, match="non-empty"):
+        validate_synthesis(
+            payload,
+            {1},
+            {"vulnerability-high"},
+            Path("config/profiles") / profile / "schemas",
+        )
+
+
 def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2])
     payload["duplicate_groups"] = [

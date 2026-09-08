@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import json
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,23 @@ def test_profile_bundle_loads_without_parent_defaults(tmp_path: Path) -> None:
 
     assert config.metadata.id == "alpha"
     assert config.runtime.database == Path("/var/lib/alpha/alpha-state.sqlite")
+
+
+def test_profile_loading_rejects_invalid_summary_metadata(tmp_path: Path) -> None:
+    profile_dir = tmp_path / "alpha"
+    shutil.copytree(ROOT / "config" / "profiles" / "mti", profile_dir)
+    manifest_path = profile_dir / "profile.toml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace('id = "mti"', 'id = "alpha"'),
+        encoding="utf-8",
+    )
+    schema_path = profile_dir / "schemas" / "synthesis.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    schema["x-mbi-summary"]["fields"].append("subject")
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="duplicate"):
+        load_profile_config(profile_dir, ENV)
 
 
 def test_enabled_profiles_cannot_share_database_path(tmp_path: Path) -> None:

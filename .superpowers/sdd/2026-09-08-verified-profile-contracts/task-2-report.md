@@ -23,3 +23,16 @@ python -m compileall -q mbi
 
 - The generic legacy schema intentionally remains compatible with free-text summaries for existing non-profile tests; active MTI/SNI Monitoring profiles use the new contract.
 - No AI operational report prompt, template, route, scheduling, batch configuration, extraction schema, or SNI rules were modified.
+
+## Fix round 1/5
+
+- `SummaryContract.from_schema()` now rejects duplicate fields, fields absent from `summary_components.properties`, and templates that reference undeclared fields.
+- Profile loading validates declared `x-mbi-summary` metadata before a job starts.
+- MTI and SNI schemas require every summary component as a non-empty string; application validation remains the second guard.
+
+```text
+python -m pytest tests/application/test_summary_contract.py tests/configuration/test_profile_bundle.py tests/test_validation.py tests/application/test_analysis_pipeline.py tests/test_configuration.py -q
+83 passed in 0.47s
+
+python -m compileall -q mbi
+```
