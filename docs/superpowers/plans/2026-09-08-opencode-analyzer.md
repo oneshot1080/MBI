@@ -320,6 +320,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -484,7 +485,9 @@ class OpencodeCliAnalyzer:
 
     def _write_json(self, path: Path, value: Mapping[str, object]) -> None:
         path.write_text(
-            json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+            json.dumps(
+                _plain_json(value), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ),
             encoding="utf-8",
         )
         self._restrict(path)
@@ -601,13 +604,21 @@ def _integer(value: JsonObject, key: str) -> int:
     return candidate
 
 
-def _redact(value: str) -> str:
-    import re
+def _plain_json(value: object) -> object:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): _plain_json(item) for key, item in value.items()}
+    if isinstance(value, tuple | list):
+        return [_plain_json(item) for item in value]
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
+
+def _redact(value: str) -> str:
     return re.sub(_SECRET_NAME_PATTERN, "[REDACTED]", value)
 ```
 
-(`_redact` dùng `import re` local để giữ import list gọn; hoặc đưa `re` lên top — chọn top-level `import re` và bỏ import local.)
+(`_plain_json` là bắt buộc vì `AnalysisPolicy.projection()` trả `MappingProxyType` lồng nhau mà `json.dumps` không serialize được — mirror `codex.py`.)
 
 - [ ] **Step 4: Run tests to verify they pass**
 
