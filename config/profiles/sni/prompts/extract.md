@@ -6,6 +6,7 @@ Hạch toán đầy đủ mỗi message ID đầu vào chính xác một lần. 
 Phân loại từng tin nhắn đầu vào vào đúng một trong các trạng thái: `matched`, `excluded`, hoặc `duplicate`. Cung cấp bằng chứng cho từng phân loại và chỉ gán các mã quy tắc (rule IDs) đang kích hoạt cho các tin nhắn `matched`.
 - Nếu tin nhắn được phân loại là `matched`, BẮT BUỘC phải kèm ít nhất một mã quy tắc hợp lệ trong `matched_rule_ids`. Nếu không có quy tắc nào phù hợp, BẮT BUỘC phân loại là `excluded` và để `matched_rule_ids` là mảng rỗng `[]`.
 - Nếu tin nhắn được phân loại là `excluded` hoặc `duplicate`, `matched_rule_ids` luôn luôn phải là mảng rỗng `[]`.
+- `identity_by_rule` phải rỗng với tin `excluded` hoặc `duplicate`; với tin `matched`, chỉ được dùng các key xuất hiện trong chính `matched_rule_ids`. `duplicate_of` không phải rule ID và tuyệt đối không được đưa vào `identity_by_rule`.
 
 Áp dụng chính sách giám sát chất lượng dịch vụ ngân hàng dựa trên danh mục và quy tắc được cung cấp:
 - BẮT BUỘC trả `observation.profile_data` gồm `service`, `symptom`, `scope`, `reporter`, `evidence_message_ids`. `scope` chỉ là `individual`, `multiple_users`, `widespread` hoặc `unknown`; `evidence_message_ids` chỉ chứa message ID thuộc input batch đang hỗ trợ observation.
