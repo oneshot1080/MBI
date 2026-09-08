@@ -592,3 +592,17 @@ Sau đó chạy test parser/API và build frontend.
   chưa có kế hoạch rollback và cửa sổ triển khai.
 - Nếu API trả lỗi validation, không cố ép lưu bằng raw text; sửa giá trị theo
   thông báo lỗi rồi gửi lại.
+
+## 28. Quản lý Hợp đồng Profile và Quy tắc giám sát (Verified Profile Contracts)
+
+### 28.1 Tính độc lập của Summary Contracts và Báo cáo hoạt động AI
+- **Summary Contract (`summary.toml`):** Tóm tắt giám sát chuyên biệt cho từng profile chỉ chi phối Incident Cards trên Admin Console và thông báo tóm lược Digest qua Telegram.
+- **AI Operational Reports:** Báo cáo Markdown phân tích chuyên sâu vận hành theo template và prompt `synthesize.md` riêng biệt, không bị ảnh hưởng khi chỉnh sửa `summary.toml`.
+
+### 28.2 Cơ chế xác định Severity và dữ liệu Incident lịch sử
+- Mọi thẻ Incident hiển thị trên Admin Console đều bắt nguồn mức độ nghiêm trọng từ các quyết định rule đã lưu trong `rule_policy_snapshots` và `observation_rule_decisions`.
+- Khi một incident cũ chưa có snapshot quyết định rule, hệ thống đánh dấu `severity = "UNKNOWN"` và hiển thị cảnh báo `Dữ liệu lịch sử chưa có rule trace`. Thuộc tính `priority` lưu trong database chỉ phục vụ mục đích kiểm toán lịch sử, không tự động chuyển đổi thành severity cao.
+
+### 28.3 Ràng buộc thu nhận quy tắc (Rule Admission) và cấu hình Dedup
+- **Admission Policy:** Các quy tắc trọng yếu (như `service-outage-critical`) có điều kiện thu nhận bắt buộc (ví dụ: `admission = { scope = ["widespread"] }`). Sự cố chỉ được khớp rule này khi trích xuất chứng minh được phạm vi diện rộng. Nếu chỉ là sự cố một người dùng hoặc app văng đơn lẻ, rule sẽ không được thu nhận.
+- **Form quản trị Rules:** Quản trị viên chỉ chọn `identity_fields`, `material_fact_types` và các giá trị `admission` từ metadata schema được profile công bố (`x-mbi-fields`). Hệ thống từ chối mọi key tự do không nằm trong metadata của profile.

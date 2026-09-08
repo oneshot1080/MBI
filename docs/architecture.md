@@ -531,3 +531,22 @@ chỉ đọc và trả về unit active/enabled, backup directory và các runti
 được giữ lại. Sau khi người quản trị xác nhận, transaction mới dừng/vô hiệu
 hóa unit, backup bundle và xoá profile config. Operational state không thuộc
 profile bundle nên không bị xoá theo thao tác này.
+
+## 17. Hợp đồng dữ liệu Profile đã xác minh (Verified Profile Contracts)
+
+Kiến trúc Profile Contract đảm bảo tính độc lập giữa các domain profile (MTI, SNI) và tính nhất quán giữa trích xuất dữ liệu, chính sách quy tắc và giao diện người dùng:
+
+### 17.1. Cô lập Summary Contract và AI Operational Reports
+
+- **Summary Contract (`summary.toml`):** Định nghĩa cấu trúc tóm tắt giám sát chuyên biệt cho từng profile. Dữ liệu tóm tắt này chỉ áp dụng cho Incident Cards trên Admin Console và thông báo Digest gửi qua kênh Telegram đích.
+- **AI Operational Reports:** Báo cáo phân tích chuyên sâu (operational Markdown reports) duy trì quy trình prompt/template độc lập qua `prompts/synthesize.md`, không phụ thuộc vào schema `summary.toml` của kênh giám sát.
+
+### 17.2. Quyền uy quy tắc và Ngữ nghĩa mức độ nghiêm trọng (Rule-Authoritative Severity)
+
+- Mức độ nghiêm trọng (`severity`) của Incident Card được xác định duy nhất từ các quyết định rule đã lưu trong `rule_policy_snapshots` và `observation_rule_decisions`.
+- **Dữ liệu lịch sử (Legacy Incidents):** Các incident cũ chưa có snapshot quyết định rule sẽ hiển thị `severity = "UNKNOWN"` kèm chỉ báo `legacy_rule_trace_missing = true` ("Dữ liệu lịch sử chưa có rule trace"). Cột `priority` cũ trong bảng `incidents` được bảo lưu thuần tuý cho mục đích kiểm toán (audit trail), tuyệt đối không suy diễn thành severity.
+
+### 17.3. Thu nhận quy tắc và Mờ hoá dữ liệu Profile (Rule Admission & Opaque Mapping)
+
+- **Rule Admission:** Các quy tắc có thể khai báo bảng `admission` để ràng buộc điều kiện kích hoạt theo giá trị trường metadata (ví dụ: `service-outage-critical` bắt buộc `admission = { scope = ["widespread"] }`). Nếu tin nhắn không thoả mãn điều kiện admission, rule sẽ bị loại trừ.
+- **Opaque Profile Data:** Framework dùng chung `mbi` xử lý `profile_data` như một mapping mờ (`Mapping[str, Any]`), không hardcode các trường nghiệp vụ của SNI (`service`, `symptom`, `scope`) vào generic core. Metadata trường (`x-mbi-fields`) được khai báo động trong `schemas/extraction.schema.json` của từng profile để phục vụ form Admin Console và validation.
