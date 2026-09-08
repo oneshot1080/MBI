@@ -9,6 +9,7 @@ destination_chat = "${EXAMPLE_DESTINATION_CHAT}"
 [providers.codex]
 binary = "${MBI_CODEX_BIN}"
 model = "gpt-5.6-luna"
+reasoning_effort = "high"
 runtime_directory = "/var/lib/mbi/providers/codex"
 
 [providers.opencode]

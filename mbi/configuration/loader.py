@@ -460,7 +460,7 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
         telegram,
         {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
     )
-    _unknown("providers.codex", codex, {"binary", "model"})
+    _unknown("providers.codex", codex, {"binary", "model", "reasoning_effort"})
     return ProvidersConfig(
         TelegramProviderConfig(
             _positive_int(telegram, "api_id", "providers.telegram.api_id"),
@@ -473,6 +473,7 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
         CodexProviderConfig(
             Path(_string(codex, "binary", "providers.codex.binary")),
             _string(codex, "model", "providers.codex.model"),
+            _optional_string(codex, "reasoning_effort", "providers.codex.reasoning_effort"),
         ),
     )
 

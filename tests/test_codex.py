@@ -146,3 +146,83 @@ def test_schema_uses_profile_directory_when_configured() -> None:
     schema = analyzer._schema("synthesize", {7}, "config/profiles/mti/schemas")
     findings = schema["properties"]["findings"]["items"]
     assert "summary_components" in findings["properties"]
+
+
+class _FakeCodexProcess:
+    def __init__(self, returncode: int = 0) -> None:
+        self.returncode = returncode
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return b"", b""
+
+    def terminate(self) -> None: ...
+
+    def kill(self) -> None: ...
+
+
+def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
+    from mbi.configuration.models import ResilienceConfig
+
+    return CodexCliAnalyzer(
+        settings,
+        ResilienceConfig(
+            codex_timeout_seconds=60,
+            codex_max_attempts=2,
+            delivery_max_attempts=1,
+            delivery_retry_delay_seconds=0.0,
+        ),
+        platform="posix",
+    )
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_appends_config_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeCodexProcess:
+        seen["args"] = args
+        argv = list(args)
+        result_path = Path(argv[argv.index("--output-last-message") + 1])
+        result_path.write_text('{"accounts": []}', encoding="utf-8")
+        return _FakeCodexProcess(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = _codex_analyzer(
+        {"binary": "codex", "model": "gpt-5.6-luna", "reasoning_effort": "high"}
+    )
+
+    await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    argv = list(seen["args"])
+    assert "--config" in argv
+    assert 'model_reasoning_effort="high"' in argv
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_omitted_when_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeCodexProcess:
+        seen["args"] = args
+        argv = list(args)
+        result_path = Path(argv[argv.index("--output-last-message") + 1])
+        result_path.write_text('{"accounts": []}', encoding="utf-8")
+        return _FakeCodexProcess(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna"})
+
+    await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    assert "--config" not in list(seen["args"])
+
+
+def test_reasoning_effort_rejects_unknown_value() -> None:
+    from mbi.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="invalid codex reasoning_effort"):
+        _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna", "reasoning_effort": "ultra"})

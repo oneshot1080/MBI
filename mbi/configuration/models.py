@@ -91,6 +91,7 @@ class TelegramProviderConfig:
 class CodexProviderConfig:
     binary: Path
     model: str
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

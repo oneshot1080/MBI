@@ -39,6 +39,7 @@ _ENV_ALLOWLIST = (
 )
 _SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
 _STDERR_LIMIT = 2_000
+_REASONING_EFFORTS = ("low", "medium", "high")
 
 
 class _Process(Protocol):
@@ -66,6 +67,14 @@ class CodexCliAnalyzer:
             self._model = str(settings["model"])
         except KeyError as error:
             raise ConfigError(f"missing codex provider setting: {error.args[0]}") from error
+        raw_effort = settings.get("reasoning_effort")
+        if raw_effort is None:
+            self._reasoning_effort: str | None = None
+        else:
+            effort = str(raw_effort).strip().lower()
+            if effort not in _REASONING_EFFORTS:
+                raise ConfigError(f"invalid codex reasoning_effort: {raw_effort!r}")
+            self._reasoning_effort = effort
         runtime_dir = (
             settings.get("runtime_directory")
             or os.environ.get("CODEX_HOME")
@@ -162,6 +171,7 @@ class CodexCliAnalyzer:
             str(result_path),
             "--cd",
             str(artifacts),
+            *self._reasoning_args(),
             f"{prompt}\n\nĐọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. (Read input JSON from input.json and rules from rules.json.)",
         )
         try:
@@ -294,6 +304,11 @@ class CodexCliAnalyzer:
             encoding="utf-8",
         )
         self._restrict(path)
+
+    def _reasoning_args(self) -> tuple[str, ...]:
+        if self._reasoning_effort is None:
+            return ()
+        return ("--config", f'model_reasoning_effort="{self._reasoning_effort}"')
 
     def _child_environment(self) -> dict[str, str]:
         environment = {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}
