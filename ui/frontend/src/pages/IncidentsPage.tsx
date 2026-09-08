@@ -145,7 +145,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                 <div className="flex items-center space-x-3">
                   {getSeverityBadge(card.severity)}
                   <span className="text-sm font-bold text-white tracking-wide">
-                    {card.event_type}
+                    <span>Rules matched: {card.matched_rules.map((rule) => rule.id).join(', ') || 'Chưa có dữ liệu rule'}</span>
                   </span>
                   <span className="text-xs font-mono text-slate-400">
                     ID: {card.incident_id}

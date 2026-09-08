@@ -60,6 +60,12 @@ id = "vulnerability-high"
 enabled = true
 priority = "high"
 description = "High-severity vulnerabilities affecting tracked products."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 cvss_min = 7.0
 exploitation_signals = ["exploited in the wild", "proof of concept", "active exploitation"]
@@ -70,6 +76,12 @@ id = "vulnerability-critical"
 enabled = true
 priority = "critical"
 description = "Critical vulnerabilities requiring immediate attention."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 cvss_min = 9.0
 exploitation_signals = ["exploited in the wild", "zero-day", "active exploitation"]
@@ -80,6 +92,12 @@ id = "popular-products"
 enabled = true
 priority = "high"
 description = "Security events affecting popular products in the tracked catalog."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 product_catalog = "popular_products"
 
@@ -88,6 +106,12 @@ id = "asia-malware"
 enabled = true
 priority = "high"
 description = "Novel malware campaigns targeting Asia and Southeast Asia."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 country_catalog = "asia_sea_countries"
 malware_novelty_evidence = "require-source-and-behavior"
@@ -97,6 +121,12 @@ id = "banking-public-service-malware"
 enabled = true
 priority = "critical"
 description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 target_catalogs = ["banking_targets", "e_wallet_targets", "e_id_targets", "public_service_targets"]
 platform_catalogs = ["android_platforms"]
@@ -111,12 +141,24 @@ description = "High-sensitivity alert for explicitly reported remote code execut
 impact_terms = ["remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access"]
 severity_terms = ["critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền"]
 requires_explicit_source_evidence = true
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 
 [[rules.entries]]
 id = "technology-vendor-exposure"
 enabled = true
 priority = "high"
 description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor, enterprise platform, developer framework, infrastructure product, cloud, identity, database, network, or security product. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 vendor_catalog = "technology_vendors"
 product_catalogs = ["popular_products", "enterprise_platforms"]
@@ -128,6 +170,12 @@ id = "banking-technology-exposure"
 enabled = true
 priority = "critical"
 description = "Immediate alert for an explicitly reported vulnerability or security incident affecting banking, payment, card, ATM, POS, SWIFT, core-banking, digital-banking, open-banking, API, HSM, PKI, fraud, or listed banking-technology products. Treat indirect infrastructure exposure as relevant when the source links it to a banking product, payment system, or financial institution."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 product_catalog = "banking_technology"
 technology_product_catalogs = ["enterprise_platforms", "popular_products"]

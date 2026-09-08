@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Mapping
 
 IncidentDecisionKind = Literal[
     "new_incident",
@@ -27,7 +27,6 @@ class ObservationFact:
 @dataclass(frozen=True, slots=True)
 class ObservationFeatures:
     message_id: int
-    event_type: str
     identifiers: tuple[str, ...]
     actors: tuple[str, ...]
     malware: tuple[str, ...]
@@ -41,6 +40,17 @@ class ObservationFeatures:
     confidence: float
     matched_rule_ids: tuple[str, ...] = ()
     priority: str | None = None
+    identity_by_rule: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class RuleIncidentDecision:
+    rule_id: str
+    incident_id: str | None
+    kind: IncidentDecisionKind
+    reason_codes: tuple[str, ...]
+    observed_at: datetime
+    policy_hash: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +71,6 @@ class Observation:
 @dataclass(frozen=True, slots=True)
 class Incident:
     incident_id: str
-    event_type: str
     first_seen_at: datetime
     last_seen_at: datetime
     identity_keys: tuple[str, ...]
@@ -93,6 +102,8 @@ class IncidentMutationPlan:
     decision: IncidentDecision
     incident: Incident | None
     revision: IncidentRevision | None
+    rule_decisions: tuple[RuleIncidentDecision, ...] = ()
+    per_rule_plans: tuple["IncidentMutationPlan", ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,4 +142,5 @@ __all__ = [
     "Observation",
     "ObservationFact",
     "ObservationFeatures",
+    "RuleIncidentDecision",
 ]

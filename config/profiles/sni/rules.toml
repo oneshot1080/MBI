@@ -51,6 +51,12 @@ id = "service-outage-critical"
 enabled = true
 priority = "critical"
 description = "Sự cố gián đoạn dịch vụ diện rộng (sập app, nghẽn mạng toàn hệ thống, không thể truy cập dịch vụ)."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["sập", "lỗi hệ thống", "không vào được", "treo app", "mất kết nối"]
 product_catalogs = ["banking_services", "digital_channels"]
@@ -61,6 +67,12 @@ id = "transaction-failure-high"
 enabled = true
 priority = "high"
 description = "Sự cố giao dịch tài chính (bị trừ tiền nhưng chưa nhận, kẹt tiền chuyển khoản 247, lỗi sinh mã OTP)."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
 product_catalogs = ["banking_services", "payment_partners"]
@@ -71,6 +83,12 @@ id = "customer-complaint-high"
 enabled = true
 priority = "high"
 description = "Phản ánh bức xúc, khiếu nại chất lượng dịch vụ hoặc nghi vấn lừa đảo từ khách hàng."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 complaint_terms = ["khiếu nại", "bức xúc", "tra soát", "hoàn tiền", "thất vọng", "lừa đảo"]
 requires_explicit_source_evidence = true
@@ -80,6 +98,12 @@ id = "account-access-issue"
 enabled = true
 priority = "medium"
 description = "Khách hàng gặp lỗi đăng nhập, quên mật khẩu, khóa tài khoản hoặc lỗi xác thực sinh trắc học."
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
 requires_explicit_source_evidence = true
@@ -92,3 +116,9 @@ description = "Ý kiến đóng góp, góp ý cải tiến giao diện, bổ sun
 [rules.entries.criteria]
 feedback_terms = ["góp ý", "cải tiến", "tính năng mới", "đề xuất", "giao diện"]
 requires_explicit_source_evidence = false
+[rules.entries.dedup]
+enabled = false
+ttl_hours = "unlimited"
+identity_fields = []
+material_fact_types = []
+authoritative_sources = []

@@ -10,7 +10,7 @@ import pytest
 from filelock import FileLock
 
 from mbi.adapters.state import sqlite_migration
-from mbi.adapters.state.sqlite_migration import migrate_filesystem_state
+from mbi.adapters.state.sqlite_migration import backfill_rule_state, migrate_filesystem_state
 from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 from mbi.domain.models import Checkpoint
 from mbi.errors import StateError
@@ -79,6 +79,52 @@ def test_migration_imports_checkpoint_and_manifests_once(tmp_path: Path) -> None
     assert manifest is not None
     assert manifest.status == "committed"
     assert manifest.message_count == 3
+
+
+def test_rule_state_backfill_is_idempotent_and_uses_observation_timestamp(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    connection = __import__("sqlite3").connect(path)
+    try:
+        connection.execute("INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+                           ("inc-1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", '["CVE-2026-1"]', "[]"))
+        connection.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+                           (1, "inc-1", json.dumps({"matched_rule_ids": ["breach"], "identity_by_rule": {"breach": {"service": "CVE-2026-1"}}, "event_time": "2026-01-03T00:00:00Z"}), "duplicate_observation", "{}"))
+        connection.commit()
+    finally:
+        connection.close()
+    result = backfill_rule_state(path)
+    assert result.updated == 1
+    assert backfill_rule_state(path).updated == 1
+    connection = __import__("sqlite3").connect(path)
+    try:
+        assert connection.execute("SELECT first_seen_at, last_seen_at FROM incident_rule_state").fetchone() == (
+            "2026-01-03T00:00:00Z", "2026-01-03T00:00:00Z"
+        )
+    finally:
+        connection.close()
+
+
+def test_initialize_invokes_rule_state_backfill(tmp_path: Path) -> None:
+    path = tmp_path / "auto-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    connection = __import__("sqlite3").connect(path)
+    try:
+        connection.execute("INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+                           ("inc-auto", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", '["CVE-1"]', "[]"))
+        connection.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+                           (2, "inc-auto", json.dumps({"matched_rule_ids": ["rule-auto"], "identity_by_rule": {"rule-auto": {"service": "CVE-1"}}, "event_time": "2026-01-02T00:00:00Z"}), "new_incident", "{}"))
+        connection.commit()
+    finally:
+        connection.close()
+    store.initialize()
+    connection = __import__("sqlite3").connect(path)
+    try:
+        assert connection.execute("SELECT rule_id FROM incident_rule_state").fetchone() == ("rule-auto",)
+    finally:
+        connection.close()
 
 
 def test_failed_validation_does_not_publish_database(tmp_path: Path) -> None:

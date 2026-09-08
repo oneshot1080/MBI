@@ -516,7 +516,7 @@ def _print_incident_status(deps: CliDependencies, reader: IncidentAuditReader, l
     for entry in entries:
         _write(
             deps.stdout,
-            f"{entry.incident_id} | {entry.event_type}"
+            f"{entry.incident_id}"
             f" | observations={entry.observation_count}"
             f" revisions={entry.revision_count}"
             f" | last_seen={entry.last_seen_at.isoformat()}",
@@ -535,7 +535,6 @@ def _print_incident_show(
     revisions = ", ".join(detail.revision_ids) or "none"
     identity = ", ".join(incident.identity_keys) or "none"
     _write(deps.stdout, f"incident_id: {incident.incident_id}")
-    _write(deps.stdout, f"event_type: {incident.event_type}")
     _write(deps.stdout, f"first_seen_at: {incident.first_seen_at.isoformat()}")
     _write(deps.stdout, f"last_seen_at: {incident.last_seen_at.isoformat()}")
     _write(deps.stdout, f"identity_keys: {identity}")

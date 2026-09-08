@@ -34,7 +34,6 @@ class RecordingBackend:
                     "matched_rule_ids": [],
                     "evidence": ["No matching configured rule."],
                     "observation": {
-                        "event_type": "generic",
                         "identifiers": [],
                         "actors": [],
                         "malware": [],
@@ -106,7 +105,6 @@ async def test_pipeline_rejects_unreadable_analyzer_marker_before_synthesis(tmp_
                         "matched_rule_ids": [],
                         "evidence": ["Input content unavailable"],
                         "observation": {
-                            "event_type": "generic",
                             "identifiers": [],
                             "actors": [],
                             "malware": [],

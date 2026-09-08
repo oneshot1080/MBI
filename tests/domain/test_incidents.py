@@ -27,7 +27,6 @@ def test_observation_features_are_provider_neutral_and_immutable() -> None:
     fact = ObservationFact("exfiltration", "200 GB", "confirmed", ("message:42",))
     features = ObservationFeatures(
         message_id=42,
-        event_type="breach",
         identifiers=(),
         actors=("xyz",),
         malware=(),
@@ -78,7 +77,6 @@ def test_incident_domain_contracts_preserve_key_fields_and_defaults() -> None:
     fact = ObservationFact("kev", "CVE-2026-0042", "confirmed", ("message:42",))
     features = ObservationFeatures(
         42,
-        "vulnerability",
         ("CVE-2026-0042",),
         (),
         (),
@@ -93,7 +91,7 @@ def test_incident_domain_contracts_preserve_key_fields_and_defaults() -> None:
     )
     observation = Observation(42, "https://example.test/42", "sha256:42", features)
     incident = Incident(
-        "incident-42", "vulnerability", observed_at, observed_at, features.identifiers, (fact,)
+        "incident-42", observed_at, observed_at, features.identifiers, (fact,)
     )
     revision = IncidentRevision("revision-42", incident.incident_id, observed_at, 42, (fact,))
     decision = IncidentDecision(
@@ -115,7 +113,6 @@ def test_all_incident_contracts_are_frozen_and_slotted() -> None:
     fact = ObservationFact("kev", "CVE-2026-0042", "confirmed", ("message:42",))
     features = ObservationFeatures(
         42,
-        "vulnerability",
         ("CVE-2026-0042",),
         (),
         (),
@@ -131,7 +128,7 @@ def test_all_incident_contracts_are_frozen_and_slotted() -> None:
     authority = AuthorityClassification("government", True, ("configured_authority",))
     observation = Observation(42, "https://example.test/42", "sha256:42", features)
     incident = Incident(
-        "incident-42", "vulnerability", observed_at, observed_at, features.identifiers, (fact,)
+        "incident-42", observed_at, observed_at, features.identifiers, (fact,)
     )
     revision = IncidentRevision("revision-42", incident.incident_id, observed_at, 42, (fact,))
     decision = IncidentDecision(
@@ -146,7 +143,7 @@ def test_all_incident_contracts_are_frozen_and_slotted() -> None:
         (features, "confidence", 0.5),
         (authority, "is_authoritative", False),
         (observation, "content_hash", "changed"),
-        (incident, "event_type", "changed"),
+        (incident, "last_seen_at", observed_at.replace(hour=1)),
         (revision, "source_message_id", 7),
         (decision, "identity_confidence", 0.5),
         (mutation, "revision", None),
@@ -167,23 +164,6 @@ def test_incident_policy_uses_all_approved_defaults() -> None:
     assert policy.mode == "shadow"
     assert policy.identity_threshold == 0.95
     assert policy.duplicate_threshold == 0.98
-    assert policy.attack_ttl_days == 90
-    assert policy.campaign_ttl_days == 180
-    assert policy.generic_ttl_days == 30
-    assert policy.stable_identifier_ttl_days is None
-    assert policy.authoritative_sources == ("cisa.gov", "cert.gov.vn")
-    assert policy.material_fact_types == (
-        "public_poc",
-        "kev",
-        "active_exploitation",
-        "patch_workaround",
-        "new_victim_product",
-        "exfiltration_leak",
-        "scope_impact",
-        "attribution_ioc_ttp",
-        "recovery_status",
-        "authoritative_confirmation",
-    )
     assert policy.entity_aliases == {}
     with pytest.raises(TypeError):
         policy.entity_aliases["lockbit 3.0"] = "lockbit"  # type: ignore[index]

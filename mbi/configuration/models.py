@@ -100,12 +100,22 @@ class ProvidersConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class DedupPolicy:
+    enabled: bool
+    ttl_hours: int | str
+    identity_fields: tuple[str, ...]
+    material_fact_types: tuple[str, ...]
+    authoritative_sources: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RuleDefinition:
     id: str
     enabled: bool
     priority: str
     description: str
     criteria: Mapping[str, object]
+    dedup: DedupPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,12 +145,6 @@ class IncidentPolicyConfig:
     mode: IncidentMode
     identity_threshold: float
     duplicate_threshold: float
-    attack_ttl_days: int
-    campaign_ttl_days: int
-    generic_ttl_days: int
-    stable_identifier_ttl_days: None
-    authoritative_sources: tuple[str, ...]
-    material_fact_types: tuple[str, ...]
     entity_aliases: Mapping[str, str]
 
     def __post_init__(self) -> None:
@@ -152,23 +156,6 @@ class IncidentPolicyConfig:
             mode="shadow",
             identity_threshold=0.95,
             duplicate_threshold=0.98,
-            attack_ttl_days=90,
-            campaign_ttl_days=180,
-            generic_ttl_days=30,
-            stable_identifier_ttl_days=None,
-            authoritative_sources=("cisa.gov", "cert.gov.vn"),
-            material_fact_types=(
-                "public_poc",
-                "kev",
-                "active_exploitation",
-                "patch_workaround",
-                "new_victim_product",
-                "exfiltration_leak",
-                "scope_impact",
-                "attribution_ioc_ttp",
-                "recovery_status",
-                "authoritative_confirmation",
-            ),
             entity_aliases=MappingProxyType({}),
         )
 

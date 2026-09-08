@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 
 from mbi.application.incidents import IncidentResolver
-from mbi.configuration.models import IncidentPolicyConfig
+from mbi.application.run_digest import RunDigest
+from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import (
     Incident,
     IncidentMutationPlan,
@@ -20,9 +22,15 @@ def _policy() -> IncidentPolicyConfig:
     return IncidentPolicyConfig.defaults()
 
 
+def _resolver() -> IncidentResolver:
+    return IncidentResolver(
+        _policy(),
+        {"default": DedupPolicy(True, "unlimited", ("identifiers",), ("scope_impact", "exfiltration_leak"), ("cisa.gov",))},
+    )
+
+
 def _features(
     message_id: int = 42,
-    event_type: str = "breach",
     identifiers: tuple[str, ...] = (),
     actors: tuple[str, ...] = (),
     malware: tuple[str, ...] = (),
@@ -32,7 +40,6 @@ def _features(
 ) -> ObservationFeatures:
     return ObservationFeatures(
         message_id=message_id,
-        event_type=event_type,
         identifiers=identifiers,
         actors=actors,
         malware=malware,
@@ -44,12 +51,18 @@ def _features(
         exploitation=(),
         source_role=source_role,
         confidence=0.92,
+        matched_rule_ids=("default",),
+        priority="high",
+        identity_by_rule={"default": {
+            field: values[0] for field, values in {
+                "identifiers": identifiers, "actors": actors, "victims": victims, "malware": malware,
+            }.items() if values
+        }},
     )
 
 
 def _incident(
     incident_id: str = "inc-001",
-    event_type: str = "breach",
     last_seen_at: datetime = OBSERVED_AT,
     identity_keys: tuple[str, ...] = ("CVE-2026-0001",),
     current_facts: tuple[ObservationFact, ...] = (),
@@ -57,7 +70,6 @@ def _incident(
     first_seen_at = last_seen_at - timedelta(days=1)
     return Incident(
         incident_id=incident_id,
-        event_type=event_type,
         first_seen_at=first_seen_at,
         last_seen_at=last_seen_at,
         identity_keys=identity_keys,
@@ -85,7 +97,7 @@ def _exfiltration_fact() -> ObservationFact:
 
 def _resolve_fixture(scenario: str) -> IncidentMutationPlan:
     policy = _policy()
-    resolver = IncidentResolver(policy)
+    resolver = _resolver()
     if scenario == "no_candidate":
         features = _features(message_id=1, identifiers=("CVE-2026-0001",))
         return resolver.resolve(features, (), OBSERVED_AT)
@@ -129,7 +141,7 @@ def _resolve_fixture(scenario: str) -> IncidentMutationPlan:
             identity_keys=("CVE-2026-0001",),
             current_facts=(fact,),
         )
-        return resolver.resolve(features, (candidate,), OBSERVED_AT)
+        return resolver.resolve(features, (candidate,), OBSERVED_AT, "https://cisa.gov/advisory")
     if scenario == "multiple_candidates":
         fact = _background_fact()
         features = _features(
@@ -152,22 +164,64 @@ def _resolve_fixture(scenario: str) -> IncidentMutationPlan:
         old = OBSERVED_AT - timedelta(days=100)
         features = _features(
             message_id=46,
-            event_type="breach",
             actors=("LockBit",),
             victims=("Acme Corp",),
         )
         candidate = _incident(
             incident_id="inc-009",
-            event_type="breach",
             last_seen_at=old,
             identity_keys=("LockBit", "Acme Corp"),
         )
-        return resolver.resolve(features, (candidate,), OBSERVED_AT)
+        return IncidentResolver(
+            policy,
+            {"default": DedupPolicy(True, 24, ("actors", "victims"), (), ())},
+            "rules",
+        ).resolve(features, (candidate,), OBSERVED_AT)
     raise AssertionError(f"unknown scenario {scenario!r}")
 
 
 def test_resolver_decisions_are_deterministic_no_candidate() -> None:
     assert _resolve_fixture("no_candidate").decision.kind == "new_incident"
+
+
+def test_resolve_rules_keeps_distinct_rule_owned_incidents() -> None:
+    features = _features(77, identifiers=("CVE-2026-0077",))
+    features = replace(features, matched_rule_ids=("default", "second"), identity_by_rule={
+        "default": {"identifiers": "CVE-2026-0077"},
+        "second": {"identifiers": "CVE-2026-0077"},
+    })
+    resolver = IncidentResolver(_policy(), {
+        "default": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
+        "second": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
+    }, "rules")
+    plans = resolver.resolve_rules(features, {"default": (), "second": ()}, OBSERVED_AT)
+    assert [plan.incident.incident_id for plan in plans if plan.incident is not None] == [
+        "inc-000077-default", "inc-000077-second"
+    ]
+
+
+def test_aggregate_never_suppresses_when_any_rule_is_uncertain() -> None:
+    duplicate = _resolver().resolve(_features(80, identifiers=("CVE-2026-0080",)), (_incident("inc-80", identity_keys=("CVE-2026-0080",)),), OBSERVED_AT)
+    uncertain = replace(duplicate, decision=replace(duplicate.decision, kind="uncertain", incident_id=None))
+    combined = RunDigest._combine_rule_plans((duplicate, uncertain))
+    assert combined.decision.kind == "uncertain"
+    assert combined.decision.incident_id is None
+
+
+def test_ttl_rejects_observation_before_episode_start() -> None:
+    future = _incident(last_seen_at=OBSERVED_AT + timedelta(days=2))
+    plan = IncidentResolver(_policy(), {"default": DedupPolicy(True, 24, ("identifiers",), (), ())}).resolve(
+        _features(81, identifiers=("CVE-2026-0081",)), (replace(future, first_seen_at=OBSERVED_AT + timedelta(days=1), identity_keys=("CVE-2026-0081",)),), OBSERVED_AT
+    )
+    assert plan.decision.kind == "new_incident"
+    assert "ttl_expired" in plan.decision.reason_codes
+
+
+def test_authority_role_without_verified_source_url_does_not_confirm() -> None:
+    candidate = _incident(identity_keys=("CVE-2026-0082",), current_facts=(_background_fact(),))
+    features = _features(82, identifiers=("CVE-2026-0082",), facts=(_background_fact(),), source_role="official")
+    plan = _resolver().resolve(features, (candidate,), OBSERVED_AT)
+    assert plan.decision.kind == "duplicate_observation"
 
 
 def test_resolver_decisions_are_deterministic_same_identity_no_delta() -> None:
@@ -208,7 +262,7 @@ def test_candidate_order_does_not_change_decision() -> None:
     )
     first = _incident(incident_id="inc-001", identity_keys=("CVE-2026-0001",))
     second = _incident(incident_id="inc-002", identity_keys=("CVE-2026-0001",))
-    resolver = IncidentResolver(_policy())
+    resolver = _resolver()
     forward = resolver.resolve(features, (first, second), OBSERVED_AT)
     backward = resolver.resolve(features, (second, first), OBSERVED_AT)
     assert forward.decision.kind == "uncertain"
@@ -233,5 +287,5 @@ def test_unknown_fact_type_fails_open_to_uncertain() -> None:
         identity_keys=("CVE-2026-0001",),
         current_facts=(background,),
     )
-    plan = IncidentResolver(_policy()).resolve(features, (candidate,), OBSERVED_AT)
+    plan = _resolver().resolve(features, (candidate,), OBSERVED_AT)
     assert plan.decision.kind == "uncertain"

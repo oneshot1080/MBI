@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -34,6 +34,7 @@ from mbi.domain.incidents import (
     Observation,
     ObservationFact,
     ObservationFeatures,
+    RuleIncidentDecision,
 )
 from mbi.domain.models import Checkpoint, RunManifest
 from mbi.errors import StateError
@@ -256,14 +257,13 @@ class SQLiteIncidentRepository:
                 connection.execute(
                     """
                     INSERT INTO incidents(
-                        incident_id, event_type, first_seen_at,
+                        incident_id, first_seen_at,
                         last_seen_at, identity_json, current_facts_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
                     (
                         incident.incident_id,
-                        incident.event_type,
                         _timestamp(incident.first_seen_at),
                         _timestamp(incident.last_seen_at),
                         _json_encode(list(incident.identity_keys), "incident identity"),
@@ -273,12 +273,73 @@ class SQLiteIncidentRepository:
         except sqlite3.Error as error:
             raise _raise_state_error("incident write", error) from error
 
+    def update(self, incident: Incident) -> None:
+        try:
+            with self._session() as connection:
+                cursor = connection.execute(
+                    """UPDATE incidents SET first_seen_at=?, last_seen_at=?, identity_json=?, current_facts_json=?
+                       WHERE incident_id=?""",
+                    (_timestamp(incident.first_seen_at), _timestamp(incident.last_seen_at),
+                     _json_encode(list(incident.identity_keys), "incident identity"),
+                     _facts_to_json(incident.current_facts, "incident fact"), incident.incident_id),
+                )
+                if cursor.rowcount != 1:
+                    raise StateError(f"unknown incident {incident.incident_id!r}")
+        except sqlite3.Error as error:
+            raise _raise_state_error("incident update", error) from error
+
+    def upsert_rule_state(
+        self, incident_id: str, rule_id: str, first_seen_at: datetime, last_seen_at: datetime,
+        identity: Mapping[str, str] | None = None,
+    ) -> None:
+        try:
+            with self._session() as connection:
+                connection.execute(
+                    """INSERT INTO incident_rule_state
+                       (incident_id, rule_id, first_seen_at, last_seen_at, identity_json)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(incident_id, rule_id) DO UPDATE SET
+                       first_seen_at=MIN(first_seen_at, excluded.first_seen_at),
+                       last_seen_at=MAX(last_seen_at, excluded.last_seen_at),
+                       identity_json=CASE WHEN excluded.identity_json != '{}' THEN excluded.identity_json ELSE identity_json END""",
+                    (incident_id, rule_id, _timestamp(first_seen_at), _timestamp(last_seen_at),
+                     _json_encode(dict(identity or {}), "rule identity")),
+                )
+        except sqlite3.Error as error:
+            raise _raise_state_error("rule state write", error) from error
+
+    def save_policy_snapshot(self, policy_hash: str, payload_json: str) -> None:
+        try:
+            with self._session() as connection:
+                connection.execute(
+                    "INSERT OR IGNORE INTO rule_policy_snapshots(policy_hash, payload_json) VALUES (?, ?)",
+                    (policy_hash, payload_json),
+                )
+        except sqlite3.Error as error:
+            raise _raise_state_error("policy snapshot write", error) from error
+
+    def add_rule_decision(self, decision: RuleIncidentDecision, message_id: int) -> None:
+        try:
+            with self._session() as connection:
+                connection.execute(
+                    """INSERT INTO observation_rule_decisions
+                       (message_id, rule_id, incident_id, policy_hash, decision_kind, reason_codes_json)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(message_id, rule_id) DO UPDATE SET
+                       incident_id=excluded.incident_id, policy_hash=excluded.policy_hash,
+                       decision_kind=excluded.decision_kind, reason_codes_json=excluded.reason_codes_json""",
+                    (message_id, decision.rule_id, decision.incident_id, decision.policy_hash,
+                     decision.kind, _json_encode(list(decision.reason_codes), "rule decision")),
+                )
+        except sqlite3.Error as error:
+            raise _raise_state_error("rule decision write", error) from error
+
     def get(self, incident_id: str) -> Incident | None:
         try:
             with self._session() as connection:
                 row = connection.execute(
                     """
-                    SELECT incident_id, event_type, first_seen_at,
+                    SELECT incident_id, first_seen_at,
                            last_seen_at, identity_json, current_facts_json
                     FROM incidents
                     WHERE incident_id = ?
@@ -291,7 +352,10 @@ class SQLiteIncidentRepository:
             return None
         return _incident_from_row(row)
 
-    def candidates(self, features: ObservationFeatures, as_of: datetime) -> tuple[Incident, ...]:
+    def candidates(
+        self, features: ObservationFeatures, as_of: datetime, rule_id: str | None = None,
+        *, identity_fields: tuple[str, ...] = (),
+    ) -> tuple[Incident, ...]:
         """Return deterministic candidate incidents for an observation.
 
         Identity matching is pushed into SQL via JSON1 over ``identity_json`` so
@@ -301,40 +365,71 @@ class SQLiteIncidentRepository:
         semantics are owned by the Task 6 candidate-matching slice.
         """
         del as_of
-        identity_keys = list(
-            dict.fromkeys((*features.identifiers, *features.actors, *features.malware))
-        )
-        if not identity_keys:
-            return ()
-        placeholders = ", ".join("?" for _ in identity_keys)
+        if rule_id:
+            mapped = features.identity_by_rule.get(rule_id, {})
+            mapped_identity = {
+                field: mapped[field] for field in identity_fields
+                if field in mapped and str(mapped[field]).strip()
+            }
+            if not mapped_identity:
+                return ()
+            match_clauses = [
+                "EXISTS (SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                "WHERE identity_pair.key = ? AND identity_pair.value = ?)"
+                for _ in mapped_identity.items()
+            ]
+            identity_params = [item for pair in mapped_identity.items() for item in pair]
+        else:
+            identity_keys = list(dict.fromkeys((*features.identifiers, *features.actors, *features.malware)))
+            if not identity_keys:
+                return ()
+            match_clauses = [
+                "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
+                for _ in identity_keys
+            ]
+            identity_params = identity_keys
         try:
             with self._session() as connection:
                 rows = connection.execute(
                     f"""
-                    SELECT incident_id, event_type, first_seen_at,
-                           last_seen_at, identity_json, current_facts_json
+                    SELECT incidents.incident_id,
+                           COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
+                           COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
+                           incidents.identity_json, incidents.current_facts_json
                     FROM incidents
-                    WHERE event_type = ?
-                      AND EXISTS (
-                          SELECT 1
-                          FROM json_each(incidents.identity_json) AS identity_key
-                          WHERE identity_key.value IN ({placeholders})
-                      )
-                    ORDER BY last_seen_at DESC, incident_id ASC
+                    LEFT JOIN incident_rule_state AS rule_state
+                      ON rule_state.incident_id = incidents.incident_id
+                     AND rule_state.rule_id = ?
+                    WHERE {" AND ".join(match_clauses)}
+                    AND (? IS NULL OR rule_state.incident_id IS NOT NULL)
+                    ORDER BY 3 DESC, 1 ASC
                     LIMIT ?
                     """,
-                    (features.event_type, *identity_keys, _CANDIDATE_LIMIT),
+                    (rule_id, *identity_params, rule_id, _CANDIDATE_LIMIT),
                 ).fetchall()
         except sqlite3.Error as error:
             raise _raise_state_error("incident candidate read", error) from error
         return tuple(_incident_from_row(row) for row in rows)
+
+    def add_source(self, incident_id: str, observation: Observation) -> None:
+        try:
+            with self._session() as connection:
+                connection.execute(
+                    """INSERT OR REPLACE INTO incident_sources
+                       (incident_id, message_id, canonical_url, source_role)
+                       VALUES (?, ?, ?, ?)""",
+                    (incident_id, observation.message_id, observation.canonical_url,
+                     observation.features.source_role),
+                )
+        except sqlite3.Error as error:
+            raise _raise_state_error("incident source write", error) from error
 
     def add_revision(self, revision: IncidentRevision) -> None:
         try:
             with self._session() as connection:
                 connection.execute(
                     """
-                    INSERT INTO incident_revisions(
+                    INSERT OR IGNORE INTO incident_revisions(
                         revision_id, incident_id, observed_at,
                         material_facts_json, source_message_id
                     )
@@ -372,6 +467,9 @@ class SQLiteIncidentRepository:
                         message_id, incident_id, features_json, decision, audit_json
                     )
                     VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(message_id) DO UPDATE SET
+                      incident_id=excluded.incident_id, features_json=excluded.features_json,
+                      decision=excluded.decision, audit_json=excluded.audit_json
                     """,
                     (
                         observation.message_id,
@@ -384,7 +482,7 @@ class SQLiteIncidentRepository:
                 if incident_id is not None:
                     connection.execute(
                         """
-                        INSERT INTO incident_sources(
+                        INSERT OR REPLACE INTO incident_sources(
                             incident_id, message_id, canonical_url, source_role
                         )
                         VALUES (?, ?, ?, ?)
@@ -596,11 +694,10 @@ def _outbox_item_from_row(row: tuple[Any, ...]) -> DeliveryOutboxItem:
 def _incident_from_row(row: tuple[Any, ...]) -> Incident:
     return Incident(
         incident_id=row[0],
-        event_type=row[1],
-        first_seen_at=_parse_timestamp(row[2]),
-        last_seen_at=_parse_timestamp(row[3]),
-        identity_keys=tuple(json.loads(row[4])),
-        current_facts=_facts_from_json(row[5]),
+        first_seen_at=_parse_timestamp(row[1]),
+        last_seen_at=_parse_timestamp(row[2]),
+        identity_keys=tuple(json.loads(row[3])),
+        current_facts=_facts_from_json(row[4]),
     )
 
 
@@ -664,7 +761,14 @@ class SQLiteOperationalStore:
                     " AND name = 'schema_metadata'"
                 ).fetchone()
                 if existing is not None:
-                    self._verify_schema_version(connection)
+                    version = connection.execute("SELECT version FROM schema_metadata").fetchone()
+                    if version is not None and int(version[0]) == 1:
+                        self._upgrade_v1(connection)
+                    elif version is not None and int(version[0]) == 2:
+                        self._upgrade_v2(connection)
+                    else:
+                        self._verify_schema_version(connection)
+                    self._backfill_rule_state()
                     return
                 connection.execute("BEGIN IMMEDIATE")
                 try:
@@ -681,8 +785,56 @@ class SQLiteOperationalStore:
                     except sqlite3.Error:
                         pass
                     raise
+                self._backfill_rule_state()
         except sqlite3.Error as error:
             raise _raise_state_error("store initialization", error) from error
+
+    def _backfill_rule_state(self) -> None:
+        from mbi.adapters.state.sqlite_migration import backfill_rule_state
+
+        backfill_rule_state(self.path, _ensure_schema=False)
+
+    @staticmethod
+    def _upgrade_v1(connection: sqlite3.Connection) -> None:
+        """Upgrade the shipped v1 schema atomically; legacy event_type is not copied."""
+        try:
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("DROP INDEX IF EXISTS incident_event_time")
+            connection.execute("ALTER TABLE incidents RENAME TO incidents_v1")
+            connection.execute(SCHEMA_STATEMENTS[3])
+            connection.execute(
+                """INSERT INTO incidents(incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json)
+                   SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json
+                   FROM incidents_v1"""
+            )
+            connection.execute("DROP TABLE incidents_v1")
+            for statement in SCHEMA_STATEMENTS[7:10]:
+                connection.execute(statement)
+            connection.execute("CREATE INDEX incident_last_seen ON incidents(last_seen_at)")
+            connection.execute("CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at)")
+            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("COMMIT")
+            connection.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error as error:
+            connection.execute("ROLLBACK")
+            connection.execute("PRAGMA foreign_keys = ON")
+            raise StateError(f"schema migration v1 to v{SCHEMA_VERSION} failed: {error}") from error
+
+    @staticmethod
+    def _upgrade_v2(connection: sqlite3.Connection) -> None:
+        """Add per-rule exact identity to the v2 rule state table."""
+        try:
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("ALTER TABLE incident_rule_state ADD COLUMN identity_json TEXT NOT NULL DEFAULT '{}'")
+            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("COMMIT")
+            connection.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error as error:
+            connection.execute("ROLLBACK")
+            connection.execute("PRAGMA foreign_keys = ON")
+            raise StateError(f"schema migration v2 to v3 failed: {error}") from error
 
     @staticmethod
     def _verify_schema_version(connection: sqlite3.Connection) -> None:
@@ -780,9 +932,9 @@ def list_incident_status(
         with _read_session(database) as connection:
             rows = connection.execute(
                 """
-                SELECT incident_id, event_type, first_seen_at, last_seen_at,
-                       (SELECT COUNT(*) FROM observations
-                        WHERE observations.incident_id = incidents.incident_id),
+                SELECT incident_id, first_seen_at, last_seen_at,
+                       (SELECT COUNT(*) FROM incident_sources
+                        WHERE incident_sources.incident_id = incidents.incident_id),
                        (SELECT COUNT(*) FROM incident_revisions
                         WHERE incident_revisions.incident_id = incidents.incident_id)
                 FROM incidents
@@ -796,11 +948,10 @@ def list_incident_status(
     return tuple(
         IncidentStatusEntry(
             incident_id=str(row[0]),
-            event_type=str(row[1]),
-            first_seen_at=_parse_timestamp(str(row[2])),
-            last_seen_at=_parse_timestamp(str(row[3])),
-            observation_count=int(row[4]),
-            revision_count=int(row[5]),
+            first_seen_at=_parse_timestamp(str(row[1])),
+            last_seen_at=_parse_timestamp(str(row[2])),
+            observation_count=int(row[3]),
+            revision_count=int(row[4]),
         )
         for row in rows
     )
@@ -812,7 +963,7 @@ def read_incident_detail(database: Path, incident_id: str) -> IncidentDetail | N
         with _read_session(database) as connection:
             row = connection.execute(
                 """
-                SELECT incident_id, event_type, first_seen_at,
+                SELECT incident_id, first_seen_at,
                        last_seen_at, identity_json, current_facts_json
                 FROM incidents
                 WHERE incident_id = ?
@@ -823,7 +974,7 @@ def read_incident_detail(database: Path, incident_id: str) -> IncidentDetail | N
                 return None
             observation_rows = connection.execute(
                 """
-                SELECT message_id FROM observations
+                SELECT message_id FROM incident_sources
                 WHERE incident_id = ?
                 ORDER BY message_id ASC
                 LIMIT ?

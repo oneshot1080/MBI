@@ -26,6 +26,7 @@ interface RuleDraft {
   description: string;
   enabled: boolean;
   criteria: Record<string, unknown>;
+  dedup: NonNullable<RuleEntry['dedup']>;
 }
 
 export const RulesPage: React.FC<RulesPageProps> = ({
@@ -76,6 +77,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       description: '',
       enabled: true,
       criteria: {},
+      dedup: { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
     });
     setNewCriterionKey('');
     setRuleEditorError(null);
@@ -89,6 +91,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       description: rule.description,
       enabled: rule.enabled,
       criteria: { ...(rule.criteria || {}) },
+      dedup: rule.dedup || { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
     });
     setNewCriterionKey('');
     setRuleEditorError(null);
@@ -129,7 +132,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       if (ruleEditorMode === 'create') {
         await api.addRuleEntry(activeProfile, { ...ruleDraft, id: ruleDraft.id.trim(), description: ruleDraft.description.trim() });
       } else {
-        await api.updateRuleEntry(activeProfile, ruleDraft.id, { priority: ruleDraft.priority, description: ruleDraft.description.trim(), enabled: ruleDraft.enabled, criteria: ruleDraft.criteria });
+        await api.updateRuleEntry(activeProfile, ruleDraft.id, { priority: ruleDraft.priority, description: ruleDraft.description.trim(), enabled: ruleDraft.enabled, criteria: ruleDraft.criteria, dedup: ruleDraft.dedup });
       }
       closeRuleEditor();
       await onRefresh();
@@ -457,6 +460,15 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                 <label className="text-xs text-slate-300">Mức độ ưu tiên <span className="text-rose-300">*</span><select required value={ruleDraft.priority} onChange={(event) => updateDraft({ priority: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500">{(rulesData?.priorities || []).map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select><span className="mt-1 block text-[10px] text-slate-500">Profile này cho phép: {(rulesData?.priorities || []).join(', ')}.</span></label>
                 <label className="text-xs text-slate-300 md:col-span-2">Mô tả quy tắc <span className="text-rose-300">*</span><textarea required rows={3} value={ruleDraft.description} onChange={(event) => updateDraft({ description: event.target.value })} placeholder="Mô tả điều kiện và mục đích của quy tắc..." className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500" /></label>
                 <label className="flex items-center gap-2 text-xs text-slate-300 md:col-span-2"><input type="checkbox" checked={ruleDraft.enabled} onChange={(event) => updateDraft({ enabled: event.target.checked })} /> Kích hoạt ngay sau khi lưu <span className="text-slate-500">(tùy chọn)</span></label>
+              </section>
+
+              <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Dedup / TTL theo rule</h4>
+                <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={ruleDraft.dedup.enabled} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, enabled: event.target.checked } })} /> Bật dedup</label>
+                <label className="block text-xs text-slate-300">TTL (giờ hoặc unlimited)<input disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.ttl_hours} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, ttl_hours: event.target.value === 'unlimited' ? 'unlimited' : Number(event.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+                <label className="block text-xs text-slate-300">Identity fields (mỗi dòng một key)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.identity_fields.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, identity_fields: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+                <label className="block text-xs text-slate-300">Material fact types (mỗi dòng một type)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.material_fact_types.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, material_fact_types: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+                <label className="block text-xs text-slate-300">Authoritative sources (mỗi dòng một domain)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.authoritative_sources.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, authoritative_sources: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
               </section>
 
               <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">

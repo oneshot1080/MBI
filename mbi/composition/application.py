@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -68,6 +68,7 @@ class Application:
     _state_dir: Path
     _profile: ProfileMetadata
     _operational_store: OperationalStore | None = None
+    _policy_loader: Callable[[int], AnalysisPolicy] | None = None
 
     @property
     def profile(self) -> ProfileMetadata:
@@ -221,6 +222,7 @@ class Application:
             retention_days=self.config.retention.report_days,
             dry_run=dry_run,
             incident_mode=self.config.incidents.mode,
+            policy_loader=self._policy_loader,
         )
         operational_store = self._operational_store
         dependencies = RunDigestDependencies(
@@ -236,7 +238,11 @@ class Application:
             outbox=operational_store.outbox if operational_store is not None else None,
             operational_store=operational_store,
             incident_resolver=(
-                IncidentResolver(self.config.incidents) if operational_store is not None else None
+                IncidentResolver(
+                    self.config.incidents,
+                    {rule.id: rule.dedup for rule in self.config.rules.rules},
+                    self.config.bundle_hash,
+                ) if operational_store is not None else None
             ),
         )
         return request, dependencies
@@ -313,7 +319,13 @@ def build_profile_application(
     """Load and compose exactly one explicitly selected profile."""
     config_root = config_root or Path(environ.get("MBI_CONFIG_ROOT", "config/profiles"))
     config = load_profile_config(config_root / profile_id, environ)
-    return ApplicationFactory(registry or create_builtin_registry()).create(config.metadata, config)
+    application = ApplicationFactory(registry or create_builtin_registry()).create(config.metadata, config)
+    return replace(
+        application,
+        _policy_loader=lambda _batch_index: _analysis_policy(
+            load_profile_config(config_root / profile_id, environ), config.metadata
+        ),
+    )
 
 
 def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> AnalysisPolicy:
@@ -324,7 +336,16 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
     return AnalysisPolicy(
         rules_hash=config.bundle_hash,
         rules=tuple(
-            AnalysisRule(rule.id, rule.priority, rule.description, _json_mapping(rule.criteria))
+            AnalysisRule(
+                rule.id, rule.priority, rule.description, _json_mapping(rule.criteria),
+                _json_mapping({
+                    "enabled": rule.dedup.enabled,
+                    "ttl_hours": rule.dedup.ttl_hours,
+                    "identity_fields": rule.dedup.identity_fields,
+                    "material_fact_types": rule.dedup.material_fact_types,
+                    "authoritative_sources": rule.dedup.authoritative_sources,
+                }),
+            )
             for rule in config.rules.rules
             if rule.enabled
         ),
@@ -332,6 +353,7 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
         priorities=MappingProxyType(dict(config.rules.priorities)),
         evidence_policy=_json_mapping(config.rules.evidence_policy),
         prompts=MappingProxyType(prompts),
+        schema_directory=f"config/profiles/{profile.id}/schemas",
     )
 
 

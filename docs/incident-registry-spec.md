@@ -57,21 +57,17 @@ Không thêm `suggested_relation` trong mô hình single-LLM hiện tại. Khái
 
 ### 2.4 Matching và lifecycle TTL
 
-Resolver so khớp theo thứ tự bảo thủ: exact stable identifier; canonical URL hoặc
-content hash; sau đó mới tới composite anchors phù hợp event type. Cùng actor và victim
+Resolver so khớp theo thứ tự bảo thủ: exact stable identifier; sau đó tới các
+identity fields do rule khai báo. Cùng actor và victim
 không đủ để tự động gộp. Nhiều candidate hoặc bằng chứng continuation không rõ ràng phải
 trả `UNCERTAIN` và fail-open.
 
-Lifecycle TTL mặc định:
-
-- CVE/advisory có stable identifier: không TTL cứng;
-- ransomware, breach hoặc attack: 90 ngày;
-- campaign hoặc malware activity: 180 ngày;
-- generic security event: 30 ngày.
+Lifecycle TTL là policy riêng của rule, tính theo timestamp nguồn; giá trị
+`unlimited` không hết hạn. TTL chỉ là cửa sổ đối chiếu, không phải retention.
 
 TTL và threshold là typed config có constraint. Exact URL/content hash vẫn có thể nhận
-ra repost cũ, nhưng incident ngoài lifecycle window không được suppress nếu không có
-bằng chứng continuation.
+ra repost cũ, nhưng incident ngoài cửa sổ của rule không được suppress nếu không
+có identity/evidence đủ mạnh.
 
 ### 2.5 Một nguồn trạng thái duy nhất
 
@@ -133,7 +129,6 @@ Luồng thực tế phải tách hai mức loại trùng:
 Contract trích xuất cho mỗi message tối thiểu gồm:
 
 ```text
-event_type
 identifiers          CVE, GHSA, advisory ID và định danh tương đương
 actors               threat actor, ransomware group
 malware
@@ -145,6 +140,8 @@ impact               disruption, exfiltration, affected scope
 exploitation         PoC, public exploit, active exploitation, KEV
 source_role
 confidence
+matched_rule_ids    rule IDs hợp lệ trong snapshot của batch
+identity_by_rule    đặc trưng chuẩn hóa theo từng rule
 ```
 
 Mọi fact dùng để tạo revision hoặc loại duplicate phải có evidence tham chiếu nội dung nguồn. Application không được dựa vào text do Codex suy diễn mà không có evidence.
@@ -177,7 +174,7 @@ Các thay đổi sau mặc định là material:
 - attribution, IOC/TTP hoặc trạng thái phục hồi mới;
 - xác nhận chính thức làm thay đổi claim từ `unverified` sang `confirmed`.
 
-Danh sách material fact types là config/policy có schema và allowlist. Không cho phép operator thay đổi các invariant giao dịch như thứ tự commit.
+Danh sách material fact types là policy nằm trên từng rule và được lưu cùng policy snapshot. TTL cũng là cửa sổ riêng từng rule, không phải retention. Không cho phép operator thay đổi các invariant giao dịch như thứ tự commit.
 
 ## 5. Persistence và transaction
 

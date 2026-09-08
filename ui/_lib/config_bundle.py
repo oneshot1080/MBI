@@ -333,26 +333,6 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
                 "Ngưỡng tin cậy xác định tin tức trùng lặp hoàn toàn để loại bỏ khỏi thông báo (mặc định: 0.98).",
             ),
             (
-                "incidents.attack_ttl_days",
-                "Thời gian theo dõi (ngày) đối với các sự việc dạng tấn công mạng cụ thể (mặc định: 90 ngày).",
-            ),
-            (
-                "incidents.campaign_ttl_days",
-                "Thời gian theo dõi (ngày) đối với các chiến dịch tấn công kéo dài (mặc định: 180 ngày).",
-            ),
-            (
-                "incidents.generic_ttl_days",
-                "Thời gian theo dõi mặc định cho các sự việc an ninh chung khác (mặc định: 30 ngày).",
-            ),
-            (
-                "incidents.authoritative_sources",
-                "Danh sách các domain nguồn tin có thẩm quyền cao nhất được tin cậy tuyệt đối để xác thực sự việc (ví dụ: 'cisa.gov', 'cert.gov.vn').",
-            ),
-            (
-                "incidents.material_fact_types",
-                "Danh sách các loại sự kiện trọng yếu kích hoạt việc cập nhật hồ sơ sự việc (public_poc, kev, active_exploitation, patch_workaround, rò rỉ dữ liệu...).",
-            ),
-            (
                 "incidents.entity_aliases",
                 "Bảng từ điển đồng nghĩa của các thực thể nhóm tấn công hoặc mã độc để hợp nhất tên gọi (ví dụ: 'lockbit 3.0' = 'lockbit').",
             ),
@@ -830,10 +810,9 @@ def resolve_profile_database(
     env = os.environ if environ is None else environ
 
     # 1. Inspect profile runtime.toml
-    candidate_dirs = [
-        Path("config/profiles"),
-        Path(__file__).resolve().parents[2] / "config" / "profiles",
-    ]
+    configured_root = env.get("MBI_CONFIG_ROOT", "").strip()
+    candidate_dirs = [Path(configured_root)] if configured_root else []
+    candidate_dirs.extend((Path("config/profiles"), Path(__file__).resolve().parents[2] / "config" / "profiles"))
     for cdir in candidate_dirs:
         rt_file = cdir / profile_id / "runtime.toml"
         if rt_file.is_file():
@@ -880,10 +859,9 @@ def resolve_profile_reports_dir(
     env = os.environ if environ is None else environ
 
     # 1. Inspect profile runtime.toml
-    candidate_dirs = [
-        Path("config/profiles"),
-        Path(__file__).resolve().parents[2] / "config" / "profiles",
-    ]
+    configured_root = env.get("MBI_CONFIG_ROOT", "").strip()
+    candidate_dirs = [Path(configured_root)] if configured_root else []
+    candidate_dirs.extend((Path("config/profiles"), Path(__file__).resolve().parents[2] / "config" / "profiles"))
     for cdir in candidate_dirs:
         rt_file = cdir / profile_id / "runtime.toml"
         if rt_file.is_file():

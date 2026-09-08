@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
+import json
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -72,6 +73,30 @@ RunStatus = Literal[
 ]
 
 
+def _json_projection(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(key): _json_projection(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_json_projection(item) for item in value]
+    return value
+
+
+def _merge_analysis_results(results: tuple[AnalysisResult, ...]) -> AnalysisResult:
+    if not results:
+        return AnalysisResult((), "no findings")
+    return AnalysisResult(
+        findings=tuple(item for result in results for item in result.findings),
+        summary="\n\n".join(result.summary for result in results if result.summary),
+        duplicate_groups=tuple(item for result in results for item in result.duplicate_groups),
+        processed_message_ids=tuple(dict.fromkeys(
+            item for result in results for item in result.processed_message_ids
+        )),
+        excluded_message_ids=tuple(dict.fromkeys(
+            item for result in results for item in result.excluded_message_ids
+        )),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RunDigestRequest:
     """Explicit input for one run; supplied messages bypass source fetching."""
@@ -86,6 +111,7 @@ class RunDigestRequest:
     dry_run: bool = False
     pipeline_version: str = "0.1.0"
     incident_mode: str = "shadow"
+    policy_loader: Callable[[int], AnalysisPolicy] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,11 +169,11 @@ class RunDigest:
                 run_id = _run_id(messages, request.policy)
                 manifest = _manifest(run_id, started_at, request.policy, messages)
                 dependencies.manifests.write_manifest(manifest)
-                analysis, chunk_count, observations = await self._analyze(
+                analysis, chunk_count, observations, policies_by_message = await self._analyze(
                     messages, run_id, request, dependencies
                 )
                 plans, orphan_decisions = self._resolve_incident_plans(
-                    observations, messages, started_at, dependencies
+                    observations, messages, started_at, dependencies, policies_by_message
                 )
                 incident_counts = _incident_counts(messages, observations, plans, orphan_decisions)
                 manifest = replace(
@@ -207,6 +233,8 @@ class RunDigest:
                         plans,
                         incident_counts,
                         started_at,
+                        request.policy,
+                        policies_by_message,
                         dependencies,
                     )
                 if dependencies.outbox is None:
@@ -251,27 +279,44 @@ class RunDigest:
         run_id: str,
         request: RunDigestRequest,
         dependencies: RunDigestDependencies,
-    ) -> tuple[AnalysisResult, int, tuple[ObservationFeatures, ...]]:
+    ) -> tuple[AnalysisResult, int, tuple[ObservationFeatures, ...], Mapping[int, AnalysisPolicy]]:
         chunks = chunk_messages(
             messages, request.batch.messages_per_batch, request.batch.max_characters
         )
         run_dir = request.report_dir / ".runs" / run_id
-        extracted = []
+        extracted: list[tuple[object, AnalysisPolicy]] = []
         observations: list[ObservationFeatures] = []
+        policies_by_message: dict[int, AnalysisPolicy] = {}
         for index, chunk in enumerate(chunks):
-            result = await dependencies.analyzer.extract(
-                chunk, request.policy, run_dir / f"extract-{index:04d}"
+            policy = request.policy_loader(index) if request.policy_loader is not None else request.policy
+            batch_dir = run_dir / f"extract-{index:04d}"
+            batch_dir.mkdir(parents=True, exist_ok=True)
+            (batch_dir / "policy-snapshot.json").write_text(
+                json.dumps(_json_projection(policy.projection()), sort_keys=True),
+                encoding="utf-8",
             )
-            extracted.append(result)
+            result = await dependencies.analyzer.extract(
+                chunk, policy, batch_dir
+            )
+            extracted.append((result, policy))
             observations.extend(getattr(result, "observations", ()))
-        analysis = await dependencies.analyzer.synthesize(
-            tuple(extracted),
-            request.policy,
-            frozenset(item.id for item in messages),
-            run_dir / "synthesize",
-            source_links={item.id: item.url for item in messages},
-        )
-        return analysis, len(chunks), tuple(observations)
+            if request.policy_loader is not None:
+                for observation in getattr(result, "observations", ()):
+                    policies_by_message[observation.message_id] = policy
+        grouped: dict[str, tuple[AnalysisPolicy, list[object]]] = {}
+        for result, policy in extracted:
+            grouped.setdefault(policy.rules_hash, (policy, []))[1].append(result)
+        analyses = []
+        for policy, results in grouped.values():
+            expected_ids = frozenset(
+                message_id for result in results for message_id in getattr(result, "message_ids", ())
+            )
+            analyses.append(await dependencies.analyzer.synthesize(
+                tuple(results), policy, expected_ids, run_dir / "synthesize" / policy.rules_hash,
+                source_links={item.id: item.url for item in messages if item.id in expected_ids},
+            ))
+        analysis = _merge_analysis_results(tuple(analyses))
+        return analysis, len(chunks), tuple(observations), policies_by_message
 
     def _resolve_incident_plans(
         self,
@@ -279,6 +324,7 @@ class RunDigest:
         messages: tuple[Message, ...],
         observed_at: datetime,
         dependencies: RunDigestDependencies,
+        policies_by_message: Mapping[int, AnalysisPolicy],
     ) -> tuple[tuple[IncidentMutationPlan, ...], tuple[tuple[int, IncidentDecision], ...]]:
         """Resolve in-memory mutation plans without persisting anything.
 
@@ -294,23 +340,40 @@ class RunDigest:
             return (), ()
         plans: list[IncidentMutationPlan] = []
         planned_incidents: dict[str, Incident] = {}
+        planned_by_rule: dict[str, dict[str, Incident]] = {}
         source_urls = {item.id: item.url for item in messages}
+        source_times = {item.id: item.timestamp for item in messages}
         observed_ids: set[int] = set()
         for features in observations:
             observed_ids.add(features.message_id)
+            feature_observed_at = source_times.get(features.message_id, observed_at)
             try:
-                persisted = store.incidents.candidates(features, observed_at)
-            except Exception:
-                persisted = ()
-            candidates = tuple(
-                {
-                    item.incident_id: item for item in (*persisted, *planned_incidents.values())
-                }.values()
-            )
-            try:
-                plan = resolver.resolve(
-                    features, candidates, observed_at, source_urls.get(features.message_id)
-                )
+                snapshot = policies_by_message.get(features.message_id)
+                active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver
+                if features.matched_rule_ids:
+                    candidates_by_rule = {
+                        rule_id: tuple({item.incident_id: item for item in (
+                            *store.incidents.candidates(
+                                features, feature_observed_at, rule_id,
+                                identity_fields=active_resolver.identity_fields(rule_id),
+                            ),
+                            *planned_by_rule.get(rule_id, {}).values(),
+                        )}.values())
+                        for rule_id in dict.fromkeys(features.matched_rule_ids)
+                    }
+                    rule_plans = active_resolver.resolve_rules(
+                        features, candidates_by_rule, feature_observed_at,
+                        source_urls.get(features.message_id),
+                    )
+                    plan = self._combine_rule_plans(rule_plans)
+                else:
+                    persisted = store.incidents.candidates(features, feature_observed_at)
+                    candidates = tuple({
+                        item.incident_id: item for item in (*persisted, *planned_incidents.values())
+                    }.values())
+                    plan = active_resolver.resolve(
+                        features, candidates, feature_observed_at, source_urls.get(features.message_id)
+                    )
             except Exception:
                 plan = _uncertain_plan(
                     features, "resolver_error", source_urls.get(features.message_id)
@@ -318,6 +381,12 @@ class RunDigest:
             plans.append(plan)
             if plan.incident is not None:
                 planned_incidents[plan.incident.incident_id] = plan.incident
+            for subplan in plan.per_rule_plans or (plan,):
+                for rule_decision in subplan.rule_decisions:
+                    if subplan.incident is not None:
+                        planned_by_rule.setdefault(rule_decision.rule_id, {})[
+                            subplan.incident.incident_id
+                        ] = subplan.incident
         orphans = tuple(
             (
                 item.id,
@@ -335,36 +404,61 @@ class RunDigest:
         )
         return tuple(plans), orphans
 
+    @staticmethod
+    def _combine_rule_plans(rule_plans: tuple[IncidentMutationPlan, ...]) -> IncidentMutationPlan:
+        if not rule_plans:
+            raise ValueError("matched rules produced no plans")
+        all_duplicate = all(item.decision.kind == "duplicate_observation" for item in rule_plans)
+        rank = {"uncertain": 0, "authoritative_confirmation": 2,
+                "material_update": 3, "new_incident": 4}
+        selected = (rule_plans[0] if all_duplicate else
+                    max(rule_plans, key=lambda item: rank.get(item.decision.kind, -1)))
+        decision = replace(
+            selected.decision,
+            candidate_ids=tuple(sorted({cid for item in rule_plans for cid in item.decision.candidate_ids})),
+            reason_codes=tuple(sorted({reason for item in rule_plans for reason in item.decision.reason_codes})),
+            identity_confidence=max(item.decision.identity_confidence for item in rule_plans),
+            material_facts=tuple(fact for item in rule_plans for fact in item.decision.material_facts),
+        )
+        return replace(
+            selected, decision=decision,
+            rule_decisions=tuple(item for plan in rule_plans for item in plan.rule_decisions),
+            per_rule_plans=rule_plans,
+        )
+
     def _stage_plan(self, unit_of_work: OperationalUnitOfWork, plan: IncidentMutationPlan) -> None:
         """Persist one resolved plan with its real decision (never "unassigned").
 
         Replay is idempotent by message ID: a duplicate observation row keeps
         its provenance and only refreshes the stored decision.
         """
-        try:
-            if (
-                plan.incident is not None
-                and unit_of_work.incidents.get(plan.incident.incident_id) is None
-            ):
-                unit_of_work.incidents.create(plan.incident)
-            if plan.revision is not None:
-                try:
-                    unit_of_work.incidents.add_revision(plan.revision)
-                except StateError:
-                    pass
-            try:
-                unit_of_work.incidents.add_observation(
-                    plan.decision.incident_id, plan.observation, decision=plan.decision
-                )
-            except StateError:
-                try:
-                    unit_of_work.incidents.record_observation_decision(
-                        plan.observation.message_id, plan.decision
+        subplans = plan.per_rule_plans or (plan,)
+        for subplan in subplans:
+            if subplan.incident is not None:
+                if unit_of_work.incidents.get(subplan.incident.incident_id) is None:
+                    unit_of_work.incidents.create(subplan.incident)
+                else:
+                    unit_of_work.incidents.update(subplan.incident)
+            if subplan.revision is not None:
+                unit_of_work.incidents.add_revision(subplan.revision)
+        unit_of_work.incidents.add_observation(
+            plan.decision.incident_id, plan.observation, decision=plan.decision
+        )
+        for subplan in subplans:
+            if subplan.incident is not None:
+                unit_of_work.incidents.add_source(subplan.incident.incident_id, plan.observation)
+        for rule_decision in plan.rule_decisions:
+            unit_of_work.incidents.add_rule_decision(rule_decision, plan.observation.message_id)
+            if rule_decision.incident_id is not None:
+                owner = next((item for item in subplans if any(
+                    d.rule_id == rule_decision.rule_id for d in item.rule_decisions
+                )), None)
+                if owner is not None and owner.incident is not None:
+                    unit_of_work.incidents.upsert_rule_state(
+                        rule_decision.incident_id, rule_decision.rule_id,
+                        owner.incident.first_seen_at, owner.incident.last_seen_at,
+                        owner.observation.features.identity_by_rule.get(rule_decision.rule_id, {}),
                     )
-                except StateError:
-                    pass
-        except Exception:
-            return
 
     async def _execute_unified(
         self,
@@ -376,6 +470,8 @@ class RunDigest:
         plans: tuple[IncidentMutationPlan, ...],
         incident_counts: IncidentCounts,
         started_at: datetime,
+        policy: AnalysisPolicy,
+        policies_by_message: Mapping[int, AnalysisPolicy],
         dependencies: RunDigestDependencies,
     ) -> RunOutcome:
         """Commit checkpoint, run, incident and outbox state in ONE transaction.
@@ -387,6 +483,13 @@ class RunDigest:
         store = dependencies.operational_store
         assert store is not None
         with store.transaction() as unit_of_work:
+            snapshots: dict[str, AnalysisPolicy] = {policy.rules_hash: policy}
+            snapshots.update({item.rules_hash: item for item in policies_by_message.values()})
+            for snapshot_policy in snapshots.values():
+                unit_of_work.incidents.save_policy_snapshot(
+                    snapshot_policy.rules_hash,
+                    json.dumps(_json_projection(snapshot_policy.projection()), sort_keys=True),
+                )
             for plan in plans:
                 self._stage_plan(unit_of_work, plan)
             unit_of_work.checkpoints.put(Checkpoint(messages[-1].id))

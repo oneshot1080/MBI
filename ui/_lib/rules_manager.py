@@ -21,6 +21,20 @@ class RuleValidationError(ValueError):
     """Raised when a rule definition fails validation constraints."""
 
 
+def _validate_dedup(value: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(value, dict) or not isinstance(value.get("enabled", False), bool):
+        raise RuleValidationError("dedup.enabled must be boolean")
+    ttl = value.get("ttl_hours", "unlimited")
+    if isinstance(ttl, bool) or not (ttl == "unlimited" or isinstance(ttl, int) and ttl > 0):
+        raise RuleValidationError("dedup.ttl_hours must be a positive integer or 'unlimited'")
+    fields = value.get("identity_fields", [])
+    if not isinstance(fields, list) or len(fields) != len(set(fields)) or not all(isinstance(item, str) and item.strip() for item in fields):
+        raise RuleValidationError("dedup.identity_fields must be a unique string array")
+    if value.get("enabled") and not fields:
+        raise RuleValidationError("dedup.identity_fields is required when dedup is enabled")
+    return copy.deepcopy(value)
+
+
 def load_rules_doc(toml_content: str) -> dict[str, Any]:
     """Parse TOML content into a structured rules dictionary."""
     try:
@@ -92,6 +106,7 @@ def add_rule(
     description: str,
     enabled: bool = True,
     criteria: dict[str, Any] | None = None,
+    dedup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Add a new rule entry, ensuring ID uniqueness and priority validity."""
     rule_id = rule_id.strip()
@@ -121,6 +136,7 @@ def add_rule(
         k: v for k, v in (criteria or {}).items() if v is not None and v != "" and v != []
     }
     entry["criteria"] = clean_criteria
+    entry["dedup"] = _validate_dedup(dedup or {"enabled": False, "ttl_hours": "unlimited", "identity_fields": [], "material_fact_types": [], "authoritative_sources": []})
 
     new_data["rules"]["entries"].append(entry)
     return new_data
@@ -134,6 +150,7 @@ def update_rule(
     description: str | None = None,
     enabled: bool | None = None,
     criteria: dict[str, Any] | None = None,
+    dedup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Update fields of an existing rule entry."""
     target = get_rule_by_id(data, rule_id)
@@ -172,6 +189,8 @@ def update_rule(
                     updated_entry["criteria"] = clean_criteria
                 elif "criteria" in updated_entry:
                     del updated_entry["criteria"]
+            if dedup is not None:
+                updated_entry["dedup"] = _validate_dedup(dedup)
             entries[i] = updated_entry
             break
 

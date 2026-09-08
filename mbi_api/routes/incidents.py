@@ -110,7 +110,8 @@ async def list_incidents(request: Request) -> JSONResponse:
             searchable_text = " ".join(
                 [
                     card_dict.get("incident_id", ""),
-                    card_dict.get("event_type", ""),
+                    " ".join(rule.get("id", "") for rule in card_dict.get("matched_rules", ())),
+                    " ".join(rule.get("description", "") for rule in card_dict.get("matched_rules", ())),
                     card_dict.get("threat_actor") or "",
                     card_dict.get("summary", ""),
                     " ".join(card_dict.get("targets", ())),

@@ -30,7 +30,7 @@ from mbi.application.run_digest import (
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mbi.configuration.models import IncidentPolicyConfig
+from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import ObservationFact, ObservationFeatures
 from mbi.domain.models import (
     AnalysisPolicy,
@@ -82,7 +82,6 @@ class State:
 def _features() -> ObservationFeatures:
     return ObservationFeatures(
         message_id=42,
-        event_type="breach",
         identifiers=("CVE-2026-0001",),
         actors=(),
         malware=(),
@@ -101,6 +100,8 @@ def _features() -> ObservationFeatures:
         exploitation=(),
         source_role="news",
         confidence=0.92,
+        matched_rule_ids=("breach",),
+        identity_by_rule={"breach": {"identifiers": "CVE-2026-0001"}},
     )
 
 
@@ -193,7 +194,7 @@ def _deps(tmp_path: Path, state: State, store: SQLiteOperationalStore) -> RunDig
         lambda: datetime(2026, 8, 25, tzinfo=UTC),
         outbox=store.outbox,
         operational_store=store,
-        incident_resolver=IncidentResolver(IncidentPolicyConfig.defaults()),
+        incident_resolver=IncidentResolver(IncidentPolicyConfig.defaults(), {"breach": DedupPolicy(True, "unlimited", ("identifiers",), (), ())}, "rules"),
     )
 
 
@@ -234,7 +235,10 @@ async def test_shadow_persists_duplicate_decision_without_removing_report_conten
     assert incidents == [("inc-000042",)]
 
     candidates = store.incidents.candidates(_features(), datetime(2026, 8, 25, tzinfo=UTC))
-    plan = IncidentResolver(IncidentPolicyConfig.defaults()).resolve(
+    plan = IncidentResolver(
+        IncidentPolicyConfig.defaults(),
+        {"breach": DedupPolicy(True, "unlimited", ("identifiers",), (), ())},
+    ).resolve(
         _features(), candidates, datetime(2026, 8, 25, tzinfo=UTC)
     )
     assert plan.decision.kind == "duplicate_observation"

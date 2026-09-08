@@ -14,11 +14,8 @@ Conservative rules:
 - Candidate order is normalized by incident ID, so input order never matters.
 - Exact URL/hash alone never merges cross-source incidents; identity overlap
   is always required and several eligible candidates mean ``uncertain``.
-- TTLs: stable (CVE) identifiers never expire; attack/breach/ransomware use
-  ``attack_ttl_days``; campaign/malware use ``campaign_ttl_days``; everything
-  else uses ``generic_ttl_days``. An explicit ``continuation`` fact can keep
-  one clear match eligible; a lone actor/victim overlap cannot.
-- Only ``policy.material_fact_types`` can constitute a material delta. A new
+- TTL and material-fact policy comes from the matched rule; no taxonomy or
+  event type is consulted. A new
   fact with an unknown type fails open to ``uncertain``.
 """
 
@@ -26,10 +23,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+from urllib.parse import urlparse
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 
-from mbi.configuration.models import IncidentPolicyConfig
+from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import (
     Incident,
     IncidentDecision,
@@ -38,16 +37,13 @@ from mbi.domain.incidents import (
     Observation,
     ObservationFact,
     ObservationFeatures,
+    RuleIncidentDecision,
 )
 
 __all__ = ["IncidentResolver"]
 
 _CVE_RE = re.compile(r"^CVE-\d{4}-\d+$")
-_STABLE_EVENT_TYPES = frozenset({"cve", "advisory", "vulnerability"})
-_ATTACK_EVENT_TYPES = frozenset({"attack", "breach", "ransomware"})
-_CAMPAIGN_EVENT_TYPES = frozenset({"campaign", "malware", "malware_activity"})
 _AUTHORITATIVE_ROLES = frozenset({"official", "authoritative", "government"})
-_CONTINUATION_FACT_TYPE = "continuation"
 
 
 def _normalize_identifier(value: str) -> str:
@@ -85,42 +81,31 @@ def _is_stable_identifier(canonical_id: str) -> bool:
     return _CVE_RE.match(canonical_id) is not None
 
 
-def _ttl_days(
-    event_type: str,
-    has_stable_overlap: bool,
-    policy: IncidentPolicyConfig,
-) -> int | None:
-    if has_stable_overlap or event_type.strip().lower() in _STABLE_EVENT_TYPES:
-        return None
-    normalized = event_type.strip().lower()
-    if normalized in _ATTACK_EVENT_TYPES:
-        return policy.attack_ttl_days
-    if normalized in _CAMPAIGN_EVENT_TYPES:
-        return policy.campaign_ttl_days
-    return policy.generic_ttl_days
+def _ttl_hours(policy: DedupPolicy) -> int | None:
+    return None if policy.ttl_hours == "unlimited" else int(policy.ttl_hours)
 
 
-def _is_authoritative(features: ObservationFeatures, policy: IncidentPolicyConfig) -> bool:
-    role = features.source_role.strip().lower()
-    if role in _AUTHORITATIVE_ROLES:
-        return True
-    authorities = {_normalize_identifier(source) for source in policy.authoritative_sources}
-    return _normalize_identifier(role) in authorities
-
-
-def _has_continuation(features: ObservationFeatures) -> bool:
-    return any(fact.type.strip().lower() == _CONTINUATION_FACT_TYPE for fact in features.facts)
+def _is_authoritative(features: ObservationFeatures, policy: DedupPolicy, source_url: str | None) -> bool:
+    del features
+    if not source_url:
+        return False
+    host = (urlparse(source_url).hostname or "").lower().rstrip(".")
+    authorities = {source.strip().lower().lstrip(".") for source in policy.authoritative_sources}
+    return any(host == authority or host.endswith("." + authority) for authority in authorities)
 
 
 def _content_hash(features: ObservationFeatures) -> str:
     parts = [
-        features.event_type.strip().lower(),
         ",".join(sorted(_normalize_identifier(v) for v in features.identifiers)),
         ",".join(sorted(features.actors)),
         ",".join(sorted(features.malware)),
         ",".join(sorted(features.victims)),
         ",".join(f"{'/'.join(_fact_key(f))}" for f in sorted(features.facts, key=_fact_key)),
-        str(features.message_id),
+        ",".join(
+            f"{rule}:{key}:{value}"
+            for rule, values in sorted(features.identity_by_rule.items())
+            for key, value in sorted(values.items())
+        ),
     ]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
@@ -131,9 +116,8 @@ def _identity_confidence(
     aliases: Mapping[str, str],
 ) -> tuple[float, bool]:
     """Return (confidence, has_stable_overlap) for one candidate."""
-    if incident.event_type.strip().lower() != features.event_type.strip().lower():
-        return (0.0, False)
-    feature_ids = {_normalize_identifier(v) for v in features.identifiers}
+    mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
+    feature_ids = {_normalize_identifier(v) for v in (*features.identifiers, *mapped.values())}
     incident_ids = {_normalize_identifier(v) for v in incident.identity_keys}
     overlap = feature_ids & incident_ids
     if overlap:
@@ -152,22 +136,94 @@ def _identity_confidence(
     return (0.0, False)
 
 
-def _within_ttl(incident: Incident, observed_at: datetime, ttl_days: int | None) -> bool:
-    if ttl_days is None:
+def _within_ttl(incident: Incident, observed_at: datetime, ttl_hours: int | None) -> bool:
+    if ttl_hours is None:
         return True
     delta_seconds = (observed_at - incident.last_seen_at).total_seconds()
-    if delta_seconds < 0:
-        return True
-    return delta_seconds <= float(ttl_days) * 86400.0
+    if observed_at < incident.first_seen_at:
+        return False
+    return delta_seconds <= float(ttl_hours) * 3600.0
 
 
 class IncidentResolver:
     """Pure deterministic resolver; policy enters through the constructor."""
 
-    def __init__(self, policy: IncidentPolicyConfig) -> None:
+    def __init__(self, policy: IncidentPolicyConfig, rule_policies: Mapping[str, DedupPolicy] | None = None, policy_hash: str = "") -> None:
         self._policy = policy
+        self._rule_policies = dict(rule_policies or {})
+        self._policy_hash = policy_hash
+
+    def for_snapshot(self, snapshot: object | None) -> "IncidentResolver":
+        """Create the resolver view for one immutable analysis snapshot."""
+        if snapshot is None:
+            return self
+        rule_policies: dict[str, DedupPolicy] = {}
+        for rule in snapshot.rules:
+            dedup = rule.dedup
+            rule_policies[rule.id] = DedupPolicy(
+                enabled=bool(dedup.get("enabled", False)),
+                ttl_hours=dedup.get("ttl_hours", "unlimited"),
+                identity_fields=tuple(dedup.get("identity_fields", ())),
+                material_fact_types=tuple(dedup.get("material_fact_types", ())),
+                authoritative_sources=tuple(dedup.get("authoritative_sources", ())),
+            )
+        return IncidentResolver(self._policy, rule_policies, snapshot.rules_hash)
+
+    def identity_fields(self, rule_id: str) -> tuple[str, ...]:
+        return tuple(self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).identity_fields)
+
+    def resolve_rules(
+        self,
+        features: ObservationFeatures,
+        candidates_by_rule: Mapping[str, tuple[Incident, ...]],
+        observed_at: datetime,
+        source_url: str | None = None,
+    ) -> tuple[IncidentMutationPlan, ...]:
+        """Resolve each matched rule independently while reusing the core resolver."""
+        multiple = len(tuple(dict.fromkeys(features.matched_rule_ids))) > 1
+        plans = []
+        for rule_id in dict.fromkeys(features.matched_rule_ids):
+            plan = self.resolve(
+                replace(features, matched_rule_ids=(rule_id,)),
+                candidates_by_rule.get(rule_id, ()),
+                observed_at,
+                source_url,
+            )
+            if multiple and plan.incident is not None:
+                suffix = re.sub(r"[^a-zA-Z0-9]+", "-", rule_id).strip("-") or "rule"
+                incident_id = f"{plan.incident.incident_id}-{suffix}"
+                incident = replace(plan.incident, incident_id=incident_id)
+                decision = replace(plan.decision, incident_id=incident_id)
+                revision = replace(plan.revision, incident_id=incident_id) if plan.revision else None
+                plan = replace(plan, incident=incident, decision=decision, revision=revision,
+                               rule_decisions=tuple(replace(item, incident_id=incident_id) for item in plan.rule_decisions))
+            plans.append(plan)
+        return tuple(plans)
 
     def resolve(
+        self,
+        features: ObservationFeatures,
+        candidates: tuple[Incident, ...],
+        observed_at: datetime,
+        source_url: str | None = None,
+    ) -> IncidentMutationPlan:
+        plan = self._resolve_one(features, candidates, observed_at, source_url)
+        if not features.matched_rule_ids:
+            return plan
+        rule_id = features.matched_rule_ids[0]
+        return replace(
+            plan,
+            rule_decisions=(RuleIncidentDecision(
+                rule_id=rule_id,
+                incident_id=plan.decision.incident_id,
+                kind=plan.decision.kind,
+                reason_codes=plan.decision.reason_codes,
+                observed_at=observed_at,
+                policy_hash=self._policy_hash,
+            ),),
+        )
+
+    def _resolve_one(
         self,
         features: ObservationFeatures,
         candidates: tuple[Incident, ...],
@@ -182,13 +238,21 @@ class IncidentResolver:
             content_hash=_content_hash(features),
             features=features,
         )
+        rule_policy = self._rule_policies.get(
+            features.matched_rule_ids[0], next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
+        )
+        if rule_policy.enabled and features.matched_rule_ids:
+            mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {})
+            missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
+            if missing:
+                return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)
         if not ordered:
             incident = self._new_incident(features, observed_at)
             decision = IncidentDecision(
                 kind="new_incident",
                 incident_id=incident.incident_id,
                 candidate_ids=(),
-                reason_codes=("no_candidate",),
+                reason_codes=("no_rule_history" if not rule_policy.enabled else "no_candidate",),
                 identity_confidence=0.0,
                 material_facts=(),
             )
@@ -219,20 +283,14 @@ class IncidentResolver:
                 observation=observation, decision=decision, incident=incident, revision=None
             )
 
-        continuation = _has_continuation(features)
         eligible: list[tuple[Incident, float]] = []
         expired: list[tuple[Incident, float]] = []
         for item, conf, stable in matched:
-            ttl = _ttl_days(features.event_type, stable, self._policy)
+            ttl = _ttl_hours(rule_policy)
             if _within_ttl(item, observed_at, ttl):
-                eligible.append((item, conf))
-            elif continuation:
                 eligible.append((item, conf))
             else:
                 expired.append((item, conf))
-        if continuation and len(eligible) != 1:
-            best = max((conf for _, conf in eligible), default=0.0)
-            return self._uncertain(observation, candidate_ids, ("continuation_ambiguous",), best)
         if not eligible:
             best = max((conf for _, conf in expired), default=0.0)
             incident = self._new_incident(features, observed_at)
@@ -253,7 +311,7 @@ class IncidentResolver:
 
         item, confidence = eligible[0]
         return self._decide_single(
-            observation, features, item, confidence, candidate_ids, observed_at
+            observation, features, item, confidence, candidate_ids, observed_at, rule_policy
         )
 
     def _decide_single(
@@ -264,8 +322,11 @@ class IncidentResolver:
         confidence: float,
         candidate_ids: tuple[str, ...],
         observed_at: datetime,
+        rule_policy: DedupPolicy,
     ) -> IncidentMutationPlan:
-        allowlist = {entry.strip().lower() for entry in self._policy.material_fact_types}
+        if not rule_policy.enabled:
+            return self._uncertain(observation, candidate_ids, ("dedup_disabled",), confidence)
+        allowlist = {entry.strip().lower() for entry in rule_policy.material_fact_types}
         existing = {_fact_key(fact) for fact in item.current_facts}
         new_facts = [fact for fact in features.facts if _fact_key(fact) not in existing]
         unknown = [fact for fact in new_facts if fact.type.strip().lower() not in allowlist]
@@ -282,7 +343,6 @@ class IncidentResolver:
             )
             updated = Incident(
                 incident_id=item.incident_id,
-                event_type=item.event_type,
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
                 identity_keys=item.identity_keys,
@@ -309,10 +369,9 @@ class IncidentResolver:
             return IncidentMutationPlan(
                 observation=observation, decision=decision, incident=updated, revision=revision
             )
-        if _is_authoritative(features, self._policy):
+        if _is_authoritative(features, rule_policy, observation.canonical_url):
             updated = Incident(
                 incident_id=item.incident_id,
-                event_type=item.event_type,
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
                 identity_keys=item.identity_keys,
@@ -349,7 +408,7 @@ class IncidentResolver:
             material_facts=(),
         )
         return IncidentMutationPlan(
-            observation=observation, decision=decision, incident=None, revision=None
+            observation=observation, decision=decision, incident=replace(item, last_seen_at=max(item.last_seen_at, observed_at)), revision=None
         )
 
     def _uncertain(
@@ -379,10 +438,18 @@ class IncidentResolver:
                 if value.strip()
             }
         )
+        for values in features.identity_by_rule.values():
+            keys.extend(value.strip() for value in values.values() if value.strip())
+        keys = sorted(set(keys))
         facts = tuple(sorted(features.facts, key=_fact_key))
+        incident_id = f"inc-{features.message_id:06d}"
+        if len(features.matched_rule_ids) == 1:
+            incident_id = f"inc-{features.message_id:06d}"
+        elif features.matched_rule_ids:
+            rule_suffix = re.sub(r"[^a-zA-Z0-9]+", "-", features.matched_rule_ids[0]).strip("-")
+            incident_id = f"inc-{features.message_id:06d}-{rule_suffix or 'rule'}"
         return Incident(
-            incident_id=f"inc-{features.message_id:06d}",
-            event_type=features.event_type,
+            incident_id=incident_id,
             first_seen_at=observed_at,
             last_seen_at=observed_at,
             identity_keys=tuple(keys),

@@ -68,7 +68,7 @@ def _rule_schema(data: dict[str, Any]) -> dict[str, Any]:
             kind = "lines" if isinstance(value, list) else "boolean" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "text"
             definition = {"label": key.replace("_", " ").title(), "kind": kind, "help": "Trường điều kiện hiện có của profile."}
         fields.append({"key": key, "required": False, **definition})
-    return {"required": ["id", "priority", "description"], "optional": ["enabled", "criteria"], "fields": fields}
+    return {"required": ["id", "priority", "description"], "optional": ["enabled", "criteria", "dedup"], "fields": fields}
 
 
 def _mutation_response(
@@ -188,6 +188,7 @@ async def add_rule_entry(request: Request) -> JSONResponse:
             description=str(body.get("description", "")),
             enabled=bool(body.get("enabled", True)),
             criteria=body.get("criteria"),
+            dedup=body.get("dedup"),
         )
         updated_content = serialize_rules(data)
 
@@ -227,7 +228,7 @@ async def update_rule_entry(request: Request) -> JSONResponse:
     try:
         current_content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(current_content)
-        allowed_fields = {"new_rule_id", "priority", "description", "enabled", "criteria"}
+        allowed_fields = {"new_rule_id", "priority", "description", "enabled", "criteria", "dedup"}
         update_fields = {key: value for key, value in body.items() if key in allowed_fields}
         data = update_rule(data, rule_id, **update_fields)
         updated_content = serialize_rules(data)

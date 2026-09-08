@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -49,7 +50,6 @@ def _manifest(run_id: str) -> RunManifest:
 def _incident(incident_id: str) -> Incident:
     return Incident(
         incident_id=incident_id,
-        event_type="malware_disclosure",
         first_seen_at=_now(),
         last_seen_at=_now(),
         identity_keys=("example.com", "198.51.100.7"),
@@ -62,7 +62,6 @@ def _incident(incident_id: str) -> Incident:
 def _features(identifiers: tuple[str, ...] = ("example.com",)) -> ObservationFeatures:
     return ObservationFeatures(
         message_id=1,
-        event_type="malware_disclosure",
         identifiers=identifiers,
         actors=(),
         malware=(),
@@ -75,6 +74,53 @@ def _features(identifiers: tuple[str, ...] = ("example.com",)) -> ObservationFea
         source_role="primary",
         confidence=0.9,
     )
+
+
+def test_rule_candidates_require_all_mapped_identity_values(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    incident = _incident("inc-rule")
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.upsert_rule_state(
+            "inc-rule", "rule-a", _now(), _now(),
+            {"identifiers": "example.com", "actors": "198.51.100.7"},
+        )
+        uow.commit()
+    features = replace(_features(), matched_rule_ids=("rule-a",), identity_by_rule={
+        "rule-a": {"identifiers": "example.com", "actors": "198.51.100.7"},
+    })
+    fields = ("identifiers", "actors")
+    assert store.incidents.candidates(features, _now(), "rule-a", identity_fields=fields) == (incident,)
+    mismatch = replace(features, identity_by_rule={
+        "rule-a": {"identifiers": "example.com", "actors": "203.0.113.9"},
+    })
+    assert store.incidents.candidates(mismatch, _now(), "rule-a", identity_fields=fields) == ()
+
+
+def test_rule_candidates_match_identity_field_and_value_pairs_not_values_only(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    incident = _incident("inc-swapped")
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.upsert_rule_state(
+            incident.incident_id, "rule-a", _now(), _now(),
+            {"service": "example.com", "issue": "198.51.100.7"},
+        )
+        uow.commit()
+    matching = replace(_features(), identity_by_rule={
+        "rule-a": {"service": "example.com", "issue": "198.51.100.7"},
+    })
+    swapped = replace(_features(), identity_by_rule={
+        "rule-a": {"service": "198.51.100.7", "issue": "example.com"},
+    })
+    fields = ("service", "issue")
+    matching = replace(matching, identity_by_rule={
+        "rule-a": {"service": "example.com", "issue": "198.51.100.7", "metadata": "changed"},
+    })
+    assert store.incidents.candidates(matching, _now(), "rule-a", identity_fields=fields) == (incident,)
+    assert store.incidents.candidates(swapped, _now(), "rule-a", identity_fields=fields) == ()
 
 
 def _observation(message_id: int) -> Observation:
@@ -137,11 +183,11 @@ def test_initialize_records_schema_version_one_and_enforces_it(tmp_path: Path) -
     finally:
         connection.close()
     assert row == (SCHEMA_VERSION,)
-    assert SCHEMA_VERSION == 1
+    assert SCHEMA_VERSION == 3
 
     foreign_connection = sqlite3.connect(path)
     try:
-        foreign_connection.execute("UPDATE schema_metadata SET version = 2")
+        foreign_connection.execute("UPDATE schema_metadata SET version = 999")
         foreign_connection.commit()
     finally:
         foreign_connection.close()
@@ -232,7 +278,6 @@ def test_candidates_beyond_the_newest_fifty_are_still_matched(tmp_path: Path) ->
             uow.incidents.create(
                 Incident(
                     incident_id=f"incident-{index:03d}",
-                    event_type="malware_disclosure",
                     first_seen_at=base + timedelta(minutes=index),
                     last_seen_at=base + timedelta(minutes=index),
                     identity_keys=(
@@ -393,7 +438,6 @@ def test_unserializable_incident_facts_raise_state_error(tmp_path: Path) -> None
     store.initialize()
     incident = Incident(
         incident_id="incident-bad",
-        event_type="malware_disclosure",
         first_seen_at=_now(),
         last_seen_at=_now(),
         identity_keys=("example.com",),
@@ -425,7 +469,6 @@ def test_unserializable_observation_features_raise_state_error(tmp_path: Path) -
     store.initialize()
     features = ObservationFeatures(
         message_id=1,
-        event_type="malware_disclosure",
         identifiers=(object(),),  # type: ignore[arg-type]
         actors=(),
         malware=(),

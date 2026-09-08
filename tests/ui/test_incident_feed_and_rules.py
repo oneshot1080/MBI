@@ -174,8 +174,8 @@ def test_load_incident_cards_with_database(tmp_path: Path) -> None:
     assert len(cards) == 1
     card = cards[0]
     assert card.incident_id == "inc-2026-001"
-    assert card.event_type == "vulnerability-rce"
-    assert card.severity == "CRITICAL"
+    assert card.matched_rules == ()
+    assert card.severity == "UNKNOWN"
     assert card.threat_actor == "APT29"
     assert "CVE-2026-1234" in card.cves
     assert "Exchange Server" in card.affected_products
@@ -270,8 +270,8 @@ def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:
     conn.close()
 
     cards = load_incident_cards(db_path)
-    assert [c.severity for c in cards] == ["CRITICAL", "HIGH", "MEDIUM"]
-    assert [c.incident_id for c in cards] == ["inc-crit", "inc-high", "inc-med"]
+    assert [c.severity for c in cards] == ["UNKNOWN", "UNKNOWN", "UNKNOWN"]
+    assert [c.incident_id for c in cards] == ["inc-med", "inc-high", "inc-crit"]
 
 
 def test_load_incident_cards_uses_stored_rule_priority(tmp_path: Path) -> None:

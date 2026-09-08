@@ -161,7 +161,7 @@ class AnalysisPipeline:
                 payload,
                 {message.id for message in chunk.messages},
                 {rule.id for rule in policy.rules},
-                _schema_dir(),
+                _schema_dir(policy),
                 {rule.id: rule.priority for rule in policy.rules},
                 policy.priorities,
             )
@@ -182,7 +182,7 @@ class AnalysisPipeline:
             payload,
             set(source_links),
             {rule.id for rule in policy.rules},
-            _schema_dir(),
+            _schema_dir(policy),
             source_links,
             set(policy.priorities) or None,
             {rule.id: rule.priority for rule in policy.rules},
@@ -202,7 +202,13 @@ class AnalysisPipeline:
             )
 
 
-def _schema_dir() -> Path:
+def _schema_dir(policy: AnalysisPolicy | None = None) -> Path:
+    if policy is not None and policy.schema_directory:
+        candidate = Path(policy.schema_directory)
+        if not candidate.is_absolute():
+            candidate = Path(__file__).parents[2] / candidate
+        if candidate.is_dir():
+            return candidate
     return Path(__file__).parents[1] / "schemas"
 
 

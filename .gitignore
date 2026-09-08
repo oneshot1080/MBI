@@ -34,6 +34,8 @@ Modelfile
 .pytest_tmp/
 .pytest-tmp-current/
 .test-tmp/
+_review_basetemp_*/
+_verification_rule_dedup/
 .uv-cache/
 .uv-cache-docs/
 .superpowers/

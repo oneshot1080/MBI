@@ -20,7 +20,7 @@ class IncidentCard:
     """Read-only presentation model for an incident and its origin."""
 
     incident_id: str
-    event_type: str
+    matched_rules: tuple[dict[str, str], ...]
     severity: str
     first_seen_at: str
     last_seen_at: str
@@ -66,12 +66,12 @@ def format_source_url(
     return f"https://t.me/{ch}/{message_id}"
 
 
-def _derive_severity(event_type: str, facts: list[dict[str, Any]]) -> str:
+def _derive_severity(_label: str, facts: list[dict[str, Any]]) -> str:
     """Derive severity badge based on facts and event classification."""
     has_critical = False
     has_high = False
 
-    ev_lower = event_type.lower()
+    ev_lower = _label.lower()
     if any(
         k in ev_lower
         for k in (
@@ -367,7 +367,7 @@ def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[st
 
 
 def _build_service_summary(
-    event_type: str,
+    rule_label: str,
     targets: list[str],
     products: list[str],
 ) -> str:
@@ -379,7 +379,7 @@ def _build_service_summary(
         return f"Dịch vụ {prod_str} ghi nhận sự cố hoặc phản ánh gián đoạn dịch vụ."
     if tgt_str:
         return f"Ghi nhận phản ánh chất lượng dịch vụ / sự cố liên quan đến {tgt_str}."
-    return f"Ghi nhận phản ánh chất lượng dịch vụ MB Bank thuộc loại {event_type}."
+    return f"Ghi nhận phản ánh chất lượng dịch vụ MB Bank liên quan đến {rule_label}."
 
 
 # Alias for backward compatibility with existing tests
@@ -387,7 +387,7 @@ _build_sni_summary = _build_service_summary
 
 
 def _build_fallback_summary(
-    event_type: str,
+    rule_label: str,
     threat_actor: str | None,
     targets: list[str],
     cves: list[str],
@@ -396,9 +396,9 @@ def _build_fallback_summary(
     is_sni: bool = False,
 ) -> str:
     if is_service or is_sni:
-        return _build_service_summary(event_type, targets, products)
+        return _build_service_summary(rule_label, targets, products)
 
-    ev_lower = event_type.lower()
+    ev_lower = rule_label.lower()
     cve_str = ", ".join(cves[:2])
     prod_str = ", ".join(products[:2])
     tgt_str = ", ".join(targets[:2])
@@ -425,11 +425,11 @@ def _build_fallback_summary(
             return f"Dịch vụ {prod_str} ghi nhận sự cố hoặc phản ánh gián đoạn."
         return f"Ghi nhận sự việc an toàn thông tin liên quan đến {prod_str}."
 
-    return f"Ghi nhận sự việc an toàn thông tin thuộc loại {event_type}."
+    return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
 
 def _derive_quick_summary(
-    event_type: str,
+    rule_label: str,
     facts: list[dict[str, Any]],
     threat_actor: str | None,
     targets: list[str],
@@ -455,7 +455,7 @@ def _derive_quick_summary(
         return summary_text
 
     return _build_fallback_summary(
-        event_type,
+        rule_label,
         threat_actor,
         targets,
         cves,
@@ -556,6 +556,32 @@ def _stored_severity(features_list: list[dict[str, Any]]) -> str | None:
     return min(priorities, key=severity_rank) if priorities else None
 
 
+def _query_matched_rules(cursor: sqlite3.Cursor, incident_id: str) -> tuple[dict[str, str], ...]:
+    try:
+        rows = cursor.execute(
+            """SELECT DISTINCT d.rule_id, d.policy_hash, s.payload_json
+               FROM observation_rule_decisions AS d
+               LEFT JOIN rule_policy_snapshots AS s ON s.policy_hash = d.policy_hash
+               WHERE d.incident_id = ? ORDER BY d.rule_id ASC""", (incident_id,)
+        ).fetchall()
+    except sqlite3.Error:
+        return ()
+    result: list[dict[str, str]] = []
+    for rule_id, _policy_hash, payload_json in rows:
+        description = priority = ""
+        try:
+            payload = json.loads(payload_json or "{}")
+            for rule in payload.get("rules", ()):
+                if rule.get("id") == rule_id:
+                    description = str(rule.get("description", ""))
+                    priority = str(rule.get("priority", ""))
+                    break
+        except (TypeError, json.JSONDecodeError):
+            pass
+        result.append({"id": str(rule_id), "description": description, "priority": priority})
+    return tuple(result)
+
+
 def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
@@ -594,9 +620,9 @@ def load_incident_cards(
 
         cursor.execute(
             """
-            SELECT incident_id, event_type, first_seen_at, last_seen_at,
+            SELECT incident_id, first_seen_at, last_seen_at,
                    identity_json, current_facts_json,
-                   (SELECT COUNT(1) FROM observations WHERE observations.incident_id = incidents.incident_id),
+                   (SELECT COUNT(1) FROM incident_sources WHERE incident_sources.incident_id = incidents.incident_id),
                    (SELECT COUNT(1) FROM incident_revisions WHERE incident_revisions.incident_id = incidents.incident_id)
             FROM incidents
             ORDER BY last_seen_at DESC, incident_id ASC
@@ -613,13 +639,12 @@ def load_incident_cards(
         cards: list[IncidentCard] = []
         for row in rows:
             inc_id = str(row[0])
-            event_type = str(row[1])
-            first_seen = str(row[2])
-            last_seen = str(row[3])
-            identity_keys = _parse_identity_payload(str(row[4]))
-            facts = _parse_facts_payload(str(row[5]))
-            obs_count = int(row[6]) if row[6] is not None else 0
-            rev_count = int(row[7]) if row[7] is not None else 0
+            first_seen = str(row[1])
+            last_seen = str(row[2])
+            identity_keys = _parse_identity_payload(str(row[3]))
+            facts = _parse_facts_payload(str(row[4]))
+            obs_count = int(row[5]) if row[5] is not None else 0
+            rev_count = int(row[6]) if row[6] is not None else 0
 
             obs_features = _query_observation_features(cursor, inc_id)
             threat_actor, targets, cves, products, evidence_list = _extract_incident_entities(
@@ -627,9 +652,10 @@ def load_incident_cards(
             )
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
-            severity = _stored_severity(obs_features) or _derive_severity(event_type, facts)
+            severity = _stored_severity(obs_features) or "UNKNOWN"
+            matched_rules = _query_matched_rules(cursor, inc_id)
             summary = _derive_quick_summary(
-                event_type,
+                ", ".join(rule["id"] for rule in matched_rules) or "incident",
                 facts,
                 threat_actor,
                 targets,
@@ -642,7 +668,7 @@ def load_incident_cards(
             cards.append(
                 IncidentCard(
                     incident_id=inc_id,
-                    event_type=event_type,
+                    matched_rules=matched_rules,
                     severity=severity,
                     first_seen_at=first_seen,
                     last_seen_at=last_seen,

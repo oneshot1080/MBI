@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import UTC, datetime
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -144,6 +146,62 @@ async def test_delivery_is_manifested_before_checkpoint_commit(tmp_path: Path) -
     assert outcome.status == "delivered"
     assert state.events == ["write", "publish", "commit"]
     assert [item.status for item in state.manifests][-2:] == ["delivered", "committed"]
+
+
+@pytest.mark.asyncio
+async def test_each_batch_keeps_full_policy_snapshot_for_replay(tmp_path: Path) -> None:
+    request = _request(tmp_path)
+    outcome = await RunDigest().execute(
+        request,
+        _deps(
+            tmp_path,
+            State(),
+            (
+                Message(11, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None),
+                Message(12, datetime(2026, 7, 20, tzinfo=UTC), "y", None, None, None, None),
+            ),
+        ),
+    )
+    snapshots = sorted((tmp_path / "reports" / ".runs" / outcome.run_id).glob("extract-*/policy-snapshot.json"))
+    assert len(snapshots) == 1
+    payload = json.loads(snapshots[0].read_text(encoding="utf-8"))
+    assert payload["rules_hash"] == request.policy.rules_hash
+    assert "rules" in payload
+    assert "priorities" in payload
+
+
+@pytest.mark.asyncio
+async def test_policy_loader_reloads_snapshot_for_each_batch(tmp_path: Path) -> None:
+    policies = (AnalysisPolicy("policy-a"), AnalysisPolicy("policy-b"))
+    seen: list[str] = []
+
+    class ReloadingAnalyzer(Analyzer):
+        async def extract(self, chunk, policy, run_dir):
+            seen.append(policy.rules_hash)
+            return await super().extract(chunk, policy, run_dir)
+
+    request = replace(
+        _request(tmp_path),
+        batch=BatchWindow(1, 1000),
+        policy_loader=lambda batch_index: policies[batch_index],
+    )
+    state = State()
+    dependencies = _deps(
+        tmp_path,
+        state,
+        (
+            Message(11, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None),
+            Message(12, datetime(2026, 7, 20, tzinfo=UTC), "y", None, None, None, None),
+        ),
+    )
+    dependencies = replace(dependencies, analyzer=ReloadingAnalyzer())
+    outcome = await RunDigest().execute(request, dependencies)
+    assert outcome.status == "delivered"
+    assert seen == ["policy-a", "policy-b"]
+    snapshots = sorted((tmp_path / "reports" / ".runs" / outcome.run_id).glob("extract-*/policy-snapshot.json"))
+    assert [json.loads(path.read_text(encoding="utf-8"))["rules_hash"] for path in snapshots] == [
+        "policy-a", "policy-b"
+    ]
 
 
 @pytest.mark.asyncio

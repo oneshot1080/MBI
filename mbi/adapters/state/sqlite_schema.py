@@ -1,8 +1,8 @@
-"""SQLite schema definition for the operational store, version 1."""
+"""SQLite schema definition for the operational store."""
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys = ON",
@@ -32,7 +32,6 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE incidents(
         incident_id TEXT PRIMARY KEY,
-        event_type TEXT NOT NULL,
         first_seen_at TEXT NOT NULL,
         last_seen_at TEXT NOT NULL,
         identity_json TEXT NOT NULL,
@@ -69,6 +68,37 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE rule_policy_snapshots(
+        policy_hash TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE incident_rule_state(
+        incident_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        identity_json TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY(incident_id, rule_id),
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+    )
+    """,
+    """
+    CREATE TABLE observation_rule_decisions(
+        message_id INTEGER NOT NULL,
+        rule_id TEXT NOT NULL,
+        incident_id TEXT,
+        policy_hash TEXT NOT NULL,
+        decision_kind TEXT NOT NULL,
+        reason_codes_json TEXT NOT NULL,
+        PRIMARY KEY(message_id, rule_id),
+        FOREIGN KEY(message_id) REFERENCES observations(message_id),
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id),
+        FOREIGN KEY(policy_hash) REFERENCES rule_policy_snapshots(policy_hash)
+    )
+    """,
+    """
     CREATE TABLE delivery_outbox(
         delivery_id TEXT PRIMARY KEY,
         run_id TEXT NOT NULL,
@@ -81,7 +111,8 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         updated_at TEXT NOT NULL
     )
     """,
-    "CREATE INDEX incident_event_time ON incidents(event_type, last_seen_at)",
+    "CREATE INDEX incident_last_seen ON incidents(last_seen_at)",
+    "CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at)",
     "CREATE INDEX observation_incident ON observations(incident_id)",
     "CREATE INDEX outbox_status ON delivery_outbox(status, updated_at)",
 )

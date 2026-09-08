@@ -59,6 +59,7 @@ class AnalysisPolicy:
     priorities: Mapping[str, int] = MappingProxyType({})
     evidence_policy: Mapping[str, JsonValue] = MappingProxyType({})
     prompts: Mapping[str, str] = MappingProxyType({})
+    schema_directory: str | None = None
 
     def projection(self) -> Mapping[str, JsonValue]:
         """Return the immutable provider payload derived from trusted policy values."""
@@ -72,6 +73,7 @@ class AnalysisPolicy:
                             "priority": rule.priority,
                             "description": rule.description,
                             "criteria": rule.criteria,
+                            "dedup": rule.dedup,
                         }
                     )
                     for rule in self.rules
@@ -80,6 +82,7 @@ class AnalysisPolicy:
                 "priorities": self.priorities,
                 "evidence_policy": self.evidence_policy,
                 "prompts": self.prompts,
+                "schema_directory": self.schema_directory,
             }
         )
 
@@ -92,6 +95,7 @@ class AnalysisRule:
     priority: str
     description: str
     criteria: Mapping[str, JsonValue]
+    dedup: Mapping[str, JsonValue] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Mapping, Protocol, runtime_checkable
 
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
@@ -14,6 +14,7 @@ from mbi.domain.incidents import (
     IncidentRevision,
     Observation,
     ObservationFeatures,
+    RuleIncidentDecision,
 )
 from mbi.domain.models import Checkpoint, RunManifest
 
@@ -36,13 +37,26 @@ class RunRepository(Protocol):
 
 @runtime_checkable
 class IncidentRepository(Protocol):
+    def save_policy_snapshot(self, policy_hash: str, payload_json: str) -> None: ...
+
+    def add_rule_decision(self, decision: RuleIncidentDecision, message_id: int) -> None: ...
     def candidates(
-        self, features: ObservationFeatures, as_of: datetime
+        self, features: ObservationFeatures, as_of: datetime, rule_id: str | None = None,
+        *, identity_fields: tuple[str, ...] = (),
     ) -> tuple[Incident, ...]: ...
 
     def get(self, incident_id: str) -> Incident | None: ...
 
     def create(self, incident: Incident) -> None: ...
+
+    def update(self, incident: Incident) -> None: ...
+
+    def upsert_rule_state(
+        self, incident_id: str, rule_id: str, first_seen_at: datetime, last_seen_at: datetime,
+        identity: Mapping[str, str] | None = None,
+    ) -> None: ...
+
+    def add_source(self, incident_id: str, observation: Observation) -> None: ...
 
     def add_revision(self, revision: IncidentRevision) -> None: ...
 
@@ -100,7 +114,6 @@ class IncidentStatusEntry:
     """Bounded typed summary; never carries raw message text."""
 
     incident_id: str
-    event_type: str
     first_seen_at: datetime
     last_seen_at: datetime
     observation_count: int

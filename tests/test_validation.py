@@ -16,7 +16,6 @@ def schema_dir() -> Path:
 
 def _default_observation(*, message_id: int = 1) -> dict[str, object]:
     return {
-        "event_type": "vulnerability",
         "identifiers": ["CVE-2026-0001"],
         "actors": [],
         "malware": [],
@@ -308,7 +307,6 @@ def test_extraction_rejects_unsupported_evidence_as_analysis_failure(
 
 def _observation_payload() -> dict[str, object]:
     return {
-        "event_type": "breach",
         "identifiers": [],
         "actors": ["xyz"],
         "malware": [],

@@ -28,6 +28,7 @@ from mbi.domain.incidents import (
     Observation,
     ObservationFact,
     ObservationFeatures,
+    RuleIncidentDecision,
 )
 from scripts.check_production_readiness import check_operational_store
 
@@ -41,7 +42,6 @@ def _observed_at() -> datetime:
 def _features(message_id: int = 42) -> ObservationFeatures:
     return ObservationFeatures(
         message_id=message_id,
-        event_type="breach",
         identifiers=("CVE-2026-0001",),
         actors=("xyz",),
         malware=(),
@@ -75,7 +75,6 @@ def _observation(message_id: int = 42) -> Observation:
 def _incident(incident_id: str = "inc-000042") -> Incident:
     return Incident(
         incident_id=incident_id,
-        event_type="breach",
         first_seen_at=_observed_at(),
         last_seen_at=_observed_at(),
         identity_keys=("CVE-2026-0001",),
@@ -102,6 +101,12 @@ def _seed_duplicate(store: SQLiteOperationalStore) -> None:
             _observation(42),
             decision=_duplicate_decision(),  # type: ignore[call-arg]
         )
+        unit_of_work.incidents.save_policy_snapshot("seed", "{}")
+        unit_of_work.incidents.add_rule_decision(
+            RuleIncidentDecision("breach", "inc-000042", "duplicate_observation", ("identity_match",),
+                                 _observed_at(), "seed"), 42
+        )
+        unit_of_work.incidents.upsert_rule_state("inc-000042", "breach", _incident().first_seen_at, _incident().last_seen_at)
         unit_of_work.commit()
 
 
@@ -177,7 +182,7 @@ def test_incident_status_lists_bounded_summaries_without_raw_text(cli: _Cli) -> 
     result = cli.run(["incident-status"])
     assert result.exit_code == 0
     assert "inc-000042" in result.stdout
-    assert "breach" in result.stdout
+    assert "inc-000042" in result.stdout
     assert "200 GB" not in result.stdout
     assert "https://example.com/post-42" not in result.stdout
 
@@ -201,7 +206,6 @@ def test_incident_status_limit_is_clamped_to_maximum(tmp_path: Path) -> None:
             unit_of_work.incidents.create(
                 Incident(
                     incident_id=incident_id,
-                    event_type="breach",
                     first_seen_at=_observed_at(),
                     last_seen_at=_observed_at(),
                     identity_keys=(f"CVE-2026-{index:04d}",),

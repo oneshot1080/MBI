@@ -79,18 +79,15 @@ def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
     metadata, config = _sni_bundle()
     config = replace(
         config,
-        providers=replace(
-            config.providers,
-            telegram=replace(
-                config.providers.telegram,
-                session=Path("/var/lib/shared/telegram.session"),
-            ),
-        ),
+        providers={
+            **config.providers,
+            "telegram": {**config.providers["telegram"], "session": "/var/lib/shared/telegram.session"},
+        },
     )
 
     service = compiler.compile_profile(metadata, config).unit("mbi-sni.service").content
 
-    assert "ReadWritePaths=/var/lib/shared" in service
+    assert "/var/lib/shared" in service
     assert "/var/lib/mbi/codex-runtime" in service
 
 

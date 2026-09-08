@@ -2,10 +2,5 @@
 mode = "shadow"
 identity_threshold = 0.95
 duplicate_threshold = 0.98
-attack_ttl_days = 90
-campaign_ttl_days = 180
-generic_ttl_days = 30
-authoritative_sources = ["example.gov"]
-material_fact_types = ["authoritative_confirmation"]
 
 [incidents.entity_aliases]

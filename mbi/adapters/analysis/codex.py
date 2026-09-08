@@ -112,7 +112,7 @@ class CodexCliAnalyzer:
         self._write_json(input_path, payload)
         self._write_json(rules_path, policy)
         try:
-            self._write_json(schema_path, self._schema(stage, expected_ids))
+            self._write_json(schema_path, self._schema(stage, expected_ids, policy.get("schema_directory")))
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
         prompt_file = self._prompts / f"{stage}.md"
@@ -183,11 +183,16 @@ class CodexCliAnalyzer:
             raise AnalysisError("invalid Codex result file")
         return cast(JsonObject, value)
 
-    def _schema(self, stage: str, expected_ids: set[int]) -> JsonObject:
+    def _schema(self, stage: str, expected_ids: set[int], schema_directory: object = None) -> JsonObject:
         schema_name = {"extract": "extraction", "synthesize": "synthesis"}[stage]
-        value = json.loads(
-            (self._schemas / f"{schema_name}.schema.json").read_text(encoding="utf-8")
-        )
+        schema_root = self._schemas
+        if schema_directory:
+            candidate = Path(str(schema_directory))
+            if not candidate.is_absolute():
+                candidate = Path(__file__).resolve().parents[2] / candidate
+            if candidate.is_dir():
+                schema_root = candidate
+        value = json.loads((schema_root / f"{schema_name}.schema.json").read_text(encoding="utf-8"))
         schema = cast(JsonObject, value)
         properties = cast(dict[str, object], schema["properties"])
         required = cast(list[str], schema["required"])

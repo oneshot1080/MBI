@@ -147,7 +147,6 @@ def _observation(
         _raise("confidence must be within [0, 1]")
     return ObservationFeatures(
         message_id=message_id,
-        event_type=_string(value, "event_type"),
         identifiers=_strings(value, "identifiers"),
         actors=_strings(value, "actors"),
         malware=_strings(value, "malware"),
@@ -163,7 +162,25 @@ def _observation(
         priority=_highest_matched_rule_priority(
             _strings(account, "matched_rule_ids"), rule_priorities, priority_ranks
         ),
+        identity_by_rule=_identity_by_rule(account),
     )
+
+
+def _identity_by_rule(account: JsonObject) -> Mapping[str, Mapping[str, str]]:
+    raw = account.get("identity_by_rule", {})
+    if not isinstance(raw, Mapping):
+        _raise("identity_by_rule must be an object")
+    result: dict[str, Mapping[str, str]] = {}
+    for rule_id, identity in raw.items():
+        if not isinstance(rule_id, str) or not isinstance(identity, Mapping):
+            _raise("identity_by_rule must map rule ids to objects")
+        values: dict[str, str] = {}
+        for key, value in identity.items():
+            if not isinstance(key, str) or not isinstance(value, str) or not value.strip():
+                _raise("identity_by_rule values must be non-empty strings")
+            values[key] = value
+        result[rule_id] = values
+    return result
 
 
 def _observation_fact(value: JsonObject) -> ObservationFact:
@@ -255,6 +272,11 @@ def _validate_known_rules(entries: Iterable[JsonObject], enabled_rule_ids: set[s
         duplicates = sorted({rule_id for rule_id in rule_ids if rule_ids.count(rule_id) > 1})
         if duplicates:
             _raise(f"duplicated rule ids: {', '.join(duplicates)}")
+        identity = entry.get("identity_by_rule", {})
+        if isinstance(identity, Mapping):
+            invalid = sorted(set(identity) - set(rule_ids))
+            if invalid:
+                _raise(f"identity_by_rule contains unmatched rule ids: {', '.join(invalid)}")
 
 
 def _validate_supported_evidence(accounts: Iterable[JsonObject]) -> None:

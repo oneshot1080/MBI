@@ -32,6 +32,14 @@ class MigrationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RuleStateBackfillResult:
+    updated: int
+    skipped: int
+    database_path: Path
+    dry_run: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _SourceState:
     checkpoint: Checkpoint
     manifests: tuple[RunManifest, ...]
@@ -62,6 +70,111 @@ def migrate_filesystem_state(source_dir: Path, target: Path) -> MigrationResult:
         source_hash=snapshot.digest,
         database_path=target,
     )
+
+
+def backfill_rule_state(database: Path, *, dry_run: bool = False, _ensure_schema: bool = True) -> RuleStateBackfillResult:
+    """Backfill rule-scoped TTL state from durable observation provenance.
+
+    Old rows without matched rule IDs are deliberately skipped: the migration
+    cannot invent a historical policy assignment. The operation is idempotent
+    and upgrades a v1 database before reading it.
+    """
+    database = Path(database)
+    if _ensure_schema:
+        SQLiteOperationalStore(database).initialize()
+    connection = sqlite3.connect(database)
+    updated = skipped = 0
+    try:
+        if not dry_run:
+            connection.execute("BEGIN IMMEDIATE")
+        legacy_runs = []
+        for (payload_json,) in connection.execute("SELECT payload_json FROM runs").fetchall():
+            try:
+                payload = json.loads(payload_json)
+                if payload.get("rules_hash"):
+                    legacy_runs.append(payload)
+                    if not dry_run:
+                        connection.execute(
+                            "INSERT OR IGNORE INTO rule_policy_snapshots(policy_hash, payload_json) VALUES (?, ?)",
+                            (payload["rules_hash"], json.dumps({"rules_hash": payload["rules_hash"], "legacy": True}, sort_keys=True)),
+                        )
+            except (TypeError, json.JSONDecodeError):
+                continue
+        rows = connection.execute(
+            """SELECT observations.message_id, observations.incident_id,
+                      observations.features_json, observations.decision,
+                      observations.audit_json, incidents.first_seen_at, incidents.last_seen_at
+               FROM observations LEFT JOIN incidents ON incidents.incident_id = observations.incident_id"""
+        ).fetchall()
+        for message_id, incident_id, features_json, decision_kind, audit_json, first_seen, last_seen in rows:
+            if incident_id is None or not first_seen or not last_seen:
+                skipped += 1
+                continue
+            try:
+                payload = json.loads(features_json)
+                rule_ids = tuple(dict.fromkeys(payload.get("matched_rule_ids", ())))
+            except (TypeError, json.JSONDecodeError):
+                rule_ids = ()
+            if not rule_ids:
+                skipped += 1
+                continue
+            timestamp = payload.get("event_time")
+            if not isinstance(timestamp, str) or not timestamp.strip():
+                skipped += 1
+                continue
+            identity_by_rule = payload.get("identity_by_rule", {})
+            if not isinstance(identity_by_rule, dict):
+                identity_by_rule = {}
+            for rule_id in rule_ids:
+                identity = identity_by_rule.get(str(rule_id), {})
+                if not isinstance(identity, dict) or not identity:
+                    skipped += 1
+                    continue
+                if not dry_run:
+                    connection.execute(
+                        """INSERT INTO incident_rule_state
+                           (incident_id, rule_id, first_seen_at, last_seen_at, identity_json)
+                           VALUES (?, ?, ?, ?, ?)
+                           ON CONFLICT(incident_id, rule_id) DO UPDATE SET
+                           first_seen_at=MIN(first_seen_at, excluded.first_seen_at),
+                           last_seen_at=MAX(last_seen_at, excluded.last_seen_at),
+                           identity_json=CASE WHEN excluded.identity_json != '{}' THEN excluded.identity_json ELSE identity_json END""",
+                        (incident_id, str(rule_id), timestamp, timestamp, json.dumps(identity, sort_keys=True)),
+                    )
+                updated += 1
+            policy_hash = None
+            try:
+                audit = json.loads(audit_json)
+                policy_hash = audit.get("policy_hash") if isinstance(audit, dict) else None
+            except (TypeError, json.JSONDecodeError):
+                pass
+            if not policy_hash:
+                for run in legacy_runs:
+                    if run.get("message_id_min") is not None and run.get("message_id_max") is not None and run["message_id_min"] <= message_id <= run["message_id_max"]:
+                        policy_hash = str(run["rules_hash"])
+                        break
+            if policy_hash:
+                snapshot = connection.execute(
+                    "SELECT 1 FROM rule_policy_snapshots WHERE policy_hash = ?", (policy_hash,)
+                ).fetchone()
+                if snapshot is not None and not dry_run:
+                    for rule_id in rule_ids:
+                        connection.execute(
+                            """INSERT OR IGNORE INTO observation_rule_decisions
+                               (message_id, rule_id, incident_id, policy_hash, decision_kind, reason_codes_json)
+                               VALUES (?, ?, ?, ?, ?, ?)""",
+                            (message_id, str(rule_id), incident_id, policy_hash,
+                             str(decision_kind) if decision_kind in {"new_incident", "material_update", "duplicate_observation", "authoritative_confirmation", "uncertain"} else "uncertain",
+                             "[\"legacy_backfill\"]"),
+                        )
+        if not dry_run:
+            connection.commit()
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise StateError(f"rule state backfill failed: {error}") from error
+    finally:
+        connection.close()
+    return RuleStateBackfillResult(updated, skipped, database, dry_run)
 
 
 def _refuse_active_run_lock(source: Path) -> None:

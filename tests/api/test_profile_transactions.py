@@ -85,7 +85,7 @@ def test_privileged_transaction_forwards_only_serialized_profile_changes(
     )
 
     assert (commit, bundle_hash) == ("abc123", "hash")
-    assert captured["argv"] == [
+    assert list(captured["argv"]) == [
         "sudo",
         "-n",
         "/usr/local/libexec/mbi-admin-privileged",

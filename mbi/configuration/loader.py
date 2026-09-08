@@ -19,6 +19,7 @@ from mbi.configuration.discovery import discover_profiles, load_profile
 
 from .models import (
     CodexProviderConfig,
+    DedupPolicy,
     ComponentConfig,
     DispatchPolicy,
     IncidentMode,
@@ -476,7 +477,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         path = f"rules.[{index}]"
         if not isinstance(item, dict):
             raise ConfigValueError(f"{path} must be a table")
-        _unknown(path, item, {"id", "enabled", "priority", "description", "criteria"})
+        _unknown(path, item, {"id", "enabled", "priority", "description", "criteria", "dedup"})
         rule_id = _string(item, "id", f"{path}.id")
         if rule_id in seen:
             raise ConfigValueError(f"{path}.id duplicate rule id {rule_id!r}")
@@ -489,6 +490,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
             raise ConfigValueError(f"{path}.criteria must be a table")
         if not _json_compatible(criteria):
             raise ConfigValueError(f"{path}.criteria must contain JSON-compatible values")
+        dedup = _dedup(item.get("dedup", {}), f"{path}.dedup")
         result.append(
             RuleDefinition(
                 rule_id,
@@ -496,6 +498,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
                 priority,
                 _string(item, "description", f"{path}.description"),
                 _freeze(criteria),
+                dedup,
             )
         )
     catalogs = raw.get("catalogs", {})
@@ -563,23 +566,12 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
             "mode",
             "identity_threshold",
             "duplicate_threshold",
-            "attack_ttl_days",
-            "campaign_ttl_days",
-            "generic_ttl_days",
-            "authoritative_sources",
-            "material_fact_types",
             "entity_aliases",
         },
     )
     mode = _string(raw, "mode", "incidents.mode")
     if mode not in {"shadow", "enforce"}:
         raise ConfigValueError("incidents.mode must be shadow or enforce")
-    authoritative_sources = _unique_strings(
-        raw, "authoritative_sources", "incidents.authoritative_sources"
-    )
-    material_fact_types = _unique_strings(
-        raw, "material_fact_types", "incidents.material_fact_types"
-    )
     aliases = _table(raw, "entity_aliases", "incidents.entity_aliases")
     entity_aliases: dict[str, str] = {}
     for alias, target in aliases.items():
@@ -603,18 +595,38 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
         mode=cast(IncidentMode, mode),
         identity_threshold=_threshold(raw, "identity_threshold", "incidents.identity_threshold"),
         duplicate_threshold=_threshold(raw, "duplicate_threshold", "incidents.duplicate_threshold"),
-        attack_ttl_days=_strict_positive_int(raw, "attack_ttl_days", "incidents.attack_ttl_days"),
-        campaign_ttl_days=_strict_positive_int(
-            raw, "campaign_ttl_days", "incidents.campaign_ttl_days"
-        ),
-        generic_ttl_days=_strict_positive_int(
-            raw, "generic_ttl_days", "incidents.generic_ttl_days"
-        ),
-        stable_identifier_ttl_days=None,
-        authoritative_sources=authoritative_sources,
-        material_fact_types=material_fact_types,
         entity_aliases=entity_aliases,
     )
+
+
+def _dedup(raw: Any, path: str) -> DedupPolicy:
+    if not isinstance(raw, dict):
+        raise ConfigValueError(f"{path} must be a table")
+    _unknown(path, raw, {"enabled", "ttl_hours", "identity_fields", "material_fact_types", "authoritative_sources"})
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigValueError(f"{path}.enabled must be boolean")
+    ttl = raw.get("ttl_hours", "unlimited")
+    if isinstance(ttl, bool) or not (ttl == "unlimited" or (isinstance(ttl, int) and ttl > 0)):
+        raise ConfigValueError(f"{path}.ttl_hours must be a positive integer or 'unlimited'")
+    identity_raw = raw.get("identity_fields", [])
+    if not isinstance(identity_raw, list) or not all(isinstance(item, str) and item.strip() for item in identity_raw):
+        raise ConfigValueError(f"{path}.identity_fields must be a string array")
+    identity = tuple(identity_raw)
+    if len(identity) != len(set(identity)):
+        raise ConfigValueError(f"{path}.identity_fields must not contain duplicates")
+    def _optional_strings(name: str) -> tuple[str, ...]:
+        values = raw.get(name, [])
+        if not isinstance(values, list) or not all(isinstance(item, str) and item.strip() for item in values):
+            raise ConfigValueError(f"{path}.{name} must be a string array")
+        if len(values) != len(set(values)):
+            raise ConfigValueError(f"{path}.{name} must not contain duplicates")
+        return tuple(values)
+    facts = _optional_strings("material_fact_types")
+    authorities = _optional_strings("authoritative_sources")
+    if enabled and not identity:
+        raise ConfigValueError(f"{path}.identity_fields must be non-empty when dedup is enabled")
+    return DedupPolicy(enabled, ttl, identity, facts, authorities)
 
 
 def _unique_strings(raw: Mapping[str, Any], name: str, path: str) -> tuple[str, ...]:

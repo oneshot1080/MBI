@@ -4,7 +4,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["accounts"],
-  "properties": {
+          "properties": {
     "accounts": {
       "type": "array",
       "items": {
@@ -15,12 +15,12 @@
           "message_id": {"type": "integer"},
           "disposition": {"type": "string", "enum": ["matched", "excluded", "duplicate"]},
           "matched_rule_ids": {"type": "array", "items": {"type": "string"}},
+          "identity_by_rule": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}},
           "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
           "observation": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "event_type",
               "identifiers",
               "actors",
               "malware",
@@ -34,19 +34,6 @@
               "confidence"
             ],
             "properties": {
-              "event_type": {
-                "type": "string",
-                "enum": [
-                  "attack",
-                  "breach",
-                  "ransomware",
-                  "campaign",
-                  "malware",
-                  "vulnerability",
-                  "advisory",
-                  "generic"
-                ]
-              },
               "identifiers": {"type": "array", "items": {"type": "string"}},
               "actors": {"type": "array", "items": {"type": "string"}},
               "malware": {"type": "array", "items": {"type": "string"}},

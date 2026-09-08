@@ -15,6 +15,7 @@ Debt locked by this file:
 from __future__ import annotations
 
 import sqlite3
+import json
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -34,10 +35,11 @@ from mbi.application.run_digest import (
     RunDigestDependencies,
     RunDigestRequest,
 )
-from mbi.configuration.models import IncidentPolicyConfig
+from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import IncidentCounts, ObservationFact, ObservationFeatures
 from mbi.domain.models import (
     AnalysisPolicy,
+    AnalysisRule,
     AnalysisResult,
     BatchWindow,
     Checkpoint,
@@ -116,7 +118,6 @@ def _background_fact(message_id: int) -> ObservationFact:
 def _first_features() -> ObservationFeatures:
     return ObservationFeatures(
         message_id=42,
-        event_type="breach",
         identifiers=("CVE-2026-0001",),
         actors=(),
         malware=(),
@@ -128,6 +129,9 @@ def _first_features() -> ObservationFeatures:
         exploitation=(),
         source_role="news",
         confidence=0.92,
+        matched_rule_ids=("breach",),
+        priority="high",
+        identity_by_rule={"breach": {"identifiers": "CVE-2026-0001"}},
     )
 
 
@@ -156,7 +160,6 @@ def _second_features(kind: str) -> ObservationFeatures:
         facts = (_background_fact(43),)
     return ObservationFeatures(
         message_id=43,
-        event_type="breach",
         identifiers=("CVE-2026-0001",),
         actors=(),
         malware=(),
@@ -168,6 +171,9 @@ def _second_features(kind: str) -> ObservationFeatures:
         exploitation=(),
         source_role="news",
         confidence=0.92,
+        matched_rule_ids=("breach",),
+        priority="high",
+        identity_by_rule={"breach": {"identifiers": "CVE-2026-0001"}},
     )
 
 
@@ -301,7 +307,7 @@ def _deps(
         lambda: _OBSERVED_AT,
         outbox=store.outbox,
         operational_store=store,
-        incident_resolver=IncidentResolver(_policy(mode)),
+        incident_resolver=IncidentResolver(_policy(mode), {"breach": DedupPolicy(True, "unlimited", ("identifiers",), ("scope_impact", "exfiltration_leak"), ("cisa.gov",))}, "rules"),
     )
 
 
@@ -361,6 +367,64 @@ async def test_production_path_persists_real_decision_kinds(tmp_path: Path) -> N
     database = tmp_path / "mti-state.sqlite"
     assert read_observation_decision(database, 42) == "new_incident"
     assert read_observation_decision(database, 43) == "duplicate_observation"
+    with sqlite3.connect(database) as connection:
+        snapshot = json.loads(connection.execute(
+            "SELECT payload_json FROM rule_policy_snapshots WHERE policy_hash = 'rules'"
+        ).fetchone()[0])
+    assert snapshot["rules_hash"] == "rules"
+    assert "rules" in snapshot
+    assert "priorities" in snapshot
+
+
+@pytest.mark.asyncio
+async def test_batch_policy_reload_changes_extraction_synthesis_and_dedup_snapshot(tmp_path: Path) -> None:
+    dedup = {
+        "enabled": True,
+        "ttl_hours": "unlimited",
+        "identity_fields": ("identifiers",),
+        "material_fact_types": ("scope_impact",),
+        "authoritative_sources": (),
+    }
+    policy_a = AnalysisPolicy("policy-a", rules=(AnalysisRule("breach", "high", "A", {}, dedup),))
+    policy_b = AnalysisPolicy(
+        "policy-b",
+        rules=(AnalysisRule("breach", "high", "B", {}, {**dedup, "enabled": False}),),
+    )
+    seen_extract: list[str] = []
+    seen_synthesis: list[str] = []
+
+    class ReloadingAnalyzer(Analyzer):
+        async def extract(self, chunk, policy, run_dir):
+            seen_extract.append(policy.rules_hash)
+            return await super().extract(chunk, policy, run_dir)
+
+        async def synthesize(self, chunks, policy, expected, run_dir, *, source_links):
+            seen_synthesis.append(policy.rules_hash)
+            return await super().synthesize(chunks, policy, expected, run_dir, source_links=source_links)
+
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    state = State()
+    reports = Reports(tmp_path / "reports")
+    request = replace(
+        _request(tmp_path, "enforce"),
+        policy=policy_a,
+        batch=BatchWindow(1, 1000),
+        policy_loader=lambda index: (policy_a, policy_b)[index],
+    )
+    outcome = await RunDigest().execute(
+        request,
+            _deps(tmp_path, state, store, (_message(42), _message(43)), ReloadingAnalyzer("duplicate_observation"), reports, "enforce"),
+    )
+    assert outcome.status == "delivered"
+    assert seen_extract == ["policy-a", "policy-b"]
+    assert seen_synthesis == ["policy-a", "policy-b"]
+    assert read_observation_decision(tmp_path / "mti-state.sqlite", 43) == "uncertain"
+    with sqlite3.connect(tmp_path / "mti-state.sqlite") as connection:
+        hashes = [row[0] for row in connection.execute(
+            "SELECT policy_hash FROM rule_policy_snapshots ORDER BY policy_hash"
+        )]
+    assert hashes == ["policy-a", "policy-b"]
 
 
 @pytest.mark.asyncio

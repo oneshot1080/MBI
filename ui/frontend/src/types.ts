@@ -221,7 +221,7 @@ export interface JobRecord {
 
 export interface IncidentCard {
   incident_id: string;
-  event_type: string;
+  matched_rules: { id: string; description: string; priority: string }[];
   severity: string;
   first_seen_at: string;
   last_seen_at: string;
@@ -243,6 +243,7 @@ export interface RuleEntry {
   description: string;
   enabled: boolean;
   criteria?: Record<string, any>;
+  dedup?: { enabled: boolean; ttl_hours: number | 'unlimited'; identity_fields: string[]; material_fact_types: string[]; authoritative_sources: string[] };
 }
 
 export interface RuleFieldSchema {
