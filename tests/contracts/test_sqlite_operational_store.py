@@ -13,7 +13,7 @@ import pytest
 
 from mbi.adapters.state import sqlite_store as sqlite_store_module
 from mbi.adapters.state.sqlite_schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
-from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore, read_checkpoint_message_id
 from mbi.application.incident_ports import (
     DeliveryOutboxRepository,
     IncidentRepository,
@@ -593,3 +593,14 @@ def test_concrete_classes_satisfy_operational_protocols(tmp_path: Path) -> None:
     with store.transaction() as uow:
         assert isinstance(uow, OperationalUnitOfWork)
         assert isinstance(uow.runs, RunRepository)
+
+
+def test_read_checkpoint_message_id_returns_none_when_file_missing(tmp_path: Path) -> None:
+    assert read_checkpoint_message_id(tmp_path / "missing.sqlite") is None
+
+
+def test_read_checkpoint_message_id_raises_on_corrupt_file(tmp_path: Path) -> None:
+    path = tmp_path / "corrupt.sqlite"
+    path.write_bytes(b"not a database")
+    with pytest.raises(Exception):
+        read_checkpoint_message_id(path)

@@ -6,7 +6,7 @@ SCHEMA_VERSION = 3
 
 PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys = ON",
-    "PRAGMA busy_timeout = 5000",
+    "PRAGMA busy_timeout = 15000",
     "PRAGMA journal_mode = WAL",
 )
 

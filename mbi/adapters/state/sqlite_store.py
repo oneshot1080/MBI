@@ -907,14 +907,9 @@ def read_checkpoint_message_id(database: Path) -> int | None:
     """Return the stored checkpoint message ID, if any."""
     if not database.is_file():
         return None
-    try:
-        with _read_session(database) as connection:
-            row = connection.execute(
-                "SELECT message_id FROM checkpoint WHERE singleton = 1"
-            ).fetchone()
-        return int(row[0]) if row is not None and row[0] is not None else None
-    except Exception:
-        return None
+    with _read_session(database) as connection:
+        row = connection.execute("SELECT message_id FROM checkpoint WHERE singleton = 1").fetchone()
+    return int(row[0]) if row is not None and row[0] is not None else None
 
 
 def read_observation_decision(database: Path, message_id: int) -> str | None:
