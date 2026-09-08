@@ -294,6 +294,29 @@ async def test_drain_marks_failed_on_client_error_without_retry(
     assert item.summary_message_id is None
 
 
+@pytest.mark.parametrize(
+    ("detail", "expected_status"),
+    [
+        ("sendMessage failed: HTTP 422 Unprocessable Entity", "failed"),
+        ("sendMessage failed: HTTP 429 Too Many Requests", "ambiguous"),
+    ],
+)
+async def test_drain_client_error_classification(
+    tmp_path: Path, detail: str, expected_status: str
+) -> None:
+    store = _store(tmp_path)
+    path = _write_report(tmp_path / "reports", "pending.md")
+    store.outbox.enqueue(DeliveryOutboxItem("delivery-1", "run-1", path, "Summary"))
+    publisher = FailingPublisher(DeliveryError(detail))
+
+    with pytest.raises(DeliveryError):
+        await OutboxDispatcher(store.outbox, publisher).drain()
+
+    item = store.outbox.get("delivery-1")
+    assert item is not None
+    assert item.status == expected_status
+
+
 async def test_drain_pages_through_more_items_than_one_batch(
     tmp_path: Path,
 ) -> None:

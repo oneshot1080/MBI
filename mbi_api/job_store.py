@@ -201,7 +201,11 @@ class JobStore:
     def list_jobs(
         self, limit: int = 50, profile_id: str | None = None
     ) -> list[JobRecord]:
-        limit = max(1, min(int(limit), 100))
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(limit, 100))
         with closing(self._get_connection()) as conn:
             if profile_id:
                 rows = conn.execute(
@@ -272,7 +276,7 @@ class JobRunner:
                 job_id,
                 "failed",
                 exit_code=1,
-                error_message=str(exc),
+                error_message=str(exc)[:20000],
                 log_output=f"Error executing operation: {exc}"[:20000],
             )
 

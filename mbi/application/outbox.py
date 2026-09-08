@@ -22,12 +22,16 @@ from mbi.domain.incidents import DeliveryOutboxItem
 from mbi.domain.models import RenderedReport
 from mbi.errors import DeliveryError
 
-_CLIENT_ERROR_RE = re.compile(r"HTTP 40[0134]\b")
+_CLIENT_ERROR_RE = re.compile(r"HTTP 4\d\d\b")
+_RETRYABLE_CLIENT_RE = re.compile(r"HTTP (?:429|408)\b")
 
 
 def _is_client_error(error: DeliveryError) -> bool:
-    """Client errors (400/401/403/404) never succeed on retry: not ambiguous."""
-    return _CLIENT_ERROR_RE.search(str(error)) is not None
+    """Client errors (4xx except 408/429) never succeed on retry: not ambiguous."""
+    text = str(error)
+    if _RETRYABLE_CLIENT_RE.search(text) is not None:
+        return False
+    return _CLIENT_ERROR_RE.search(text) is not None
 
 
 class OutboxSender(Protocol):

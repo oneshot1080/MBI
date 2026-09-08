@@ -580,7 +580,7 @@ def _print_status(
             val = read_checkpoint_message_id(sqlite_path)
             if val is not None:
                 checkpoint = str(val)
-        except (OSError, sqlite3.Error, StateError):
+        except (OSError, sqlite3.Error, StateError, ValueError, TypeError):
             pass
     if checkpoint == "uninitialized":
         try:
