@@ -18,7 +18,7 @@ active_days = ["monday", "tuesday", "wednesday", "thursday", "friday"]
 schedule_type = "structured"
 
 # @doc: Khoảng thời gian chu kỳ (phút) giữa mỗi lần tự động kích hoạt quét tin trong chế độ triggered (mặc định: 60 phút).
-every_minutes = 10
+every_minutes = 20
 
 # @doc: Giờ bắt đầu khung thời gian kích hoạt quét theo lịch trong ngày (ví dụ: '07:00').
 active_start = "08:00"

@@ -103,13 +103,13 @@ def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
     assert "Unit=mbi-mti.service" in timer
 
 
-def test_sni_schedule_generates_sixty_seven_ten_minute_calendars() -> None:
+def test_sni_schedule_generates_thirty_four_twenty_minute_calendars() -> None:
     compiler = SystemdCompiler()
     metadata, config = _sni_bundle()
     plan = compiler.compile_profile(metadata, config)
 
     timer = plan.unit("mbi-sni.timer").content
-    assert timer.count("OnCalendar=") == 67
+    assert timer.count("OnCalendar=") == 34
     assert "OnCalendar=Mon..Fri *-*-* 08:00:00 Asia/Ho_Chi_Minh" in timer
     assert "OnCalendar=Mon..Fri *-*-* 19:00:00 Asia/Ho_Chi_Minh" in timer
     assert "Unit=mbi-sni.service" in timer
@@ -152,3 +152,23 @@ def test_compile_platform_aggregates_all_profile_units() -> None:
     assert "mbi-sni.timer" in names
     assert platform_plan.enable == ("mbi-mti.timer", "mbi-sni.timer")
     assert platform_plan.start == ("mbi-mti.timer", "mbi-sni.timer")
+
+
+def test_timer_includes_randomized_delay_jitter() -> None:
+    compiler = SystemdCompiler()
+    metadata = ProfileMetadata(
+        id="alpha",
+        name="Alpha",
+        domain="Intelligence",
+        description="Alpha profile",
+        enabled=True,
+        config_version=1,
+    )
+    unit = compiler._timer(
+        "mbi-alpha.timer",
+        "mbi-alpha.service",
+        ("Mon..Fri *-*-* 08:00:00 Asia/Ho_Chi_Minh",),
+        metadata,
+    )
+
+    assert "RandomizedDelaySec=30" in unit.content

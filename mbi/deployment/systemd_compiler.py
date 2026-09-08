@@ -237,7 +237,7 @@ class SystemdCompiler:
         desc = f"MBI {profile.name} timer"
         return SystemdUnit(
             name,
-            f"[Unit]\nDescription={desc}\n\n[Timer]\n{on_calendar}Persistent=true\nAccuracySec=1s\nRandomizedDelaySec=0\nUnit={service}\n\n[Install]\nWantedBy=timers.target\n",
+            f"[Unit]\nDescription={desc}\n\n[Timer]\n{on_calendar}Persistent=true\nAccuracySec=1s\nRandomizedDelaySec=30\nUnit={service}\n\n[Install]\nWantedBy=timers.target\n",
         )
 
     @staticmethod
