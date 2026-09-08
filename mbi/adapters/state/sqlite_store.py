@@ -777,6 +777,8 @@ class SQLiteOperationalStore:
                         self._upgrade_v1(connection)
                     elif version is not None and int(version[0]) == 2:
                         self._upgrade_v2(connection)
+                    elif version is not None and int(version[0]) == 3:
+                        self._upgrade_v3(connection)
                     else:
                         self._verify_schema_version(connection)
                     self._backfill_rule_state()
@@ -812,14 +814,14 @@ class SQLiteOperationalStore:
             connection.execute("PRAGMA foreign_keys = OFF")
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("DROP INDEX IF EXISTS incident_event_time")
-            connection.execute("ALTER TABLE incidents RENAME TO incidents_v1")
-            connection.execute(SCHEMA_STATEMENTS[3])
+            connection.execute(SCHEMA_STATEMENTS[3].replace("incidents(", "incidents_v2(", 1))
             connection.execute(
-                """INSERT INTO incidents(incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json)
+                """INSERT INTO incidents_v2(incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json)
                    SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json
-                   FROM incidents_v1"""
+                   FROM incidents"""
             )
-            connection.execute("DROP TABLE incidents_v1")
+            connection.execute("DROP TABLE incidents")
+            connection.execute("ALTER TABLE incidents_v2 RENAME TO incidents")
             for statement in SCHEMA_STATEMENTS[7:10]:
                 connection.execute(statement)
             connection.execute("CREATE INDEX incident_last_seen ON incidents(last_seen_at)")
@@ -839,13 +841,36 @@ class SQLiteOperationalStore:
             connection.execute("PRAGMA foreign_keys = OFF")
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("ALTER TABLE incident_rule_state ADD COLUMN identity_json TEXT NOT NULL DEFAULT '{}'")
-            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("UPDATE schema_metadata SET version = 3")
             connection.execute("COMMIT")
             connection.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error as error:
             connection.execute("ROLLBACK")
             connection.execute("PRAGMA foreign_keys = ON")
             raise StateError(f"schema migration v2 to v3 failed: {error}") from error
+
+        SQLiteOperationalStore._upgrade_v3(connection)
+
+    @staticmethod
+    def _upgrade_v3(connection: sqlite3.Connection) -> None:
+        """Repair v3 child foreign keys that a table rename redirected to incidents_v1."""
+        try:
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("BEGIN IMMEDIATE")
+            for index, temporary in ((4, "observations_v4"), (5, "incident_revisions_v4")):
+                original = "observations" if index == 4 else "incident_revisions"
+                connection.execute(SCHEMA_STATEMENTS[index].replace(f"{original}(", f"{temporary}(", 1))
+                connection.execute(f"INSERT INTO {temporary} SELECT * FROM {original}")
+                connection.execute(f"DROP TABLE {original}")
+                connection.execute(f"ALTER TABLE {temporary} RENAME TO {original}")
+            connection.execute("CREATE INDEX observation_incident ON observations(incident_id)")
+            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("COMMIT")
+            connection.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error as error:
+            connection.execute("ROLLBACK")
+            connection.execute("PRAGMA foreign_keys = ON")
+            raise StateError(f"schema migration v3 to v{SCHEMA_VERSION} failed: {error}") from error
 
     @staticmethod
     def _verify_schema_version(connection: sqlite3.Connection) -> None:

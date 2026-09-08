@@ -134,6 +134,124 @@ def _observation(message_id: int) -> Observation:
     )
 
 
+def _create_v1_store(path: Path) -> None:
+    """Create the released v1 schema that still carried incident event_type."""
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE schema_metadata(version INTEGER NOT NULL);
+            CREATE TABLE runs(
+                run_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE incidents(
+                incident_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                identity_json TEXT NOT NULL,
+                current_facts_json TEXT NOT NULL
+            );
+            CREATE TABLE observations(
+                message_id INTEGER PRIMARY KEY,
+                incident_id TEXT,
+                features_json TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                audit_json TEXT NOT NULL,
+                FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+            );
+            CREATE TABLE incident_revisions(
+                revision_id TEXT PRIMARY KEY,
+                incident_id TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                material_facts_json TEXT NOT NULL,
+                source_message_id INTEGER NOT NULL,
+                FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+            );
+            CREATE TABLE incident_sources(
+                incident_id TEXT NOT NULL,
+                message_id INTEGER NOT NULL,
+                canonical_url TEXT,
+                source_role TEXT NOT NULL,
+                PRIMARY KEY(incident_id, message_id)
+            );
+            CREATE INDEX incident_event_time ON incidents(event_type, last_seen_at);
+            INSERT INTO schema_metadata(version) VALUES (1);
+            INSERT INTO incidents VALUES ('legacy', 'legacy-type', '2026-01-01T00:00:00Z',
+                                         '2026-01-01T00:00:00Z', '[]', '[]');
+            """
+        )
+
+
+def test_v1_upgrade_keeps_observation_foreign_key_on_current_incidents_table(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.sqlite"
+    _create_v1_store(path)
+
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+
+    with store.transaction() as uow:
+        uow.incidents.add_observation("legacy", _observation(42))
+        uow.commit()
+
+    with sqlite3.connect(path) as connection:
+        observation_key = connection.execute("PRAGMA foreign_key_list(observations)").fetchone()
+        revision_key = connection.execute("PRAGMA foreign_key_list(incident_revisions)").fetchone()
+    assert observation_key is not None and observation_key[2] == "incidents"
+    assert revision_key is not None and revision_key[2] == "incidents"
+
+
+def test_v3_upgrade_repairs_observation_foreign_key_left_by_released_v1_upgrade(tmp_path: Path) -> None:
+    path = tmp_path / "broken-v3.sqlite"
+    _create_v1_store(path)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            DROP INDEX incident_event_time;
+            ALTER TABLE incidents RENAME TO incidents_v1;
+            CREATE TABLE incidents(
+                incident_id TEXT PRIMARY KEY, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+                identity_json TEXT NOT NULL, current_facts_json TEXT NOT NULL
+            );
+            INSERT INTO incidents SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json FROM incidents_v1;
+            DROP TABLE incidents_v1;
+            CREATE TABLE rule_policy_snapshots(policy_hash TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
+            CREATE TABLE incident_rule_state(
+                incident_id TEXT NOT NULL, rule_id TEXT NOT NULL, first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL, identity_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY(incident_id, rule_id), FOREIGN KEY(incident_id) REFERENCES incidents(incident_id)
+            );
+            CREATE TABLE observation_rule_decisions(
+                message_id INTEGER NOT NULL, rule_id TEXT NOT NULL, incident_id TEXT,
+                policy_hash TEXT NOT NULL, decision_kind TEXT NOT NULL, reason_codes_json TEXT NOT NULL,
+                PRIMARY KEY(message_id, rule_id), FOREIGN KEY(message_id) REFERENCES observations(message_id),
+                FOREIGN KEY(incident_id) REFERENCES incidents(incident_id),
+                FOREIGN KEY(policy_hash) REFERENCES rule_policy_snapshots(policy_hash)
+            );
+            CREATE INDEX incident_last_seen ON incidents(last_seen_at);
+            CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at);
+            CREATE INDEX observation_incident ON observations(incident_id);
+            UPDATE schema_metadata SET version = 3;
+            """
+        )
+
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    with store.transaction() as uow:
+        uow.incidents.add_observation("legacy", _observation(43))
+        uow.commit()
+
+    with sqlite3.connect(path) as connection:
+        observation_key = connection.execute("PRAGMA foreign_key_list(observations)").fetchone()
+        revision_key = connection.execute("PRAGMA foreign_key_list(incident_revisions)").fetchone()
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+    assert observation_key is not None and observation_key[2] == "incidents"
+    assert revision_key is not None and revision_key[2] == "incidents"
+    assert violations == []
+
+
 def _outbox(delivery_id: str, run_id: str) -> DeliveryOutboxItem:
     return DeliveryOutboxItem(
         delivery_id=delivery_id,
@@ -185,7 +303,7 @@ def test_initialize_records_schema_version_one_and_enforces_it(tmp_path: Path) -
     finally:
         connection.close()
     assert row == (SCHEMA_VERSION,)
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION == 4
 
     foreign_connection = sqlite3.connect(path)
     try:
