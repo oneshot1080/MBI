@@ -348,7 +348,8 @@ class OpencodeAnalysisAdapter:
     ) -> None:
         self._pipeline = AnalysisPipeline(
             RetryingAnalysisBackend(
-                OpencodeCliAnalyzer(settings, resilience), resilience.codex_max_attempts,
+                OpencodeCliAnalyzer(settings, resilience),
+                resilience.codex_max_attempts,
                 label="OpenCode",
             )
         )
@@ -372,7 +373,7 @@ class OpencodeAnalysisAdapter:
         )
 
 
-from mbi.application.stages import MessageChunk  # noqa: E402
+from mbi.application.stages import MessageChunk  # noqa: E402, I001
 
 
 __all__ = [
