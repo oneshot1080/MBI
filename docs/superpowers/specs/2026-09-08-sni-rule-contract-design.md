@@ -17,6 +17,8 @@ Trong phạm vi:
 - Tạo contract trích xuất riêng cho SNI, xác thực tại application và render
   đúng ý nghĩa nghiệp vụ tại UI.
 - Cho phép cấu hình/kiểm chứng dedup theo từng rule SNI.
+- Áp dụng cơ chế profile-owned summary contract cho output của Monitoring
+  pipeline ở cả MTI và SNI.
 
 Không trong phạm vi:
 
@@ -26,6 +28,8 @@ Không trong phạm vi:
   một outage.
 - Không đổi lịch trigger 10 phút hoặc `messages_per_batch = 20` trong thay đổi
   này; chỉ bổ sung khả năng quan sát duration nếu chưa có.
+- Không thay đổi prompt, schema, template, renderer hay workflow của Báo cáo AI
+  vận hành. Đây là một workflow khác Monitoring pipeline.
 
 ## Architecture
 
@@ -46,6 +50,29 @@ SNI configuration + schema + prompt
 
 MTI đi qua cùng flow nhưng dùng config/schema/prompt MTI hiện hữu. Không có
 import, catalog hay rule ID của SNI trong MTI.
+
+## Profile-owned summary contract
+
+Summary của Monitoring pipeline không còn là chuỗi tự do duy nhất do analyst
+tạo. Mỗi `synthesis.schema.json` của profile công bố custom metadata
+`x-mbi-summary`: danh sách component bắt buộc, thứ tự và template tiếng Việt
+để ghép thành câu. Framework đọc metadata này, xác thực `summary_components`
+từ analyst, rồi tự tạo `Finding.summary`. Metadata là profile-owned; framework
+không biết ý nghĩa nghiệp vụ của component.
+
+| Profile | Required summary components |
+|---|---|
+| MTI | `subject`, `technical_change`, `impact`, `status` |
+| SNI | `service`, `symptom`, `scope`, `status` |
+
+Ví dụ template MTI có thể ghép: `{subject}: {technical_change}. {impact}
+Tình trạng: {status}.` Template SNI có thể ghép: `{service}: {symptom}.
+Phạm vi: {scope}. Trạng thái: {status}.` Analyst phải dùng `chưa xác nhận`
+khi source không hỗ trợ dữ liệu thay vì bỏ component hoặc tự suy đoán.
+
+Contract này chỉ áp dụng cho `Finding.summary`, Incident card và digest
+Telegram của Monitoring pipeline. Báo cáo AI vận hành sử dụng prompt/cơ chế
+riêng và tuyệt đối không đọc hoặc ghi `summary_components`.
 
 ## SNI extraction contract
 
@@ -179,4 +206,3 @@ Không cần thêm một trang quản trị dedup riêng.
 6. MTI extraction, UI và rule policy tiếp tục qua regression test không đổi.
 7. Tất cả input contract mới có tests focused; không cần chạy batch production
    để xác nhận trước deploy.
-
