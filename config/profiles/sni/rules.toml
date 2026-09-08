@@ -51,11 +51,12 @@ id = "service-outage-critical"
 enabled = true
 priority = "critical"
 description = "Sự cố gián đoạn dịch vụ diện rộng (sập app, nghẽn mạng toàn hệ thống, không thể truy cập dịch vụ)."
+admission = { scope = ["widespread"] }
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
-material_fact_types = []
+enabled = true
+ttl_hours = 4
+identity_fields = ["service", "symptom"]
+material_fact_types = ["scope", "recovery"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["sập", "lỗi hệ thống", "không vào được", "treo app", "mất kết nối"]
@@ -68,10 +69,10 @@ enabled = true
 priority = "high"
 description = "Sự cố giao dịch tài chính (bị trừ tiền nhưng chưa nhận, kẹt tiền chuyển khoản 247, lỗi sinh mã OTP)."
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
-material_fact_types = []
+enabled = true
+ttl_hours = 12
+identity_fields = ["service", "symptom"]
+material_fact_types = ["scope", "recovery"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
@@ -84,10 +85,10 @@ enabled = true
 priority = "high"
 description = "Phản ánh bức xúc, khiếu nại chất lượng dịch vụ hoặc nghi vấn lừa đảo từ khách hàng."
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
-material_fact_types = []
+enabled = true
+ttl_hours = 24
+identity_fields = ["service", "symptom"]
+material_fact_types = ["scope", "recovery"]
 authoritative_sources = []
 [rules.entries.criteria]
 complaint_terms = ["khiếu nại", "bức xúc", "tra soát", "hoàn tiền", "thất vọng", "lừa đảo"]
@@ -99,13 +100,30 @@ enabled = true
 priority = "medium"
 description = "Khách hàng gặp lỗi đăng nhập, quên mật khẩu, khóa tài khoản hoặc lỗi xác thực sinh trắc học."
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
-material_fact_types = []
+enabled = true
+ttl_hours = 24
+identity_fields = ["service", "symptom"]
+material_fact_types = ["scope", "recovery"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
+requires_explicit_source_evidence = true
+
+[[rules.entries]]
+id = "individual-app-stability-issue"
+enabled = true
+priority = "medium"
+description = "Lỗi ổn định ứng dụng được một người dùng phản ánh, chưa có bằng chứng gián đoạn diện rộng."
+admission = { scope = ["individual", "unknown"] }
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 24
+identity_fields = ["service", "symptom"]
+material_fact_types = ["scope", "recovery"]
+authoritative_sources = []
+[rules.entries.criteria]
+impact_terms = ["bị văng", "thoát ra ngoài", "crash", "tự thoát"]
+product_catalogs = ["banking_services", "digital_channels"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]

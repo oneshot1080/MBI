@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import get_args
@@ -8,6 +10,7 @@ import pytest
 
 import mbi.configuration as configuration
 from mbi.configuration import ProductionConfig, load_production_config
+from mbi.configuration.loader import load_profile_config
 from mbi.configuration.models import IncidentMode, IncidentPolicyConfig
 from mbi.errors import ConfigError
 
@@ -174,6 +177,28 @@ def test_loads_and_freezes_rule_admission(tmp_path, environment) -> None:
     assert config.rules.rules[0].admission == {"scope": ("widespread",)}
     with pytest.raises(TypeError):
         config.rules.rules[0].admission["scope"] = ("individual",)  # type: ignore[index]
+
+
+def test_sni_bundle_publishes_profile_owned_field_metadata(environment) -> None:
+    profile_root = Path(__file__).parents[1] / "config" / "profiles" / "sni"
+    sni_environment = environment | {
+        "SNI_SOURCE_SESSION": "/tmp/sni.session",
+        "SNI_SOURCE_CHANNEL": "sni-source",
+        "SNI_DESTINATION_CHAT": "-10043",
+    }
+
+    config = load_profile_config(profile_root, sni_environment)
+    schema = json.loads((profile_root / "schemas" / "extraction.schema.json").read_text(encoding="utf-8"))
+
+    assert config.rules.rules[0].id == "service-outage-critical"
+    assert config.rules.rules[0].admission == {"scope": ("widespread",)}
+    assert {field["key"] for field in schema["x-mbi-fields"]} == {
+        "service",
+        "symptom",
+        "scope",
+        "reporter",
+        "evidence_message_ids",
+    }
 
 
 @pytest.mark.parametrize("admission", ["admission = []", "admission = { scope = [] }"])

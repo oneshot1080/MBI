@@ -139,6 +139,49 @@ def test_extraction_rejects_non_scalar_profile_data_for_rule_admission(
         )
 
 
+def test_sni_individual_app_crash_cannot_match_critical() -> None:
+    payload = extraction_payload(rule_id="service-outage-critical")
+    payload["accounts"][0]["observation"]["profile_data"] = {  # type: ignore[index]
+        "service": "MB Bank App",
+        "symptom": "ứng dụng bị văng",
+        "scope": "individual",
+        "reporter": "Google Play",
+        "evidence_message_ids": [1],
+    }
+
+    with pytest.raises(ValidationError, match=r"service-outage-critical.*scope"):
+        validate_extraction(
+            payload,
+            {1},
+            {"service-outage-critical"},
+            Path("config/profiles/sni/schemas"),
+            rule_admissions={"service-outage-critical": {"scope": ("widespread",)}},
+        )
+
+
+def test_sni_accepts_individual_app_crash_as_medium() -> None:
+    payload = extraction_payload(rule_id="individual-app-stability-issue")
+    payload["accounts"][0]["observation"]["profile_data"] = {  # type: ignore[index]
+        "service": "MB Bank App",
+        "symptom": "ứng dụng bị văng",
+        "scope": "individual",
+        "reporter": "Google Play",
+        "evidence_message_ids": [1],
+    }
+
+    result = validate_extraction(
+        payload,
+        {1},
+        {"individual-app-stability-issue"},
+        Path("config/profiles/sni/schemas"),
+        rule_admissions={
+            "individual-app-stability-issue": {"scope": ("individual", "unknown")}
+        },
+    )
+
+    assert result.observations[0].matched_rule_ids == ("individual-app-stability-issue",)
+
+
 def test_extraction_preserves_opaque_profile_data(profile_data_schema_dir: Path) -> None:
     payload = extraction_payload()
     payload["accounts"][0]["observation"]["profile_data"] = {

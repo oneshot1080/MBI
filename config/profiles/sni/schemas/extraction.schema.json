@@ -1,6 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "mti-digest/extraction/v1",
+  "$id": "mbi/sni/extraction/v1",
+  "x-mbi-fields": [
+    {"key": "service", "label": "Dịch vụ", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "symptom", "label": "Triệu chứng", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "scope", "label": "Phạm vi ảnh hưởng", "allowed_values": ["individual", "multiple_users", "widespread", "unknown"], "dedup_identity": false, "material_fact": true},
+    {"key": "reporter", "label": "Nguồn phản ánh", "allowed_values": [], "dedup_identity": false, "material_fact": false},
+    {"key": "evidence_message_ids", "label": "Mã tin nhắn bằng chứng", "allowed_values": [], "dedup_identity": false, "material_fact": false}
+  ],
   "type": "object",
   "additionalProperties": false,
   "required": ["accounts"],
@@ -31,7 +38,8 @@
               "impact",
               "exploitation",
               "source_role",
-              "confidence"
+              "confidence",
+              "profile_data"
             ],
             "properties": {
               "identifiers": {"type": "array", "items": {"type": "string"}},
@@ -76,7 +84,19 @@
                   "unknown"
                 ]
               },
-              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+              "profile_data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["service", "symptom", "scope", "reporter", "evidence_message_ids"],
+                "properties": {
+                  "service": {"type": "string", "minLength": 1},
+                  "symptom": {"type": "string", "minLength": 1},
+                  "scope": {"type": "string", "enum": ["individual", "multiple_users", "widespread", "unknown"]},
+                  "reporter": {"type": "string", "minLength": 1},
+                  "evidence_message_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1}
+                }
+              }
             }
           }
         }
