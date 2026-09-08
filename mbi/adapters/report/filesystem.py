@@ -1,5 +1,7 @@
 """Filesystem report artifact adapter."""
 
+import shutil
+import time
 from pathlib import Path
 
 from mbi.domain.models import RenderedReport
@@ -20,8 +22,6 @@ class FilesystemReportAdapter:
         return path
 
     def prune(self) -> None:
-        import shutil
-        import time
         cutoff = time.time() - self.retention_days * 86400
         for path in self.report_dir.glob("*.md"):
             try:

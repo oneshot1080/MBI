@@ -1,5 +1,8 @@
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from mbi.adapters.report.markdown import MarkdownReportAdapter
 from mbi.domain.incidents import IncidentCounts, IncidentDecision, ObservationFact
@@ -306,6 +309,75 @@ def test_prune_old_runs(tmp_path):
     assert not old_dir.exists()
     assert fresh_report.exists()
     assert new_file.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink cần quyền đặc biệt trên Windows")
+def test_prune_removes_symlinks_but_keeps_external_targets(tmp_path):
+    import time
+
+    from mbi.adapters.report.filesystem import FilesystemReportAdapter
+
+    report_dir = tmp_path / "reports"
+    runs_dir = report_dir / ".runs"
+    runs_dir.mkdir(parents=True)
+    adapter = FilesystemReportAdapter(report_dir, retention_days=30)
+
+    external_dir = tmp_path / "external"
+    external_dir.mkdir()
+    external_keep = external_dir / "keep.txt"
+    external_keep.write_text("keep", encoding="utf-8")
+    external_md = tmp_path / "external-target.md"
+    external_md.write_text("keep", encoding="utf-8")
+
+    dir_link = runs_dir / "mti-old-link"
+    md_link = report_dir / "link-old.md"
+    try:
+        dir_link.symlink_to(external_dir, target_is_directory=True)
+        md_link.symlink_to(external_md)
+    except OSError:
+        pytest.skip("không tạo được symlink trên môi trường này")
+
+    old_mtime = time.time() - 31 * 86400
+    os.utime(external_keep, (old_mtime, old_mtime))
+    os.utime(external_dir, (old_mtime, old_mtime))
+    os.utime(external_md, (old_mtime, old_mtime))
+    try:
+        os.utime(dir_link, (old_mtime, old_mtime), follow_symlinks=False)
+        os.utime(md_link, (old_mtime, old_mtime), follow_symlinks=False)
+    except OSError:
+        pass
+
+    adapter.prune()
+
+    assert not os.path.lexists(dir_link)
+    assert not os.path.lexists(md_link)
+    assert external_dir.exists()
+    assert external_keep.exists()
+    assert external_md.exists()
+
+
+def test_prune_removes_old_md_regardless_of_prefix_and_keeps_fresh(tmp_path):
+    import time
+
+    from mbi.adapters.report.filesystem import FilesystemReportAdapter
+
+    adapter = FilesystemReportAdapter(tmp_path, retention_days=30)
+    old_notes = tmp_path / "notes-old.md"
+    old_digest = tmp_path / "mti-digest_old.md"
+    fresh_readme = tmp_path / "README.md"
+    old_notes.write_text("old", encoding="utf-8")
+    old_digest.write_text("old", encoding="utf-8")
+    fresh_readme.write_text("new", encoding="utf-8")
+
+    old_mtime = time.time() - 31 * 86400
+    os.utime(old_notes, (old_mtime, old_mtime))
+    os.utime(old_digest, (old_mtime, old_mtime))
+
+    adapter.prune()
+
+    assert not old_notes.exists()
+    assert not old_digest.exists()
+    assert fresh_readme.exists()
 
 
 def test_enforce_mode_keeps_only_material_delta_with_incident_reference():
