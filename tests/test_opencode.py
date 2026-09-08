@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from mbi.adapters.analysis.opencode import _collect_text, _extract_json
-from mbi.application.analysis_pipeline import ExtractionCall
+from mbi.application.analysis_pipeline import ExtractionCall, SynthesisCall
 from mbi.application.stages import MessageChunk
 from mbi.configuration.models import ResilienceConfig
 from mbi.domain.models import AnalysisPolicy
@@ -100,6 +100,40 @@ async def test_extract_runs_opencode_with_json_format_and_collects_text(
 
 
 @pytest.mark.asyncio
+async def test_synthesize_maps_message_accounts_to_processed_excluded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeProcess:
+        payload = json.dumps(
+            {
+                "message_accounts": {
+                    "7": {"message_id": 7, "disposition": "processed"},
+                    "8": {"message_id": 8, "disposition": "excluded"},
+                }
+            }
+        )
+        line = json.dumps({"type": "text", "part": {"type": "text", "text": payload}})
+        return _FakeProcess(line.encode("utf-8"))
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = OpencodeCliAnalyzer(
+        {"binary": "opencode", "model": "opencode/mimo-v2.5-free"},
+        _resilience(),
+        platform="posix",
+    )
+
+    result = await analyzer.synthesize(
+        SynthesisCall((), AnalysisPolicy("hash"), (7, 8), {7: None, 8: None}),
+        tmp_path,
+    )
+
+    assert result["processed_message_ids"] == [7]
+    assert result["excluded_message_ids"] == [8]
+
+
+@pytest.mark.asyncio
 async def test_extract_uses_default_model_when_unset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -139,8 +173,12 @@ async def test_extract_rejects_nonzero_exit_with_redacted_stderr(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     analyzer = OpencodeCliAnalyzer({"binary": "opencode"}, _resilience(), platform="posix")
 
-    with pytest.raises(AnalysisError, match="status 1"):
+    with pytest.raises(AnalysisError) as exc_info:
         await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    assert "status 1" in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)
+    assert "SECRET-123" not in str(exc_info.value)
 
 
 def test_missing_binary_raises_config_error() -> None:
@@ -200,6 +238,6 @@ def test_retry_backend_uses_custom_label() -> None:
     backend = RetryingAnalysisBackend(AlwaysFail(), attempts=1, label="OpenCode")
 
     with pytest.raises(AnalysisError, match="OpenCode failed after 1 attempt"):
-        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+        asyncio.run(
             backend.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), Path("/tmp"))
         )

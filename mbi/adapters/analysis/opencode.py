@@ -143,7 +143,10 @@ class OpencodeCliAnalyzer:
         )
         self._write_json(input_path, payload)
         self._write_json(rules_path, policy)
-        self._write_json(schema_path, _output_schema(stage, expected_ids, self._schemas))
+        try:
+            self._write_json(schema_path, _output_schema(stage, expected_ids, self._schemas))
+        except (KeyError, OSError, json.JSONDecodeError) as error:
+            raise AnalysisError(f"unable to prepare OpenCode {stage} schema") from error
         prompt = self._prompt(stage, policy)
         command = (
             self._binary.as_posix(),
@@ -198,6 +201,10 @@ class OpencodeCliAnalyzer:
                         root_candidate = Path(__file__).resolve().parents[2] / candidate
                         if root_candidate.is_file():
                             prompt_file = root_candidate
+                        elif (self._prompts / candidate.name).is_file():
+                            prompt_file = self._prompts / candidate.name
+                    elif candidate.is_file():
+                        prompt_file = candidate
         return prompt_file.read_text(encoding="utf-8").strip()
 
     def _child_environment(self) -> dict[str, str]:
