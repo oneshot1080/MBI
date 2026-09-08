@@ -130,3 +130,19 @@ async def test_retry_backoff_between_attempts(
     assert payload == {"accounts": []}
     assert transport.calls == 2
     assert sleeps == [2.0]
+
+
+def test_schema_uses_profile_directory_when_configured() -> None:
+    analyzer = CodexCliAnalyzer(
+        {"binary": "codex", "model": "gpt-5"},
+        ResilienceConfig(
+            codex_timeout_seconds=60,
+            codex_max_attempts=2,
+            delivery_max_attempts=1,
+            delivery_retry_delay_seconds=0.0,
+        ),
+        platform="posix",
+    )
+    schema = analyzer._schema("synthesize", {7}, "config/profiles/mti/schemas")
+    findings = schema["properties"]["findings"]["items"]
+    assert "summary_components" in findings["properties"]

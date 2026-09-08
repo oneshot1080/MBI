@@ -137,7 +137,7 @@ class CodexCliAnalyzer:
                 if target_str:
                     candidate = Path(target_str)
                     if not candidate.is_absolute():
-                        root_candidate = Path(__file__).resolve().parents[2] / candidate
+                        root_candidate = Path(__file__).resolve().parents[3] / candidate
                         if root_candidate.is_file():
                             prompt_file = root_candidate
                         elif (self._prompts / candidate.name).is_file():
@@ -203,7 +203,7 @@ class CodexCliAnalyzer:
         if schema_directory:
             candidate = Path(str(schema_directory))
             if not candidate.is_absolute():
-                candidate = Path(__file__).resolve().parents[2] / candidate
+                candidate = Path(__file__).resolve().parents[3] / candidate
             if candidate.is_dir():
                 schema_root = candidate
         value = json.loads((schema_root / f"{schema_name}.schema.json").read_text(encoding="utf-8"))

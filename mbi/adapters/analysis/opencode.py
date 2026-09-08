@@ -144,7 +144,10 @@ class OpencodeCliAnalyzer:
         self._write_json(input_path, payload)
         self._write_json(rules_path, policy)
         try:
-            self._write_json(schema_path, _output_schema(stage, expected_ids, self._schemas))
+            self._write_json(
+                schema_path,
+                _output_schema(stage, expected_ids, self._schemas, policy.get("schema_directory")),
+            )
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare OpenCode {stage} schema") from error
         prompt = self._prompt(stage, policy)
@@ -198,7 +201,7 @@ class OpencodeCliAnalyzer:
                 if target_str:
                     candidate = Path(target_str)
                     if not candidate.is_absolute():
-                        root_candidate = Path(__file__).resolve().parents[2] / candidate
+                        root_candidate = Path(__file__).resolve().parents[3] / candidate
                         if root_candidate.is_file():
                             prompt_file = root_candidate
                         elif (self._prompts / candidate.name).is_file():
@@ -226,9 +229,18 @@ class OpencodeCliAnalyzer:
             raise AnalysisError(f"unable to restrict permissions on {path}") from error
 
 
-def _output_schema(stage: str, expected_ids: set[int], schemas: Path) -> JsonObject:
+def _output_schema(
+    stage: str, expected_ids: set[int], schemas: Path, schema_directory: object = None
+) -> JsonObject:
     schema_name = {"extract": "extraction", "synthesize": "synthesis"}[stage]
-    value = json.loads((schemas / f"{schema_name}.schema.json").read_text(encoding="utf-8"))
+    schema_root = schemas
+    if schema_directory:
+        candidate = Path(str(schema_directory))
+        if not candidate.is_absolute():
+            candidate = Path(__file__).resolve().parents[3] / candidate
+        if candidate.is_dir():
+            schema_root = candidate
+    value = json.loads((schema_root / f"{schema_name}.schema.json").read_text(encoding="utf-8"))
     schema = cast(JsonObject, value)
     properties = cast(dict[str, object], schema["properties"])
     required = cast(list[str], schema["required"])

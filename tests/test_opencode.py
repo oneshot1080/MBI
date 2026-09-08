@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from mbi.adapters.analysis.opencode import _collect_text, _extract_json
+from mbi.adapters.analysis.opencode import (
+    OpencodeCliAnalyzer,
+    _collect_text,
+    _extract_json,
+    _output_schema,
+)
 from mbi.application.analysis_pipeline import ExtractionCall, SynthesisCall
 from mbi.application.stages import MessageChunk
 from mbi.configuration.models import ResilienceConfig
@@ -241,3 +246,26 @@ def test_retry_backend_uses_custom_label() -> None:
         asyncio.run(
             backend.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), Path("/tmp"))
         )
+
+
+def _opencode_analyzer() -> OpencodeCliAnalyzer:
+    return OpencodeCliAnalyzer(
+        {"binary": "opencode", "model": "opencode/mimo-v2.5-free"},
+        _resilience(),
+        platform="posix",
+    )
+
+
+def test_output_schema_uses_profile_directory_when_configured() -> None:
+    schemas = Path(__file__).resolve().parents[1] / "mbi" / "schemas"
+    schema = _output_schema("synthesize", {7}, schemas, "config/profiles/mti/schemas")
+    findings = schema["properties"]["findings"]["items"]
+    assert "summary_components" in findings["properties"]
+
+
+def test_prompt_uses_profile_prompt_when_configured() -> None:
+    prompt = _opencode_analyzer()._prompt(
+        "synthesize",
+        {"prompts": {"synthesize": "config/profiles/mti/prompts/synthesize.md"}},
+    )
+    assert "summary_components" in prompt
