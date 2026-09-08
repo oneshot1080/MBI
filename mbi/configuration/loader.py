@@ -477,7 +477,11 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         path = f"rules.[{index}]"
         if not isinstance(item, dict):
             raise ConfigValueError(f"{path} must be a table")
-        _unknown(path, item, {"id", "enabled", "priority", "description", "criteria", "dedup"})
+        _unknown(
+            path,
+            item,
+            {"id", "enabled", "priority", "description", "criteria", "dedup", "admission"},
+        )
         rule_id = _string(item, "id", f"{path}.id")
         if rule_id in seen:
             raise ConfigValueError(f"{path}.id duplicate rule id {rule_id!r}")
@@ -491,6 +495,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         if not _json_compatible(criteria):
             raise ConfigValueError(f"{path}.criteria must contain JSON-compatible values")
         dedup = _dedup(item.get("dedup", {}), f"{path}.dedup")
+        admission = _admission(item.get("admission", {}), f"{path}.admission")
         result.append(
             RuleDefinition(
                 rule_id,
@@ -499,6 +504,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
                 _string(item, "description", f"{path}.description"),
                 _freeze(criteria),
                 dedup,
+                admission,
             )
         )
     catalogs = raw.get("catalogs", {})
@@ -627,6 +633,19 @@ def _dedup(raw: Any, path: str) -> DedupPolicy:
     if enabled and not identity:
         raise ConfigValueError(f"{path}.identity_fields must be non-empty when dedup is enabled")
     return DedupPolicy(enabled, ttl, identity, facts, authorities)
+
+
+def _admission(raw: Any, path: str) -> Mapping[str, tuple[str, ...]]:
+    if not isinstance(raw, dict):
+        raise ConfigValueError(f"{path} must be a table")
+    values: dict[str, tuple[str, ...]] = {}
+    for key, allowed in raw.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(allowed, list) or not allowed:
+            raise ConfigValueError(f"{path} must map keys to non-empty string arrays")
+        if any(not isinstance(item, str) or not item.strip() for item in allowed):
+            raise ConfigValueError(f"{path}.{key} must be a non-empty string array")
+        values[key] = tuple(allowed)
+    return _freeze(values)
 
 
 def _unique_strings(raw: Mapping[str, Any], name: str, path: str) -> tuple[str, ...]:

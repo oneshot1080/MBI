@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Protocol, TypeVar, cast
 
 from jsonschema import Draft202012Validator
@@ -103,6 +105,7 @@ def validate_extraction(
     schema_dir: Path,
     rule_priorities: Mapping[str, str] | None = None,
     priority_ranks: Mapping[str, int] | None = None,
+    rule_admissions: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
 ) -> ChunkResult:
     _validate_schema(payload, "extraction.schema.json", schema_dir)
     accounts = _objects(payload, "accounts")
@@ -117,7 +120,7 @@ def validate_extraction(
         if disposition in {"excluded", "duplicate"} and rule_ids:
             _raise(f"{disposition} disposition cannot have rule ids")
     observations = tuple(
-        _observation(account, rule_priorities, priority_ranks) for account in accounts
+        _observation(account, rule_priorities, priority_ranks, rule_admissions) for account in accounts
     )
     return ChunkResult(
         0,
@@ -131,6 +134,7 @@ def _observation(
     account: JsonObject,
     rule_priorities: Mapping[str, str] | None,
     priority_ranks: Mapping[str, int] | None,
+    rule_admissions: Mapping[str, Mapping[str, tuple[str, ...]]] | None,
 ) -> ObservationFeatures:
     message_id = _integer(account, "message_id")
     value = _object(account, "observation")
@@ -145,6 +149,8 @@ def _observation(
     confidence = float(confidence_candidate)
     if not 0.0 <= confidence <= 1.0:
         _raise("confidence must be within [0, 1]")
+    profile_data = _profile_data(value)
+    _validate_rule_admission(_strings(account, "matched_rule_ids"), profile_data, rule_admissions)
     return ObservationFeatures(
         message_id=message_id,
         identifiers=_strings(value, "identifiers"),
@@ -163,7 +169,48 @@ def _observation(
             _strings(account, "matched_rule_ids"), rule_priorities, priority_ranks
         ),
         identity_by_rule=_identity_by_rule(account),
+        profile_data=profile_data,
     )
+
+
+def _profile_data(value: JsonObject) -> Mapping[str, object]:
+    raw = value.get("profile_data", {})
+    if not isinstance(raw, Mapping) or not _json_compatible(raw):
+        _raise("profile_data must be a JSON-compatible object")
+    return _freeze_json(raw)
+
+
+def _validate_rule_admission(
+    rule_ids: tuple[str, ...],
+    profile_data: Mapping[str, object],
+    rule_admissions: Mapping[str, Mapping[str, tuple[str, ...]]] | None,
+) -> None:
+    if rule_admissions is None:
+        return
+    for rule_id in rule_ids:
+        for key, allowed in rule_admissions.get(rule_id, {}).items():
+            if profile_data.get(key) not in allowed:
+                _raise(f"rule {rule_id} admission failed: {key}")
+
+
+def _json_compatible(value: object) -> bool:
+    if value is None or isinstance(value, (str, int, bool)):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_json_compatible(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(isinstance(key, str) and _json_compatible(item) for key, item in value.items())
+    return False
+
+
+def _freeze_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_json(item) for item in value)
+    return value
 
 
 def _identity_by_rule(account: JsonObject) -> Mapping[str, Mapping[str, str]]:

@@ -164,6 +164,7 @@ class AnalysisPipeline:
                 _schema_dir(policy),
                 {rule.id: rule.priority for rule in policy.rules},
                 policy.priorities,
+                {rule.id: rule.admission for rule in policy.rules},
             )
             results.append(replace(result, chunk_index=index))
         (artifacts.stage("accounting-validation") / "validated-chunks.txt").write_text(

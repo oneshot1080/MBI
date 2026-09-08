@@ -116,6 +116,7 @@ class RuleDefinition:
     description: str
     criteria: Mapping[str, object]
     dedup: DedupPolicy
+    admission: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,6 +14,20 @@ def schema_dir() -> Path:
     return Path(__file__).parents[1] / "mbi" / "schemas"
 
 
+@pytest.fixture
+def profile_data_schema_dir(tmp_path: Path, schema_dir: Path) -> Path:
+    extraction = json.loads((schema_dir / "extraction.schema.json").read_text(encoding="utf-8"))
+    observation = extraction["properties"]["accounts"]["items"]["properties"]["observation"]
+    observation["properties"]["profile_data"] = {
+        "type": "object",
+        "additionalProperties": True,
+    }
+    (tmp_path / "extraction.schema.json").write_text(
+        json.dumps(extraction), encoding="utf-8"
+    )
+    return tmp_path
+
+
 def _default_observation(*, message_id: int = 1) -> dict[str, object]:
     return {
         "identifiers": ["CVE-2026-0001"],
@@ -91,6 +105,39 @@ def test_extraction_accepts_complete_known_accounting(schema_dir: Path):
     result = validate_extraction(extraction_payload(), {1}, {"vulnerability-high"}, schema_dir)
 
     assert result.message_ids == (1,)
+
+
+def test_extraction_rejects_rule_when_profile_data_fails_admission(
+    profile_data_schema_dir: Path,
+) -> None:
+    payload = extraction_payload(rule_id="service-outage-critical")
+    payload["accounts"][0]["observation"]["profile_data"] = {"scope": "individual"}  # type: ignore[index]
+
+    with pytest.raises(ValidationError, match=r"service-outage-critical.*scope"):
+        validate_extraction(
+            payload,
+            {1},
+            {"service-outage-critical"},
+            profile_data_schema_dir,
+            rule_admissions={"service-outage-critical": {"scope": ("widespread",)}},
+        )
+
+
+def test_extraction_preserves_opaque_profile_data(profile_data_schema_dir: Path) -> None:
+    payload = extraction_payload()
+    payload["accounts"][0]["observation"]["profile_data"] = {
+        "service": "MB Bank App",
+        "details": {"known": True},
+    }  # type: ignore[index]
+
+    result = validate_extraction(
+        payload, {1}, {"vulnerability-high"}, profile_data_schema_dir
+    )
+
+    assert result.observations[0].profile_data == {
+        "service": "MB Bank App",
+        "details": {"known": True},
+    }
 
 
 def test_extraction_rejects_duplicate_message_account(schema_dir: Path):

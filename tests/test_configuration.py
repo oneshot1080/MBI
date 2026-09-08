@@ -159,6 +159,35 @@ def test_loads_one_immutable_typed_config_from_responsibility_includes(tmp_path,
         config.pipeline = config.pipeline  # type: ignore[misc]
 
 
+def test_loads_and_freezes_rule_admission(tmp_path, environment) -> None:
+    includes = list(_valid_includes())
+    includes[5] = (
+        "rules.toml",
+        includes[5][1].replace(
+            'description = "High severity"',
+            'description = "High severity"\nadmission = { scope = ["widespread"] }',
+        ),
+    )
+
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+
+    assert config.rules.rules[0].admission == {"scope": ("widespread",)}
+    with pytest.raises(TypeError):
+        config.rules.rules[0].admission["scope"] = ("individual",)  # type: ignore[index]
+
+
+@pytest.mark.parametrize("admission", ["admission = []", "admission = { scope = [] }"])
+def test_rejects_invalid_rule_admission(tmp_path, environment, admission: str) -> None:
+    includes = list(_valid_includes())
+    includes[5] = (
+        "rules.toml",
+        includes[5][1].replace('description = "High severity"', f'description = "High severity"\n{admission}'),
+    )
+
+    with pytest.raises(ConfigError, match=r"rules\.\[0\]\.admission"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
+
+
 def test_rejects_unknown_field_with_full_path(tmp_path, environment):
     includes = list(_valid_includes())
     includes[0] = (

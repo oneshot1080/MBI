@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Mapping
+from typing import TYPE_CHECKING, Literal, Mapping
+
+if TYPE_CHECKING:
+    from mbi.domain.models import JsonValue
 
 IncidentDecisionKind = Literal[
     "new_incident",
@@ -41,6 +44,7 @@ class ObservationFeatures:
     matched_rule_ids: tuple[str, ...] = ()
     priority: str | None = None
     identity_by_rule: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    profile_data: Mapping[str, "JsonValue"] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

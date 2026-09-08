@@ -345,6 +345,7 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
                     "material_fact_types": rule.dedup.material_fact_types,
                     "authoritative_sources": rule.dedup.authoritative_sources,
                 }),
+                MappingProxyType(dict(rule.admission)),
             )
             for rule in config.rules.rules
             if rule.enabled

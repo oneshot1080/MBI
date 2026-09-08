@@ -74,6 +74,7 @@ class AnalysisPolicy:
                             "description": rule.description,
                             "criteria": rule.criteria,
                             "dedup": rule.dedup,
+                            "admission": rule.admission,
                         }
                     )
                     for rule in self.rules
@@ -96,6 +97,7 @@ class AnalysisRule:
     description: str
     criteria: Mapping[str, JsonValue]
     dedup: Mapping[str, JsonValue] = MappingProxyType({})
+    admission: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
