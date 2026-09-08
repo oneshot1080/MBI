@@ -32,6 +32,7 @@ from mbi.domain.incidents import (
 )
 from mbi.domain.models import Checkpoint, RunManifest
 from mbi.errors import StateError
+from ui._lib.incident_feed import _query_observation_features
 
 
 def _now() -> datetime:
@@ -372,17 +373,16 @@ def test_observation_round_trip_preserves_immutable_profile_data(tmp_path: Path)
     )
 
     with store.transaction() as uow:
-        uow.incidents.add_observation(None, observation)
+        uow.incidents.create(_incident("incident-1"))
+        uow.incidents.add_observation("incident-1", observation)
         uow.commit()
 
     connection = sqlite3.connect(path)
     try:
-        row = connection.execute(
-            "SELECT features_json FROM observations WHERE message_id = ?", (11,)
-        ).fetchone()
+        features = _query_observation_features(connection.cursor(), "incident-1")
     finally:
         connection.close()
-    assert json.loads(row[0])["profile_data"] == {
+    assert features[0]["profile_data"] == {
         "service": "MB Bank App",
         "scope": "widespread",
     }
