@@ -30,4 +30,4 @@ binary = "${MTI_CODEX_BIN}"
 model = "gpt-5.6-luna"
 
 # @doc: Mức reasoning effort của model ('low', 'medium', 'high'); bỏ trống để dùng mặc định của Codex.
-reasoning_effort = "high"
+reasoning_effort = "medium"

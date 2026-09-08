@@ -160,6 +160,11 @@ class _FakeCodexProcess:
     def kill(self) -> None: ...
 
 
+class _TimedOutCodexProcess(_FakeCodexProcess):
+    async def communicate(self) -> tuple[bytes, bytes]:
+        raise TimeoutError
+
+
 def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
     from mbi.configuration.models import ResilienceConfig
 
@@ -173,6 +178,20 @@ def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
         ),
         platform="posix",
     )
+
+
+@pytest.mark.asyncio
+async def test_timeout_error_identifies_stage_model_and_input_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_exec(*args: str, **kwargs: object) -> _TimedOutCodexProcess:
+        return _TimedOutCodexProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna"})
+
+    with pytest.raises(AnalysisError, match=r"extract.*gpt-5.6-luna.*input_bytes="):
+        await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
 
 
 @pytest.mark.asyncio

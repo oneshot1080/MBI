@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import sqlite3
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-import json
-import os
 from pathlib import Path
-import sqlite3
-import uuid
 from typing import Any, Callable
 
 _DEFAULT_STATE_DIR = Path(
@@ -262,9 +262,14 @@ class JobRunner:
         loop = asyncio.get_running_loop()
         try:
             result = await loop.run_in_executor(self._executor, task_func)
-            succeeded = getattr(result, "succeeded", True)
-            exit_code = 0 if succeeded else 1
-            log_output = str(result)[:20000]
+            if isinstance(result, dict):
+                succeeded = bool(result.get("succeeded", False))
+                exit_code = int(result.get("exit_code", 0 if succeeded else 1))
+                log_output = str(result.get("output", ""))[:20000]
+            else:
+                succeeded = getattr(result, "succeeded", True)
+                exit_code = 0 if succeeded else 1
+                log_output = str(result)[:20000]
             self.store.update_job_status(
                 job_id,
                 "succeeded" if succeeded else "failed",

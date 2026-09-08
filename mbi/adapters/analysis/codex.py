@@ -191,7 +191,11 @@ class CodexCliAnalyzer:
                     _, stderr = await process.communicate()
             except TimeoutError as error:
                 process.kill()
-                raise AnalysisError("Codex invocation timed out") from error
+                raise AnalysisError(
+                    f"Codex {stage} invocation timed out after {self._timeout_seconds}s "
+                    f"(model={self._model}, reasoning_effort={self._reasoning_effort or 'default'}, "
+                    f"messages={len(expected_ids)}, input_bytes={input_path.stat().st_size})"
+                ) from error
         except OSError as error:
             raise AnalysisError(f"unable to invoke Codex: {error}") from error
         if process.returncode != 0:

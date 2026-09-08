@@ -697,7 +697,6 @@ def test_job_store_list_jobs_clamps_negative_and_zero(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
-    import asyncio
 
     from mbi_api.job_store import JobRunner, JobStore
 
@@ -716,6 +715,23 @@ async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
     stored = store.get_job(job.id)
     assert stored is not None
     assert len(stored.log_output) <= 20000
+
+
+@pytest.mark.asyncio
+async def test_job_runner_marks_dict_failure_with_its_cli_exit_code(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobRunner, JobStore
+
+    store = JobStore(db_path=tmp_path / "jobs.sqlite")
+    runner = JobRunner(store=store)
+    job = store.create_job("mti", "run", "Start batch run")
+
+    await runner._run_job(job.id, lambda: {"succeeded": False, "exit_code": 40, "output": "timeout"})
+
+    stored = store.get_job(job.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert stored.exit_code == 40
+    assert stored.log_output == "timeout"
 
 
 @pytest.mark.asyncio
@@ -768,4 +784,3 @@ def test_execute_operation_timeout(tmp_path: Path) -> None:
         )
     assert exit_code == 1
     assert log_output == "Execution timed out after 600s"
-
