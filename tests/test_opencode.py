@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
 from mbi.adapters.analysis.opencode import _collect_text, _extract_json
+from mbi.application.analysis_pipeline import ExtractionCall
+from mbi.application.stages import MessageChunk
+from mbi.configuration.models import ResilienceConfig
+from mbi.domain.models import AnalysisPolicy
 from mbi.errors import AnalysisError
 
 
@@ -35,3 +41,125 @@ def test_extract_json_rejects_missing_object() -> None:
 def test_extract_json_rejects_malformed_json() -> None:
     with pytest.raises(AnalysisError, match="malformed JSON"):
         _extract_json('{"accounts": [}')
+
+
+def _resilience() -> ResilienceConfig:
+    return ResilienceConfig(
+        codex_timeout_seconds=60,
+        codex_max_attempts=2,
+        delivery_max_attempts=1,
+        delivery_retry_delay_seconds=0.0,
+    )
+
+
+class _FakeProcess:
+    def __init__(self, stdout: bytes, returncode: int = 0) -> None:
+        self._stdout = stdout
+        self.returncode = returncode
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout, b""
+
+    def terminate(self) -> None: ...
+
+    def kill(self) -> None: ...
+
+
+@pytest.mark.asyncio
+async def test_extract_runs_opencode_with_json_format_and_collects_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    seen: dict[str, object] = {}
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeProcess:
+        seen["args"] = args
+        seen["env"] = kwargs["env"]
+        payload = json.dumps({"accounts": []})
+        line = json.dumps({"type": "text", "part": {"type": "text", "text": payload}})
+        return _FakeProcess(line.encode("utf-8"))
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = OpencodeCliAnalyzer(
+        {"binary": "opencode", "model": "opencode/mimo-v2.5-free"},
+        _resilience(),
+        platform="posix",
+    )
+
+    result = await analyzer.extract(
+        ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path
+    )
+
+    args = seen["args"]
+    assert args[0] == "opencode"
+    assert "--format" in args and "json" in args
+    assert "-m" in args and "opencode/mimo-v2.5-free" in args
+    assert "--dir" in args
+    assert result == {"accounts": []}
+
+
+@pytest.mark.asyncio
+async def test_extract_uses_default_model_when_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    seen: dict[str, object] = {}
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeProcess:
+        seen["args"] = args
+        line = json.dumps({"type": "text", "part": {"type": "text", "text": "{}"}})
+        return _FakeProcess(line.encode("utf-8"))
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = OpencodeCliAnalyzer({"binary": "opencode"}, _resilience(), platform="posix")
+
+    await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    args = seen["args"]
+    assert "opencode/mimo-v2.5-free" in args
+
+
+@pytest.mark.asyncio
+async def test_extract_rejects_nonzero_exit_with_redacted_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeProcess:
+        proc = _FakeProcess(b"{}", returncode=1)
+
+        async def communicate() -> tuple[bytes, bytes]:
+            return b"", b"boom api_key=SECRET-123"
+
+        proc.communicate = communicate  # type: ignore[method-assign]
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = OpencodeCliAnalyzer({"binary": "opencode"}, _resilience(), platform="posix")
+
+    with pytest.raises(AnalysisError, match="status 1"):
+        await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+
+def test_missing_binary_raises_config_error() -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+    from mbi.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="missing opencode provider setting: binary"):
+        OpencodeCliAnalyzer({}, _resilience(), platform="posix")
+
+
+def test_child_environment_drops_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    monkeypatch.setenv("MTI_BOT_TOKEN", "must-not-leak")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:8080")
+    analyzer = OpencodeCliAnalyzer({"binary": "opencode"}, _resilience(), platform="posix")
+
+    child_env = analyzer._child_environment()
+
+    assert child_env["HTTPS_PROXY"] == "http://proxy:8080"
+    assert "MTI_BOT_TOKEN" not in child_env
+    assert "HOME" in child_env or "PATH" in child_env
