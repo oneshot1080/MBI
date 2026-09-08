@@ -675,3 +675,97 @@ async def test_api_rule_update_rejects_unknown_identity_key(client: AsgiClient) 
     assert resp.status_code == 400
     assert "identity field" in resp.json().get("error", "")
 
+
+def test_job_store_list_jobs_clamps_limit(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    store = JobStore(db_path=tmp_path / "jobs.sqlite")
+    for i in range(105):
+        store.create_job(f"p-{i % 2}", f"op-{i}", f"Op {i}")
+    jobs = store.list_jobs(limit=100000)
+    assert len(jobs) <= 100
+
+
+def test_job_store_list_jobs_clamps_negative_and_zero(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    store = JobStore(db_path=tmp_path / "jobs.sqlite")
+    store.create_job("p1", "op", "Op")
+    assert len(store.list_jobs(limit=0)) >= 1
+    assert len(store.list_jobs(limit=-5)) >= 1
+
+
+@pytest.mark.asyncio
+async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
+    import asyncio
+
+    from mbi_api.job_store import JobRunner, JobStore
+
+    store = JobStore(db_path=tmp_path / "jobs.sqlite")
+    runner = JobRunner(store=store)
+    huge = "x" * 25000
+
+    class BigResult:
+        succeeded = True
+
+        def __str__(self) -> str:
+            return huge
+
+    job = store.create_job("p1", "op", "Op")
+    await runner._run_job(job.id, lambda: BigResult())
+    stored = store.get_job(job.id)
+    assert stored is not None
+    assert len(stored.log_output) <= 20000
+
+
+@pytest.mark.asyncio
+async def test_job_runner_truncates_error_log_output(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobRunner, JobStore
+
+    store = JobStore(db_path=tmp_path / "jobs.sqlite")
+    runner = JobRunner(store=store)
+
+    def boom() -> None:
+        raise RuntimeError("y" * 25000)
+
+    job = store.create_job("p1", "op", "Op")
+    await runner._run_job(job.id, boom)
+    stored = store.get_job(job.id)
+    assert stored is not None
+    assert len(stored.log_output) <= 20000
+
+
+@pytest.mark.asyncio
+async def test_operations_jobs_route_clamps_limit(client: AsgiClient) -> None:
+    import mbi_api.routes.operations as ops_routes
+
+    captured: dict[str, object] = {}
+    real_list_jobs = ops_routes.get_job_store().list_jobs
+
+    def spy_list_jobs(limit: int = 50, profile_id: str | None = None):  # type: ignore[no-untyped-def]
+        captured["limit"] = limit
+        return real_list_jobs(limit=limit, profile_id=profile_id)
+
+    with patch.object(ops_routes, "get_job_store") as mock_store_factory:
+        mock_store_factory.return_value.list_jobs = spy_list_jobs  # type: ignore[attr-defined]
+        response = await client.get("/api/operations/jobs", params={"limit": "100000"})
+    assert response.status_code == 200
+    assert int(captured.get("limit", 100000)) <= 100
+
+
+def test_execute_operation_timeout(tmp_path: Path) -> None:
+    import subprocess as sp
+
+    import mbi_api.executor as executor
+
+    def fake_run(*args: object, **kwargs: object) -> object:
+        assert kwargs.get("timeout") == 600
+        raise sp.TimeoutExpired(cmd="x", timeout=600)
+
+    with patch.object(executor.subprocess, "run", side_effect=fake_run):
+        exit_code, log_output = executor.execute_operation(
+            "quality", profile_id="mti", confirmed=False
+        )
+    assert exit_code == 1
+    assert log_output == "Execution timed out after 600s"
+

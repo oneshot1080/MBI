@@ -162,6 +162,7 @@ async def list_jobs(request: Request) -> JSONResponse:
         limit = int(limit_str)
     except ValueError:
         limit = 50
+    limit = max(1, min(limit, 100))
 
     store = get_job_store()
     jobs = store.list_jobs(limit=limit, profile_id=profile_id)

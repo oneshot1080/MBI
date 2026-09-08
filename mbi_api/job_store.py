@@ -201,6 +201,7 @@ class JobStore:
     def list_jobs(
         self, limit: int = 50, profile_id: str | None = None
     ) -> list[JobRecord]:
+        limit = max(1, min(int(limit), 100))
         with closing(self._get_connection()) as conn:
             if profile_id:
                 rows = conn.execute(
@@ -259,7 +260,7 @@ class JobRunner:
             result = await loop.run_in_executor(self._executor, task_func)
             succeeded = getattr(result, "succeeded", True)
             exit_code = 0 if succeeded else 1
-            log_output = str(result)
+            log_output = str(result)[:20000]
             self.store.update_job_status(
                 job_id,
                 "succeeded" if succeeded else "failed",
@@ -272,7 +273,7 @@ class JobRunner:
                 "failed",
                 exit_code=1,
                 error_message=str(exc),
-                log_output=f"Error executing operation: {exc}",
+                log_output=f"Error executing operation: {exc}"[:20000],
             )
 
 

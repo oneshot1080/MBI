@@ -114,12 +114,16 @@ def execute_operation(
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=600,
             )
             exit_code = completed.returncode
             out_str = completed.stdout.strip()
             err_str = completed.stderr.strip()
             parts = [p for p in (out_str, err_str) if p]
             log_output = "\n".join(parts) if parts else f"Script '{' '.join(argv)}' completed with code {exit_code}."
+    except subprocess.TimeoutExpired:
+        exit_code = 1
+        log_output = "Execution timed out after 600s"
     except Exception as exc:
         exit_code = 1
         log_output = f"Execution failed: {exc}"
