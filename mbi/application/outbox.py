@@ -13,6 +13,7 @@ error after dispatch may have reached Telegram (``ambiguous``).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Protocol
 
@@ -20,6 +21,13 @@ from mbi.application.incident_ports import DeliveryOutboxRepository
 from mbi.domain.incidents import DeliveryOutboxItem
 from mbi.domain.models import RenderedReport
 from mbi.errors import DeliveryError
+
+_CLIENT_ERROR_RE = re.compile(r"HTTP 40[0134]\b")
+
+
+def _is_client_error(error: DeliveryError) -> bool:
+    """Client errors (400/401/403/404) never succeed on retry: not ambiguous."""
+    return _CLIENT_ERROR_RE.search(str(error)) is not None
 
 
 class OutboxSender(Protocol):
@@ -37,10 +45,16 @@ class OutboxDispatcher:
         self._outbox = outbox
         self._sender = sender
 
-    async def drain(self) -> tuple[DeliveryOutboxItem, ...]:
+    async def drain(self, batch_limit: int = 50) -> tuple[DeliveryOutboxItem, ...]:
         drained: list[DeliveryOutboxItem] = []
-        for item in self._outbox.pending():
-            drained.append(await self._deliver(item))
+        while True:
+            batch = self._outbox.pending(limit=batch_limit)
+            if not batch:
+                break
+            for item in batch:
+                drained.append(await self._deliver(item))
+            if len(batch) < batch_limit:
+                break
         return tuple(drained)
 
     async def _deliver(self, item: DeliveryOutboxItem) -> DeliveryOutboxItem:
@@ -50,7 +64,9 @@ class OutboxDispatcher:
             try:
                 summary_id = await self._sender.send_summary(report)
             except DeliveryError as error:
-                self._outbox.record_error(item.delivery_id, str(error), ambiguous=True)
+                self._outbox.record_error(
+                    item.delivery_id, str(error), ambiguous=not _is_client_error(error)
+                )
                 raise
             self._outbox.record_summary(item.delivery_id, summary_id)
         document_id = item.document_message_id
@@ -58,7 +74,9 @@ class OutboxDispatcher:
             try:
                 document_id = await self._sender.send_document(report, item.report_path)
             except DeliveryError as error:
-                self._outbox.record_error(item.delivery_id, str(error), ambiguous=True)
+                self._outbox.record_error(
+                    item.delivery_id, str(error), ambiguous=not _is_client_error(error)
+                )
                 raise
             self._outbox.record_document(item.delivery_id, document_id)
         refreshed = self._outbox.get(item.delivery_id)

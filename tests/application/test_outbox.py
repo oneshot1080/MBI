@@ -277,6 +277,42 @@ async def test_terminal_outbox_item_does_not_block_redelivery(tmp_path: Path) ->
     assert state.checkpoint.last_processed_message_id == 41
 
 
+async def test_drain_marks_failed_on_client_error_without_retry(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    path = _write_report(tmp_path / "reports", "pending.md")
+    store.outbox.enqueue(DeliveryOutboxItem("delivery-1", "run-1", path, "Summary"))
+    publisher = FailingPublisher(DeliveryError("sendMessage failed: HTTP 404 Not Found"))
+
+    with pytest.raises(DeliveryError):
+        await OutboxDispatcher(store.outbox, publisher).drain()
+
+    item = store.outbox.get("delivery-1")
+    assert item is not None
+    assert item.status == "failed"
+    assert item.summary_message_id is None
+
+
+async def test_drain_pages_through_more_items_than_one_batch(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    path = _write_report(tmp_path / "reports", "pending.md")
+    for index in range(51):
+        store.outbox.enqueue(
+            DeliveryOutboxItem(f"delivery-{index}", f"run-{index}", path, "Summary")
+        )
+    publisher = RecordingPublisher()
+
+    drained = await OutboxDispatcher(store.outbox, publisher).drain()
+
+    assert len(drained) == 51
+    assert publisher.summary_calls == 51
+    assert publisher.document_calls == 51
+    assert store.outbox.pending() == ()
+
+
 async def test_outbox_run_delivers_and_commits_checkpoint(tmp_path: Path) -> None:
     store = _store(tmp_path)
     state = State()
