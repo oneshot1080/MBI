@@ -23,6 +23,7 @@ from mbi.domain.models import (
     SourceReference,
 )
 from mbi.errors import ValidationError
+from mbi.application.summary_contract import SummaryContract
 
 Input = TypeVar("Input", contravariant=True)
 Output = TypeVar("Output", covariant=True)
@@ -268,6 +269,7 @@ def validate_synthesis(
     priority_ranks: Mapping[str, int] | None = None,
 ) -> AnalysisResult:
     _validate_schema(payload, "synthesis.schema.json", schema_dir)
+    summary_contract = _summary_contract(schema_dir / "synthesis.schema.json")
     processed = _integers(payload, "processed_message_ids")
     excluded = _integers(payload, "excluded_message_ids")
     _validate_exact_ids((*processed, *excluded), expected_ids)
@@ -285,7 +287,9 @@ def validate_synthesis(
     )
     return AnalysisResult(
         findings=tuple(
-            _finding(item, expected_ids, source_links, rule_priorities, priority_ranks)
+            _finding(
+                item, expected_ids, source_links, rule_priorities, priority_ranks, summary_contract
+            )
             for item in findings
         ),
         summary=_string(payload, "overview"),
@@ -363,6 +367,7 @@ def _finding(
     links: Mapping[int, str | None] | None,
     rule_priorities: Mapping[str, str] | None,
     priority_ranks: Mapping[str, int] | None,
+    summary_contract: SummaryContract | None,
 ) -> Finding:
     refs = _source_refs(_objects(value, "source_refs"), expected_ids, links)
     confidence = value["confidence"]
@@ -372,7 +377,11 @@ def _finding(
             _strings(value, "matched_rule_ids"), rule_priorities, priority_ranks
         )
         or _string(value, "priority").casefold(),
-        _string(value, "summary"),
+        (
+            summary_contract.compose(_string_mapping(value, "summary_components"))
+            if summary_contract is not None
+            else _string(value, "summary")
+        ),
         _strings(value, "evidence"),
         refs,
         float(cast(int | float, confidence)),
@@ -387,7 +396,20 @@ def _finding(
         _strings(value, "regions"),
         _strings(value, "targets"),
         _strings(value, "malware_or_actor"),
+        (
+            MappingProxyType(dict(_string_mapping(value, "summary_components")))
+            if summary_contract is not None
+            else MappingProxyType({})
+        ),
     )
+
+
+def _summary_contract(path: Path) -> SummaryContract | None:
+    try:
+        declared = "x-mbi-summary" in json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValidationError("unable to load analyzer schema: synthesis.schema.json") from error
+    return SummaryContract.from_schema(path) if declared else None
 
 
 def _highest_matched_rule_priority(
@@ -457,6 +479,13 @@ def _objects(value: JsonObject, key: str) -> tuple[JsonObject, ...]:
     if not isinstance(candidate, list) or not all(isinstance(item, Mapping) for item in candidate):
         raise ValidationError(f"{key} must be an array of objects")
     return tuple(cast(JsonObject, item) for item in candidate)
+
+
+def _string_mapping(value: JsonObject, key: str) -> Mapping[str, str]:
+    candidate = _object(value, key)
+    if not all(isinstance(item_key, str) and isinstance(item, str) for item_key, item in candidate.items()):
+        raise ValidationError(f"{key} must be an object of strings")
+    return cast(Mapping[str, str], candidate)
 
 
 def _string(value: JsonObject, key: str) -> str:

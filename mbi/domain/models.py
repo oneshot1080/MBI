@@ -140,6 +140,7 @@ class Finding:
     regions: tuple[str, ...] = ()
     targets: tuple[str, ...] = ()
     malware_or_actor: tuple[str, ...] = ()
+    summary_components: Mapping[str, str] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)

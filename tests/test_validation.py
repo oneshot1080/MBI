@@ -271,6 +271,45 @@ def test_synthesis_derives_counts_instead_of_requiring_llm_counts(schema_dir: Pa
     assert result.excluded_message_ids == ()
 
 
+@pytest.mark.parametrize(
+    ("profile", "components", "expected_summary"),
+    [
+        (
+            "mti",
+            {
+                "subject": "CVE-2026-1",
+                "technical_change": "cho phép thực thi mã từ xa",
+                "impact": "Ảnh hưởng Example Product",
+                "status": "chưa xác nhận",
+            },
+            "CVE-2026-1: cho phép thực thi mã từ xa.",
+        ),
+        (
+            "sni",
+            {
+                "service": "Ứng dụng MBBank",
+                "symptom": "không đăng nhập được",
+                "scope": "chưa xác nhận",
+                "status": "đang được ghi nhận",
+            },
+            "Ứng dụng MBBank: không đăng nhập được.",
+        ),
+    ],
+)
+def test_synthesis_accepts_each_profile_summary_contract(
+    profile: str, components: dict[str, str], expected_summary: str
+) -> None:
+    payload = synthesis_payload(processed_ids=[1], matched_rule_ids=["vulnerability-high"])
+    finding = payload["findings"][0]
+    finding.pop("summary")
+    finding["summary_components"] = components
+    schema_dir = Path("config/profiles") / profile / "schemas"
+
+    result = validate_synthesis(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+    assert result.findings[0].summary.startswith(expected_summary)
+
+
 def test_synthesis_duplicate_group_retains_all_source_refs(schema_dir: Path):
     payload = synthesis_payload(processed_ids=[1, 2])
     payload["duplicate_groups"] = [
