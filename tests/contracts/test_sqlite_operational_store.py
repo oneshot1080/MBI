@@ -602,5 +602,5 @@ def test_read_checkpoint_message_id_returns_none_when_file_missing(tmp_path: Pat
 def test_read_checkpoint_message_id_raises_on_corrupt_file(tmp_path: Path) -> None:
     path = tmp_path / "corrupt.sqlite"
     path.write_bytes(b"not a database")
-    with pytest.raises(Exception):
+    with pytest.raises((sqlite3.Error, StateError)):
         read_checkpoint_message_id(path)

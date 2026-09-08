@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -573,11 +574,14 @@ def _print_status(
     sqlite_path = database_path or (state_dir / _SQLITE_STATE_FILENAME)
     checkpoint = "uninitialized"
     if sqlite_path.is_file():
-        from mbi.adapters.state.sqlite_store import read_checkpoint_message_id
+        try:
+            from mbi.adapters.state.sqlite_store import read_checkpoint_message_id
 
-        val = read_checkpoint_message_id(sqlite_path)
-        if val is not None:
-            checkpoint = str(val)
+            val = read_checkpoint_message_id(sqlite_path)
+            if val is not None:
+                checkpoint = str(val)
+        except (OSError, sqlite3.Error, StateError):
+            pass
     if checkpoint == "uninitialized":
         try:
             payload = json.loads(state_path.read_text(encoding="utf-8"))
