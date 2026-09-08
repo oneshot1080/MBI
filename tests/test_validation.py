@@ -123,6 +123,22 @@ def test_extraction_rejects_rule_when_profile_data_fails_admission(
         )
 
 
+def test_extraction_rejects_non_scalar_profile_data_for_rule_admission(
+    profile_data_schema_dir: Path,
+) -> None:
+    payload = extraction_payload(rule_id="service-outage-critical")
+    payload["accounts"][0]["observation"]["profile_data"] = {"scope": ["widespread"]}  # type: ignore[index]
+
+    with pytest.raises(ValidationError, match=r"service-outage-critical.*scope"):
+        validate_extraction(
+            payload,
+            {1},
+            {"service-outage-critical"},
+            profile_data_schema_dir,
+            rule_admissions={"service-outage-critical": {"scope": ("widespread",)}},
+        )
+
+
 def test_extraction_preserves_opaque_profile_data(profile_data_schema_dir: Path) -> None:
     payload = extraction_payload()
     payload["accounts"][0]["observation"]["profile_data"] = {

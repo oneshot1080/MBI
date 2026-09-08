@@ -189,7 +189,8 @@ def _validate_rule_admission(
         return
     for rule_id in rule_ids:
         for key, allowed in rule_admissions.get(rule_id, {}).items():
-            if profile_data.get(key) not in allowed:
+            candidate = profile_data.get(key)
+            if not isinstance(candidate, str) or candidate not in allowed:
                 _raise(f"rule {rule_id} admission failed: {key}")
 
 

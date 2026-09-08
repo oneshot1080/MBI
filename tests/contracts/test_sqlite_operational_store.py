@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -353,6 +354,38 @@ def test_incident_repository_round_trip_create_get_revision_observation(
     assert revision_row == [("revision-1", "incident-1", 11)]
     assert observation_rows == [(11, "incident-1")]
     assert source_rows == [("incident-1", 11, "https://example.com/post")]
+
+
+def test_observation_round_trip_preserves_immutable_profile_data(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    observation = Observation(
+        message_id=11,
+        canonical_url="https://example.com/post",
+        content_hash="hash-11",
+        features=replace(
+            _features(),
+            message_id=11,
+            profile_data=MappingProxyType({"service": "MB Bank App", "scope": "widespread"}),
+        ),
+    )
+
+    with store.transaction() as uow:
+        uow.incidents.add_observation(None, observation)
+        uow.commit()
+
+    connection = sqlite3.connect(path)
+    try:
+        row = connection.execute(
+            "SELECT features_json FROM observations WHERE message_id = ?", (11,)
+        ).fetchone()
+    finally:
+        connection.close()
+    assert json.loads(row[0])["profile_data"] == {
+        "service": "MB Bank App",
+        "scope": "widespread",
+    }
 
 
 def test_orphan_observation_is_allowed_without_incident(tmp_path: Path) -> None:

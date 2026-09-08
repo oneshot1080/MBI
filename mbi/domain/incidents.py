@@ -44,7 +44,7 @@ class ObservationFeatures:
     matched_rule_ids: tuple[str, ...] = ()
     priority: str | None = None
     identity_by_rule: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
-    profile_data: Mapping[str, "JsonValue"] = field(default_factory=dict)
+    profile_data: Mapping[str, JsonValue] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

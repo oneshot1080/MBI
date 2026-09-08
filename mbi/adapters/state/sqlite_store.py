@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -85,6 +85,17 @@ def _json_encode(payload: object, action: str) -> str:
         return json.dumps(payload, default=_json_default)
     except TypeError as error:
         raise StateError(f"{action} JSON encoding failed: {error}") from error
+
+
+def _json_ready(value: object) -> object:
+    """Copy immutable domain containers into JSON-native values at the adapter boundary."""
+    if isinstance(value, Mapping):
+        return {key: _json_ready(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_json_ready(item) for item in value]
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: _json_ready(getattr(value, item.name)) for item in fields(value)}
+    return value
 
 
 def _facts_to_json(facts: tuple[ObservationFact, ...], action: str) -> str:
@@ -474,7 +485,7 @@ class SQLiteIncidentRepository:
                     (
                         observation.message_id,
                         incident_id,
-                        _json_encode(asdict(observation.features), "observation feature"),
+                        _json_encode(_json_ready(observation.features), "observation feature"),
                         _check_decision_kind(decision_kind, "observation write"),
                         _json_encode(audit, "observation audit"),
                     ),
