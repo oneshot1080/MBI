@@ -54,6 +54,21 @@ _CRITERIA_FIELDS: dict[str, dict[str, str]] = {
 }
 
 
+def _load_profile_fields(profile_id: str) -> list[dict[str, Any]]:
+    schema_file = _PROFILES_DIR / profile_id / "schemas" / "extraction.schema.json"
+    if not schema_file.exists():
+        return []
+    try:
+        import json
+        content = json.loads(schema_file.read_text(encoding="utf-8"))
+        fields = content.get("x-mbi-fields", [])
+        if isinstance(fields, list):
+            return fields
+    except Exception:
+        pass
+    return []
+
+
 def _rule_schema(data: dict[str, Any]) -> dict[str, Any]:
     """Describe the structured editor without exposing raw JSON to operators."""
     criteria = [rule.get("criteria") for rule in get_rules(data)]
@@ -68,7 +83,7 @@ def _rule_schema(data: dict[str, Any]) -> dict[str, Any]:
             kind = "lines" if isinstance(value, list) else "boolean" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "text"
             definition = {"label": key.replace("_", " ").title(), "kind": kind, "help": "Trường điều kiện hiện có của profile."}
         fields.append({"key": key, "required": False, **definition})
-    return {"required": ["id", "priority", "description"], "optional": ["enabled", "criteria", "dedup"], "fields": fields}
+    return {"required": ["id", "priority", "description"], "optional": ["enabled", "criteria", "dedup", "admission"], "fields": fields}
 
 
 def _mutation_response(
@@ -106,6 +121,7 @@ async def get_rules_data(request: Request) -> JSONResponse:
     try:
         content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(content)
+        profile_fields = _load_profile_fields(profile_id)
         return JSONResponse(
             {
                 "profile_id": profile_id,
@@ -114,6 +130,7 @@ async def get_rules_data(request: Request) -> JSONResponse:
                 "catalogs": get_catalogs(data),
                 "priorities": get_priorities(data),
                 "rule_schema": _rule_schema(data),
+                "profile_fields": profile_fields,
             }
         )
     except Exception as exc:
@@ -181,6 +198,8 @@ async def add_rule_entry(request: Request) -> JSONResponse:
     try:
         current_content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(current_content)
+        profile_fields = _load_profile_fields(profile_id)
+        allowed_field_keys = {f["key"] for f in profile_fields} if profile_fields else None
         data = add_rule(
             data,
             rule_id=str(body.get("id", "")),
@@ -189,6 +208,8 @@ async def add_rule_entry(request: Request) -> JSONResponse:
             enabled=bool(body.get("enabled", True)),
             criteria=body.get("criteria"),
             dedup=body.get("dedup"),
+            admission=body.get("admission"),
+            allowed_fields=allowed_field_keys,
         )
         updated_content = serialize_rules(data)
 
@@ -228,9 +249,11 @@ async def update_rule_entry(request: Request) -> JSONResponse:
     try:
         current_content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(current_content)
-        allowed_fields = {"new_rule_id", "priority", "description", "enabled", "criteria", "dedup"}
-        update_fields = {key: value for key, value in body.items() if key in allowed_fields}
-        data = update_rule(data, rule_id, **update_fields)
+        profile_fields = _load_profile_fields(profile_id)
+        allowed_field_keys = {f["key"] for f in profile_fields} if profile_fields else None
+        allowed_body_keys = {"new_rule_id", "priority", "description", "enabled", "criteria", "dedup", "admission"}
+        update_fields = {key: value for key, value in body.items() if key in allowed_body_keys}
+        data = update_rule(data, rule_id, allowed_fields=allowed_field_keys, **update_fields)
         updated_content = serialize_rules(data)
 
         tx = create_profile_config_transaction(_PROJECT_ROOT)

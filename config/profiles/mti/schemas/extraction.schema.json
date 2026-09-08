@@ -1,6 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mti-digest/extraction/v1",
+  "x-mbi-fields": [
+    {"key": "identifiers", "label": "Định danh (CVE/ID)", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "actors", "label": "Nhóm tấn công", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "malware", "label": "Mã độc", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "victims", "label": "Nạn nhân / Mục tiêu", "allowed_values": [], "dedup_identity": false, "material_fact": false},
+    {"key": "vendors_products", "label": "Nhà cung cấp / Sản phẩm", "allowed_values": [], "dedup_identity": true, "material_fact": false}
+  ],
   "type": "object",
   "additionalProperties": false,
   "required": ["accounts"],

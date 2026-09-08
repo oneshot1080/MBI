@@ -782,3 +782,29 @@ def test_profiles_and_reports_isolation(tmp_path: Path) -> None:
     # Reports dir for SNI should be sni/reports
     sni_reports = _resolve_reports_dir(profile_id="sni")
     assert "sni" in str(sni_reports)
+
+
+def test_rule_save_rejects_unknown_identity_key() -> None:
+    content = """
+    [rules.priorities]
+    critical = 100
+    [[rules.entries]]
+    id = "service-outage-critical"
+    enabled = true
+    priority = "critical"
+    description = "test"
+    [rules.entries.dedup]
+    enabled = false
+    ttl_hours = "unlimited"
+    identity_fields = []
+    material_fact_types = []
+    authoritative_sources = []
+    """
+    data = load_rules_doc(content)
+    with pytest.raises(RuleValidationError, match="identity field"):
+        update_rule(
+            data,
+            "service-outage-critical",
+            dedup={"enabled": True, "identity_fields": ["not_a_profile_field"]},
+            allowed_fields={"service", "symptom", "scope"},
+        )

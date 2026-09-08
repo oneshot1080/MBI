@@ -7,6 +7,7 @@ rules entries in profile rulesets (e.g. config/profiles/<id>/rules.toml).
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterable
 from typing import Any
 
 import toml  # type: ignore[import-untyped]
@@ -21,7 +22,10 @@ class RuleValidationError(ValueError):
     """Raised when a rule definition fails validation constraints."""
 
 
-def _validate_dedup(value: dict[str, Any]) -> dict[str, Any]:
+def _validate_dedup(
+    value: dict[str, Any],
+    allowed_fields: Iterable[str] | None = None,
+) -> dict[str, Any]:
     if not isinstance(value, dict) or not isinstance(value.get("enabled", False), bool):
         raise RuleValidationError("dedup.enabled must be boolean")
     ttl = value.get("ttl_hours", "unlimited")
@@ -32,7 +36,40 @@ def _validate_dedup(value: dict[str, Any]) -> dict[str, Any]:
         raise RuleValidationError("dedup.identity_fields must be a unique string array")
     if value.get("enabled") and not fields:
         raise RuleValidationError("dedup.identity_fields is required when dedup is enabled")
+
+    material_facts = value.get("material_fact_types", [])
+    if not isinstance(material_facts, list) or not all(isinstance(item, str) and item.strip() for item in material_facts):
+        raise RuleValidationError("dedup.material_fact_types must be a string array")
+
+    if allowed_fields is not None:
+        allowed_set = set(allowed_fields)
+        for field in fields:
+            if field not in allowed_set:
+                raise RuleValidationError(f"identity field '{field}' not found in profile metadata")
+        for mfield in material_facts:
+            if mfield not in allowed_set:
+                raise RuleValidationError(f"material fact field '{mfield}' not found in profile metadata")
+
     return copy.deepcopy(value)
+
+
+def _validate_admission(
+    value: dict[str, Any],
+    allowed_fields: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    if not isinstance(value, dict):
+        raise RuleValidationError("admission must be a dictionary")
+    allowed_set = set(allowed_fields) if allowed_fields is not None else None
+    result: dict[str, list[str]] = {}
+    for key, allowed in value.items():
+        if not isinstance(key, str) or not key.strip():
+            raise RuleValidationError("admission field key must be non-empty string")
+        if allowed_set is not None and key not in allowed_set:
+            raise RuleValidationError(f"admission field '{key}' not found in profile metadata")
+        if not isinstance(allowed, list) or not allowed or any(not isinstance(item, str) or not item.strip() for item in allowed):
+            raise RuleValidationError(f"admission['{key}'] must be a non-empty string array")
+        result[key] = [str(item).strip() for item in allowed]
+    return result
 
 
 def load_rules_doc(toml_content: str) -> dict[str, Any]:
@@ -107,6 +144,8 @@ def add_rule(
     enabled: bool = True,
     criteria: dict[str, Any] | None = None,
     dedup: dict[str, Any] | None = None,
+    admission: dict[str, Any] | None = None,
+    allowed_fields: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Add a new rule entry, ensuring ID uniqueness and priority validity."""
     rule_id = rule_id.strip()
@@ -131,12 +170,17 @@ def add_rule(
         "priority": priority,
         "description": description.strip(),
     }
+    if admission:
+        entry["admission"] = _validate_admission(admission, allowed_fields=allowed_fields)
     # The validated profile schema requires every rule to own a criteria table.
     clean_criteria = {
         k: v for k, v in (criteria or {}).items() if v is not None and v != "" and v != []
     }
     entry["criteria"] = clean_criteria
-    entry["dedup"] = _validate_dedup(dedup or {"enabled": False, "ttl_hours": "unlimited", "identity_fields": [], "material_fact_types": [], "authoritative_sources": []})
+    entry["dedup"] = _validate_dedup(
+        dedup or {"enabled": False, "ttl_hours": "unlimited", "identity_fields": [], "material_fact_types": [], "authoritative_sources": []},
+        allowed_fields=allowed_fields,
+    )
 
     new_data["rules"]["entries"].append(entry)
     return new_data
@@ -151,6 +195,8 @@ def update_rule(
     enabled: bool | None = None,
     criteria: dict[str, Any] | None = None,
     dedup: dict[str, Any] | None = None,
+    admission: dict[str, Any] | None = None,
+    allowed_fields: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Update fields of an existing rule entry."""
     target = get_rule_by_id(data, rule_id)
@@ -189,8 +235,14 @@ def update_rule(
                     updated_entry["criteria"] = clean_criteria
                 elif "criteria" in updated_entry:
                     del updated_entry["criteria"]
+            if admission is not None:
+                clean_adm = _validate_admission(admission, allowed_fields=allowed_fields)
+                if clean_adm:
+                    updated_entry["admission"] = clean_adm
+                elif "admission" in updated_entry:
+                    del updated_entry["admission"]
             if dedup is not None:
-                updated_entry["dedup"] = _validate_dedup(dedup)
+                updated_entry["dedup"] = _validate_dedup(dedup, allowed_fields=allowed_fields)
             entries[i] = updated_entry
             break
 

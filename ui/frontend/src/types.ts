@@ -239,6 +239,14 @@ export interface IncidentCard {
   profile_data?: Record<string, any> | null;
 }
 
+export interface ProfileField {
+  key: string;
+  label: string;
+  allowed_values: string[];
+  dedup_identity: boolean;
+  material_fact: boolean;
+}
+
 export interface RuleEntry {
   id: string;
   priority: string;
@@ -246,6 +254,7 @@ export interface RuleEntry {
   enabled: boolean;
   criteria?: Record<string, any>;
   dedup?: { enabled: boolean; ttl_hours: number | 'unlimited'; identity_fields: string[]; material_fact_types: string[]; authoritative_sources: string[] };
+  admission?: Record<string, string[]>;
 }
 
 export interface RuleFieldSchema {
@@ -279,6 +288,7 @@ export interface RulesData {
   catalogs: Record<string, string[]>;
   priorities: string[];
   rule_schema: RuleSchema;
+  profile_fields?: ProfileField[];
 }
 
 export interface ScrapedArticle {

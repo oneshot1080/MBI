@@ -27,6 +27,7 @@ interface RuleDraft {
   enabled: boolean;
   criteria: Record<string, unknown>;
   dedup: NonNullable<RuleEntry['dedup']>;
+  admission: Record<string, string[]>;
 }
 
 export const RulesPage: React.FC<RulesPageProps> = ({
@@ -49,6 +50,11 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const [selectedCatalog, setSelectedCatalog] = useState('');
   const [catalogItems, setCatalogItems] = useState('');
   const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
+
+  const profileFields = rulesData?.profile_fields || [];
+  const identityFieldOptions = profileFields.filter((f) => f.dedup_identity);
+  const materialFieldOptions = profileFields.filter((f) => f.material_fact);
+  const admissionFieldOptions = profileFields.filter((f) => f.allowed_values && f.allowed_values.length > 0);
 
   const handleToggle = async (rule: RuleEntry) => {
     try {
@@ -78,6 +84,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       enabled: true,
       criteria: {},
       dedup: { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
+      admission: {},
     });
     setNewCriterionKey('');
     setRuleEditorError(null);
@@ -91,7 +98,8 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       description: rule.description,
       enabled: rule.enabled,
       criteria: { ...(rule.criteria || {}) },
-      dedup: rule.dedup || { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
+      dedup: rule.dedup ? { ...rule.dedup } : { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
+      admission: rule.admission ? { ...rule.admission } : {},
     });
     setNewCriterionKey('');
     setRuleEditorError(null);
@@ -129,10 +137,23 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     try {
       setIsSavingRule(true);
       setRuleEditorError(null);
+      const cleanAdmission = Object.keys(ruleDraft.admission).length > 0 ? ruleDraft.admission : undefined;
       if (ruleEditorMode === 'create') {
-        await api.addRuleEntry(activeProfile, { ...ruleDraft, id: ruleDraft.id.trim(), description: ruleDraft.description.trim() });
+        await api.addRuleEntry(activeProfile, {
+          ...ruleDraft,
+          id: ruleDraft.id.trim(),
+          description: ruleDraft.description.trim(),
+          admission: cleanAdmission,
+        });
       } else {
-        await api.updateRuleEntry(activeProfile, ruleDraft.id, { priority: ruleDraft.priority, description: ruleDraft.description.trim(), enabled: ruleDraft.enabled, criteria: ruleDraft.criteria, dedup: ruleDraft.dedup });
+        await api.updateRuleEntry(activeProfile, ruleDraft.id, {
+          priority: ruleDraft.priority,
+          description: ruleDraft.description.trim(),
+          enabled: ruleDraft.enabled,
+          criteria: ruleDraft.criteria,
+          dedup: ruleDraft.dedup,
+          admission: cleanAdmission,
+        });
       }
       closeRuleEditor();
       await onRefresh();
@@ -330,6 +351,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                   <th className="px-5 py-3 w-16">Bật/Tắt</th>
                   <th className="px-5 py-3">Mã Luật (ID)</th>
                   <th className="px-5 py-3">Mức Độ</th>
+                  <th className="px-5 py-3">Dedup</th>
                   <th className="px-5 py-3">Mô Tả Tiêu Chí</th>
                   <th className="px-5 py-3 text-right">Hành Động</th>
                 </tr>
@@ -367,6 +389,15 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                       {rule.id}
                     </td>
                     <td className="px-5 py-4">{getPriorityBadge(rule.priority)}</td>
+                    <td className="px-5 py-4 text-xs font-mono whitespace-nowrap">
+                      {rule.dedup?.enabled ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-950/60 border border-sky-800/50 px-2 py-0.5 text-[11px] text-sky-400">
+                          {rule.dedup.ttl_hours === 'unlimited' ? 'Vô hạn' : `${rule.dedup.ttl_hours}h`} · {(rule.dedup.identity_fields || []).join(', ') || 'none'}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">Tắt</span>
+                      )}
+                    </td>
                     <td className="px-5 py-4 text-slate-300 font-sans max-w-md leading-relaxed">
                       {rule.description}
                     </td>
@@ -465,11 +496,126 @@ export const RulesPage: React.FC<RulesPageProps> = ({
               <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Dedup / TTL theo rule</h4>
                 <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={ruleDraft.dedup.enabled} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, enabled: event.target.checked } })} /> Bật dedup</label>
-                <label className="block text-xs text-slate-300">TTL (giờ hoặc unlimited)<input disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.ttl_hours} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, ttl_hours: event.target.value === 'unlimited' ? 'unlimited' : Number(event.target.value) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
-                <label className="block text-xs text-slate-300">Identity fields (mỗi dòng một key)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.identity_fields.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, identity_fields: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
-                <label className="block text-xs text-slate-300">Material fact types (mỗi dòng một type)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.material_fact_types.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, material_fact_types: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+                <label className="block text-xs text-slate-300">TTL (giờ hoặc 'unlimited')<input disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.ttl_hours} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, ttl_hours: event.target.value === 'unlimited' ? 'unlimited' : Number(event.target.value) || 0 } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs text-slate-300">
+                    Identity fields (chọn từ metadata profile)
+                  </label>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {(identityFieldOptions.length > 0 ? identityFieldOptions : profileFields).map((field) => {
+                      const isSelected = ruleDraft.dedup.identity_fields.includes(field.key);
+                      return (
+                        <button
+                          key={field.key}
+                          type="button"
+                          disabled={!ruleDraft.dedup.enabled}
+                          onClick={() => {
+                            const next = isSelected
+                              ? ruleDraft.dedup.identity_fields.filter((k) => k !== field.key)
+                              : [...ruleDraft.dedup.identity_fields, field.key];
+                            updateDraft({ dedup: { ...ruleDraft.dedup, identity_fields: next } });
+                          }}
+                          className={`px-2.5 py-1 rounded text-xs border transition ${
+                            isSelected
+                              ? 'bg-sky-600/30 border-sky-500 text-sky-200 font-semibold'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                          } disabled:opacity-40`}
+                        >
+                          {field.label} ({field.key})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {ruleDraft.dedup.enabled && ruleDraft.dedup.identity_fields.length === 0 && (
+                    <p className="text-[10px] text-amber-400">Bắt buộc chọn ít nhất một identity field khi bật dedup.</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs text-slate-300">
+                    Material fact types (chọn từ metadata profile)
+                  </label>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {(materialFieldOptions.length > 0 ? materialFieldOptions : profileFields).map((field) => {
+                      const isSelected = ruleDraft.dedup.material_fact_types.includes(field.key);
+                      return (
+                        <button
+                          key={field.key}
+                          type="button"
+                          disabled={!ruleDraft.dedup.enabled}
+                          onClick={() => {
+                            const next = isSelected
+                              ? ruleDraft.dedup.material_fact_types.filter((k) => k !== field.key)
+                              : [...ruleDraft.dedup.material_fact_types, field.key];
+                            updateDraft({ dedup: { ...ruleDraft.dedup, material_fact_types: next } });
+                          }}
+                          className={`px-2.5 py-1 rounded text-xs border transition ${
+                            isSelected
+                              ? 'bg-emerald-600/30 border-emerald-500 text-emerald-200 font-semibold'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                          } disabled:opacity-40`}
+                        >
+                          {field.label} ({field.key})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <label className="block text-xs text-slate-300">Authoritative sources (mỗi dòng một domain)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.authoritative_sources.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, authoritative_sources: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
               </section>
+
+              {admissionFieldOptions.length > 0 && (
+                <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Thu nhận theo điều kiện (Rule Admission)
+                  </h4>
+                  <p className="text-[10px] text-slate-500">
+                    Chỉ cho phép rule kích hoạt khi các trường schema có giá trị thuộc tập được chọn.
+                  </p>
+                  {admissionFieldOptions.map((field) => {
+                    const currentValues = ruleDraft.admission[field.key] || [];
+                    return (
+                      <div key={field.key} className="space-y-1.5">
+                        <label className="text-xs font-medium text-slate-300">
+                          {field.label} ({field.key})
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          {field.allowed_values.map((val) => {
+                            const isSelected = currentValues.includes(val);
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => {
+                                  const next = isSelected
+                                    ? currentValues.filter((v) => v !== val)
+                                    : [...currentValues, val];
+                                  const newAdmission = { ...ruleDraft.admission };
+                                  if (next.length > 0) {
+                                    newAdmission[field.key] = next;
+                                  } else {
+                                    delete newAdmission[field.key];
+                                  }
+                                  updateDraft({ admission: newAdmission });
+                                }}
+                                className={`px-2.5 py-1 rounded text-xs border transition ${
+                                  isSelected
+                                    ? 'bg-amber-600/30 border-amber-500 text-amber-200 font-semibold'
+                                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                                }`}
+                              >
+                                {val}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
 
               <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
                 <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Điều kiện lọc <span className="font-normal normal-case text-slate-500">(tùy chọn)</span></h4><p className="mt-1 text-[10px] text-slate-500">Chọn điều kiện cần dùng. Không cần biết cấu trúc JSON.</p></div><div className="flex gap-2"><select value={newCriterionKey} onChange={(event) => setNewCriterionKey(event.target.value)} className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-slate-200"><option value="">Thêm điều kiện...</option>{(rulesData?.rule_schema?.fields || []).filter((field) => !(field.key in ruleDraft.criteria)).map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><button type="button" disabled={!newCriterionKey} onClick={() => { const field = rulesData?.rule_schema?.fields.find((item) => item.key === newCriterionKey); if (field) updateCriterion(field.key, field.kind === 'boolean' ? false : field.kind === 'catalogs' || field.kind === 'lines' ? [] : ''); setNewCriterionKey(''); }} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Thêm</button></div></div>

@@ -56,7 +56,7 @@ admission = { scope = ["widespread"] }
 enabled = true
 ttl_hours = 4
 identity_fields = ["service", "symptom"]
-material_fact_types = ["scope", "recovery"]
+material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["sập", "lỗi hệ thống", "không vào được", "treo app", "mất kết nối"]
@@ -72,7 +72,7 @@ description = "Sự cố giao dịch tài chính (bị trừ tiền nhưng chưa
 enabled = true
 ttl_hours = 12
 identity_fields = ["service", "symptom"]
-material_fact_types = ["scope", "recovery"]
+material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
@@ -88,7 +88,7 @@ description = "Phản ánh bức xúc, khiếu nại chất lượng dịch vụ
 enabled = true
 ttl_hours = 24
 identity_fields = ["service", "symptom"]
-material_fact_types = ["scope", "recovery"]
+material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
 complaint_terms = ["khiếu nại", "bức xúc", "tra soát", "hoàn tiền", "thất vọng", "lừa đảo"]
@@ -103,7 +103,7 @@ description = "Khách hàng gặp lỗi đăng nhập, quên mật khẩu, khóa
 enabled = true
 ttl_hours = 24
 identity_fields = ["service", "symptom"]
-material_fact_types = ["scope", "recovery"]
+material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
@@ -119,7 +119,7 @@ admission = { scope = ["individual", "unknown"] }
 enabled = true
 ttl_hours = 24
 identity_fields = ["service", "symptom"]
-material_fact_types = ["scope", "recovery"]
+material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
 impact_terms = ["bị văng", "thoát ra ngoài", "crash", "tự thoát"]

@@ -655,3 +655,23 @@ async def test_list_incidents_endpoint(client: AsgiClient, tmp_path: Path, monke
     assert inc["affected_products"] == ["MB Bank App"]
     assert inc["targets"] == ["chậm giao dịch"]
     assert inc["profile_data"]["service"] == "MB Bank App"
+
+
+@pytest.mark.asyncio
+async def test_sni_rule_metadata_exposes_only_sni_fields(client: AsgiClient) -> None:
+    resp = await client.get("/api/profiles/sni/rules")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert {field["key"] for field in body["profile_fields"]} >= {"service", "symptom", "scope"}
+    assert "cve" not in {field["key"] for field in body["profile_fields"]}
+
+
+@pytest.mark.asyncio
+async def test_api_rule_update_rejects_unknown_identity_key(client: AsgiClient) -> None:
+    resp = await client.put(
+        "/api/profiles/sni/rules/entry/service-outage-critical",
+        json={"dedup": {"enabled": True, "ttl_hours": 4, "identity_fields": ["not_a_valid_field"]}},
+    )
+    assert resp.status_code == 400
+    assert "identity field" in resp.json().get("error", "")
+
