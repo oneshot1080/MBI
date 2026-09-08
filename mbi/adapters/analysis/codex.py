@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -43,6 +44,7 @@ _REASONING_EFFORTS = ("low", "medium", "high")
 
 
 class _Process(Protocol):
+    pid: int
     returncode: int | None
 
     async def communicate(self) -> tuple[bytes, bytes]: ...
@@ -190,7 +192,8 @@ class CodexCliAnalyzer:
                 async with asyncio.timeout(self._timeout_seconds):
                     _, stderr = await process.communicate()
             except TimeoutError as error:
-                process.kill()
+                _kill_process_group(process)
+                await process.communicate()
                 raise AnalysisError(
                     f"Codex {stage} invocation timed out after {self._timeout_seconds}s "
                     f"(model={self._model}, reasoning_effort={self._reasoning_effort or 'default'}, "
@@ -404,6 +407,14 @@ def _plain_json(value: object) -> object:
     if isinstance(value, tuple | list):
         return [_plain_json(item) for item in value]
     raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
+def _kill_process_group(process: _Process) -> None:
+    """Kill the isolated CLI session so helper processes cannot outlive a timeout."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _account_map(

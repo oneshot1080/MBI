@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -161,8 +163,17 @@ class _FakeCodexProcess:
 
 
 class _TimedOutCodexProcess(_FakeCodexProcess):
+    pid = 4242
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
     async def communicate(self) -> tuple[bytes, bytes]:
-        raise TimeoutError
+        self.calls += 1
+        if self.calls == 1:
+            raise TimeoutError
+        return b"", b""
 
 
 def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
@@ -184,14 +195,22 @@ def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:
 async def test_timeout_error_identifies_stage_model_and_input_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    process = _TimedOutCodexProcess()
+    killed: list[tuple[int, signal.Signals]] = []
+
     async def fake_exec(*args: str, **kwargs: object) -> _TimedOutCodexProcess:
-        return _TimedOutCodexProcess()
+        return process
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(signal, "SIGKILL", signal.SIGTERM, raising=False)
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append((pid, sig)), raising=False)
     analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna"})
 
     with pytest.raises(AnalysisError, match=r"extract.*gpt-5.6-luna.*input_bytes="):
         await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    assert killed == [(4242, signal.SIGTERM)]
+    assert process.calls == 2
 
 
 @pytest.mark.asyncio

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -181,7 +182,11 @@ class OpencodeCliAnalyzer:
                 async with asyncio.timeout(self._timeout_seconds):
                     stdout, stderr = await process.communicate()
             except TimeoutError as error:
-                process.kill()
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
                 raise AnalysisError("OpenCode invocation timed out") from error
         except OSError as error:
             raise AnalysisError(f"unable to invoke OpenCode: {error}") from error
