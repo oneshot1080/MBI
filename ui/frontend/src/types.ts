@@ -235,6 +235,8 @@ export interface IncidentCard {
   source_message_id: number | null;
   source_url: string | null;
   summary: string;
+  legacy_rule_trace_missing?: boolean;
+  profile_data?: Record<string, any> | null;
 }
 
 export interface RuleEntry {

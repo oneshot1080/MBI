@@ -70,6 +70,13 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
         </span>
       );
     }
+    if (s === 'unknown') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-700/50 text-slate-300 border border-slate-600/30">
+          Chưa xác định
+        </span>
+      );
+    }
     return (
       <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-700/50 text-slate-300 border border-slate-600/30">
         {sev}
@@ -145,7 +152,13 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                 <div className="flex items-center space-x-3">
                   {getSeverityBadge(card.severity)}
                   <span className="text-sm font-bold text-white tracking-wide">
-                    <span>Rules matched: {card.matched_rules.map((rule) => rule.id).join(', ') || 'Chưa có dữ liệu rule'}</span>
+                    {card.legacy_rule_trace_missing ? (
+                      <span className="text-xs text-amber-400 font-normal">
+                        Dữ liệu lịch sử chưa có rule trace
+                      </span>
+                    ) : (
+                      <span>Rules matched: {card.matched_rules.map((rule) => rule.id).join(', ') || 'Chưa có dữ liệu rule'}</span>
+                    )}
                   </span>
                   <span className="text-xs font-mono text-slate-400">
                     ID: {card.incident_id}
@@ -180,39 +193,66 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
 
               {/* Tags Row */}
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                {card.threat_actor && (
-                  <span className="px-2 py-0.5 rounded text-xs bg-rose-500/10 text-rose-300 border border-rose-500/20 font-medium flex items-center space-x-1">
-                    <ShieldAlert className="w-3 h-3" />
-                    <span>Actor: {card.threat_actor}</span>
-                  </span>
+                {activeProfile === 'sni' && card.profile_data ? (
+                  <>
+                    {card.profile_data.service && (
+                      <span className="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-sans">
+                        Dịch vụ: {card.profile_data.service}
+                      </span>
+                    )}
+                    {card.profile_data.symptom && (
+                      <span className="px-2 py-0.5 rounded text-xs bg-sky-500/10 text-sky-300 border border-sky-500/20 font-sans">
+                        Triệu chứng: {card.profile_data.symptom}
+                      </span>
+                    )}
+                    {card.profile_data.scope && (
+                      <span className="px-2 py-0.5 rounded text-xs bg-purple-500/10 text-purple-300 border border-purple-500/20 font-sans">
+                        Phạm vi: {card.profile_data.scope}
+                      </span>
+                    )}
+                    {card.profile_data.reporter && (
+                      <span className="px-2 py-0.5 rounded text-xs bg-slate-500/10 text-slate-300 border border-slate-500/20 font-sans">
+                        Nguồn phản ánh: {card.profile_data.reporter}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {card.threat_actor && (
+                      <span className="px-2 py-0.5 rounded text-xs bg-rose-500/10 text-rose-300 border border-rose-500/20 font-medium flex items-center space-x-1">
+                        <ShieldAlert className="w-3 h-3" />
+                        <span>Actor: {card.threat_actor}</span>
+                      </span>
+                    )}
+
+                    {card.cves?.map((cve) => (
+                      <span
+                        key={cve}
+                        className="px-2 py-0.5 rounded text-xs bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono font-semibold"
+                      >
+                        {cve}
+                      </span>
+                    ))}
+
+                    {card.targets?.map((target) => (
+                      <span
+                        key={target}
+                        className="px-2 py-0.5 rounded text-xs bg-sky-500/10 text-sky-300 border border-sky-500/20 font-sans"
+                      >
+                        Target: {target}
+                      </span>
+                    ))}
+
+                    {card.affected_products?.map((prod) => (
+                      <span
+                        key={prod}
+                        className="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-sans"
+                      >
+                        Product: {prod}
+                      </span>
+                    ))}
+                  </>
                 )}
-
-                {card.cves?.map((cve) => (
-                  <span
-                    key={cve}
-                    className="px-2 py-0.5 rounded text-xs bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono font-semibold"
-                  >
-                    {cve}
-                  </span>
-                ))}
-
-                {card.targets?.map((target) => (
-                  <span
-                    key={target}
-                    className="px-2 py-0.5 rounded text-xs bg-sky-500/10 text-sky-300 border border-sky-500/20 font-sans"
-                  >
-                    Target: {target}
-                  </span>
-                ))}
-
-                {card.affected_products?.map((prod) => (
-                  <span
-                    key={prod}
-                    className="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-sans"
-                  >
-                    Product: {prod}
-                  </span>
-                ))}
               </div>
 
               {/* Evidence / Facts List */}

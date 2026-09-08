@@ -34,6 +34,8 @@ class IncidentCard:
     source_message_id: int | None
     source_url: str | None
     summary: str = ""
+    legacy_rule_trace_missing: bool = False
+    profile_data: dict[str, Any] | None = None
 
 
 def format_source_url(
@@ -466,19 +468,38 @@ def _derive_quick_summary(
 
 
 def _query_source_info(cursor: sqlite3.Cursor, inc_id: str) -> tuple[int | None, str | None]:
-    cursor.execute(
-        """
-        SELECT message_id, canonical_url
-        FROM incident_sources
-        WHERE incident_id = ?
-        ORDER BY message_id DESC
-        LIMIT 1
-        """,
-        (inc_id,),
-    )
-    src_row = cursor.fetchone()
-    msg_id = int(src_row[0]) if src_row else None
-    canon_url = str(src_row[1]) if src_row and src_row[1] else None
+    msg_id = None
+    canon_url = None
+    try:
+        cursor.execute(
+            """
+            SELECT message_id, canonical_url
+            FROM incident_sources
+            WHERE incident_id = ?
+            ORDER BY message_id DESC
+            LIMIT 1
+            """,
+            (inc_id,),
+        )
+        src_row = cursor.fetchone()
+        if src_row:
+            msg_id = int(src_row[0]) if src_row[0] is not None else None
+            canon_url = str(src_row[1]) if src_row[1] else None
+    except sqlite3.Error:
+        pass
+
+    if msg_id is None:
+        try:
+            cursor.execute(
+                "SELECT message_id FROM observations WHERE incident_id = ? ORDER BY message_id DESC LIMIT 1",
+                (inc_id,),
+            )
+            obs_row = cursor.fetchone()
+            if obs_row and obs_row[0] is not None:
+                msg_id = int(obs_row[0])
+        except sqlite3.Error:
+            pass
+
     return msg_id, canon_url
 
 
@@ -611,6 +632,23 @@ def load_incident_cards(
     if not database_path.exists():
         return []
 
+    if source_channel is None:
+        try:
+            from ui._lib.profiles_manager import get_profile, resolve_channel_value
+
+            profile_obj = get_profile(profile_id)
+            prov_file = _resolve_provider_file(_DEFAULT_CONFIG_PATH.parent, profile_obj)
+            if prov_file.exists():
+                import tomllib
+
+                prov_data = tomllib.loads(prov_file.read_text(encoding="utf-8"))
+                raw_channel = prov_data.get("providers", {}).get("telegram", {}).get("source_channel", "")
+                resolved = resolve_channel_value(raw_channel, profile_id)
+                if resolved:
+                    source_channel = resolved
+        except Exception:
+            pass
+
     conn = _connect_sqlite_ro(database_path)
     if not conn:
         return []
@@ -647,20 +685,72 @@ def load_incident_cards(
             rev_count = int(row[6]) if row[6] is not None else 0
 
             obs_features = _query_observation_features(cursor, inc_id)
-            threat_actor, targets, cves, products, evidence_list = _extract_incident_entities(
-                facts, identity_keys=identity_keys, features_list=obs_features
-            )
+            matched_rules = _query_matched_rules(cursor, inc_id)
+            if matched_rules:
+                priorities = [
+                    rule["priority"].strip().upper()
+                    for rule in matched_rules
+                    if rule.get("priority") and rule["priority"].strip().upper() in SEVERITY_ORDER
+                ]
+                severity = min(priorities, key=severity_rank) if priorities else "UNKNOWN"
+                legacy_rule_trace_missing = False
+            else:
+                severity = "UNKNOWN"
+                legacy_rule_trace_missing = True
+
+            profile_data_map: dict[str, Any] | None = None
+            if is_service or profile_id == "sni":
+                for feat in obs_features:
+                    pdata = feat.get("profile_data")
+                    if isinstance(pdata, dict) and pdata:
+                        profile_data_map = pdata
+                        break
+
+                if profile_data_map is not None:
+                    threat_actor = None
+                    cves = ()
+                    services = [
+                        str(f["profile_data"]["service"]).strip()
+                        for f in obs_features
+                        if isinstance(f.get("profile_data"), dict) and f["profile_data"].get("service")
+                    ]
+                    products = tuple(dict.fromkeys(s for s in services if s))
+                    symptoms = [
+                        str(f["profile_data"]["symptom"]).strip()
+                        for f in obs_features
+                        if isinstance(f.get("profile_data"), dict) and f["profile_data"].get("symptom")
+                    ]
+                    targets = tuple(dict.fromkeys(s for s in symptoms if s))
+                    evidence_list = [
+                        str(fact.get("value", "")).strip()
+                        for feat in obs_features
+                        for fact in feat.get("facts", [])
+                        if str(fact.get("value", "")).strip()
+                    ]
+                else:
+                    threat_actor, targets_list, cves_list, products_list, evidence_list = _extract_incident_entities(
+                        facts, identity_keys=identity_keys, features_list=obs_features
+                    )
+                    targets = tuple(targets_list)
+                    cves = tuple(cves_list)
+                    products = tuple(products_list)
+            else:
+                threat_actor, targets_list, cves_list, products_list, evidence_list = _extract_incident_entities(
+                    facts, identity_keys=identity_keys, features_list=obs_features
+                )
+                targets = tuple(targets_list)
+                cves = tuple(cves_list)
+                products = tuple(products_list)
+
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
-            severity = _stored_severity(obs_features) or "UNKNOWN"
-            matched_rules = _query_matched_rules(cursor, inc_id)
             summary = _derive_quick_summary(
                 ", ".join(rule["id"] for rule in matched_rules) or "incident",
                 facts,
                 threat_actor,
-                targets,
-                cves,
-                products,
+                list(targets),
+                list(cves),
+                list(products),
                 is_service=is_service,
                 is_sni=(profile_id == "sni"),
             )
@@ -675,13 +765,15 @@ def load_incident_cards(
                     observation_count=obs_count,
                     revision_count=rev_count,
                     threat_actor=threat_actor,
-                    targets=tuple(targets),
-                    cves=tuple(cves),
-                    affected_products=tuple(products),
+                    targets=targets,
+                    cves=cves,
+                    affected_products=products,
                     evidence_summary=tuple(evidence_list[:5]),
                     source_message_id=msg_id,
                     source_url=direct_url,
                     summary=summary,
+                    legacy_rule_trace_missing=legacy_rule_trace_missing,
+                    profile_data=profile_data_map,
                 )
             )
 

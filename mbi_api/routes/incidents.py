@@ -102,11 +102,16 @@ async def list_incidents(request: Request) -> JSONResponse:
     for c in cards:
         card_dict = asdict(c)
         # Filter by severity
-        if severity_filter and card_dict.get("severity", "").lower() != severity_filter:
-            continue
+        if severity_filter:
+            target_sev = "unknown" if severity_filter in {"unknown", "chưa xác định"} else severity_filter
+            if card_dict.get("severity", "").lower() != target_sev:
+                continue
 
         # Filter by search term
         if search_query:
+            profile_data_text = ""
+            if isinstance(card_dict.get("profile_data"), dict):
+                profile_data_text = " ".join(str(v) for v in card_dict["profile_data"].values())
             searchable_text = " ".join(
                 [
                     card_dict.get("incident_id", ""),
@@ -117,6 +122,7 @@ async def list_incidents(request: Request) -> JSONResponse:
                     " ".join(card_dict.get("targets", ())),
                     " ".join(card_dict.get("cves", ())),
                     " ".join(card_dict.get("affected_products", ())),
+                    profile_data_text,
                 ]
             ).lower()
             if search_query not in searchable_text:

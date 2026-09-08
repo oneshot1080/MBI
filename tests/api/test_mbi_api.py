@@ -590,3 +590,68 @@ async def test_spa_serving(client: AsgiClient) -> None:
     resp_spa = await client.get("/operations")
     assert resp_spa.status_code == 200
     assert "MBI Admin Console" in resp_spa.text or "root" in resp_spa.text
+
+
+@pytest.mark.asyncio
+async def test_list_incidents_endpoint(client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "sni" / "mti-state.sqlite"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE incidents(incident_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, identity_json TEXT NOT NULL, current_facts_json TEXT NOT NULL);
+        CREATE TABLE observations(message_id INTEGER PRIMARY KEY, incident_id TEXT, features_json TEXT NOT NULL, decision TEXT NOT NULL, audit_json TEXT NOT NULL);
+        CREATE TABLE incident_revisions(revision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, observed_at TEXT NOT NULL, material_facts_json TEXT NOT NULL, source_message_id INTEGER NOT NULL);
+        CREATE TABLE incident_sources(incident_id TEXT NOT NULL, message_id INTEGER NOT NULL, canonical_url TEXT, source_role TEXT NOT NULL, PRIMARY KEY(incident_id, message_id));
+        CREATE TABLE rule_policy_snapshots(policy_hash TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
+        CREATE TABLE observation_rule_decisions(message_id INTEGER NOT NULL, rule_id TEXT NOT NULL, incident_id TEXT, policy_hash TEXT NOT NULL, decision_kind TEXT NOT NULL, reason_codes_json TEXT NOT NULL, PRIMARY KEY(message_id, rule_id));
+        """
+    )
+    conn.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-api-1", "general_note", "2026-09-03T10:00:00Z", "2026-09-03T10:00:00Z", "[]", "[]"),
+    )
+    obs_payload = {
+        "profile_data": {
+            "service": "MB Bank App",
+            "symptom": "chậm giao dịch",
+            "scope": "multiple_users",
+            "reporter": "User",
+        }
+    }
+    conn.execute(
+        "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+        (1, "inc-api-1", json.dumps(obs_payload), "new_incident", "{}"),
+    )
+    rule_snapshot = {
+        "rules": [
+            {"id": "transaction-failure-high", "priority": "high", "description": "Lỗi giao dịch"}
+        ]
+    }
+    conn.execute(
+        "INSERT INTO rule_policy_snapshots VALUES (?, ?)",
+        ("hash-rule", json.dumps(rule_snapshot)),
+    )
+    conn.execute(
+        "INSERT INTO observation_rule_decisions VALUES (?, ?, ?, ?, ?, ?)",
+        (1, "transaction-failure-high", "inc-api-1", "hash-rule", "new_incident", "[]"),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _pid: db_path)
+
+    resp = await client.get("/api/profiles/sni/incidents")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["profile_id"] == "sni"
+    assert len(data["incidents"]) == 1
+    inc = data["incidents"][0]
+    assert inc["incident_id"] == "inc-api-1"
+    assert inc["severity"] == "HIGH"
+    assert inc["legacy_rule_trace_missing"] is False
+    assert inc["affected_products"] == ["MB Bank App"]
+    assert inc["targets"] == ["chậm giao dịch"]
+    assert inc["profile_data"]["service"] == "MB Bank App"
