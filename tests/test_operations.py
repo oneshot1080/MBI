@@ -292,6 +292,25 @@ def test_deploy_stops_before_backup_migration_readiness_then_start() -> None:
     assert "apply_staged_plan none migrate" in sync_body
 
 
+def test_deploy_backup_state_captures_sqlite_before_deploy() -> None:
+    deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    backup_body = deploy.split("backup_state() {", 1)[1].split("\n}", 1)[0]
+
+    assert "state-before-deploy-" in backup_body
+    assert "state-sqlite-before-deploy-" in backup_body
+    assert '[ -f "$STATE_DIR/mti-state.sqlite" ]' in backup_body
+    assert '[ -f "$STATE_DIR/mti-state.sqlite-wal" ]' in backup_body
+    assert '[ -f "$STATE_DIR/sni/mti-state.sqlite" ]' in backup_body
+    # Legacy contract unchanged: rollback source stays the main archive.
+    assert "BACKUP_ARCHIVE=$backup_path" in backup_body
+    positions = [
+        backup_body.index('tar -C "$STATE_DIR" -czf "$backup_path"'),
+        backup_body.index("state-sqlite-before-deploy-"),
+        backup_body.index("BACKUP_ARCHIVE=$backup_path"),
+    ]
+    assert positions == sorted(positions)
+
+
 def _write_fake_python(path: Path) -> None:
     path.write_text(
         "#!/bin/sh\n"

@@ -245,6 +245,18 @@ backup_state() {
     tar -C "$STATE_DIR" -czf "$backup_path" "$@"
     chgrp "$SERVICE_USER" "$backup_path" 2>/dev/null || :
     chmod 0640 "$backup_path"
+    sqlite_backup_path=$BACKUP_DIR/state-sqlite-before-deploy-$backup_stamp.tgz
+    sqlite_files=""
+    [ -f "$STATE_DIR/mti-state.sqlite" ] && sqlite_files="$sqlite_files mti-state.sqlite"
+    [ -f "$STATE_DIR/mti-state.sqlite-wal" ] && sqlite_files="$sqlite_files mti-state.sqlite-wal"
+    [ -f "$STATE_DIR/sni/mti-state.sqlite" ] && sqlite_files="$sqlite_files sni/mti-state.sqlite"
+    if [ -n "$sqlite_files" ]; then
+        # shellcheck disable=SC2086
+        tar -C "$STATE_DIR" -czf "$sqlite_backup_path" $sqlite_files
+        chgrp "$SERVICE_USER" "$sqlite_backup_path" 2>/dev/null || :
+        chmod 0640 "$sqlite_backup_path"
+        echo "SQLite backup created: $sqlite_backup_path"
+    fi
     BACKUP_ARCHIVE=$backup_path
     echo "State backup created: $backup_path"
 }
