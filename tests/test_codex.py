@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 
-from mbi.adapters.analysis.codex import RetryingAnalysisBackend
+from mbi.adapters.analysis.codex import CodexCliAnalyzer, RetryingAnalysisBackend
 from mbi.application.analysis_pipeline import ExtractionCall
 from mbi.application.stages import MessageChunk
+from mbi.configuration.models import ResilienceConfig
 from mbi.domain.models import AnalysisPolicy
 from mbi.errors import AnalysisError
 
@@ -74,3 +76,57 @@ def test_normalize_extraction_reconciles_matched_without_rule_ids():
     assert accounts[2]["message_id"] == 103
     assert accounts[2]["disposition"] == "matched"
     assert accounts[2]["matched_rule_ids"] == ["valid-rule"]
+
+
+def test_child_environment_keeps_proxy_vars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    analyzer = CodexCliAnalyzer(
+        {"binary": "codex", "model": "gpt-5"},
+        ResilienceConfig(
+            codex_timeout_seconds=60,
+            codex_max_attempts=2,
+            delivery_max_attempts=1,
+            delivery_retry_delay_seconds=0.0,
+        ),
+    )
+    child_env = analyzer._child_environment()
+    assert child_env["HTTPS_PROXY"] == "http://proxy:8080"
+    assert child_env["NO_PROXY"] == "localhost"
+
+
+@pytest.mark.asyncio
+async def test_retry_backoff_between_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FlakyTransport:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def extract(self, call: ExtractionCall, artifacts: Path) -> dict[str, object]:
+            self.calls += 1
+            if self.calls == 1:
+                raise AnalysisError("temporary transport failure")
+            return {"accounts": []}
+
+        async def synthesize(self, call, artifacts: Path) -> dict[str, object]:
+            return {}
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    transport = FlakyTransport()
+    backend = RetryingAnalysisBackend(transport, attempts=2)
+
+    payload = await backend.extract(
+        ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path
+    )
+
+    assert payload == {"accounts": []}
+    assert transport.calls == 2
+    assert sleeps == [2.0]

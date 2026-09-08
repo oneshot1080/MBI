@@ -22,7 +22,19 @@ from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
 
-_ENV_ALLOWLIST = ("PATH", "HOME", "CODEX_HOME", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE")
+_ENV_ALLOWLIST = (
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "CODEX_CA_CERTIFICATE",
+    "SSL_CERT_FILE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
 _SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
 _STDERR_LIMIT = 2_000
 
@@ -312,11 +324,13 @@ class RetryingAnalysisBackend:
 
     async def _retry(self, operation: Callable[[], Awaitable[JsonObject]]) -> JsonObject:
         failure: AnalysisError | None = None
-        for _ in range(self._attempts):
+        for attempt in range(self._attempts):
             try:
                 return await operation()
             except AnalysisError as error:
                 failure = error
+                if attempt + 1 < self._attempts:
+                    await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
         assert failure is not None
         raise AnalysisError(f"Codex failed after {self._attempts} attempts: {failure}") from failure
 
