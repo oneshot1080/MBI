@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -287,7 +288,8 @@ class RunDigest:
         extracted: list[tuple[object, AnalysisPolicy]] = []
         observations: list[ObservationFeatures] = []
         policies_by_message: dict[int, AnalysisPolicy] = {}
-        for index, chunk in enumerate(chunks):
+
+        async def extract_chunk(index: int, chunk: object) -> tuple[object, AnalysisPolicy]:
             policy = request.policy_loader(index) if request.policy_loader is not None else request.policy
             batch_dir = run_dir / f"extract-{index:04d}"
             batch_dir.mkdir(parents=True, exist_ok=True)
@@ -298,7 +300,10 @@ class RunDigest:
             result = await dependencies.analyzer.extract(
                 chunk, policy, batch_dir
             )
-            extracted.append((result, policy))
+            return result, policy
+
+        extracted.extend(await asyncio.gather(*(extract_chunk(index, chunk) for index, chunk in enumerate(chunks))))
+        for result, policy in extracted:
             observations.extend(getattr(result, "observations", ()))
             if request.policy_loader is not None:
                 for observation in getattr(result, "observations", ()):
