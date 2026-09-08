@@ -20,7 +20,23 @@ class FilesystemReportAdapter:
         return path
 
     def prune(self) -> None:
-        cutoff = __import__("time").time() - self.retention_days * 86400
-        for path in self.report_dir.glob("mti-digest_*.md"):
-            if path.stat().st_mtime < cutoff:
-                path.unlink()
+        import shutil
+        import time
+        cutoff = time.time() - self.retention_days * 86400
+        for path in self.report_dir.glob("*.md"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
+        runs_dir = self.report_dir / ".runs"
+        if runs_dir.is_dir():
+            for child in runs_dir.iterdir():
+                try:
+                    if child.stat().st_mtime < cutoff:
+                        if child.is_dir() and not child.is_symlink():
+                            shutil.rmtree(child, ignore_errors=True)
+                        else:
+                            child.unlink(missing_ok=True)
+                except OSError:
+                    continue

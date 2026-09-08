@@ -278,6 +278,36 @@ def test_enforce_mode_renders_authoritative_confirmation_as_one_line():
     assert report.counters.authoritative_confirmations == 1
 
 
+def test_prune_old_runs(tmp_path):
+    import os
+    import time
+
+    from mbi.adapters.report.filesystem import FilesystemReportAdapter
+
+    adapter = FilesystemReportAdapter(tmp_path, retention_days=30)
+    runs_dir = tmp_path / ".runs"
+    old_dir = runs_dir / "mti-old"
+    old_dir.mkdir(parents=True)
+    old_file = old_dir / "input.json"
+    old_file.write_text("{}", encoding="utf-8")
+    new_dir = runs_dir / "mti-new"
+    new_dir.mkdir(parents=True)
+    new_file = new_dir / "input.json"
+    new_file.write_text("{}", encoding="utf-8")
+    fresh_report = tmp_path / "mti-digest_new.md"
+    fresh_report.write_text("new", encoding="utf-8")
+
+    old_mtime = time.time() - 31 * 86400
+    os.utime(old_file, (old_mtime, old_mtime))
+    os.utime(old_dir, (old_mtime, old_mtime))
+
+    adapter.prune()
+
+    assert not old_dir.exists()
+    assert fresh_report.exists()
+    assert new_file.exists()
+
+
 def test_enforce_mode_keeps_only_material_delta_with_incident_reference():
     decision = IncidentDecision(
         kind="material_update",
