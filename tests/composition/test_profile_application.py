@@ -17,6 +17,7 @@ ENV = {
     "MBI_TELEGRAM_BOT_TOKEN": "token",
     "EXAMPLE_DESTINATION_CHAT": "-1",
     "MBI_CODEX_BIN": "/usr/bin/codex",
+    "MTI_OPENCODE_BIN": "/usr/bin/opencode",
 }
 
 

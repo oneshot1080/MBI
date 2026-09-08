@@ -163,3 +163,43 @@ def test_child_environment_drops_secrets(tmp_path: Path, monkeypatch: pytest.Mon
     assert child_env["HTTPS_PROXY"] == "http://proxy:8080"
     assert "MTI_BOT_TOKEN" not in child_env
     assert "HOME" in child_env or "PATH" in child_env
+
+
+def test_builtin_registry_resolves_opencode_without_breaking_codex() -> None:
+    from mbi.composition.builtins import create_builtin_registry
+
+    registry = create_builtin_registry()
+
+    assert "opencode" in registry.analyzers.names()
+    assert "codex" in registry.analyzers.names()
+
+
+def test_opencode_adapter_exposes_analyzer_contract() -> None:
+    from mbi.adapters.analysis.opencode import OpencodeAnalysisAdapter
+
+    adapter = OpencodeAnalysisAdapter(
+        {"binary": "opencode", "model": "opencode/mimo-v2.5-free"},
+        _resilience(),
+        Path("/tmp/work"),
+    )
+
+    assert hasattr(adapter, "extract")
+    assert hasattr(adapter, "synthesize")
+
+
+def test_retry_backend_uses_custom_label() -> None:
+    from mbi.adapters.analysis.codex import RetryingAnalysisBackend
+
+    class AlwaysFail:
+        async def extract(self, call, artifacts: Path) -> dict[str, object]:
+            raise AnalysisError("down")
+
+        async def synthesize(self, call, artifacts: Path) -> dict[str, object]:
+            raise AnalysisError("down")
+
+    backend = RetryingAnalysisBackend(AlwaysFail(), attempts=1, label="OpenCode")
+
+    with pytest.raises(AnalysisError, match="OpenCode failed after 1 attempt"):
+        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+            backend.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), Path("/tmp"))
+        )

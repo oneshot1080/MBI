@@ -11,12 +11,15 @@ from copy import deepcopy
 from pathlib import Path
 from typing import cast
 
+from mbi.adapters.analysis.codex import RetryingAnalysisBackend
 from mbi.application.analysis_pipeline import (
+    AnalysisPipeline,
     ExtractionCall,
     SynthesisCall,
 )
 from mbi.application.stages import JsonObject, canonical_message_json
 from mbi.configuration.models import ResilienceSettings
+from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult
 from mbi.errors import AnalysisError, ConfigError
 
 _DEFAULT_MODEL = "opencode/mimo-v2.5-free"
@@ -334,7 +337,46 @@ def _redact(value: str) -> str:
     return re.sub(_SECRET_NAME_PATTERN, "[REDACTED]", value)
 
 
+class OpencodeAnalysisAdapter:
+    """Composition-facing analyzer assembled from a transport and generic pipeline."""
+
+    def __init__(
+        self,
+        settings: Mapping[str, object],
+        resilience: ResilienceSettings,
+        _work_directory: Path,
+    ) -> None:
+        self._pipeline = AnalysisPipeline(
+            RetryingAnalysisBackend(
+                OpencodeCliAnalyzer(settings, resilience), resilience.codex_max_attempts,
+                label="OpenCode",
+            )
+        )
+
+    async def extract(
+        self, chunk: "MessageChunk", policy: AnalysisPolicy, run_dir: Path
+    ) -> ChunkResult:
+        return await self._pipeline.extract(chunk, policy, run_dir)
+
+    async def synthesize(
+        self,
+        chunks: tuple[ChunkResult, ...],
+        policy: AnalysisPolicy,
+        expected_message_ids: frozenset[int],
+        run_dir: Path,
+        *,
+        source_links: Mapping[int, str | None],
+    ) -> AnalysisResult:
+        return await self._pipeline.synthesize(
+            chunks, policy, expected_message_ids, run_dir, source_links=source_links
+        )
+
+
+from mbi.application.stages import MessageChunk  # noqa: E402
+
+
 __all__ = [
+    "OpencodeAnalysisAdapter",
     "OpencodeCliAnalyzer",
     "_collect_text",
     "_extract_json",

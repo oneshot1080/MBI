@@ -95,6 +95,7 @@ def test_neutral_profile_template_is_complete(tmp_path: Path) -> None:
         "MBI_TELEGRAM_BOT_TOKEN": "token",
         "EXAMPLE_DESTINATION_CHAT": "-1",
         "MBI_CODEX_BIN": "/usr/bin/codex",
+        "MTI_OPENCODE_BIN": "/usr/bin/opencode",
     }
 
     config = load_profile_config(profile_dir, environment)

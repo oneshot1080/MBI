@@ -65,6 +65,7 @@ _ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
     "providers.telegram.bot_token": ("MTI_BOT_TOKEN",),
     "providers.telegram.destination_chat": ("MTI_DESTINATION_CHAT", "SNI_DESTINATION_CHAT"),
     "providers.codex.binary": ("MTI_CODEX_BIN",),
+    "providers.opencode.binary": ("MTI_OPENCODE_BIN",),
 }
 _DAYS = {
     name: index
@@ -430,7 +431,7 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
     }
     allowed = {
         "source": {"telegram"},
-        "analyzer": {"codex"},
+        "analyzer": {"codex", "opencode"},
         "renderer": {"markdown"},
         "publisher": {"telegram"},
         "state_store": {"filesystem", "sqlite"},

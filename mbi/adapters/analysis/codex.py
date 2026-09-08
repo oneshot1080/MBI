@@ -314,9 +314,10 @@ class CodexCliAnalyzer:
 class RetryingAnalysisBackend:
     """Apply the configured retry policy outside an LLM transport adapter."""
 
-    def __init__(self, backend: AnalysisBackend, attempts: int) -> None:
+    def __init__(self, backend: AnalysisBackend, attempts: int, *, label: str = "Codex") -> None:
         self._backend = backend
         self._attempts = max(1, attempts)
+        self._label = label
 
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
         return await self._retry(lambda: self._backend.extract(call, artifacts))
@@ -334,7 +335,7 @@ class RetryingAnalysisBackend:
                 if attempt + 1 < self._attempts:
                     await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
         assert failure is not None
-        raise AnalysisError(f"Codex failed after {self._attempts} attempts: {failure}") from failure
+        raise AnalysisError(f"{self._label} failed after {self._attempts} attempts: {failure}") from failure
 
 
 class CodexAnalysisAdapter:
