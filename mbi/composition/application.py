@@ -222,6 +222,7 @@ class Application:
             lock_path=self._state_dir / "run.lock",
             retention_days=self.config.retention.report_days,
             dry_run=dry_run,
+            emit_batch_report=self.config.pipeline.emit_batch_report,
             incident_mode=self.config.incidents.mode,
             policy_loader=self._policy_loader,
         )
@@ -243,6 +244,10 @@ class Application:
                     self.config.incidents,
                     {rule.id: rule.dedup for rule in self.config.rules.rules},
                     self.config.bundle_hash,
+                    frozenset(
+                        rule.id for rule in self.config.rules.rules
+                        if rule.attention == "focus" and rule.exclusive
+                    ),
                 ) if operational_store is not None else None
             ),
         )
@@ -347,6 +352,8 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
                     "authoritative_sources": rule.dedup.authoritative_sources,
                 }),
                 MappingProxyType(dict(rule.admission)),
+                rule.attention,
+                rule.exclusive,
             )
             for rule in config.rules.rules
             if rule.enabled

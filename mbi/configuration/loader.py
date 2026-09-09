@@ -26,6 +26,7 @@ from .models import (
     DispatchPolicy,
     IncidentMode,
     IncidentPolicyConfig,
+    IncidentSummaryConfig,
     PipelineConfig,
     ProductionConfig,
     ProfileConfig,
@@ -444,10 +445,11 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
 
 
 def _pipeline(raw: Mapping[str, Any]) -> PipelineConfig:
-    _unknown("pipeline", raw, {"messages_per_batch", "max_characters"})
+    _unknown("pipeline", raw, {"messages_per_batch", "max_characters", "emit_batch_report"})
     return PipelineConfig(
         _positive_int(raw, "messages_per_batch", "pipeline.messages_per_batch"),
         _positive_int(raw, "max_characters", "pipeline.max_characters"),
+        _bool(raw, "emit_batch_report", "pipeline.emit_batch_report") if "emit_batch_report" in raw else True,
     )
 
 
@@ -501,7 +503,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         _unknown(
             path,
             item,
-            {"id", "enabled", "priority", "description", "criteria", "dedup", "admission"},
+            {"id", "enabled", "priority", "description", "criteria", "dedup", "admission", "attention", "exclusive"},
         )
         rule_id = _string(item, "id", f"{path}.id")
         if rule_id in seen:
@@ -517,6 +519,14 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
             raise ConfigValueError(f"{path}.criteria must contain JSON-compatible values")
         dedup = _dedup(item.get("dedup", {}), f"{path}.dedup")
         admission = _admission(item.get("admission", {}), f"{path}.admission")
+        attention = item.get("attention", "standard")
+        if attention not in {"standard", "focus"}:
+            raise ConfigValueError(f"{path}.attention must be standard or focus")
+        exclusive = item.get("exclusive", False)
+        if not isinstance(exclusive, bool):
+            raise ConfigValueError(f"{path}.exclusive must be boolean")
+        if exclusive and attention != "focus":
+            raise ConfigValueError(f"{path}.exclusive requires focus attention")
         result.append(
             RuleDefinition(
                 rule_id,
@@ -526,6 +536,8 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
                 _freeze(criteria),
                 dedup,
                 admission,
+                cast(Any, attention),
+                exclusive,
             )
         )
     catalogs = raw.get("catalogs", {})
@@ -594,6 +606,7 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
             "identity_threshold",
             "duplicate_threshold",
             "entity_aliases",
+            "summary",
         },
     )
     mode = _string(raw, "mode", "incidents.mode")
@@ -618,11 +631,22 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
             )
         entity_aliases[canonical_alias] = canonical_target
     _validate_aliases(entity_aliases)
+    summary_raw = raw.get("summary", {"enabled": False, "daily_at": "13:00", "destination": "admin_console"})
+    if not isinstance(summary_raw, dict):
+        raise ConfigValueError("incidents.summary must be a table")
+    _unknown("incidents.summary", summary_raw, {"enabled", "daily_at", "destination"})
+    enabled = summary_raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigValueError("incidents.summary.enabled must be boolean")
+    destination = summary_raw.get("destination", "admin_console")
+    if destination != "admin_console":
+        raise ConfigValueError("incidents.summary.destination must be admin_console")
     return IncidentPolicyConfig(
         mode=cast(IncidentMode, mode),
         identity_threshold=_threshold(raw, "identity_threshold", "incidents.identity_threshold"),
         duplicate_threshold=_threshold(raw, "duplicate_threshold", "incidents.duplicate_threshold"),
         entity_aliases=entity_aliases,
+        summary=IncidentSummaryConfig(enabled, _time(summary_raw, "daily_at", "incidents.summary.daily_at"), destination),
     )
 
 

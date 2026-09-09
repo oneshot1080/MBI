@@ -110,6 +110,7 @@ class RunDigestRequest:
     retention_days: int
     messages: tuple[Message, ...] | None = None
     dry_run: bool = False
+    emit_batch_report: bool = True
     pipeline_version: str = "0.1.0"
     incident_mode: str = "shadow"
     policy_loader: Callable[[int], AnalysisPolicy] | None = None
@@ -147,7 +148,11 @@ class RunDigest:
             )
             dependencies.manifests.write_manifest(manifest)
             try:
-                if dependencies.outbox is not None and not request.dry_run:
+                if (
+                    request.emit_batch_report
+                    and dependencies.outbox is not None
+                    and not request.dry_run
+                ):
                     await OutboxDispatcher(dependencies.outbox, dependencies.publisher).drain()
                 messages = (
                     _ordered(request.messages)
@@ -184,6 +189,28 @@ class RunDigest:
                     completed_at=_aware(dependencies.clock()),
                 )
                 dependencies.manifests.write_manifest(manifest)
+                if not request.emit_batch_report:
+                    if request.dry_run:
+                        finished = replace(
+                            manifest, status="dry_run", completed_at=_aware(dependencies.clock())
+                        )
+                        dependencies.manifests.write_manifest(finished)
+                        return RunOutcome(
+                            "dry_run", run_id, checkpoint=messages[-1].id,
+                            incident_counts=incident_counts,
+                        )
+                    if dependencies.operational_store is not None:
+                        return await self._execute_unified(
+                            manifest, run_id, None, None, messages, plans, incident_counts,
+                            started_at, request.policy, policies_by_message, dependencies,
+                        )
+                    committed = dependencies.checkpoints.commit(Checkpoint(messages[-1].id))
+                    finished = replace(
+                        manifest, status="committed", completed_at=_aware(dependencies.clock())
+                    )
+                    dependencies.manifests.write_manifest(finished)
+                    return RunOutcome("committed", run_id, checkpoint=committed.last_processed_message_id,
+                                      incident_counts=incident_counts)
                 report = dependencies.renderer.render(
                     analysis,
                     ReportContext(
@@ -316,10 +343,13 @@ class RunDigest:
             expected_ids = frozenset(
                 message_id for result in results for message_id in getattr(result, "message_ids", ())
             )
-            analyses.append(await dependencies.analyzer.synthesize(
-                tuple(results), policy, expected_ids, run_dir / "synthesize" / policy.rules_hash,
-                source_links={item.id: item.url for item in messages if item.id in expected_ids},
-            ))
+            if request.emit_batch_report:
+                analyses.append(await dependencies.analyzer.synthesize(
+                    tuple(results), policy, expected_ids, run_dir / "synthesize" / policy.rules_hash,
+                    source_links={item.id: item.url for item in messages if item.id in expected_ids},
+                ))
+            else:
+                analyses.append(AnalysisResult((), "", processed_message_ids=tuple(sorted(expected_ids))))
         analysis = _merge_analysis_results(tuple(analyses))
         return analysis, len(chunks), tuple(observations), policies_by_message
 
@@ -469,8 +499,8 @@ class RunDigest:
         self,
         manifest: RunManifest,
         run_id: str,
-        report: RenderedReport,
-        report_path: Path,
+        report: RenderedReport | None,
+        report_path: Path | None,
         messages: tuple[Message, ...],
         plans: tuple[IncidentMutationPlan, ...],
         incident_counts: IncidentCounts,
@@ -501,13 +531,21 @@ class RunDigest:
             unit_of_work.runs.put(
                 replace(
                     manifest,
-                    status="rendered",
-                    artifact_id=report_path.name,
+                    status="rendered" if report_path is not None else "committed",
+                    artifact_id=report_path.name if report_path is not None else None,
                     completed_at=_aware(dependencies.clock()),
                 )
             )
-            item = self._enqueue_report(unit_of_work, run_id, report, report_path, started_at)
+            item = (
+                self._enqueue_report(unit_of_work, run_id, report, report_path, started_at)
+                if report is not None and report_path is not None else None
+            )
             unit_of_work.commit()
+        if item is None:
+            finished = replace(manifest, status="committed", completed_at=_aware(dependencies.clock()))
+            dependencies.manifests.write_manifest(finished)
+            return RunOutcome("committed", run_id, checkpoint=messages[-1].id,
+                              incident_counts=incident_counts)
         await OutboxDispatcher(store.outbox, dependencies.publisher).drain()
         current = store.outbox.get(item.delivery_id)
         if (

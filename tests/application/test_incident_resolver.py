@@ -200,6 +200,29 @@ def test_resolve_rules_keeps_distinct_rule_owned_incidents() -> None:
     ]
 
 
+def test_exclusive_focus_rule_owns_one_incident_but_keeps_all_matches() -> None:
+    features = replace(_features(78, identifiers=("CVE-2026-0078",)), matched_rule_ids=("default", "focus"), identity_by_rule={
+        "default": {"identifiers": "CVE-2026-0078"},
+        "focus": {"identifiers": "CVE-2026-0078"},
+    })
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "default": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
+            "focus": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
+        },
+        "rules",
+        exclusive_rules=frozenset({"focus"}),
+    )
+
+    plans = resolver.resolve_rules(features, {"default": (), "focus": ()}, OBSERVED_AT)
+
+    assert len(plans) == 1
+    assert plans[0].incident is not None
+    assert tuple(item.rule_id for item in plans[0].rule_decisions) == ("default", "focus")
+    assert {item.incident_id for item in plans[0].rule_decisions} == {plans[0].incident.incident_id}
+
+
 def test_aggregate_never_suppresses_when_any_rule_is_uncertain() -> None:
     duplicate = _resolver().resolve(_features(80, identifiers=("CVE-2026-0080",)), (_incident("inc-80", identity_keys=("CVE-2026-0080",)),), OBSERVED_AT)
     uncertain = replace(duplicate, decision=replace(duplicate.decision, kind="uncertain", incident_id=None))

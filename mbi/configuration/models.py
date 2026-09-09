@@ -16,6 +16,7 @@ RuntimeMode = Literal["triggered", "realtime"]
 ScheduleType = Literal["structured", "raw_calendar"]
 DispatchPolicy = Literal["immediate", "micro_batch"]
 IncidentMode = Literal["shadow", "enforce"]
+RuleAttention = Literal["standard", "focus"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,7 @@ class ComponentConfig:
 class PipelineConfig:
     messages_per_batch: int
     max_characters: int
+    emit_batch_report: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +120,8 @@ class RuleDefinition:
     criteria: Mapping[str, object]
     dedup: DedupPolicy
     admission: Mapping[str, tuple[str, ...]] = MappingProxyType({})
+    attention: RuleAttention = "standard"
+    exclusive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,9 +152,12 @@ class IncidentPolicyConfig:
     identity_threshold: float
     duplicate_threshold: float
     entity_aliases: Mapping[str, str]
+    summary: "IncidentSummaryConfig | None" = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "entity_aliases", MappingProxyType(dict(self.entity_aliases)))
+        if self.summary is None:
+            object.__setattr__(self, "summary", IncidentSummaryConfig(False, time(13, 0), "admin_console"))
 
     @classmethod
     def defaults(cls) -> IncidentPolicyConfig:
@@ -160,6 +167,13 @@ class IncidentPolicyConfig:
             duplicate_threshold=0.98,
             entity_aliases=MappingProxyType({}),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentSummaryConfig:
+    enabled: bool
+    daily_at: time
+    destination: Literal["admin_console"]
 
 
 @dataclass(frozen=True, slots=True)
