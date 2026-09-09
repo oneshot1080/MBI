@@ -5,7 +5,7 @@
 
 [service]
 # @doc: Chế độ hoạt động của service ('triggered': quét định kỳ theo batch/cron; 'realtime': daemon chạy thường trực bắt tin tức thời).
-mode = "triggered"
+mode = "realtime"
 
 # @doc: Múi giờ chuẩn dùng để tính toán lịch chạy và đóng dấu thời gian báo cáo (ví dụ: 'Asia/Ho_Chi_Minh').
 timezone = "Asia/Ho_Chi_Minh"
