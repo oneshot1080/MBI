@@ -252,6 +252,55 @@ def test_v3_upgrade_repairs_observation_foreign_key_left_by_released_v1_upgrade(
     assert violations == []
 
 
+def test_v4_upgrade_merges_rule_owned_incidents_for_one_observation(tmp_path: Path) -> None:
+    path = tmp_path / "rule-owned.sqlite"
+    SQLiteOperationalStore(path).initialize()
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            "INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+            (
+                ("inc-200365-transaction", "2026-09-09T10:01:06Z", "2026-09-09T10:01:06Z", '["MB Bank App"]', "[]"),
+                ("inc-200365-complaint", "2026-09-09T10:01:06Z", "2026-09-09T10:01:06Z", '["MB Bank App"]', "[]"),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+            (200365, "inc-200365-transaction", "{}", "new_incident", "{}"),
+        )
+        connection.executemany(
+            "INSERT INTO incident_sources VALUES (?, ?, ?, ?)",
+            (
+                ("inc-200365-transaction", 200365, "https://t.me/c/1/200365", "customer"),
+                ("inc-200365-complaint", 200365, "https://t.me/c/1/200365", "customer"),
+            ),
+        )
+        connection.execute("INSERT INTO rule_policy_snapshots VALUES (?, ?)", ("rules", "{}"))
+        connection.executemany(
+            "INSERT INTO observation_rule_decisions VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                (200365, "transaction-failure-high", "inc-200365-transaction", "rules", "new_incident", "[]"),
+                (200365, "customer-complaint-high", "inc-200365-complaint", "rules", "new_incident", "[]"),
+            ),
+        )
+        connection.executemany(
+            "INSERT INTO incident_rule_state VALUES (?, ?, ?, ?, ?)",
+            (
+                ("inc-200365-transaction", "transaction-failure-high", "2026-09-09T10:01:06Z", "2026-09-09T10:01:06Z", "{}"),
+                ("inc-200365-complaint", "customer-complaint-high", "2026-09-09T10:01:06Z", "2026-09-09T10:01:06Z", "{}"),
+            ),
+        )
+        connection.execute("UPDATE schema_metadata SET version = 4")
+
+    SQLiteOperationalStore(path).initialize()
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT incident_id FROM incidents").fetchall() == [("inc-200365-transaction",)]
+        assert connection.execute("SELECT incident_id FROM observations WHERE message_id = 200365").fetchone() == ("inc-200365-transaction",)
+        assert connection.execute("SELECT incident_id FROM incident_sources").fetchall() == [("inc-200365-transaction",)]
+        assert connection.execute("SELECT DISTINCT incident_id FROM observation_rule_decisions").fetchall() == [("inc-200365-transaction",)]
+        assert connection.execute("SELECT COUNT(*) FROM incident_rule_state WHERE incident_id = 'inc-200365-transaction'").fetchone() == (2,)
+
+
 def _outbox(delivery_id: str, run_id: str) -> DeliveryOutboxItem:
     return DeliveryOutboxItem(
         delivery_id=delivery_id,
@@ -303,7 +352,7 @@ def test_initialize_records_schema_version_one_and_enforces_it(tmp_path: Path) -
     finally:
         connection.close()
     assert row == (SCHEMA_VERSION,)
-    assert SCHEMA_VERSION == 4
+    assert SCHEMA_VERSION == 5
 
     foreign_connection = sqlite3.connect(path)
     try:

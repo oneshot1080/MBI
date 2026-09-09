@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 from mbi.application.incidents import IncidentResolver
 from mbi.application.run_digest import RunDigest
@@ -184,7 +184,7 @@ def test_resolver_decisions_are_deterministic_no_candidate() -> None:
     assert _resolve_fixture("no_candidate").decision.kind == "new_incident"
 
 
-def test_resolve_rules_keeps_distinct_rule_owned_incidents() -> None:
+def test_resolve_rules_creates_one_incident_for_multiple_matched_rules() -> None:
     features = _features(77, identifiers=("CVE-2026-0077",))
     features = replace(features, matched_rule_ids=("default", "second"), identity_by_rule={
         "default": {"identifiers": "CVE-2026-0077"},
@@ -195,9 +195,11 @@ def test_resolve_rules_keeps_distinct_rule_owned_incidents() -> None:
         "second": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
     }, "rules")
     plans = resolver.resolve_rules(features, {"default": (), "second": ()}, OBSERVED_AT)
-    assert [plan.incident.incident_id for plan in plans if plan.incident is not None] == [
-        "inc-000077-default", "inc-000077-second"
-    ]
+
+    assert len(plans) == 1
+    assert plans[0].incident is not None
+    assert tuple(item.rule_id for item in plans[0].rule_decisions) == ("default", "second")
+    assert {item.incident_id for item in plans[0].rule_decisions} == {plans[0].incident.incident_id}
 
 
 def test_exclusive_focus_rule_owns_one_incident_but_keeps_all_matches() -> None:

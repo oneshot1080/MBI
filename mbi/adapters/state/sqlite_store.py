@@ -779,6 +779,8 @@ class SQLiteOperationalStore:
                         self._upgrade_v2(connection)
                     elif version is not None and int(version[0]) == 3:
                         self._upgrade_v3(connection)
+                    elif version is not None and int(version[0]) == 4:
+                        self._upgrade_v4(connection)
                     else:
                         self._verify_schema_version(connection)
                     self._backfill_rule_state()
@@ -826,13 +828,15 @@ class SQLiteOperationalStore:
                 connection.execute(statement)
             connection.execute("CREATE INDEX incident_last_seen ON incidents(last_seen_at)")
             connection.execute("CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at)")
-            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("UPDATE schema_metadata SET version = 3")
             connection.execute("COMMIT")
             connection.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error as error:
             connection.execute("ROLLBACK")
             connection.execute("PRAGMA foreign_keys = ON")
             raise StateError(f"schema migration v1 to v{SCHEMA_VERSION} failed: {error}") from error
+
+        SQLiteOperationalStore._upgrade_v3(connection)
 
     @staticmethod
     def _upgrade_v2(connection: sqlite3.Connection) -> None:
@@ -864,13 +868,79 @@ class SQLiteOperationalStore:
                 connection.execute(f"DROP TABLE {original}")
                 connection.execute(f"ALTER TABLE {temporary} RENAME TO {original}")
             connection.execute("CREATE INDEX observation_incident ON observations(incident_id)")
-            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("UPDATE schema_metadata SET version = 4")
             connection.execute("COMMIT")
             connection.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error as error:
             connection.execute("ROLLBACK")
             connection.execute("PRAGMA foreign_keys = ON")
             raise StateError(f"schema migration v3 to v{SCHEMA_VERSION} failed: {error}") from error
+
+        SQLiteOperationalStore._upgrade_v4(connection)
+
+    @staticmethod
+    def _upgrade_v4(connection: sqlite3.Connection) -> None:
+        """Merge old rule-owned copies of the same Telegram observation."""
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            message_ids = connection.execute(
+                """SELECT message_id FROM incident_sources
+                   GROUP BY message_id HAVING COUNT(DISTINCT incident_id) > 1"""
+            ).fetchall()
+            for (message_id,) in message_ids:
+                incident_ids = tuple(row[0] for row in connection.execute(
+                    "SELECT incident_id FROM incident_sources WHERE message_id = ? ORDER BY incident_id",
+                    (message_id,),
+                ))
+                observed = connection.execute(
+                    "SELECT incident_id FROM observations WHERE message_id = ?", (message_id,)
+                ).fetchone()
+                canonical = observed[0] if observed is not None and observed[0] in incident_ids else incident_ids[0]
+                duplicates = tuple(item for item in incident_ids if item != canonical)
+                first_seen_at, last_seen_at = connection.execute(
+                    """SELECT MIN(first_seen_at), MAX(last_seen_at) FROM incidents
+                       WHERE incident_id IN ({})""".format(",".join("?" for _ in incident_ids)),
+                    incident_ids,
+                ).fetchone()
+                connection.execute(
+                    "UPDATE incidents SET first_seen_at = ?, last_seen_at = ? WHERE incident_id = ?",
+                    (first_seen_at, last_seen_at, canonical),
+                )
+                for duplicate in duplicates:
+                    rule_states = connection.execute(
+                        """SELECT rule_id, first_seen_at, last_seen_at, identity_json
+                           FROM incident_rule_state WHERE incident_id = ?""",
+                        (duplicate,),
+                    ).fetchall()
+                    for rule_id, first_seen, last_seen, identity_json in rule_states:
+                        connection.execute(
+                            """INSERT INTO incident_rule_state
+                               (incident_id, rule_id, first_seen_at, last_seen_at, identity_json)
+                               VALUES (?, ?, ?, ?, ?)
+                               ON CONFLICT(incident_id, rule_id) DO UPDATE SET
+                               first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
+                               last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
+                               identity_json = CASE WHEN excluded.identity_json != '{}' THEN excluded.identity_json ELSE identity_json END""",
+                            (canonical, rule_id, first_seen, last_seen, identity_json),
+                        )
+                    connection.execute(
+                        """INSERT OR IGNORE INTO incident_sources
+                           (incident_id, message_id, canonical_url, source_role)
+                           SELECT ?, message_id, canonical_url, source_role
+                           FROM incident_sources WHERE incident_id = ?""",
+                        (canonical, duplicate),
+                    )
+                    connection.execute("UPDATE observations SET incident_id = ? WHERE incident_id = ?", (canonical, duplicate))
+                    connection.execute("UPDATE incident_revisions SET incident_id = ? WHERE incident_id = ?", (canonical, duplicate))
+                    connection.execute("UPDATE observation_rule_decisions SET incident_id = ? WHERE incident_id = ?", (canonical, duplicate))
+                    connection.execute("DELETE FROM incident_sources WHERE incident_id = ?", (duplicate,))
+                    connection.execute("DELETE FROM incident_rule_state WHERE incident_id = ?", (duplicate,))
+                    connection.execute("DELETE FROM incidents WHERE incident_id = ?", (duplicate,))
+            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("COMMIT")
+        except sqlite3.Error as error:
+            connection.execute("ROLLBACK")
+            raise StateError(f"schema migration v4 to v{SCHEMA_VERSION} failed: {error}") from error
 
     @staticmethod
     def _verify_schema_version(connection: sqlite3.Connection) -> None:

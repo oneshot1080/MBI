@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys = ON",

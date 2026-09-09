@@ -23,10 +23,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from urllib.parse import urlparse
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
+from urllib.parse import urlparse
 
 from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import (
@@ -211,25 +211,44 @@ class IncidentResolver:
                 observation=replace(plan.observation, features=features),
                 rule_decisions=decisions,
             ),)
-        multiple = len(rule_ids) > 1
-        plans = []
-        for rule_id in rule_ids:
-            plan = self.resolve(
+        plans = tuple(
+            self.resolve(
                 replace(features, matched_rule_ids=(rule_id,)),
                 candidates_by_rule.get(rule_id, ()),
                 observed_at,
                 source_url,
             )
-            if multiple and plan.incident is not None:
-                suffix = re.sub(r"[^a-zA-Z0-9]+", "-", rule_id).strip("-") or "rule"
-                incident_id = f"{plan.incident.incident_id}-{suffix}"
-                incident = replace(plan.incident, incident_id=incident_id)
-                decision = replace(plan.decision, incident_id=incident_id)
-                revision = replace(plan.revision, incident_id=incident_id) if plan.revision else None
-                plan = replace(plan, incident=incident, decision=decision, revision=revision,
-                               rule_decisions=tuple(replace(item, incident_id=incident_id) for item in plan.rule_decisions))
-            plans.append(plan)
-        return tuple(plans)
+            for rule_id in rule_ids
+        )
+        rank = {
+            "uncertain": 0,
+            "new_incident": 1,
+            "duplicate_observation": 2,
+            "authoritative_confirmation": 3,
+            "material_update": 4,
+        }
+        selected = max(plans, key=lambda item: rank[item.decision.kind])
+        decision = replace(
+            selected.decision,
+            candidate_ids=tuple(sorted({candidate_id for item in plans for candidate_id in item.decision.candidate_ids})),
+        )
+        decisions = tuple(
+            RuleIncidentDecision(
+                rule_id=rule_id,
+                incident_id=decision.incident_id,
+                kind=decision.kind,
+                reason_codes=decision.reason_codes,
+                observed_at=observed_at,
+                policy_hash=self._policy_hash,
+            )
+            for rule_id in rule_ids
+        )
+        return (replace(
+            selected,
+            observation=replace(selected.observation, features=features),
+            decision=decision,
+            rule_decisions=decisions,
+        ),)
 
     def resolve(
         self,
@@ -473,14 +492,8 @@ class IncidentResolver:
             keys.extend(value.strip() for value in values.values() if value.strip())
         keys = sorted(set(keys))
         facts = tuple(sorted(features.facts, key=_fact_key))
-        incident_id = f"inc-{features.message_id:06d}"
-        if len(features.matched_rule_ids) == 1:
-            incident_id = f"inc-{features.message_id:06d}"
-        elif features.matched_rule_ids:
-            rule_suffix = re.sub(r"[^a-zA-Z0-9]+", "-", features.matched_rule_ids[0]).strip("-")
-            incident_id = f"inc-{features.message_id:06d}-{rule_suffix or 'rule'}"
         return Incident(
-            incident_id=incident_id,
+            incident_id=f"inc-{features.message_id:06d}",
             first_seen_at=observed_at,
             last_seen_at=observed_at,
             identity_keys=tuple(keys),
