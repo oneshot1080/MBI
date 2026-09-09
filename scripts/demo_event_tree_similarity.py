@@ -41,20 +41,22 @@ def _sni_tree(features: dict[str, Any]) -> tuple[str, str, str] | None:
     profile = features.get("profile_data", {})
     service = _normalise(str(profile.get("service", "")))
     text = _text(features)
-    operation = _first_match(text, (
+    outcome = _first_match(text, (
+        ("crash", ("bi vang", "tu thoat", "crash", "thoat ung dung", "da thoat")),
+        ("login-failure", ("khong dang nhap", "dang nhap loi", "loi dang nhap", "dang nhap i ach")),
+        ("transfer-pending", ("chua nhan duoc", "lenh treo", "bi treo", "chuyen khoan khong toi")),
+        ("unauthorised-charge", ("tu dong cai", "bi tru tien", "khong tham gia")),
+        ("performance-degradation", ("bi lag", "chay cham", "tai cham", "cham")),
+        ("unavailable", ("khong vao duoc", "mat ket noi", "khong tai duoc", "timeout")),
+    ))
+    operation = "network" if "mang he thong" in text else _first_match(text, (
         ("login", ("dang nhap", "mat khau", "van tay", "khuon mat", "xac thuc")),
         ("transfer", ("chuyen tien", "chuyen khoan", "nguoi thu huong", "giao dich")),
         ("payment", ("thanh toan", "qr", "the tin dung", "pos")),
         ("application", ("ung dung", "app", "mbbank")),
     ))
-    outcome = _first_match(text, (
-        ("login-failure", ("khong dang nhap", "dang nhap loi", "loi dang nhap", "dang nhap i ach")),
-        ("transfer-pending", ("chua nhan duoc", "lenh treo", "bi treo", "chuyen khoan khong toi")),
-        ("unauthorised-charge", ("tu dong cai", "bi tru tien", "khong tham gia")),
-        ("crash", ("bi vang", "tu thoat", "crash", "thoat ung dung")),
-        ("performance-degradation", ("bi lag", "chay cham", "tai cham", "cham")),
-        ("unavailable", ("khong vao duoc", "mat ket noi", "khong tai duoc", "timeout")),
-    ))
+    if outcome == "crash":
+        operation = "application"
     if not service or operation == "unknown" or outcome == "unknown":
         return None
     return service, operation, outcome
@@ -113,8 +115,13 @@ def _self_check() -> None:
     same_a = {"profile_data": {"service": "MB Bank App", "symptom": "Ứng dụng chậm và hay lỗi đăng nhập"}}
     same_b = {"profile_data": {"service": "MB Bank App", "symptom": "Đăng nhập ì ạch, ứng dụng bị lag"}}
     distinct = {"profile_data": {"service": "MB Bank App", "symptom": "Chuyển tiền bị treo"}}
+    network_slow = {"profile_data": {"service": "MB Bank App", "symptom": "mạng hệ thống chậm"}}
+    app_lag = {"profile_data": {"service": "MB Bank App", "symptom": "ứng dụng bị lag, không vào được app"}}
+    crash = {"profile_data": {"service": "MBBank Mobile App", "symptom": "app vừa vào đã thoát và phải thử nhiều lần mới đăng nhập được"}}
     assert _sni_tree(same_a) == _sni_tree(same_b) == ("mb bank app", "login", "login-failure")
     assert _sni_tree(same_a) != _sni_tree(distinct)
+    assert _sni_tree(network_slow) != _sni_tree(app_lag)
+    assert _sni_tree(crash) == ("mbbank mobile app", "application", "crash")
 
 
 def main() -> None:
