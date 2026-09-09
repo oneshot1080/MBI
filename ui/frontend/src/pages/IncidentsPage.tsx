@@ -11,40 +11,48 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { IncidentCard } from '../types';
+import { IncidentPage, IncidentQuery } from '../types';
 
 interface IncidentsPageProps {
-  incidents: IncidentCard[];
+  page: IncidentPage;
   activeProfile: string;
-  onSearch: (query: string, severity?: string) => void;
+  onLoad: (query: IncidentQuery) => void;
   isLoading?: boolean;
 }
 
 export const IncidentsPage: React.FC<IncidentsPageProps> = ({
-  incidents,
+  page,
   activeProfile,
-  onSearch,
+  onLoad,
   isLoading = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');
-  const [page, setPage] = useState(1);
-  const pageSize = 12;
-  const pageCount = Math.max(1, Math.ceil(incidents.length / pageSize));
-  const visibleIncidents = incidents.slice((page - 1) * pageSize, page * pageSize);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [cursorHistory, setCursorHistory] = useState<string[]>([]);
 
   useEffect(() => {
-    setPage(1);
-  }, [incidents]);
+    setCursorHistory([]);
+  }, [activeProfile]);
 
-  const handleSearchChange = (val: string) => {
-    setSearchTerm(val);
-    onSearch(val, severityFilter === 'all' ? undefined : severityFilter);
+  const query = (cursor?: string): IncidentQuery => ({
+    search: searchTerm || undefined,
+    severity: severityFilter === 'all' ? undefined : severityFilter,
+    from: from ? new Date(from).toISOString() : undefined,
+    to: to ? new Date(to).toISOString() : undefined,
+    cursor,
+  });
+
+  const applyFilters = () => {
+    setCursorHistory([]);
+    onLoad(query());
   };
 
-  const handleSeverityChange = (sev: string) => {
-    setSeverityFilter(sev);
-    onSearch(searchTerm, sev === 'all' ? undefined : sev);
+  const previousPage = () => {
+    const history = cursorHistory.slice(0, -1);
+    setCursorHistory(history);
+    onLoad(query(history[history.length - 1]));
   };
 
   const getSeverityBadge = (sev: string) => {
@@ -110,7 +118,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               type="text"
               placeholder="Tìm CVE, mục tiêu, mã độc..."
               value={searchTerm}
-              onChange={(e) => handleSearchChange(e.target.value)}
+              onChange={(e) => setSearchTerm(e.target.value)}
               className="bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-64"
             />
           </div>
@@ -120,7 +128,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
             {['all', 'critical', 'high', 'medium', 'low'].map((s) => (
               <button
                 key={s}
-                onClick={() => handleSeverityChange(s)}
+                onClick={() => setSeverityFilter(s)}
                 className={`px-2.5 py-1 rounded text-xs font-medium capitalize transition ${
                   severityFilter === s
                     ? 'bg-sky-600 text-white shadow-sm'
@@ -131,18 +139,21 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               </button>
             ))}
           </div>
+          <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" aria-label="Từ thời điểm" />
+          <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" aria-label="Đến thời điểm" />
+          <button onClick={applyFilters} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500">Áp dụng</button>
         </div>
       </div>
 
       {/* Incidents List */}
-      {incidents.length === 0 ? (
+      {page.incidents.length === 0 ? (
         <div className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-12 text-center text-slate-500 space-y-2">
           <Info className="w-8 h-8 mx-auto text-slate-600" />
           <p className="text-sm">Không tìm thấy sự kiện nào phù hợp với bộ lọc.</p>
         </div>
       ) : (
         <div className="space-y-4">
-          {visibleIncidents.map((card) => (
+          {page.incidents.map((card) => (
             <div
               key={card.incident_id}
               className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition space-y-3.5 shadow-sm"
@@ -272,20 +283,24 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               )}
             </div>
           ))}
-          {pageCount > 1 && (
+          {page.total > 0 && (
             <div className="flex items-center justify-between pt-2 text-xs text-slate-400">
-              <span>Trang {page} / {pageCount} · {incidents.length} incidents</span>
+              <span>Hiển thị {page.incidents.length} / {page.total} incidents</span>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={page === 1}
+                  onClick={previousPage}
+                  disabled={cursorHistory.length === 0}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 disabled:cursor-not-allowed disabled:opacity-40 hover:border-slate-500"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" /> Trước
                 </button>
                 <button
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                  disabled={page === pageCount}
+                  onClick={() => {
+                    if (!page.next_cursor) return;
+                    setCursorHistory((history) => [...history, page.next_cursor!]);
+                    onLoad(query(page.next_cursor));
+                  }}
+                  disabled={!page.next_cursor}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 disabled:cursor-not-allowed disabled:opacity-40 hover:border-slate-500"
                 >
                   Sau <ChevronRight className="h-3.5 w-3.5" />

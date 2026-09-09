@@ -11,7 +11,8 @@ import { ConfigPage } from './pages/ConfigPage';
 import { DocsPage } from './pages/DocsPage';
 import { ProfilesPage } from './pages/ProfilesPage';
 import {
-  IncidentCard,
+  IncidentPage,
+  IncidentQuery,
   JobRecord,
   OperationSpec,
   Profile,
@@ -27,7 +28,7 @@ export const App: React.FC = () => {
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [specs, setSpecs] = useState<OperationSpec[]>([]);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [incidents, setIncidents] = useState<IncidentCard[]>([]);
+  const [incidentPage, setIncidentPage] = useState<IncidentPage>({ incidents: [], total: 0, next_cursor: null });
   const [rulesData, setRulesData] = useState<RulesData | null>(null);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -59,12 +60,12 @@ export const App: React.FC = () => {
   const loadProfileSpecificData = useCallback(async () => {
     try {
       const [incCards, rData, telData, profJobs] = await Promise.all([
-        api.getIncidents(activeProfile, 50),
+        api.getIncidents(activeProfile),
         api.getRules(activeProfile).catch(() => null),
         api.getTelemetry(activeProfile),
         api.getJobs(activeProfile, 30),
       ]);
-      setIncidents(incCards);
+      setIncidentPage(incCards);
       setRulesData(rData);
       setTelemetry(telData);
       setJobs(profJobs);
@@ -107,10 +108,9 @@ export const App: React.FC = () => {
     setJobs(updated);
   };
 
-  const handleSearchIncidents = async (query: string, severity?: string) => {
+  const handleLoadIncidents = async (query: IncidentQuery) => {
     try {
-      const cards = await api.getIncidents(activeProfile, 50, query, severity);
-      setIncidents(cards);
+      setIncidentPage(await api.getIncidents(activeProfile, query));
     } catch (err) {
       console.error('Failed to search incidents:', err);
     }
@@ -143,7 +143,7 @@ export const App: React.FC = () => {
         <Sidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          unreadIncidentsCount={incidents.length}
+          unreadIncidentsCount={incidentPage.total}
         />
 
         {/* Page Content Canvas */}
@@ -175,9 +175,9 @@ export const App: React.FC = () => {
 
           {activeTab === 'incidents' && (
             <IncidentsPage
-              incidents={incidents}
+              page={incidentPage}
               activeProfile={activeProfile}
-              onSearch={handleSearchIncidents}
+              onLoad={handleLoadIncidents}
             />
           )}
 

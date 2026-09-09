@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from mbi_api.app import app
+from ui._lib.incident_feed import IncidentCard
 from ui._lib.report_generator.contracts import ScrapedArticle, VulnerabilityReportData
 
 
@@ -655,6 +656,44 @@ async def test_list_incidents_endpoint(client: AsgiClient, tmp_path: Path, monke
     assert inc["affected_products"] == ["MB Bank App"]
     assert inc["targets"] == ["chậm giao dịch"]
     assert inc["profile_data"]["service"] == "MB Bank App"
+
+
+@pytest.mark.asyncio
+async def test_incidents_endpoint_uses_cursor_and_time_range(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def card(index: int, timestamp: str) -> IncidentCard:
+        return IncidentCard(
+            incident_id=f"inc-{index:03}", matched_rules=(), severity="HIGH",
+            first_seen_at=timestamp, last_seen_at=timestamp, observation_count=1,
+            revision_count=0, threat_actor=None, targets=(), cves=(), affected_products=(),
+            evidence_summary=(), source_message_id=index, source_url=None,
+        )
+
+    cards = [card(index, f"2026-09-09T{index:02}:00:00Z") for index in range(13)]
+    cards.append(card(99, "2026-09-08T23:00:00Z"))
+    monkeypatch.setattr("mbi_api.routes.incidents.load_incident_cards", lambda **_kwargs: cards)
+
+    first = await client.get(
+        "/api/profiles/mti/incidents",
+        params={"from": "2026-09-09T00:00:00Z", "to": "2026-09-09T12:00:00Z"},
+    )
+
+    assert first.status_code == 200
+    first_data = first.json()
+    assert first_data["total"] == 13
+    assert len(first_data["incidents"]) == 12
+    assert first_data["next_cursor"]
+
+    second = await client.get(
+        "/api/profiles/mti/incidents",
+        params={
+            "from": "2026-09-09T00:00:00Z", "to": "2026-09-09T12:00:00Z",
+            "cursor": first_data["next_cursor"],
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["total"] == 13
+    assert [item["incident_id"] for item in second.json()["incidents"]] == ["inc-000"]
 
 
 @pytest.mark.asyncio

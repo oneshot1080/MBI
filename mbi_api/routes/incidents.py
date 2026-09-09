@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import tomllib
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 from starlette.requests import Request
@@ -13,10 +16,35 @@ from starlette.responses import JSONResponse
 from mbi.configuration.discovery import load_profile
 from mbi.errors import ConfigError
 from ui._lib.config_bundle import resolve_state_dir
-from ui._lib.incident_feed import load_incident_cards
+from ui._lib.incident_feed import load_incident_cards, severity_rank
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
+_PAGE_SIZE = 12
+
+
+def _timestamp(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _cursor_key(card: dict[str, object]) -> tuple[int, str, str]:
+    return (
+        severity_rank(str(card.get("severity", "UNKNOWN"))),
+        str(card.get("last_seen_at", "")),
+        str(card.get("incident_id", "")),
+    )
+
+
+def _encode_cursor(card: dict[str, object]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(_cursor_key(card)).encode()).decode()
+
+
+def _decode_cursor(value: str) -> tuple[int, str, str]:
+    try:
+        rank, timestamp, incident_id = json.loads(base64.urlsafe_b64decode(value.encode()))
+        return int(rank), str(timestamp), str(incident_id)
+    except (ValueError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("invalid incident cursor") from error
 
 
 def _source_channel(profile_id: str) -> str | None:
@@ -79,14 +107,17 @@ async def list_incidents(request: Request) -> JSONResponse:
     except ConfigError:
         return JSONResponse({"error": f"Profile '{profile_id}' not found"}, status_code=404)
 
-    limit_str = request.query_params.get("limit", "50")
     search_query = request.query_params.get("search", "").strip().lower()
     severity_filter = request.query_params.get("severity", "").strip().lower()
-
+    cursor = request.query_params.get("cursor", "")
     try:
-        limit = min(int(limit_str), 200)
-    except ValueError:
-        limit = 50
+        from_time = _timestamp(request.query_params["from"]) if "from" in request.query_params else None
+        to_time = _timestamp(request.query_params["to"]) if "to" in request.query_params else None
+        if from_time and to_time and from_time > to_time:
+            raise ValueError("from must not be after to")
+        after = _decode_cursor(cursor) if cursor else None
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
 
     db_path = _resolve_profile_database(profile_id)
 
@@ -94,13 +125,18 @@ async def list_incidents(request: Request) -> JSONResponse:
     cards = load_incident_cards(
         database_path=db_path,
         source_channel=_source_channel(profile_id),
-        limit=limit,
+        limit=None,
         profile_id=profile_id,
     )
 
     filtered_cards = []
     for c in cards:
         card_dict = asdict(c)
+        seen_at = _timestamp(card_dict["last_seen_at"])
+        if from_time and seen_at < from_time:
+            continue
+        if to_time and seen_at > to_time:
+            continue
         # Filter by severity
         if severity_filter:
             target_sev = "unknown" if severity_filter in {"unknown", "chưa xác định"} else severity_filter
@@ -130,4 +166,20 @@ async def list_incidents(request: Request) -> JSONResponse:
 
         filtered_cards.append(card_dict)
 
-    return JSONResponse({"profile_id": profile_id, "incidents": filtered_cards})
+    filtered_cards.sort(key=lambda card: (severity_rank(card["severity"]), card["last_seen_at"], card["incident_id"]), reverse=False)
+    filtered_cards.sort(key=lambda card: card["last_seen_at"], reverse=True)
+    filtered_cards.sort(key=lambda card: severity_rank(card["severity"]))
+    if after:
+        try:
+            start = next(index + 1 for index, card in enumerate(filtered_cards) if _cursor_key(card) == after)
+        except StopIteration:
+            return JSONResponse({"error": "incident cursor is no longer available"}, status_code=400)
+    else:
+        start = 0
+    page = filtered_cards[start:start + _PAGE_SIZE]
+    return JSONResponse({
+        "profile_id": profile_id,
+        "incidents": page,
+        "total": len(filtered_cards),
+        "next_cursor": _encode_cursor(page[-1]) if start + _PAGE_SIZE < len(filtered_cards) else None,
+    })

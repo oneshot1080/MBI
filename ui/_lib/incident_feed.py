@@ -627,7 +627,7 @@ def _current_rule_metadata(profile_id: str) -> dict[str, dict[str, str]]:
 def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
-    limit: int = 50,
+    limit: int | None = 50,
     profile_id: str = "mti",
 ) -> list[IncidentCard]:
     """Safely query incidents and build cards with clickable source links.
@@ -677,18 +677,19 @@ def load_incident_cards(
     try:
         cursor = conn.cursor()
 
-        cursor.execute(
-            """
+        query = """
             SELECT incident_id, first_seen_at, last_seen_at,
                    identity_json, current_facts_json,
                    (SELECT COUNT(1) FROM incident_sources WHERE incident_sources.incident_id = incidents.incident_id),
                    (SELECT COUNT(1) FROM incident_revisions WHERE incident_revisions.incident_id = incidents.incident_id)
             FROM incidents
             ORDER BY last_seen_at DESC, incident_id ASC
-            LIMIT ?
-            """,
-            (limit,),
-        )
+        """
+        if limit is not None:
+            query += " LIMIT ?"
+            cursor.execute(query, (limit,))
+        else:
+            cursor.execute(query)
         rows = cursor.fetchall()
 
         from ui._lib.profiles_manager import get_profile

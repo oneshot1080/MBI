@@ -239,6 +239,20 @@ export interface IncidentCard {
   profile_data?: Record<string, any> | null;
 }
 
+export interface IncidentQuery {
+  search?: string;
+  severity?: string;
+  from?: string;
+  to?: string;
+  cursor?: string;
+}
+
+export interface IncidentPage {
+  incidents: IncidentCard[];
+  total: number;
+  next_cursor: string | null;
+}
+
 export interface ProfileField {
   key: string;
   label: string;

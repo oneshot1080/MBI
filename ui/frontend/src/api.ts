@@ -2,6 +2,8 @@ import {
   ConfigFileInfo,
   DocItem,
   IncidentCard,
+  IncidentPage,
+  IncidentQuery,
   JobRecord,
   OperationSpec,
   Profile,
@@ -178,14 +180,13 @@ export const api = {
   },
 
   // Incidents
-  async getIncidents(profileId: string, limit: number = 50, search?: string, severity?: string): Promise<IncidentCard[]> {
+  async getIncidents(profileId: string, query: IncidentQuery = {}): Promise<IncidentPage> {
     const pid = requireProfileId(profileId);
     const params = new URLSearchParams();
-    params.append('limit', limit.toString());
-    if (search) params.append('search', search);
-    if (severity) params.append('severity', severity);
-    const data = await fetchJson<{ incidents: IncidentCard[] }>(`${API_BASE}/profiles/${pid}/incidents?${params}`);
-    return data.incidents;
+    Object.entries(query).forEach(([key, value]) => {
+      if (value) params.append(key, value);
+    });
+    return fetchJson<IncidentPage>(`${API_BASE}/profiles/${pid}/incidents?${params}`);
   },
 
   // Rules
