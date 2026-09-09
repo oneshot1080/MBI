@@ -8,7 +8,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi_api.executor import execute_operation
+from mbi_api.executor import build_operation_argv, execute_operation
 from mbi_api.job_store import get_job_runner, get_job_store
 from ui._lib.operations import OPERATION_REGISTRY, operation_spec
 
@@ -76,7 +76,11 @@ async def run_operation(request: Request) -> JSONResponse:
         operation_key=operation_key,
         operation_name=spec.label,
         task_func=task,
-        metadata={"confirmed": confirmed, "risk": spec.risk.value},
+        metadata={
+            "confirmed": confirmed,
+            "risk": spec.risk.value,
+            "argv": build_operation_argv(spec, profile_id),
+        },
     )
 
     return JSONResponse({"job": job.to_dict()}, status_code=202)
@@ -124,7 +128,11 @@ async def run_profile_operation(request: Request) -> JSONResponse:
         operation_key=operation_key,
         operation_name=spec.label,
         task_func=task,
-        metadata={"confirmed": confirmed, "risk": spec.risk.value},
+        metadata={
+            "confirmed": confirmed,
+            "risk": spec.risk.value,
+            "argv": build_operation_argv(spec, profile_id),
+        },
     )
 
     return JSONResponse({"job": job.to_dict()}, status_code=202)

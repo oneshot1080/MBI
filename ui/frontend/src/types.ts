@@ -210,7 +210,7 @@ export interface JobRecord {
   profile_id: string;
   operation_key: string;
   operation_name: string;
-  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted';
   started_at: string;
   completed_at: string | null;
   exit_code: number | null;

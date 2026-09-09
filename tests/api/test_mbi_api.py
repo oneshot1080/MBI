@@ -734,6 +734,21 @@ def test_job_store_list_jobs_clamps_negative_and_zero(tmp_path: Path) -> None:
     assert len(store.list_jobs(limit=-5)) >= 1
 
 
+def test_job_store_marks_orphaned_running_job_interrupted_on_restart(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    database = tmp_path / "jobs.sqlite"
+    first = JobStore(db_path=database)
+    job = first.create_job("mti", "run", "Start batch run")
+    first.update_job_status(job.id, "running")
+
+    restored = JobStore(db_path=database).get_job(job.id)
+
+    assert restored is not None
+    assert restored.status == "interrupted"
+    assert restored.completed_at is not None
+
+
 @pytest.mark.asyncio
 async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
 

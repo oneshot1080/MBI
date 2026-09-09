@@ -15,9 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 _DEFAULT_STATE_DIR = Path(
-    os.environ.get("MBI_STATE_DIR")
-    or os.environ.get("MTI_STATE_DIR")
-    or "/var/lib/mti-digest"
+    os.environ.get("MBI_ADMIN_STATE_DIR") or "/var/lib/mbi/admin"
 )
 
 
@@ -93,6 +91,13 @@ class JobStore:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_jobs_profile_started ON operation_jobs (profile_id, started_at DESC)"
+            )
+            conn.execute(
+                """UPDATE operation_jobs
+                   SET status = 'interrupted', completed_at = ?,
+                       error_message = COALESCE(error_message, 'Admin Console restarted before completion')
+                   WHERE status IN ('pending', 'running')""",
+                (datetime.now(timezone.utc).isoformat(),),
             )
             conn.commit()
 

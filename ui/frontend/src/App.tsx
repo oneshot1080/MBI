@@ -43,7 +43,7 @@ export const App: React.FC = () => {
         api.getProfiles(),
         api.getOperationSpecs(),
         api.getTelemetry(activeProfile),
-        api.getJobs(activeProfile, 30),
+        api.getJobs(activeProfile, 100),
       ]);
       setProfiles(profilesList);
       setSpecs(opSpecs);
@@ -63,7 +63,7 @@ export const App: React.FC = () => {
         api.getIncidents(activeProfile),
         api.getRules(activeProfile).catch(() => null),
         api.getTelemetry(activeProfile),
-        api.getJobs(activeProfile, 30),
+        api.getJobs(activeProfile, 100),
       ]);
       setIncidentPage(incCards);
       setRulesData(rData);
@@ -89,7 +89,7 @@ export const App: React.FC = () => {
 
     const interval = setInterval(async () => {
       try {
-        const updatedJobs = await api.getJobs(activeProfile, 30);
+        const updatedJobs = await api.getJobs(activeProfile, 100);
         setJobs(updatedJobs);
       } catch {
         // ignore background poll errors
@@ -104,7 +104,7 @@ export const App: React.FC = () => {
     setActiveJobIdModal(job.id);
     setIsJobModalOpen(true);
     // Refresh jobs list
-    const updated = await api.getJobs(activeProfile, 30);
+    const updated = await api.getJobs(activeProfile, 100);
     setJobs(updated);
   };
 
@@ -211,10 +211,11 @@ export const App: React.FC = () => {
       </div>
 
       {/* Persistent Jobs Modal / Log Viewer */}
-      <JobModal
+          <JobModal
         isOpen={isJobModalOpen}
         onClose={() => setIsJobModalOpen(false)}
-        jobId={activeJobIdModal}
+            jobId={activeJobIdModal}
+            profileId={activeProfile}
       />
     </div>
   );

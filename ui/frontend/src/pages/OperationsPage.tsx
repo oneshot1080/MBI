@@ -265,6 +265,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                           <Clock className="w-3 h-3 animate-spin" />
                           <span>Đang chạy...</span>
                         </span>
+                      ) : job.status === 'interrupted' ? (
+                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/10 text-slate-300 border border-slate-500/20">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Bị gián đoạn</span>
+                        </span>
                       ) : (
                         <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
                           <Clock className="w-3 h-3" />

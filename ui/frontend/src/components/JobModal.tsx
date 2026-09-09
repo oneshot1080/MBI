@@ -8,12 +8,14 @@ interface JobModalProps {
   onClose: () => void;
   jobId: string | null;
   onJobSelect?: (id: string) => void;
+  profileId?: string;
 }
 
 export const JobModal: React.FC<JobModalProps> = ({
   isOpen,
   onClose,
   jobId,
+  profileId,
 }) => {
   const [job, setJob] = useState<JobRecord | null>(null);
   const [jobsList, setJobsList] = useState<JobRecord[]>([]);
@@ -29,7 +31,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     if (!isOpen) return;
     const fetchJobs = async () => {
       try {
-        const list = await api.getJobs(undefined, 30);
+        const list = await api.getJobs(profileId, 100);
         setJobsList(list);
         if (!selectedJobId && list.length > 0) {
           setSelectedJobId(list[0].id);
@@ -39,7 +41,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       }
     };
     fetchJobs();
-  }, [isOpen]);
+  }, [isOpen, profileId]);
 
   // Poll selected job if running
   useEffect(() => {
@@ -197,6 +199,12 @@ export const JobModal: React.FC<JobModalProps> = ({
                 {job.error_message && (
                   <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs">
                     <strong>Lỗi:</strong> {job.error_message}
+                  </div>
+                )}
+
+                {Array.isArray(job.metadata?.argv) && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 text-xs text-slate-300 font-mono break-all">
+                    {job.metadata.argv.join(' ')}
                   </div>
                 )}
 
