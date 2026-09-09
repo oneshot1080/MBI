@@ -250,6 +250,7 @@ export interface IncidentQuery {
   severity?: string;
   from?: string;
   to?: string;
+  sort?: 'severity' | 'latest';
   cursor?: string;
 }
 

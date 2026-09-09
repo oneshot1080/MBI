@@ -711,6 +711,27 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(client: AsgiClient,
 
 
 @pytest.mark.asyncio
+async def test_incidents_endpoint_sorts_by_latest_when_requested(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def card(incident_id: str, severity: str, timestamp: str) -> IncidentCard:
+        return IncidentCard(
+            incident_id=incident_id, matched_rules=(), severity=severity,
+            first_seen_at=timestamp, last_seen_at=timestamp, observation_count=1,
+            revision_count=0, threat_actor=None, targets=(), cves=(), affected_products=(),
+            evidence_summary=(), source_message_id=1, source_url=None,
+        )
+
+    monkeypatch.setattr("mbi_api.routes.incidents.load_incident_cards", lambda **_kwargs: [
+        card("critical-old", "CRITICAL", "2026-09-08T09:00:00Z"),
+        card("low-new", "LOW", "2026-09-09T09:00:00Z"),
+    ])
+
+    response = await client.get("/api/profiles/mti/incidents", params={"sort": "latest"})
+
+    assert response.status_code == 200
+    assert [item["incident_id"] for item in response.json()["incidents"]] == ["low-new", "critical-old"]
+
+
+@pytest.mark.asyncio
 async def test_sni_rule_metadata_exposes_only_sni_fields(client: AsgiClient) -> None:
     resp = await client.get("/api/profiles/sni/rules")
     assert resp.status_code == 200

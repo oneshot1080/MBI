@@ -27,7 +27,9 @@ def _timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _cursor_key(card: dict[str, object]) -> tuple[int, str, str]:
+def _cursor_key(card: dict[str, object], sort: str) -> tuple[object, ...]:
+    if sort == "latest":
+        return (str(card.get("last_seen_at", "")), str(card.get("incident_id", "")))
     return (
         severity_rank(str(card.get("severity", "UNKNOWN"))),
         str(card.get("last_seen_at", "")),
@@ -35,14 +37,13 @@ def _cursor_key(card: dict[str, object]) -> tuple[int, str, str]:
     )
 
 
-def _encode_cursor(card: dict[str, object]) -> str:
-    return base64.urlsafe_b64encode(json.dumps(_cursor_key(card)).encode()).decode()
+def _encode_cursor(card: dict[str, object], sort: str) -> str:
+    return base64.urlsafe_b64encode(json.dumps(_cursor_key(card, sort)).encode()).decode()
 
 
-def _decode_cursor(value: str) -> tuple[int, str, str]:
+def _decode_cursor(value: str) -> tuple[object, ...]:
     try:
-        rank, timestamp, incident_id = json.loads(base64.urlsafe_b64decode(value.encode()))
-        return int(rank), str(timestamp), str(incident_id)
+        return tuple(json.loads(base64.urlsafe_b64decode(value.encode())))
     except (ValueError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("invalid incident cursor") from error
 
@@ -109,8 +110,11 @@ async def list_incidents(request: Request) -> JSONResponse:
 
     search_query = request.query_params.get("search", "").strip().lower()
     severity_filter = request.query_params.get("severity", "").strip().lower()
+    sort = request.query_params.get("sort", "severity")
     cursor = request.query_params.get("cursor", "")
     try:
+        if sort not in {"severity", "latest"}:
+            raise ValueError("sort must be severity or latest")
         from_time = _timestamp(request.query_params["from"]) if "from" in request.query_params else None
         to_time = _timestamp(request.query_params["to"]) if "to" in request.query_params else None
         if from_time and to_time and from_time > to_time:
@@ -166,12 +170,15 @@ async def list_incidents(request: Request) -> JSONResponse:
 
         filtered_cards.append(card_dict)
 
-    filtered_cards.sort(key=lambda card: (severity_rank(card["severity"]), card["last_seen_at"], card["incident_id"]), reverse=False)
-    filtered_cards.sort(key=lambda card: card["last_seen_at"], reverse=True)
-    filtered_cards.sort(key=lambda card: severity_rank(card["severity"]))
+    if sort == "latest":
+        filtered_cards.sort(key=lambda card: (card["last_seen_at"], card["incident_id"]), reverse=True)
+    else:
+        filtered_cards.sort(key=lambda card: (severity_rank(card["severity"]), card["last_seen_at"], card["incident_id"]), reverse=False)
+        filtered_cards.sort(key=lambda card: card["last_seen_at"], reverse=True)
+        filtered_cards.sort(key=lambda card: severity_rank(card["severity"]))
     if after:
         try:
-            start = next(index + 1 for index, card in enumerate(filtered_cards) if _cursor_key(card) == after)
+            start = next(index + 1 for index, card in enumerate(filtered_cards) if _cursor_key(card, sort) == after)
         except StopIteration:
             return JSONResponse({"error": "incident cursor is no longer available"}, status_code=400)
     else:
@@ -181,5 +188,5 @@ async def list_incidents(request: Request) -> JSONResponse:
         "profile_id": profile_id,
         "incidents": page,
         "total": len(filtered_cards),
-        "next_cursor": _encode_cursor(page[-1]) if start + _PAGE_SIZE < len(filtered_cards) else None,
+        "next_cursor": _encode_cursor(page[-1], sort) if start + _PAGE_SIZE < len(filtered_cards) else None,
     })

@@ -30,6 +30,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   const [severityFilter, setSeverityFilter] = useState('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [sort, setSort] = useState<'severity' | 'latest'>('severity');
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
 
   useEffect(() => {
@@ -41,12 +42,37 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
     severity: severityFilter === 'all' ? undefined : severityFilter,
     from: from ? new Date(from).toISOString() : undefined,
     to: to ? new Date(to).toISOString() : undefined,
+    sort,
     cursor,
   });
 
   const applyFilters = () => {
     setCursorHistory([]);
     onLoad(query());
+  };
+
+  const showToday = () => {
+    const now = new Date();
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const formatLocal = (value: Date) => {
+      const pad = (part: number) => String(part).padStart(2, '0');
+      return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
+    };
+    setFrom(formatLocal(start));
+    setTo(formatLocal(now));
+    setCursorHistory([]);
+    onLoad({ ...query(), from: start.toISOString(), to: now.toISOString() });
+  };
+
+  const showLatest = () => {
+    setSearchTerm('');
+    setSeverityFilter('all');
+    setFrom('');
+    setTo('');
+    setSort('latest');
+    setCursorHistory([]);
+    onLoad({ sort: 'latest' });
   };
 
   const previousPage = () => {
@@ -141,6 +167,8 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
           </div>
           <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" aria-label="Từ thời điểm" />
           <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" aria-label="Đến thời điểm" />
+          <button onClick={showToday} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-500 hover:text-sky-300">Hôm nay</button>
+          <button onClick={showLatest} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${sort === 'latest' ? 'border-sky-500 bg-sky-500/10 text-sky-300' : 'border-slate-700 text-slate-200 hover:border-sky-500 hover:text-sky-300'}`}>Mới nhất</button>
           <button onClick={applyFilters} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500">Áp dụng</button>
         </div>
       </div>
