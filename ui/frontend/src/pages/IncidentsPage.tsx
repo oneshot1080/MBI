@@ -66,13 +66,9 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   };
 
   const showLatest = () => {
-    setSearchTerm('');
-    setSeverityFilter('all');
-    setFrom('');
-    setTo('');
     setSort('latest');
     setCursorHistory([]);
-    onLoad({ sort: 'latest' });
+    onLoad({ ...query(), sort: 'latest' });
   };
 
   const previousPage = () => {
@@ -201,6 +197,9 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                   </span>
                   <span className="text-xs font-mono text-slate-400">
                     ID: {card.incident_id}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                    <Layers className="h-3.5 w-3.5" /> {card.observation_count} tin nguồn
                   </span>
                 </div>
 
