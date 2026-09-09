@@ -341,6 +341,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
         {
             "active_start",
             "active_end",
+            "continuous",
             "overnight_report_at",
             "morning_report_at",
             "dispatch_policy",
@@ -359,6 +360,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
         _positive_int(
             raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
         ),
+        _bool(raw, "continuous", "service.realtime.continuous") if "continuous" in raw else False,
     )
 
 
@@ -381,19 +383,19 @@ def _validate_schedule(trigger: TriggerSchedule, realtime: RealtimeSchedule) -> 
         raise ConfigValueError(
             "service.trigger.active_end must be after service.trigger.active_start"
         )
-    if realtime.active_end <= realtime.active_start:
+    if not realtime.continuous and realtime.active_end <= realtime.active_start:
         raise ConfigValueError(
             "service.realtime.active_end must be after service.realtime.active_start"
         )
-    if realtime.overnight_report_at >= realtime.morning_report_at:
+    if not realtime.continuous and realtime.overnight_report_at >= realtime.morning_report_at:
         raise ConfigValueError(
             "service.realtime.overnight_report_at must be before service.realtime.morning_report_at"
         )
-    if realtime.morning_report_at > realtime.active_start:
+    if not realtime.continuous and realtime.morning_report_at > realtime.active_start:
         raise ConfigValueError(
             "service.realtime.morning_report_at must not be after service.realtime.active_start"
         )
-    if realtime.micro_batch_interval_minutes >= (
+    if not realtime.continuous and realtime.micro_batch_interval_minutes >= (
         realtime.active_end.hour * 60 + realtime.active_end.minute
     ) - (realtime.active_start.hour * 60 + realtime.active_start.minute):
         raise ConfigValueError(

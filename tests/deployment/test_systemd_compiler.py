@@ -43,6 +43,18 @@ def _sni_bundle() -> tuple[ProfileMetadata, ProfileConfig]:
     return metadata, config
 
 
+def _triggered(config: ProfileConfig) -> ProfileConfig:
+    return replace(
+        config,
+        service=replace(
+            config.service,
+            mode="triggered",
+            active_days=(0, 1, 2, 3, 4),
+            realtime=replace(config.service.realtime, continuous=False),
+        ),
+    )
+
+
 def test_compiler_generates_profile_scoped_units() -> None:
     compiler = SystemdCompiler()
     metadata = ProfileMetadata(
@@ -54,6 +66,7 @@ def test_compiler_generates_profile_scoped_units() -> None:
         config_version=1,
     )
     _, mti_config = _mti_bundle()
+    mti_config = _triggered(mti_config)
     alpha_config = replace(
         mti_config,
         metadata=metadata,
@@ -77,6 +90,7 @@ def test_compiler_generates_profile_scoped_units() -> None:
 def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
     compiler = SystemdCompiler()
     metadata, config = _sni_bundle()
+    config = _triggered(config)
     config = replace(
         config,
         providers={
@@ -94,6 +108,7 @@ def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
 def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
     compiler = SystemdCompiler()
     metadata, config = _mti_bundle()
+    config = _triggered(config)
     plan = compiler.compile_profile(metadata, config)
 
     timer = plan.unit("mbi-mti.timer").content
@@ -106,6 +121,7 @@ def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
 def test_sni_schedule_generates_thirty_four_twenty_minute_calendars() -> None:
     compiler = SystemdCompiler()
     metadata, config = _sni_bundle()
+    config = _triggered(config)
     plan = compiler.compile_profile(metadata, config)
 
     timer = plan.unit("mbi-sni.timer").content
@@ -118,7 +134,14 @@ def test_sni_schedule_generates_thirty_four_twenty_minute_calendars() -> None:
 def test_realtime_compilation_emits_profile_scoped_units_without_codex_coupling() -> None:
     compiler = SystemdCompiler()
     metadata, config = _mti_bundle()
-    realtime_config = replace(config, service=replace(config.service, mode="realtime"))
+    realtime_config = replace(
+        config,
+        service=replace(
+            config.service,
+            mode="realtime",
+            realtime=replace(config.service.realtime, continuous=False),
+        ),
+    )
     plan = compiler.compile_profile(metadata, realtime_config)
 
     names = {unit.name for unit in plan.units}
@@ -138,10 +161,32 @@ def test_realtime_compilation_emits_profile_scoped_units_without_codex_coupling(
     assert "Environment=CODEX_HOME=/var/lib/mbi/codex-runtime" in realtime
 
 
+def test_continuous_realtime_compilation_enables_only_the_listener() -> None:
+    compiler = SystemdCompiler()
+    metadata, config = _mti_bundle()
+    realtime_config = replace(
+        config,
+        service=replace(
+            config.service,
+            mode="realtime",
+            realtime=replace(config.service.realtime, continuous=True),
+        ),
+    )
+
+    plan = compiler.compile_profile(metadata, realtime_config)
+
+    assert {unit.name for unit in plan.units} == {"mbi-mti-realtime.service"}
+    assert plan.enable == ("mbi-mti-realtime.service",)
+    assert plan.start == ("mbi-mti-realtime.service",)
+    assert "WantedBy=multi-user.target" in plan.units[0].content
+
+
 def test_compile_platform_aggregates_all_profile_units() -> None:
     compiler = SystemdCompiler()
     mti_meta, mti_config = _mti_bundle()
     sni_meta, sni_config = _sni_bundle()
+    mti_config = _triggered(mti_config)
+    sni_config = _triggered(sni_config)
 
     platform_plan = compiler.compile_platform([(mti_meta, mti_config), (sni_meta, sni_config)])
 

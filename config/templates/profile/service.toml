@@ -10,6 +10,8 @@ active_start = "08:00"
 active_end = "18:00"
 
 [service.realtime]
+# @doc: Chạy listener realtime liên tục 24/7; khi bật, các mốc giờ bên dưới không dùng để bật/tắt service.
+continuous = false
 active_start = "08:00"
 active_end = "19:00"
 overnight_report_at = "07:00"

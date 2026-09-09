@@ -11,7 +11,7 @@ mode = "realtime"
 timezone = "Asia/Ho_Chi_Minh"
 
 # @doc: Danh sách các ngày trong tuần cho phép kích hoạt tiến trình quét và xuất bản tin.
-active_days = ["monday", "tuesday", "wednesday", "thursday", "friday"]
+active_days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 [service.trigger]
 # @doc: Kiểu lập lịch quét định kỳ ('structured': chạy theo khung giờ cố định trong ngày).
@@ -27,6 +27,8 @@ active_start = "07:00"
 active_end = "18:00"
 
 [service.realtime]
+# @doc: Chạy listener realtime liên tục 24/7; khi bật, các mốc giờ bên dưới không dùng để bật/tắt service.
+continuous = true
 # @doc: Giờ bắt đầu hoạt động của luồng xử lý realtime trong ngày (ví dụ: '08:00').
 active_start = "08:00"
 
@@ -44,4 +46,3 @@ dispatch_policy = "micro_batch"
 
 # @doc: Khoảng thời gian gom cụm tin realtime (ví dụ: 10 phút/mẻ).
 micro_batch_interval_minutes = 10
-

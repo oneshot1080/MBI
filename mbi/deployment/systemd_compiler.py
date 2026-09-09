@@ -165,6 +165,10 @@ class SystemdCompiler:
     ) -> DeploymentPlan:
         realtime = config.service.realtime
         p = f"mbi-{profile.id}"
+        if realtime.continuous:
+            service = self._service(f"{p}-realtime.service", "realtime", profile, spec)
+            managed = self._managed_units_for_profile(profile.id)
+            return DeploymentPlan((service,), managed, (service.name,), (service.name,))
         units = (
             self._service(f"{p}-realtime.service", "realtime", profile, spec),
             self._service(f"{p}-overnight.service", "run", profile, spec),
@@ -206,6 +210,7 @@ class SystemdCompiler:
     ) -> SystemdUnit:
         realtime = command == "realtime"
         restart = "Restart=on-failure\nRestartSec=30s\n" if realtime else ""
+        install = "[Install]\nWantedBy=multi-user.target\n" if realtime else ""
         paths = self._paths
         desc = f"MBI {profile.name} service"
         writable_paths = set(spec.writable_paths)
@@ -222,7 +227,7 @@ class SystemdCompiler:
             "UMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=tmpfs\n"
             "ProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nLockPersonality=true\n"
             f"ReadWritePaths={writable}\nTimeoutStartSec={paths.timeout_start_seconds}s\n{restart}"
-            f"ExecStart={paths.python} -m mbi {command} --profile {profile.id}\n"
+            f"ExecStart={paths.python} -m mbi {command} --profile {profile.id}\n{install}"
         )
         return SystemdUnit(name, content)
 

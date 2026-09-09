@@ -36,6 +36,7 @@ class RealtimeSchedule:
     morning_report_at: time
     dispatch_policy: DispatchPolicy
     micro_batch_interval_minutes: int
+    continuous: bool = False
 
 
 @dataclass(frozen=True, slots=True)
