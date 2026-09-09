@@ -37,7 +37,7 @@ def _first_match(text: str, patterns: tuple[tuple[str, tuple[str, ...]], ...]) -
     return next((name for name, words in patterns if any(word in text for word in words)), "unknown")
 
 
-def _sni_tree(features: dict[str, Any]) -> tuple[str, str, str] | None:
+def _sni_tree(features: dict[str, Any]) -> tuple[str, ...] | None:
     profile = features.get("profile_data", {})
     service = _normalise(str(profile.get("service", "")))
     text = _text(features)
@@ -59,10 +59,11 @@ def _sni_tree(features: dict[str, Any]) -> tuple[str, str, str] | None:
         operation = "application"
     if not service or operation == "unknown" or outcome == "unknown":
         return None
-    return service, operation, outcome
+    subject = "insurance" if "bao hiem" in text else "generic"
+    return service, operation, outcome, subject
 
 
-def _mti_tree(features: dict[str, Any]) -> tuple[str, str, str] | None:
+def _mti_tree(features: dict[str, Any]) -> tuple[str, ...] | None:
     identifiers = tuple(_normalise(str(value)) for value in features.get("identifiers", ()) if str(value).strip())
     products = tuple(_normalise(str(value)) for value in features.get("vendors_products", ()) if str(value).strip())
     malware = tuple(_normalise(str(value)) for value in features.get("malware", ()) if str(value).strip())
@@ -88,7 +89,7 @@ class Observation:
     message_id: int
     incident_id: str | None
     rules: tuple[str, ...]
-    tree: tuple[str, str, str]
+    tree: tuple[str, ...]
     summary: str
 
 
@@ -118,10 +119,13 @@ def _self_check() -> None:
     network_slow = {"profile_data": {"service": "MB Bank App", "symptom": "mạng hệ thống chậm"}}
     app_lag = {"profile_data": {"service": "MB Bank App", "symptom": "ứng dụng bị lag, không vào được app"}}
     crash = {"profile_data": {"service": "MBBank Mobile App", "symptom": "app vừa vào đã thoát và phải thử nhiều lần mới đăng nhập được"}}
-    assert _sni_tree(same_a) == _sni_tree(same_b) == ("mb bank app", "login", "login-failure")
+    insurance_charge = {"profile_data": {"service": "MB Bank App", "symptom": "bị trừ tiền bảo hiểm dù không tham gia"}}
+    unknown_charge = {"profile_data": {"service": "MB Bank App", "symptom": "app bị trừ tiền không rõ lý do"}}
+    assert _sni_tree(same_a) == _sni_tree(same_b) == ("mb bank app", "login", "login-failure", "generic")
     assert _sni_tree(same_a) != _sni_tree(distinct)
     assert _sni_tree(network_slow) != _sni_tree(app_lag)
-    assert _sni_tree(crash) == ("mbbank mobile app", "application", "crash")
+    assert _sni_tree(crash) == ("mbbank mobile app", "application", "crash", "generic")
+    assert _sni_tree(insurance_charge) != _sni_tree(unknown_charge)
 
 
 def main() -> None:
