@@ -12,10 +12,12 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { IncidentPage, IncidentQuery } from '../types';
+import { formatTimestamp, profileDayStart } from '../time';
 
 interface IncidentsPageProps {
   page: IncidentPage;
   activeProfile: string;
+  timezone?: string;
   onLoad: (query: IncidentQuery) => void;
   isLoading?: boolean;
 }
@@ -23,6 +25,7 @@ interface IncidentsPageProps {
 export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   page,
   activeProfile,
+  timezone,
   onLoad,
   isLoading = false,
 }) => {
@@ -53,8 +56,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
 
   const showToday = () => {
     const now = new Date();
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
+    const start = profileDayStart(now, timezone);
     const formatLocal = (value: Date) => {
       const pad = (part: number) => String(part).padStart(2, '0');
       return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
@@ -206,7 +208,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                 <div className="flex items-center space-x-3 text-xs text-slate-400">
                   <div className="flex items-center space-x-1 font-mono">
                     <Calendar className="w-3.5 h-3.5" />
-                    <span>{card.last_seen_at.replace('T', ' ').slice(0, 19)}</span>
+                    <span>{formatTimestamp(card.last_seen_at, timezone)}</span>
                   </div>
                   {card.source_url && (
                     <a

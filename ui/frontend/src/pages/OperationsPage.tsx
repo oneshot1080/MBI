@@ -12,12 +12,14 @@ import {
 } from 'lucide-react';
 import { JobRecord, OperationSpec, ScheduledOperation } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { formatTimestamp } from '../time';
 
 interface OperationsPageProps {
   specs: OperationSpec[];
   jobs: JobRecord[];
   scheduled: ScheduledOperation[];
   activeProfile: string;
+  timezone?: string;
   onRunOperation: (key: string, confirmed: boolean) => Promise<void>;
   onViewJobLogs: (jobId: string) => void;
   isRunningAny: boolean;
@@ -48,6 +50,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   jobs,
   scheduled,
   activeProfile,
+  timezone,
   onRunOperation,
   onViewJobLogs,
   isRunningAny,
@@ -287,10 +290,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-slate-400">
-                      {job.started_at.replace('T', ' ').slice(0, 19)}
+                      {formatTimestamp(job.started_at, timezone)}
                     </td>
                     <td className="px-5 py-3.5 text-slate-400">
-                      {job.completed_at ? job.completed_at.replace('T', ' ').slice(0, 19) : '—'}
+                      {job.completed_at ? formatTimestamp(job.completed_at, timezone) : '—'}
                     </td>
                     <td className="px-5 py-3.5 text-right font-sans">
                       <button

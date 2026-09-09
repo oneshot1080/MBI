@@ -171,6 +171,7 @@ export const App: React.FC = () => {
               jobs={jobs}
               scheduled={scheduledOperations}
               activeProfile={activeProfile}
+              timezone={currentProfileObj?.timezone}
               onRunOperation={handleRunOperation}
               onViewJobLogs={(id) => {
                 setActiveJobIdModal(id);
@@ -184,6 +185,7 @@ export const App: React.FC = () => {
             <IncidentsPage
               page={incidentPage}
               activeProfile={activeProfile}
+              timezone={currentProfileObj?.timezone}
               onLoad={handleLoadIncidents}
             />
           )}
@@ -223,6 +225,7 @@ export const App: React.FC = () => {
         onClose={() => setIsJobModalOpen(false)}
             jobId={activeJobIdModal}
             profileId={activeProfile}
+            timezone={currentProfileObj?.timezone}
       />
     </div>
   );

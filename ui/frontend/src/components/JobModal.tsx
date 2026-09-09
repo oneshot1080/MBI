@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, CheckCircle2, AlertCircle, Clock, Copy, Check, Terminal } from 'lucide-react';
 import { JobRecord } from '../types';
 import { api } from '../api';
+import { formatClock, formatTimestamp } from '../time';
 
 interface JobModalProps {
   isOpen: boolean;
@@ -9,6 +10,7 @@ interface JobModalProps {
   jobId: string | null;
   onJobSelect?: (id: string) => void;
   profileId?: string;
+  timezone?: string;
 }
 
 export const JobModal: React.FC<JobModalProps> = ({
@@ -16,6 +18,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   onClose,
   jobId,
   profileId,
+  timezone,
 }) => {
   const [job, setJob] = useState<JobRecord | null>(null);
   const [jobsList, setJobsList] = useState<JobRecord[]>([]);
@@ -167,7 +170,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     <span className="uppercase font-mono font-bold text-sky-400">
                       {j.profile_id}
                     </span>
-                    <span>{j.started_at.slice(11, 19)}</span>
+                    <span>{formatClock(j.started_at, timezone)}</span>
                   </div>
                 </button>
               ))
@@ -189,9 +192,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                     </p>
                   </div>
                   <div className="text-right text-xs text-slate-400 space-y-1">
-                    <div>Bắt đầu: {job.started_at.replace('T', ' ').slice(0, 19)}</div>
+                    <div>Bắt đầu: {formatTimestamp(job.started_at, timezone)}</div>
                     {job.completed_at && (
-                      <div>Kết thúc: {job.completed_at.replace('T', ' ').slice(0, 19)}</div>
+                      <div>Kết thúc: {formatTimestamp(job.completed_at, timezone)}</div>
                     )}
                   </div>
                 </div>
