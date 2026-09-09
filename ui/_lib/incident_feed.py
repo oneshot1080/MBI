@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -603,6 +604,26 @@ def _query_matched_rules(cursor: sqlite3.Cursor, incident_id: str) -> tuple[dict
     return tuple(result)
 
 
+def _current_rule_metadata(profile_id: str) -> dict[str, dict[str, str]]:
+    try:
+        document = tomllib.loads(
+            (_DEFAULT_CONFIG_PATH.parent / "profiles" / profile_id / "rules.toml").read_text(
+                encoding="utf-8"
+            )
+        )
+        entries = document.get("rules", {}).get("entries", ())
+        return {
+            str(rule["id"]): {
+                "description": str(rule.get("description", "")),
+                "priority": str(rule.get("priority", "")),
+            }
+            for rule in entries
+            if isinstance(rule, dict) and rule.get("id")
+        }
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        return {}
+
+
 def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
@@ -674,6 +695,7 @@ def load_incident_cards(
 
         profile = get_profile(profile_id)
         is_service = getattr(profile, "is_service_domain", False) or (profile_id == "sni")
+        current_rules = _current_rule_metadata(profile_id)
         cards: list[IncidentCard] = []
         for row in rows:
             inc_id = str(row[0])
@@ -686,6 +708,14 @@ def load_incident_cards(
 
             obs_features = _query_observation_features(cursor, inc_id)
             matched_rules = _query_matched_rules(cursor, inc_id)
+            matched_rules = tuple(
+                {
+                    "id": rule["id"],
+                    "description": rule["description"] or current_rules.get(rule["id"], {}).get("description", ""),
+                    "priority": rule["priority"] or current_rules.get(rule["id"], {}).get("priority", ""),
+                }
+                for rule in matched_rules
+            )
             if matched_rules:
                 priorities = [
                     rule["priority"].strip().upper()

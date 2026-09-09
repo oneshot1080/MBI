@@ -301,7 +301,7 @@ def test_legacy_incident_never_uses_stored_priority_without_rule_trace(tmp_path:
     assert card.legacy_rule_trace_missing is True
 
 
-def test_incident_uses_trusted_observation_priority_when_legacy_snapshot_lacks_rule_metadata(
+def test_incident_uses_current_rule_priority_when_legacy_data_lacks_priority(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "test-incomplete-policy-snapshot.sqlite"
@@ -322,20 +322,23 @@ def test_incident_uses_trusted_observation_priority_when_legacy_snapshot_lacks_r
     )
     conn.execute(
         "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
-        (1, "inc-incomplete", json.dumps({"priority": "high"}), "new_incident", "{}"),
+        (1, "inc-incomplete", "{}", "new_incident", "{}"),
     )
-    conn.execute("INSERT INTO rule_policy_snapshots VALUES (?, ?)", ("old", json.dumps({"rules": [{"id": "rule-high"}]})))
+    conn.execute(
+        "INSERT INTO rule_policy_snapshots VALUES (?, ?)",
+        ("old", json.dumps({"rules": [{"id": "rce-lpe-vulnerability"}]})),
+    )
     conn.execute(
         "INSERT INTO observation_rule_decisions VALUES (?, ?, ?, ?, ?, ?)",
-        (1, "rule-high", "inc-incomplete", "old", "new_incident", "[]"),
+        (1, "rce-lpe-vulnerability", "inc-incomplete", "old", "new_incident", "[]"),
     )
     conn.commit()
     conn.close()
 
     card = load_incident_cards(db_path)[0]
 
-    assert card.matched_rules[0]["id"] == "rule-high"
-    assert card.severity == "HIGH"
+    assert card.matched_rules[0]["id"] == "rce-lpe-vulnerability"
+    assert card.severity == "CRITICAL"
     assert card.legacy_rule_trace_missing is False
 
 
