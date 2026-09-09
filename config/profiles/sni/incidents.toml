@@ -13,6 +13,11 @@ identity_threshold = 0.95
 # @doc: Ngưỡng tin cậy xác định tin tức trùng lặp hoàn toàn để loại bỏ khỏi thông báo (mặc định: 0.98).
 duplicate_threshold = 0.98
 
+[incidents.summary]
+enabled = false
+daily_at = "13:00"
+destination = "admin_console"
+
 # @doc: Thời gian theo dõi (ngày) đối với các sự việc dạng tấn công mạng cụ thể (mặc định: 90 ngày).
 
 # @doc: Thời gian theo dõi (ngày) đối với các chiến dịch tấn công kéo dài (mặc định: 180 ngày).

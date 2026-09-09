@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from dataclasses import FrozenInstanceError
+from datetime import time
 from pathlib import Path
 from typing import get_args
 
@@ -74,6 +75,7 @@ report_store = "filesystem"
             """[pipeline]
 messages_per_batch = 4
 max_characters = 30000
+emit_batch_report = true
 """,
         ),
         (
@@ -131,6 +133,10 @@ report_days = 30
 mode = "shadow"
 identity_threshold = 0.95
 duplicate_threshold = 0.98
+[incidents.summary]
+enabled = false
+daily_at = "13:00"
+destination = "admin_console"
 [incidents.entity_aliases]
 "lockbit 3.0" = "lockbit"
 """,
@@ -199,6 +205,36 @@ def test_sni_bundle_publishes_profile_owned_field_metadata(environment) -> None:
         "reporter",
         "evidence_message_ids",
     }
+
+
+def test_mti_bundle_enables_database_summary_and_declares_focus_rules(environment) -> None:
+    profile_root = Path(__file__).parents[1] / "config" / "profiles" / "mti"
+
+    config = load_profile_config(profile_root, environment)
+    schema = json.loads((profile_root / "schemas" / "extraction.schema.json").read_text(encoding="utf-8"))
+
+    assert config.pipeline.emit_batch_report is False
+    assert config.incidents.summary.enabled is True
+    assert config.incidents.summary.daily_at == time(13, 0)
+    assert config.incidents.summary.destination == "admin_console"
+    patch_tuesday = next(rule for rule in config.rules.rules if rule.id == "microsoft-patch-tuesday")
+    assert patch_tuesday.attention == "focus"
+    assert patch_tuesday.exclusive is True
+    assert {field["key"] for field in schema["x-mbi-fields"]} >= {"release_cycle", "advisory_id"}
+
+
+def test_rejects_exclusive_rule_without_focus_attention(tmp_path, environment) -> None:
+    includes = list(_valid_includes())
+    includes[5] = (
+        "rules.toml",
+        includes[5][1].replace(
+            'description = "High severity"',
+            'description = "High severity"\nattention = "standard"\nexclusive = true',
+        ),
+    )
+
+    with pytest.raises(ConfigError, match=r"exclusive.*focus"):
+        load_production_config(_write_config(tmp_path, *includes), environment)
 
 
 @pytest.mark.parametrize("admission", ["admission = []", "admission = { scope = [] }"])

@@ -3,4 +3,9 @@ mode = "shadow"
 identity_threshold = 0.95
 duplicate_threshold = 0.98
 
+[incidents.summary]
+enabled = false
+daily_at = "13:00"
+destination = "admin_console"
+
 [incidents.entity_aliases]

@@ -9,3 +9,4 @@ messages_per_batch = 4
 
 # @doc: Giới hạn tối đa tổng số ký tự văn bản gửi sang mô hình AI trong một request, tránh tràn context window hoặc vượt hạn mức API.
 max_characters = 80000
+emit_batch_report = false
