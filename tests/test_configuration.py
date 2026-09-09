@@ -223,6 +223,16 @@ def test_mti_bundle_enables_database_summary_and_declares_focus_rules(environmen
     assert {field["key"] for field in schema["x-mbi-fields"]} >= {"release_cycle", "advisory_id"}
 
 
+def test_every_enabled_mti_rule_has_safe_deduplication(environment) -> None:
+    profile_root = Path(__file__).parents[1] / "config" / "profiles" / "mti"
+    config = load_profile_config(profile_root, environment)
+
+    for rule in config.rules.rules:
+        if rule.enabled:
+            assert rule.dedup.enabled is True
+            assert rule.dedup.identity_fields
+
+
 def test_rejects_exclusive_rule_without_focus_attention(tmp_path, environment) -> None:
     includes = list(_valid_includes())
     includes[5] = (

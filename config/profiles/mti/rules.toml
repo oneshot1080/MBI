@@ -4,7 +4,6 @@ id = "vulnerability-high"
 enabled = true
 priority = "high"
 description = "High-severity vulnerabilities affecting tracked products."
-
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
@@ -22,9 +21,9 @@ priority = "critical"
 description = "Critical vulnerabilities requiring immediate attention."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["identifiers"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -38,9 +37,9 @@ priority = "high"
 description = "Security events affecting popular products in the tracked catalog."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["identifiers"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -52,9 +51,9 @@ priority = "high"
 description = "Novel malware campaigns targeting Asia and Southeast Asia."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["malware"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -67,9 +66,9 @@ priority = "critical"
 description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["malware"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -87,9 +86,9 @@ impact_terms = [ "remote code execution", "RCE", "arbitrary code execution", "co
 severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["identifiers"]
 material_fact_types = []
 authoritative_sources = []
 [[rules.entries]]
@@ -99,9 +98,9 @@ priority = "high"
 description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor, enterprise platform, developer framework, infrastructure product, cloud, identity, database, network, or security product. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["identifiers"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -116,9 +115,9 @@ priority = "critical"
 description = "Immediate alert for an explicitly reported vulnerability or security incident affecting banking, payment, card, ATM, POS, SWIFT, core-banking, digital-banking, open-banking, API, HSM, PKI, fraud, or listed banking-technology products. Treat indirect infrastructure exposure as relevant when the source links it to a banking product, payment system, or financial institution."
 
 [rules.entries.dedup]
-enabled = false
-ttl_hours = "unlimited"
-identity_fields = []
+enabled = true
+ttl_hours = 72
+identity_fields = ["identifiers"]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
