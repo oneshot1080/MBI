@@ -148,10 +148,17 @@ def _within_ttl(incident: Incident, observed_at: datetime, ttl_hours: int | None
 class IncidentResolver:
     """Pure deterministic resolver; policy enters through the constructor."""
 
-    def __init__(self, policy: IncidentPolicyConfig, rule_policies: Mapping[str, DedupPolicy] | None = None, policy_hash: str = "") -> None:
+    def __init__(
+        self,
+        policy: IncidentPolicyConfig,
+        rule_policies: Mapping[str, DedupPolicy] | None = None,
+        policy_hash: str = "",
+        exclusive_rules: frozenset[str] = frozenset(),
+    ) -> None:
         self._policy = policy
         self._rule_policies = dict(rule_policies or {})
         self._policy_hash = policy_hash
+        self._exclusive_rules = exclusive_rules
 
     def for_snapshot(self, snapshot: object | None) -> "IncidentResolver":
         """Create the resolver view for one immutable analysis snapshot."""
@@ -167,7 +174,12 @@ class IncidentResolver:
                 material_fact_types=tuple(dedup.get("material_fact_types", ())),
                 authoritative_sources=tuple(dedup.get("authoritative_sources", ())),
             )
-        return IncidentResolver(self._policy, rule_policies, snapshot.rules_hash)
+        return IncidentResolver(
+            self._policy,
+            rule_policies,
+            snapshot.rules_hash,
+            frozenset(rule.id for rule in snapshot.rules if rule.exclusive and rule.attention == "focus"),
+        )
 
     def identity_fields(self, rule_id: str) -> tuple[str, ...]:
         return tuple(self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).identity_fields)
@@ -179,10 +191,29 @@ class IncidentResolver:
         observed_at: datetime,
         source_url: str | None = None,
     ) -> tuple[IncidentMutationPlan, ...]:
-        """Resolve each matched rule independently while reusing the core resolver."""
-        multiple = len(tuple(dict.fromkeys(features.matched_rule_ids))) > 1
+        """Resolve each matched rule independently unless an exclusive focus rule owns it."""
+        rule_ids = tuple(dict.fromkeys(features.matched_rule_ids))
+        owner = next((rule_id for rule_id in rule_ids if rule_id in self._exclusive_rules), None)
+        if owner is not None:
+            plan = self.resolve(
+                replace(features, matched_rule_ids=(owner,)),
+                candidates_by_rule.get(owner, ()),
+                observed_at,
+                source_url,
+            )
+            decisions = tuple(
+                replace(item, rule_id=rule_id)
+                for rule_id in rule_ids
+                for item in plan.rule_decisions
+            )
+            return (replace(
+                plan,
+                observation=replace(plan.observation, features=features),
+                rule_decisions=decisions,
+            ),)
+        multiple = len(rule_ids) > 1
         plans = []
-        for rule_id in dict.fromkeys(features.matched_rule_ids):
+        for rule_id in rule_ids:
             plan = self.resolve(
                 replace(features, matched_rule_ids=(rule_id,)),
                 candidates_by_rule.get(rule_id, ()),

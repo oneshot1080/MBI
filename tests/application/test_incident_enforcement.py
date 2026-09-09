@@ -377,6 +377,33 @@ async def test_production_path_persists_real_decision_kinds(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+async def test_incident_only_batch_skips_synthesis_rendering_and_delivery(tmp_path: Path) -> None:
+    """MTI batch mode persists observations without creating a report artifact."""
+    class ExtractOnlyAnalyzer(Analyzer):
+        async def synthesize(self, *_args, **_kwargs):
+            raise AssertionError("incident-only batches must not synthesize")
+
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    state = State()
+    reports = Reports(tmp_path / "reports")
+    outcome = await RunDigest().execute(
+        replace(_request(tmp_path, "enforce"), emit_batch_report=False),
+        _deps(
+            tmp_path, state, store, (_message(42),),
+            ExtractOnlyAnalyzer("duplicate_observation"), reports, "enforce",
+        ),
+    )
+
+    assert outcome.status == "committed"
+    assert outcome.report_path is None
+    assert reports.last is None
+    assert store.checkpoints.load_required() == Checkpoint(42)
+    assert read_observation_decision(tmp_path / "mti-state.sqlite", 42) == "new_incident"
+    assert store.outbox.pending(limit=50) == ()
+
+
+@pytest.mark.asyncio
 async def test_batch_policy_reload_changes_extraction_synthesis_and_dedup_snapshot(tmp_path: Path) -> None:
     dedup = {
         "enabled": True,
