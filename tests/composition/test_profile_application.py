@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from mbi.composition.application import build_profile_application
+from mbi.composition.application import _analysis_policy, build_profile_application
+from mbi.configuration.loader import load_profile_config
 from mbi.errors import ConfigError
 
 ROOT = Path(__file__).parents[2]
@@ -47,6 +48,15 @@ def test_application_reads_profile_root_from_environment(tmp_path: Path) -> None
     app = build_profile_application("alpha", {**ENV, "MBI_CONFIG_ROOT": str(root)})
 
     assert app.profile_id == "alpha"
+
+
+def test_analysis_policy_uses_a_versioned_snapshot_key(tmp_path: Path) -> None:
+    root = _profile_root(tmp_path)
+    config = load_profile_config(root / "alpha", ENV)
+
+    policy = _analysis_policy(config, config.metadata)
+
+    assert policy.rules_hash != config.bundle_hash
 
 
 def test_unknown_analyzer_fails_during_composition(tmp_path: Path) -> None:

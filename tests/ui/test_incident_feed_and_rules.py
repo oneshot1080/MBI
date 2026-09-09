@@ -301,6 +301,44 @@ def test_legacy_incident_never_uses_stored_priority_without_rule_trace(tmp_path:
     assert card.legacy_rule_trace_missing is True
 
 
+def test_incident_uses_trusted_observation_priority_when_legacy_snapshot_lacks_rule_metadata(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "test-incomplete-policy-snapshot.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE incidents(incident_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, identity_json TEXT NOT NULL, current_facts_json TEXT NOT NULL);
+        CREATE TABLE observations(message_id INTEGER PRIMARY KEY, incident_id TEXT, features_json TEXT NOT NULL, decision TEXT NOT NULL, audit_json TEXT NOT NULL);
+        CREATE TABLE incident_revisions(revision_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, observed_at TEXT NOT NULL, material_facts_json TEXT NOT NULL, source_message_id INTEGER NOT NULL);
+        CREATE TABLE incident_sources(incident_id TEXT NOT NULL, message_id INTEGER NOT NULL, canonical_url TEXT, source_role TEXT NOT NULL, PRIMARY KEY(incident_id, message_id));
+        CREATE TABLE rule_policy_snapshots(policy_hash TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
+        CREATE TABLE observation_rule_decisions(message_id INTEGER NOT NULL, rule_id TEXT NOT NULL, incident_id TEXT, policy_hash TEXT NOT NULL, decision_kind TEXT NOT NULL, reason_codes_json TEXT NOT NULL, PRIMARY KEY(message_id, rule_id));
+        """
+    )
+    conn.execute(
+        "INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?)",
+        ("inc-incomplete", "general_note", "2026-09-03T10:00:00Z", "2026-09-03T10:00:00Z", "[]", "[]"),
+    )
+    conn.execute(
+        "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+        (1, "inc-incomplete", json.dumps({"priority": "high"}), "new_incident", "{}"),
+    )
+    conn.execute("INSERT INTO rule_policy_snapshots VALUES (?, ?)", ("old", json.dumps({"rules": [{"id": "rule-high"}]})))
+    conn.execute(
+        "INSERT INTO observation_rule_decisions VALUES (?, ?, ?, ?, ?, ?)",
+        (1, "rule-high", "inc-incomplete", "old", "new_incident", "[]"),
+    )
+    conn.commit()
+    conn.close()
+
+    card = load_incident_cards(db_path)[0]
+
+    assert card.matched_rules[0]["id"] == "rule-high"
+    assert card.severity == "HIGH"
+    assert card.legacy_rule_trace_missing is False
+
+
 def test_sni_card_does_not_render_reporter_as_target(tmp_path: Path) -> None:
     db_path = tmp_path / "test-sni-reporter-target.sqlite"
     conn = sqlite3.connect(db_path)

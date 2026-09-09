@@ -692,7 +692,7 @@ def load_incident_cards(
                     for rule in matched_rules
                     if rule.get("priority") and rule["priority"].strip().upper() in SEVERITY_ORDER
                 ]
-                severity = min(priorities, key=severity_rank) if priorities else "UNKNOWN"
+                severity = min(priorities, key=severity_rank) if priorities else (_stored_severity(obs_features) or "UNKNOWN")
                 legacy_rule_trace_missing = False
             else:
                 severity = "UNKNOWN"

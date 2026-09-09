@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 
@@ -334,7 +335,7 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
         "synthesize": f"config/profiles/{profile.id}/prompts/synthesize.md",
     }
     return AnalysisPolicy(
-        rules_hash=config.bundle_hash,
+        rules_hash=sha256(f"analysis-policy-v2:{config.bundle_hash}".encode()).hexdigest(),
         rules=tuple(
             AnalysisRule(
                 rule.id, rule.priority, rule.description, _json_mapping(rule.criteria),
