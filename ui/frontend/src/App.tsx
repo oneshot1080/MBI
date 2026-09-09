@@ -17,6 +17,7 @@ import {
   OperationSpec,
   Profile,
   RulesData,
+  ScheduledOperation,
   TelemetryData,
 } from './types';
 import { api } from './api';
@@ -28,6 +29,7 @@ export const App: React.FC = () => {
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [specs, setSpecs] = useState<OperationSpec[]>([]);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [scheduledOperations, setScheduledOperations] = useState<ScheduledOperation[]>([]);
   const [incidentPage, setIncidentPage] = useState<IncidentPage>({ incidents: [], total: 0, next_cursor: null });
   const [rulesData, setRulesData] = useState<RulesData | null>(null);
 
@@ -39,16 +41,18 @@ export const App: React.FC = () => {
   const loadInitialData = useCallback(async () => {
     try {
       setIsRefreshing(true);
-      const [profilesList, opSpecs, telemetryData, recentJobs] = await Promise.all([
+      const [profilesList, opSpecs, telemetryData, recentJobs, scheduled] = await Promise.all([
         api.getProfiles(),
         api.getOperationSpecs(),
         api.getTelemetry(activeProfile),
         api.getJobs(activeProfile, 100),
+        api.getScheduledOperations(activeProfile),
       ]);
       setProfiles(profilesList);
       setSpecs(opSpecs);
       setTelemetry(telemetryData);
       setJobs(recentJobs);
+      setScheduledOperations(scheduled);
     } catch (err) {
       console.error('Failed to load initial data:', err);
     } finally {
@@ -59,16 +63,18 @@ export const App: React.FC = () => {
   // Load profile specific data (incidents, rules)
   const loadProfileSpecificData = useCallback(async () => {
     try {
-      const [incCards, rData, telData, profJobs] = await Promise.all([
+      const [incCards, rData, telData, profJobs, scheduled] = await Promise.all([
         api.getIncidents(activeProfile),
         api.getRules(activeProfile).catch(() => null),
         api.getTelemetry(activeProfile),
         api.getJobs(activeProfile, 100),
+        api.getScheduledOperations(activeProfile),
       ]);
       setIncidentPage(incCards);
       setRulesData(rData);
       setTelemetry(telData);
       setJobs(profJobs);
+      setScheduledOperations(scheduled);
     } catch (err) {
       console.error('Failed to load profile specific data:', err);
     }
@@ -163,6 +169,7 @@ export const App: React.FC = () => {
             <OperationsPage
               specs={specs}
               jobs={jobs}
+              scheduled={scheduledOperations}
               activeProfile={activeProfile}
               onRunOperation={handleRunOperation}
               onViewJobLogs={(id) => {

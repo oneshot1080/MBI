@@ -10,12 +10,13 @@ import {
   Layers,
   Wrench,
 } from 'lucide-react';
-import { JobRecord, OperationSpec } from '../types';
+import { JobRecord, OperationSpec, ScheduledOperation } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 interface OperationsPageProps {
   specs: OperationSpec[];
   jobs: JobRecord[];
+  scheduled: ScheduledOperation[];
   activeProfile: string;
   onRunOperation: (key: string, confirmed: boolean) => Promise<void>;
   onViewJobLogs: (jobId: string) => void;
@@ -45,6 +46,7 @@ function getSpecSideEffects(spec: OperationSpec, profileId: string): string[] {
 export const OperationsPage: React.FC<OperationsPageProps> = ({
   specs,
   jobs,
+  scheduled,
   activeProfile,
   onRunOperation,
   onViewJobLogs,
@@ -208,6 +210,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
       </div>
 
       {/* Persistent Jobs History Section */}
+      {scheduled.length > 0 && (
+        <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-4 text-xs text-slate-300">
+          <span className="font-semibold text-sky-300">Sẽ chạy theo systemd: </span>
+          {scheduled.map((item) => `${item.unit} — ${item.next_run}`).join(' · ')}
+        </div>
+      )}
+
       <div className="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center space-x-2">

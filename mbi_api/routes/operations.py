@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any
 
 from starlette.requests import Request
@@ -11,6 +12,22 @@ from starlette.responses import JSONResponse
 from mbi_api.executor import build_operation_argv, execute_operation
 from mbi_api.job_store import get_job_runner, get_job_store
 from ui._lib.operations import OPERATION_REGISTRY, operation_spec
+
+
+def _profile_timer_status(profile_id: str) -> list[dict[str, str]]:
+    """Read the actual next systemd activation for one profile timer."""
+    unit = f"mbi-{profile_id}.timer"
+    try:
+        result = subprocess.run(
+            ["systemctl", "show", unit, "--property=ActiveState", "--property=NextElapseUSecRealtime", "--value"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+    except OSError:
+        return []
+    values = result.stdout.splitlines()
+    if result.returncode != 0 or len(values) < 2 or values[0] != "active":
+        return []
+    return [{"unit": unit, "state": values[0], "next_run": values[1]}]
 
 
 async def list_specs(request: Request) -> JSONResponse:
@@ -159,6 +176,7 @@ async def list_profile_operations(request: Request) -> JSONResponse:
         "profile_id": profile_id,
         "operations": specs_data,
         "jobs": [j.to_dict() for j in jobs],
+        "scheduled": _profile_timer_status(profile_id),
     })
 
 

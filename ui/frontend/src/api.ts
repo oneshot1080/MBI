@@ -5,6 +5,7 @@ import {
   IncidentPage,
   IncidentQuery,
   JobRecord,
+  ScheduledOperation,
   OperationSpec,
   Profile,
   ProfileInput,
@@ -172,6 +173,14 @@ export const api = {
     params.append('limit', limit.toString());
     const data = await fetchJson<{ jobs: JobRecord[] }>(`${API_BASE}/operations/jobs?${params}`);
     return data.jobs;
+  },
+
+  async getScheduledOperations(profileId: string): Promise<ScheduledOperation[]> {
+    const pid = requireProfileId(profileId);
+    const data = await fetchJson<{ scheduled: ScheduledOperation[] }>(
+      `${API_BASE}/profiles/${pid}/operations`
+    );
+    return data.scheduled;
   },
 
   async getJob(id: string): Promise<JobRecord> {

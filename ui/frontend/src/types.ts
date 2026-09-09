@@ -219,6 +219,12 @@ export interface JobRecord {
   metadata?: Record<string, any>;
 }
 
+export interface ScheduledOperation {
+  unit: string;
+  state: string;
+  next_run: string;
+}
+
 export interface IncidentCard {
   incident_id: string;
   matched_rules: { id: string; description: string; priority: string }[];
