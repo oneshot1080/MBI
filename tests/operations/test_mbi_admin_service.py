@@ -44,6 +44,11 @@ def test_admin_service_is_tailscale_bound_and_hardened() -> None:
     )
     assert "/var/lib/mti" in unit
     assert "/var/lib/sni" in unit
+    for path in (
+        "/etc/mbi", "/etc/mbi-admin", "/etc/sudoers.d", "/usr/local/libexec",
+        "/etc/caddy", "/etc/nftables.d",
+    ):
+        assert path in unit
     assert "NoNewPrivileges=true" not in unit  # sudo needs setuid elevation
     assert "RestrictSUIDSGID=true" not in unit  # sudo needs setuid elevation
     assert "0.0.0.0" not in unit
