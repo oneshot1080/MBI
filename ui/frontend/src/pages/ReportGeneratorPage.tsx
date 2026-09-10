@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ScrapedArticle } from '../types';
 import { api } from '../api';
+import { reportFilename } from '../lib/report_filename';
 
 const QUALIFIER_OPTIONS = [
   { value: '', label: 'None' },
@@ -106,7 +107,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
     try {
       setIsRendering(true);
       const blob = await api.renderReport(reportType, draftData);
-      const filename = `${draftData.report_id || 'Bao_Cao'}_${reportType}.docx`;
+      const filename = reportFilename(draftData.report_id || '', draftData.title || draftData.name || '');
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -402,7 +403,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">Tên Mã Độc / Chiến Dịch</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Tiêu Đề Báo Cáo</label>
                   <input
                     type="text"
                     value={draftData.name || ''}
@@ -431,6 +432,29 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Nội Dung Phân Tích Chi Tiết</label>
+                <textarea
+                  rows={12}
+                  value={(draftData.analysis_paragraphs || []).join('\n\n')}
+                  onChange={(e) => setDraftData({
+                    ...draftData,
+                    analysis_paragraphs: e.target.value.split(/\n\s*\n/).map((item: string) => item.trim()).filter(Boolean),
+                  })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs leading-6 text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Khuyến Nghị</label>
+                <textarea
+                  rows={4}
+                  value={draftData.recommendations || ''}
+                  onChange={(e) => setDraftData({ ...draftData, recommendations: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200"
+                />
+              </div>
+
               {/* IOCs Summary */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                 <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs">
@@ -452,6 +476,14 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                   </div>
                 </div>
               </div>
+
+              <details className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
+                <summary className="cursor-pointer font-medium">IOC trích xuất ({(draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)})</summary>
+                <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-sky-300">{[
+                  ...draftData.md5_list || [], ...draftData.sha1_list || [], ...draftData.sha256_list || [],
+                  ...draftData.domains_list || [], ...draftData.ips_list || [],
+                ].join('\n') || 'Không có IOC được trích xuất.'}</pre>
+              </details>
             </div>
           )}
         </div>
