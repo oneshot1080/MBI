@@ -33,7 +33,9 @@ def test_allowed_action_runs_one_exact_vector(
     monkeypatch.setattr(mbi_admin_privileged.subprocess, "run", fake_run)
 
     assert mbi_admin_privileged.main([action]) == 0
-    assert calls == [(expected, {"shell": False, "check": False})]
+    assert calls == [
+        (expected, {"cwd": "/home/user/SNI", "shell": False, "check": False})
+    ]
 
 
 @pytest.mark.parametrize(

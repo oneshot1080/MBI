@@ -43,6 +43,7 @@ _COMMANDS = {
         "--privileged-transaction",
     ),
 }
+_PROJECT_ROOT = "/home/user/SNI"
 
 
 def parse_exact_action(
@@ -64,7 +65,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         action = parse_exact_action(arguments)
     except ValueError:
         return 2
-    completed = subprocess.run(_COMMANDS[action], shell=False, check=False)
+    completed = subprocess.run(
+        _COMMANDS[action], cwd=_PROJECT_ROOT, shell=False, check=False
+    )
     return completed.returncode
 
 
