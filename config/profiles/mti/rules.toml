@@ -94,6 +94,20 @@ material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "google.com", "apple.com", "cisco.com", "fortinet.com", "paloaltonetworks.com", "sap.com", "oracle.com", "adobe.com", "broadcom.com", "vmware.com", "cisa.gov",]
 [rules.entries.criteria]
 security_event_terms = [ "security advisory", "security update", "patch", "CVE",]
+[[rules.entries]]
+id = "exploited-in-the-wild"
+enabled = true
+priority = "critical"
+description = "The vulnerability has been exploited in the wild by malicious actors."
+
+[rules.entries.criteria]
+exploitation_signals = [ "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
+[rules.entries.dedup]
+enabled = true
+ttl_hours = "unlimited"
+identity_fields = [ "identifiers", "actors",]
+material_fact_types = [ "identifiers", "actors",]
+authoritative_sources = [ "cisa.gov",]
 
 [rules.priorities]
 critical = 100
