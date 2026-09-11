@@ -6,14 +6,16 @@ import os
 import re
 from pathlib import Path
 
+from docx import Document
 from docx.image.exceptions import UnrecognizedImageError
 from docx.image.image import Image as DocxImage
-from docx.shared import Mm
+from docx.shared import Mm, RGBColor
 from docxtpl import DocxTemplate, InlineImage
 from PIL import Image as PillowImage
 
 from ui._lib.report_generator.contracts import (
     MalwareReportData,
+    VersionGroup,
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
@@ -38,6 +40,26 @@ def _normalize_image_for_docx(path: str) -> str:
 def sanitize_filename(filename: str) -> str:
     """Remove unsafe characters for Windows/Linux file systems."""
     return re.sub(r'[\\/*?:"<>|]', "_", filename).strip()
+
+
+def _version_groups(groups: list[VersionGroup], fallback_product: str, fallback_versions: list[str]) -> list[dict[str, object]]:
+    if groups:
+        return [
+            {"product": group.product, "versions": group.versions}
+            for group in groups
+            if group.product and group.versions
+        ]
+    if fallback_versions:
+        return [{"product": fallback_product, "versions": fallback_versions}]
+    return []
+
+
+def _format_cvss_lines(document: object) -> None:
+    for paragraph in document.paragraphs:
+        if paragraph.text.startswith("Điểm CVSS:"):
+            for run in paragraph.runs:
+                run.bold = True
+                run.font.color.rgb = RGBColor(0xFF, 0x00, 0x00)
 
 
 def render_vulnerability_report(
@@ -72,13 +94,19 @@ def render_vulnerability_report(
         "qualifier_sentence": data.qualifier_sentence,
         "cve_list": cve_dicts,
         "conditions_list": data.conditions_list,
-        "versions_list": data.versions_list,
+        "affected_versions": _version_groups(
+            data.affected_versions, data.products, data.versions_list
+        ),
+        "fixed_versions": _version_groups(data.fixed_versions, data.products, []),
         "recommendations_list": data.recommendations_list,
         "reference_urls": data.reference_urls,
     })
 
     doc.render(context, autoescape=True)
     doc.save(str(output_path))
+    rendered_document = Document(str(output_path))
+    _format_cvss_lines(rendered_document)
+    rendered_document.save(str(output_path))
     return output_path
 
 

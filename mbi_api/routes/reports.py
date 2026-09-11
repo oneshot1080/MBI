@@ -17,6 +17,7 @@ from ui._lib.report_generator.contracts import (
     MalwareReportData,
     ScrapedArticle,
     Severity,
+    VersionGroup,
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.docx_renderer import (
@@ -277,6 +278,16 @@ async def render_report(request: Request) -> Any:
             qualifier_sentence=data_dict.get("qualifier_sentence", ""),
             cve_list=cve_items,
             conditions_list=data_dict.get("conditions_list", []),
+            affected_versions=[
+                VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
+                for group in data_dict.get("affected_versions", [])
+                if isinstance(group, dict)
+            ],
+            fixed_versions=[
+                VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
+                for group in data_dict.get("fixed_versions", [])
+                if isinstance(group, dict)
+            ],
             versions_list=data_dict.get("versions_list", []),
             recommendations_list=data_dict.get("recommendations_list", []),
             reference_urls=data_dict.get("reference_urls", []),

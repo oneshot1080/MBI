@@ -16,6 +16,7 @@ from ui._lib.report_generator.contracts import (
     MalwareReportData,
     ScrapedArticle,
     Severity,
+    VersionGroup,
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.docx_renderer import (
@@ -266,6 +267,36 @@ async def test_codex_adapter_uses_canonical_privilege_escalation_term() -> None:
     assert "leo thang đặc quyền" in result.cve_list[0].name
 
 
+async def test_codex_adapter_composes_standard_vulnerability_summary() -> None:
+    """Drafted reports always use the TT.ATTT summary sentence structure."""
+    adapter = CodexCliDraftingAdapter(binary_path="codex")
+    payload = {
+        "title": "Lỗ hổng vượt qua xác thực",
+        "products": "CheckPoint VPN",
+        "summary": "Khai thác lỗ hổng thành công cho phép tin tặc không cần xác thực vượt qua cơ chế xác thực.",
+        "cve_list": [],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_codex", new=AsyncMock(return_value=payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            ScrapedArticle(url="https://example.com", title="CheckPoint", raw_text="Nguồn kỹ thuật."),
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0906202601",
+        )
+
+    assert result.summary == (
+        "Khai thác lỗ hổng thành công, tin tặc không cần xác thực có thể "
+        "vượt qua cơ chế xác thực trên hệ thống nạn nhân."
+    )
+
+
 async def test_codex_adapter_keeps_later_source_in_multi_url_prompt() -> None:
     adapter = CodexCliDraftingAdapter(binary_path="codex")
     article = ScrapedArticle(
@@ -369,6 +400,45 @@ def test_render_vulnerability_report() -> None:
         assert "Lỗ hổng đã có mã khai thác được công bố trên không gian mạng." not in (
             "\n".join(p.text for p in empty_doc.paragraphs)
         )
+
+
+def test_vulnerability_report_formats_cvss_and_version_groups() -> None:
+    """A report preserves the red CVSS convention and nested version structure."""
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        output = Path(tmp_dir) / "versions.docx"
+        render_vulnerability_report(
+            VulnerabilityReportData(
+                report_id="MTI-0906202601",
+                date_str="ngày 09 tháng 06 năm 2026",
+                title="lỗ hổng vượt qua xác thực trên CheckPoint VPN",
+                severity=Severity.CRITICAL,
+                products="CheckPoint VPN",
+                summary=(
+                    "Khai thác lỗ hổng thành công, tin tặc không cần xác thực có thể "
+                    "vượt qua cơ chế xác thực trên hệ thống nạn nhân."
+                ),
+                qualifier_sentence="",
+                cve_list=[CveItem(cve_id="CVE-2026-50751", name="vượt qua xác thực", product="CheckPoint VPN", cvss="9.3")],
+                affected_versions=[
+                    VersionGroup("Security Gateways", ["R82.10 Jumbo Hotfix Take 19 trở xuống", "R82 Jumbo Hotfix Take 103 trở xuống"]),
+                    VersionGroup("Spark Firewalls", ["R80.20.X", "R81.10.X"]),
+                ],
+                fixed_versions=[VersionGroup("Security Gateways", ["Bản hotfix do Check Point công bố"])],
+                conditions_list=[],
+                versions_list=[],
+                recommendations_list=[],
+                reference_urls=[],
+            ),
+            template_path,
+            output,
+        )
+
+        document = docx.Document(str(output))
+        cvss = next(paragraph for paragraph in document.paragraphs if paragraph.text == "Điểm CVSS: 9.3")
+        assert all(str(run.font.color.rgb) == "FF0000" for run in cvss.runs if run.text.strip())
+        assert "Security Gateways:" in [paragraph.text for paragraph in document.paragraphs]
+        assert "Bản hotfix do Check Point công bố" in [paragraph.text for paragraph in document.paragraphs]
 
 
 def test_vulnerability_template_keeps_reference_list_format() -> None:

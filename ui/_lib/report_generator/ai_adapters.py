@@ -18,6 +18,7 @@ from ui._lib.report_generator.contracts import (
     MalwareReportData,
     ScrapedArticle,
     Severity,
+    VersionGroup,
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.iocs_processor import extract_iocs
@@ -33,13 +34,14 @@ Quy tắc biên tập:
 4. Phần chi tiết lỗ hổng (detail_paragraphs) phải là các đoạn văn liền mạch giải thích nguyên nhân gốc rễ (root cause), endpoint, luồng thực thi (execution flow).
 5. Phần kịch bản tấn công (attack_scenarios) liệt kê các bước theo trình tự rõ ràng.
 6. Điều kiện khai thác (conditions_list) nêu rõ phiên bản, cấu hình hoặc quyền hạn cần thiết.
-7. Phiên bản ảnh hưởng (versions_list) và Khuyến cáo (recommendations_list) rõ ràng, cụ thể.
+7. `affected_versions` và `fixed_versions` phải nhóm theo sản phẩm. Không suy đoán phiên bản vá lỗi khi nguồn không nêu.
+8. `summary` bắt buộc đúng khuôn: "Khai thác lỗ hổng thành công, tin tặc [không cần xác thực] có thể [hậu quả kỹ thuật] trên hệ thống nạn nhân." Chỉ dùng "không cần xác thực" khi nguồn xác nhận.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
 {
   "title": "lỗ hổng [loại lỗ hổng] trên [tên sản phẩm]",
   "products": "Tên sản phẩm bị ảnh hưởng",
-  "summary": "Khai thác lỗ hổng thành công cho phép tin tặc [tóm tắt hậu quả kỹ thuật ngắn gọn].",
+  "summary": "Khai thác lỗ hổng thành công, tin tặc [không cần xác thực] có thể [hậu quả kỹ thuật] trên hệ thống nạn nhân.",
   "cve_list": [
     {
       "cve_id": "Mã CVE (VD: CVE-2026-33017)",
@@ -51,7 +53,9 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
     }
   ],
   "conditions_list": ["Điều kiện 1...", "Điều kiện 2..."],
-  "versions_list": ["Sản phẩm các phiên bản: ...", "Từ X đến Y"],
+  "affected_versions": [{"product": "Tên sản phẩm", "versions": ["Phiên bản bị ảnh hưởng"]}],
+  "fixed_versions": [{"product": "Tên sản phẩm", "versions": ["Phiên bản đã vá"]}],
+  "versions_list": [],
   "recommendations_list": ["Quản trị viên cập nhật lên phiên bản Z trở lên...", "Áp dụng cấu hình..."],
   "reference_urls": ["URL 1", "URL 2"]
 }
@@ -119,6 +123,8 @@ _VULNERABILITY_DRAFT_SCHEMA = {
             },
         },
         "conditions_list": {"type": "array", "items": {"type": "string"}},
+        "affected_versions": {"type": "array", "items": {"type": "object"}},
+        "fixed_versions": {"type": "array", "items": {"type": "object"}},
         "versions_list": {"type": "array", "items": {"type": "string"}},
         "recommendations_list": {"type": "array", "items": {"type": "string"}},
         "reference_urls": {"type": "array", "items": {"type": "string"}},
@@ -138,6 +144,34 @@ _MALWARE_DRAFT_SCHEMA = {
 }
 
 _LOGGER = logging.getLogger(__name__)
+
+_SUMMARY_PREFIX = "Khai thác lỗ hổng thành công"
+
+
+def _standard_vulnerability_summary(value: str) -> str:
+    text = value.strip().rstrip(".")
+    text = re.sub(rf"^{re.escape(_SUMMARY_PREFIX)}[,:]?\s*(?:cho phép\s+)?tin tặc\s*", "", text, flags=re.IGNORECASE)
+    unauthenticated = bool(re.search(r"\bkhông cần xác thực\b", text, re.IGNORECASE))
+    text = re.sub(r"\bkhông cần xác thực\b", "", text, flags=re.IGNORECASE).strip(" ,")
+    text = re.sub(r"^có thể\s+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+trên hệ thống nạn nhân$", "", text, flags=re.IGNORECASE).strip(" ,")
+    if not text:
+        text = "tác động trái phép"
+    condition = " không cần xác thực" if unauthenticated else ""
+    return f"{_SUMMARY_PREFIX}, tin tặc{condition} có thể {text} trên hệ thống nạn nhân."
+
+
+def _parse_version_groups(value: object) -> list[VersionGroup]:
+    if not isinstance(value, list):
+        return []
+    return [
+        VersionGroup(
+            product=str(group.get("product", "")).strip(),
+            versions=[str(version).strip() for version in group.get("versions", []) if str(version).strip()],
+        )
+        for group in value
+        if isinstance(group, dict) and str(group.get("product", "")).strip()
+    ]
 
 
 def _valid_draft_payload(payload: dict[str, Any] | None, schema: dict[str, Any]) -> bool:
@@ -244,10 +278,11 @@ class LocalRuleDraftingAdapter:
             title=f"lỗ hổng trên {article.title[:60]}",
             severity=severity,
             products=article.title[:40] if article.title else "hệ thống mục tiêu",
-            summary="Khai thác lỗ hổng thành công cho phép tin tặc thực thi mã từ xa và can thiệp trái phép vào hệ thống nạn nhân.",
+            summary="Khai thác lỗ hổng thành công, tin tặc có thể thực thi mã từ xa và can thiệp trái phép trên hệ thống nạn nhân.",
             qualifier_sentence=qualifier_sentence,
             cve_list=cve_items,
             conditions_list=conds,
+            affected_versions=[VersionGroup(article.title[:30] or "Sản phẩm bị ảnh hưởng", vers)],
             versions_list=vers,
             recommendations_list=recs,
             reference_urls=refs,
@@ -362,13 +397,15 @@ class CodexCliDraftingAdapter:
             title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
             severity=severity,
             products=str(parsed_json.get("products", article.title[:40])),
-            summary=str(parsed_json.get("summary", "")),
+            summary=_standard_vulnerability_summary(str(parsed_json.get("summary", ""))),
             qualifier_sentence=qualifier_sentence,
             cve_list=cve_items
             or [CveItem(cve_id="CVE-2026-XXXX", name="lỗ hổng bảo mật", cvss="9.0")],
             conditions_list=[
                 str(x) for x in parsed_json.get("conditions_list", []) if str(x).strip()
             ],
+            affected_versions=_parse_version_groups(parsed_json.get("affected_versions")),
+            fixed_versions=_parse_version_groups(parsed_json.get("fixed_versions")),
             versions_list=[str(x) for x in parsed_json.get("versions_list", []) if str(x).strip()],
             recommendations_list=[
                 str(x) for x in parsed_json.get("recommendations_list", []) if str(x).strip()

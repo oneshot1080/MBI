@@ -54,6 +54,14 @@ class CveItem:
 
 
 @dataclass(slots=True)
+class VersionGroup:
+    """Affected or fixed versions grouped under the relevant product."""
+
+    product: str
+    versions: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class VulnerabilityReportData:
     """Fully structured data required to render a Vulnerability Alert report."""
 
@@ -66,6 +74,8 @@ class VulnerabilityReportData:
     qualifier_sentence: str = ""
     cve_list: list[CveItem] = field(default_factory=list)
     conditions_list: list[str] = field(default_factory=list)
+    affected_versions: list[VersionGroup] = field(default_factory=list)
+    fixed_versions: list[VersionGroup] = field(default_factory=list)
     versions_list: list[str] = field(default_factory=list)
     recommendations_list: list[str] = field(default_factory=list)
     reference_urls: list[str] = field(default_factory=list)
