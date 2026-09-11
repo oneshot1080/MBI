@@ -275,12 +275,13 @@ export const api = {
     text: string,
     title?: string,
     url?: string,
-    profileId?: string
+    profileId?: string,
+    sourceUrls?: string[]
   ): Promise<{ type: string; report: any }> {
     const pid = profileId ? requireProfileId(profileId) : undefined;
     return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
       method: 'POST',
-      body: JSON.stringify({ type, text, title, url, profile_id: pid }),
+      body: JSON.stringify({ type, text, title, url, profile_id: pid, source_urls: sourceUrls }),
     });
   },
 

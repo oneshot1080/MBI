@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
-import os
-from pathlib import Path
 import tempfile
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
@@ -15,7 +14,6 @@ from starlette.responses import FileResponse, JSONResponse
 from ui._lib.report_generator.ai_adapters import get_available_drafting_adapter
 from ui._lib.report_generator.contracts import (
     CveItem,
-    ExtractedImage,
     MalwareReportData,
     ScrapedArticle,
     Severity,
@@ -35,6 +33,10 @@ _TEMPLATES_DIR = _PROJECT_ROOT / "templates" / "reports"
 
 def _text_value(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def _text_list(value: Any) -> list[str]:
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
 
 
 async def scrape_content(request: Request) -> JSONResponse:
@@ -102,6 +104,7 @@ async def draft_report(request: Request) -> JSONResponse:
     raw_text = _text_value(body.get("text"))
     title = _text_value(body.get("title"))
     profile_id = _text_value(body.get("profile_id")) or "mti"
+    source_urls = _text_list(body.get("source_urls"))
 
     if raw_text:
         article = ScrapedArticle(
@@ -166,6 +169,8 @@ async def draft_report(request: Request) -> JSONResponse:
 
         result.report_id = report_id
         result.date_str = date_str
+        if report_type != "malware" and source_urls:
+            result.reference_urls = list(dict.fromkeys((*source_urls, *result.reference_urls)))
 
         # Convert dataclass to dict
         data = asdict(result)

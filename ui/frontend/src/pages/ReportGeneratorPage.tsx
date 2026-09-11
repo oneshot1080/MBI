@@ -31,9 +31,8 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   activeProfile,
 }) => {
   const [reportType, setReportType] = useState<'vulnerability' | 'malware'>('vulnerability');
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [rawSourceText, setRawSourceText] = useState('');
-  const [scrapedData, setScrapedData] = useState<ScrapedArticle | null>(null);
+  const [sourceUrls, setSourceUrls] = useState('');
+  const [scrapedArticles, setScrapedArticles] = useState<ScrapedArticle[]>([]);
 
   const [isScraping, setIsScraping] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
@@ -44,27 +43,28 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [draftData, setDraftData] = useState<any>(null);
 
   const handleScrape = async () => {
-    const url = sourceUrl.trim();
-    const text = rawSourceText.trim();
-    if (!url && !text) {
-      alert('Vui lòng nhập URL bài viết hoặc dán văn bản phân tích kỹ thuật.');
+    const urls = [...new Set(sourceUrls.split('\n').map((url) => url.trim()).filter(Boolean))];
+    if (!urls.length) {
+      alert('Vui lòng nhập ít nhất một URL, mỗi dòng một URL.');
       return;
     }
     try {
       setIsScraping(true);
       setStatusMessage(null);
-      setScrapedData(null);
-      if (url) setRawSourceText('');
-      const article = await api.scrapeContent(url || undefined, url ? undefined : text);
-      if (!article.raw_text?.trim()) {
-        throw new Error('Không trích xuất được nội dung bài viết.');
-      }
-      setScrapedData(article);
-      if (url) {
-        setRawSourceText(article.raw_text);
-      }
+      setScrapedArticles([]);
+      setDraftData(null);
+      const articles = await Promise.all(urls.map(async (url) => {
+        try {
+          const article = await api.scrapeContent(url);
+          if (!article.raw_text?.trim()) throw new Error('Không trích xuất được nội dung bài viết.');
+          return article;
+        } catch (err: any) {
+          throw new Error(`${url}: ${err.message}`);
+        }
+      }));
+      setScrapedArticles(articles);
       setStatusMessage({
-        text: `Đã trích xuất ${article.raw_text.length.toLocaleString()} ký tự Markdown từ "${article.title}"`,
+        text: `Đã trích xuất ${articles.length} nguồn với ${articles.reduce((total, article) => total + article.raw_text.length, 0).toLocaleString()} ký tự Markdown.`,
         isError: false,
       });
     } catch (err: any) {
@@ -75,20 +75,23 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   };
 
   const handleDraft = async () => {
-    const textToUse = rawSourceText.trim() || scrapedData?.raw_text?.trim();
-    if (!textToUse) {
-      alert('Chưa có nội dung văn bản để AI phân tích và soạn thảo.');
+    if (!scrapedArticles.length) {
+      alert('Hãy trích xuất toàn bộ URL trước khi tạo báo cáo.');
       return;
     }
+    const textToUse = scrapedArticles.map((article, index) => (
+      `--- NGUỒN ${index + 1} ---\nTiêu đề: ${article.title}\nURL: ${article.url}\n\n${article.raw_text}`
+    )).join('\n\n');
     try {
       setIsDrafting(true);
       setStatusMessage(null);
       const res = await api.draftReport(
         reportType,
         textToUse,
-        scrapedData?.title,
-        sourceUrl,
-        activeProfile
+        `Tổng hợp ${scrapedArticles.length} nguồn kỹ thuật`,
+        scrapedArticles[0].url,
+        activeProfile,
+        scrapedArticles.map((article) => article.url)
       );
       setDraftData(res.report);
       setStatusMessage({ text: 'Bản thảo báo cáo đã được AI tạo thành công!', isError: false });
@@ -138,7 +141,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Trích xuất bài viết từ web, tự động tạo cấu trúc báo cáo bằng AI và xuất văn bản Word (.docx) chuẩn hóa.
+            Trích xuất nhiều bài viết từ web, tổng hợp bằng AI và xuất văn bản Word (.docx) chuẩn hóa.
           </p>
         </div>
 
@@ -197,62 +200,46 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           <span>Bước 1: Nguồn Bài Viết Kỹ Thuật</span>
         </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Đường dẫn bài viết (URL)
-            </label>
-            <div className="flex space-x-2">
-              <input
-                type="url"
-                placeholder="https://thehackernews.com/..."
-                value={sourceUrl}
-                onChange={(e) => setSourceUrl(e.target.value)}
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-              />
-              <button
-                onClick={handleScrape}
-                disabled={isScraping || (!sourceUrl.trim() && !rawSourceText.trim())}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1.5"
-              >
-                {isScraping && <span className="w-3.5 h-3.5 border-2 border-slate-400 border-t-white rounded-full animate-spin" />}
-                <span>{sourceUrl.trim() ? 'Tải & trích xuất' : 'Chuẩn hoá nội dung'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Nội dung Markdown phân tích
-            </label>
-            <textarea
-              rows={4}
-              placeholder="Dán nội dung chi tiết bài viết kỹ thuật..."
-              value={rawSourceText}
-              onChange={(e) => setRawSourceText(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">
+            Danh sách URL nguồn (mỗi dòng một URL)
+          </label>
+          <textarea
+            rows={5}
+            placeholder={'https://vendor.example/advisory/CVE-2026-1001\nhttps://vendor.example/advisory/CVE-2026-1002'}
+            value={sourceUrls}
+            onChange={(e) => {
+              setSourceUrls(e.target.value);
+              setScrapedArticles([]);
+              setDraftData(null);
+            }}
+            className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+          />
+          <button
+            onClick={handleScrape}
+            disabled={isScraping || !sourceUrls.trim()}
+            className="mt-2 px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1.5"
+          >
+            {isScraping && <span className="w-3.5 h-3.5 border-2 border-slate-400 border-t-white rounded-full animate-spin" />}
+            <span>Tải & trích xuất toàn bộ nguồn</span>
+          </button>
         </div>
 
-        {scrapedData && (
-          <div className="pt-2 flex items-center justify-between text-xs text-slate-400 border-t border-slate-800/80">
-            <div>
-              Tiêu đề: <strong className="text-slate-200">{scrapedData.title}</strong> ({scrapedData.paragraphs.length} đoạn văn)
-            </div>
-            {scrapedData.images.length > 0 && (
-              <div className="flex items-center space-x-1 text-sky-400">
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>Tìm thấy {scrapedData.images.length} hình ảnh</span>
+        {scrapedArticles.length > 0 && (
+          <div className="pt-2 space-y-2 text-xs text-slate-400 border-t border-slate-800/80">
+            {scrapedArticles.map((article, index) => (
+              <div key={article.url} className="flex items-center justify-between gap-3">
+                <div className="min-w-0 truncate">Nguồn {index + 1}: <strong className="text-slate-200">{article.title}</strong> ({article.paragraphs.length} đoạn)</div>
+                {article.images.length > 0 && <div className="shrink-0 flex items-center space-x-1 text-sky-400"><ImageIcon className="w-3.5 h-3.5" /><span>{article.images.length} ảnh</span></div>}
               </div>
-            )}
+            ))}
           </div>
         )}
 
         <div className="pt-2 flex justify-end">
           <button
             onClick={handleDraft}
-            disabled={isDrafting || (!rawSourceText && !scrapedData)}
+            disabled={isDrafting || !scrapedArticles.length}
             className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2"
           >
             {isDrafting ? (

@@ -329,7 +329,7 @@ class CodexCliDraftingAdapter:
                 report_prefix=report_prefix,
             )
 
-        prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
+        prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
         parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo lỗ hổng không đúng schema")
@@ -395,7 +395,7 @@ class CodexCliDraftingAdapter:
                 report_prefix=report_prefix,
             )
 
-        prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text[:15000]}"
+        prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
         parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo mã độc không đúng schema")

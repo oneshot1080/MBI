@@ -266,6 +266,43 @@ async def test_codex_adapter_uses_canonical_privilege_escalation_term() -> None:
     assert "leo thang đặc quyền" in result.cve_list[0].name
 
 
+async def test_codex_adapter_keeps_later_source_in_multi_url_prompt() -> None:
+    adapter = CodexCliDraftingAdapter(binary_path="codex")
+    article = ScrapedArticle(
+        url="https://vendor.example/CVE-2026-1001",
+        title="September advisories",
+        raw_text=("A" * 15_000) + "\n--- NGUỒN 2 ---\nCVE-2026-1002 detail",
+    )
+    payload = {
+        "title": "September advisory",
+        "products": "Product",
+        "summary": "Summary",
+        "cve_list": [],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    captured: list[str] = []
+
+    async def fake_run(prompt: str) -> dict[str, object]:
+        captured.append(prompt)
+        return payload
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_codex", new=fake_run),
+    ):
+        await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0709202601",
+        )
+
+    assert "CVE-2026-1002 detail" in captured[0]
+
+
 def test_sanitize_filename() -> None:
     assert sanitize_filename('test/file:name*with?bad"chars|') == "test_file_name_with_bad_chars_"
 

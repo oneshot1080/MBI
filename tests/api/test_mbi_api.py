@@ -595,6 +595,33 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
 
 
 @pytest.mark.asyncio
+async def test_draft_endpoint_keeps_every_supplied_source_url(client: AsgiClient) -> None:
+    class FakeAdapter:
+        async def draft_vulnerability(self, article, *, severity, qualifier_sentence, date_str, report_prefix):
+            return VulnerabilityReportData(title="September advisory", severity=severity)
+
+        async def draft_malware(self, article, *, severity, date_str, report_prefix):
+            raise AssertionError("malware adapter should not be called")
+
+    source_urls = [
+        "https://vendor.example/advisories/CVE-2026-1001",
+        "https://vendor.example/advisories/CVE-2026-1002",
+    ]
+    with patch("mbi_api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()):
+        response = await client.post(
+            "/api/reports/draft",
+            json={
+                "type": "vulnerability",
+                "text": "NGUỒN 1: CVE-2026-1001\n\nNGUỒN 2: CVE-2026-1002",
+                "source_urls": source_urls,
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["report"]["reference_urls"] == source_urls
+
+
+@pytest.mark.asyncio
 async def test_spa_serving(client: AsgiClient) -> None:
     # Root returns index.html
     resp_root = await client.get("/")
