@@ -88,6 +88,17 @@ sudo journalctl -u mbi-mti.service -u mbi-sni.service -n 120 --no-pager
 
 Không kết luận chỉ từ dòng `Starting`. Cần thấy service hoàn tất hoặc exit code/category rõ ràng.
 
+### Bước 4: kiểm tra Continuous Realtime (nếu bật daemon)
+
+Khi profile cấu hình chạy ở chế độ Continuous Realtime (`continuous = true`), kiểm tra trạng thái daemon nền thường trực:
+
+```sh
+sudo systemctl status mbi-mti-realtime.service mbi-sni-realtime.service mbi-admin.service --no-pager
+```
+
+Mong đợi: Tất cả các unit ở trạng thái `Active: active (running)`.
+
+
 ## 4. Deploy thay đổi
 
 ### Điều kiện trước deploy
@@ -606,3 +617,34 @@ Sau đó chạy test parser/API và build frontend.
 ### 28.3 Ràng buộc thu nhận quy tắc (Rule Admission) và cấu hình Dedup
 - **Admission Policy:** Các quy tắc trọng yếu (như `service-outage-critical`) có điều kiện thu nhận bắt buộc (ví dụ: `admission = { scope = ["widespread"] }`). Sự cố chỉ được khớp rule này khi trích xuất chứng minh được phạm vi diện rộng. Nếu chỉ là sự cố một người dùng hoặc app văng đơn lẻ, rule sẽ không được thu nhận.
 - **Form quản trị Rules:** Quản trị viên chỉ chọn `identity_fields`, `material_fact_types` và các giá trị `admission` từ metadata schema được profile công bố (`x-mbi-fields`). Hệ thống từ chối mọi key tự do không nằm trong metadata của profile.
+
+## 29. Vận hành dịch vụ Continuous Realtime và Giám sát tiến trình
+
+Khi profile được cấu hình `service.realtime.continuous = true` (chế độ daemon liên tục):
+- **Trạng thái dịch vụ:** Khác với chế độ triggered (oneshot service thoát sau mỗi batch), service realtime duy trì tiến trình thường trực để lắng nghe stream Telegram:
+  ```sh
+  sudo systemctl status mbi-mti-realtime.service mbi-sni-realtime.service --no-pager
+  ```
+- **Khởi động lại khi cần:**
+  ```sh
+  sudo systemctl restart mbi-mti-realtime.service mbi-sni-realtime.service
+  ```
+- **Tự động phục hồi kết nối:** Khi mạng chập chờn hoặc Telegram server ngắt kết nối (`Connection reset by peer`), Telethon client bên trong service sẽ tự động bắt đầu lại chu kỳ kết nối mà không cần can thiệp thủ công. Service có cấu hình `Restart=on-failure` và `RestartSec=30s`.
+
+## 30. Tra cứu Lịch sử Tác vụ (Job History)
+
+Hệ thống ghi nhận toàn bộ các tác vụ vận hành vào database `jobs.sqlite` qua `mbi_api/job_store.py`:
+- **Giao diện:** Mở trang **Operations** trên Admin Console để xem danh sách tác vụ gần nhất, lọc theo profile, xem log chi tiết và trạng thái (`running`, `succeeded`, `failed`, `interrupted`).
+- **API:** Có thể truy vấn trực tiếp qua API:
+  ```sh
+  curl -s "http://<TAILSCALE_IP>:8501/api/operations/jobs?profile_id=mti&limit=20"
+  ```
+- **Nguồn tác vụ:** Bao gồm cả tác vụ kích hoạt thủ công qua Admin Console (`runner: "admin-api"`) và tác vụ của các service daemon nền (`service_unit: "mbi-mti-realtime.service"`).
+
+## 31. Soạn thảo và Xuất bản Báo cáo Lỗ hổng (Report Generator)
+
+Admin Console cung cấp giao diện Report Generator tại đường dẫn `/reports`:
+1. **Lấy dữ liệu:** Chọn loại báo cáo (ví dụ `Vulnerability Report`), nhập URL bài viết hoặc tin nhắn Telegram nguồn, nhấn **Scrape Content** để tự động trích xuất nội dung và IOCs.
+2. **Soạn thảo và Thẩm định:** Điểm tin tóm tắt, danh sách CVE, sản phẩm bị ảnh hưởng, phân tích chi tiết và khuyến nghị.
+3. **Xem trước (Preview):** Nhấn **Render bản xem trước** để duyệt trực tiếp định dạng báo cáo trên modal trình duyệt mà không cần tải file về máy.
+4. **Tải xuống Word (.docx):** Nhấn **Tải Xuống Báo Cáo Word (.docx)**. Hệ thống sẽ áp dụng template chuẩn `flaw_template.docx` và đặt tên file định danh tự động dạng `[Mã_báo_cáo] Tiêu_đề.docx`.

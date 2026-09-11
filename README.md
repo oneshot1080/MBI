@@ -168,13 +168,14 @@ sudo ./deploy.sh check
 # Kiểm tra trạng thái systemd timers
 sudo systemctl list-timers 'mbi-*' --all --no-pager
 
-# Xem trạng thái service của từng profile
+# Xem trạng thái service của từng profile (chế độ triggered hoặc realtime continuous)
 sudo systemctl status mbi-mti.timer mbi-mti.service --no-pager
 sudo systemctl status mbi-sni.timer mbi-sni.service --no-pager
+sudo systemctl status mbi-mti-realtime.service mbi-sni-realtime.service --no-pager
 sudo systemctl status mbi-admin.service --no-pager
 ```
 
-Service `mbi-mti.service` và `mbi-sni.service` ở trạng thái `inactive (dead)` giữa các chu kỳ kích hoạt là hoàn toàn bình thường (vì đây là oneshot service được kích hoạt bởi timer). Tín hiệu hoạt động chuẩn là timer ở trạng thái `active (waiting)` với lịch chạy kế tiếp chính xác.
+Service `mbi-mti.service` và `mbi-sni.service` ở trạng thái `inactive (dead)` giữa các chu kỳ kích hoạt là hoàn toàn bình thường (vì đây là oneshot service được kích hoạt bởi timer). Tín hiệu hoạt động chuẩn là timer ở trạng thái `active (waiting)` với lịch chạy kế tiếp chính xác (hoặc unit `-realtime.service` ở trạng thái `active (running)` khi bật continuous daemon).
 
 Thực hiện kiểm thử đường truyền Telegram tới đích trước khi vận hành:
 

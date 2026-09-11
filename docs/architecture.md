@@ -382,7 +382,7 @@ Là capability không active hiện tại. Khi được chọn, nó:
 5. catch-up lại trước khi reconnect;
 6. flush và đóng listener khi shutdown.
 
-Production hiện không chạy code path này khi mode là `triggered`.
+Production hiện không chạy code path này khi mode là `triggered`. Cấu hình `service.realtime.continuous = true` mở rộng capability này cho phép listener chạy liên tục 24/7 dưới dạng daemon (`mbi-<id>-realtime.service`) với cơ chế tự phục hồi kết nối Telethon và ghi nhận lịch sử tác vụ, song song với cơ chế kích hoạt định kỳ của triggered timer.
 
 ## 12. Deployment architecture
 
@@ -396,8 +396,8 @@ Production hiện không chạy code path này khi mode là `triggered`.
 
 Bên cạnh các digest unit, nền tảng vận hành **Admin Console** dưới dạng static unit `mbi-admin.service`:
 - **Backend API (`mbi_api`)**: Xây dựng trên nền tảng **Starlette (ASGI) + Uvicorn**, cung cấp REST API bất đồng bộ theo profile scope (`/api/profiles/{id}/operations`, `/api/profiles/{id}/status`, `/api/profiles/{id}/incidents`, `/api/profiles/{id}/rules`, `/api/profiles/{id}/reports`, `/api/profiles/{id}/config`).
-- **Persistent Job Store (`jobs.sqlite`)**: Lưu trữ lịch sử thao tác vận hành của từng profile, trạng thái exit code và logs đã redact. Chuyển tab hoặc tải lại trình duyệt tuyệt đối không làm mất trạng thái tiến trình.
-- **Frontend SPA (`ui/frontend/`)**: Viết bằng **React 18 + TypeScript + Vite + TailwindCSS**, compile thành static files trong `ui/frontend/dist/`. Cung cấp Profile Switcher toàn cục, dashboard telemetry, incident explorer, và studio biên tập cấu hình an toàn.
+- **Persistent Job Store (`jobs.sqlite` / `job_store.py`)**: Lưu trữ lịch sử thao tác vận hành của từng profile cho cả tương tác thủ công từ Admin Console và các tiến trình nền service units (`mbi-mti-realtime.service`, `mbi-sni-realtime.service`). Lưu giữ trạng thái (`running`, `succeeded`, `failed`, `interrupted`), exit code, thời gian và log output đã redact.
+- **Frontend SPA (`ui/frontend/`)**: Viết bằng **React 18 + TypeScript + Vite + TailwindCSS**, compile thành static files trong `ui/frontend/dist/`. Cung cấp Profile Switcher toàn cục, dashboard telemetry, incident explorer, studio biên tập cấu hình an toàn, và Report Generator xem trước báo cáo.
 
 Quá trình `deploy.sh sync` đồng bộ `mbi/`, `mbi_api/`, `config/`, `ui/` và `docs/` vào runtime active (`/var/lib/mbi/runtime`).
 
@@ -485,12 +485,28 @@ analyzer, số rule, runtime state và database path; các nút điều hướng
 | Config TOML, prompts và trạng thái secret | Config | `/api/profiles/{id}/config`, `/api/profiles/{id}/prompts` |
 | Rule, priority, catalog và raw TOML | Rules | `/api/profiles/{id}/rules` và các mutation con |
 | Incident Registry | Incidents | `/api/profiles/{id}/incidents` |
-| Operation và persistent job | Operations | `/api/profiles/{id}/operations`, `/api/profiles/{id}/operations/run` |
+| Operation và persistent job | Operations | `/api/profiles/{id}/operations`, `/api/profiles/{id}/operations/run`, `/api/operations/jobs` |
+| Soạn thảo, preview và xuất báo cáo Word | Report Generator | `/api/profiles/{id}/reports`, `/api/reports/preview`, `/api/reports/render` |
 
 Mọi mutation trả về `commit`, `bundle_hash` và `deployment_state = "pending"`.
 Điều đó nói rõ cho UI rằng Git/config đã đổi nhưng systemd chưa nhận bundle mới.
 Không có màn hình nào được phép sửa secret; secret chỉ được kiểm tra trạng thái
 và thay đổi bằng SSH trên server.
+
+### Report Generator và quy trình soạn thảo đa nguồn
+
+Admin Console tích hợp màn hình Report Generator (`/reports`) cho phép:
+1. **Thu thập đa nguồn:** Ghép nối tin tức từ nhiều URL bài viết, tin nhắn Telegram hoặc trích xuất IOC (IP, domain, SHA256, CVE) tự động;
+2. **Soạn thảo có cấu trúc:** Hỗ trợ form biên tập chuyên sâu cho báo cáo lỗ hổng (`Vulnerability Report`) và chiến dịch tấn công;
+3. **Xem trước tức thì trên trình duyệt (Browser Preview):** Render modal xem trước báo cáo Markdown/HTML trước khi xuất bản mà không cần tải file về máy;
+4. **Kết xuất Word chuẩn hoá (.docx):** Tích hợp engine `docx_renderer.py` với template chuẩn (`flaw_template.docx`), tự động đặt tên file định danh chuyên nghiệp theo cấu trúc `[Mã_báo_cáo] Tiêu_đề.docx`.
+
+### Bộ lọc sự cố và hiển thị theo múi giờ
+
+Incident Feed trên giao diện Admin Console được trang bị các tính năng mở rộng:
+- **Bộ lọc thời gian linh hoạt:** Cho phép xem nhanh sự cố phát sinh trong ngày (`today`), sắp xếp theo mức độ nghiêm trọng hoặc sự cố mới nhất (`latest`);
+- **Dấu thời gian chuẩn hoá:** Tự động chuyển đổi và hiển thị thời gian theo múi giờ cấu hình của profile (`Asia/Ho_Chi_Minh` / `vi-VN`);
+- **Phân trang Cursor-based:** Cố định 12 thẻ sự cố mỗi trang, đảm bảo tốc độ phản hồi cao và độ ổn định khi số lượng sự cố trong SQLite tăng lớn.
 
 ### Config bundle schema-driven UI
 
