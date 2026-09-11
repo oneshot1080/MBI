@@ -694,6 +694,14 @@ sample() {
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$@"
         return
     fi
+    if [ "$limit" = "diagnose-db" ]; then
+        load_environment
+        echo "=== RUNNING AS $SERVICE_USER ==="
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$RUNTIME_DIR/scripts/diagnose_db.py"
+        echo "=== RUNNING AS $ADMIN_USER ==="
+        "$RUNUSER_BIN" -u "$ADMIN_USER" -- env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$RUNTIME_DIR/scripts/diagnose_db.py"
+        return
+    fi
     if [ "$limit" = "install-admin" ]; then
         install_admin
         return
