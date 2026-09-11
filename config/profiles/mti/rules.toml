@@ -1,21 +1,5 @@
 [rules]
 [[rules.entries]]
-id = "vulnerability-high"
-enabled = true
-priority = "high"
-description = "High-severity vulnerabilities affecting tracked products."
-
-[rules.entries.dedup]
-enabled = true
-ttl_hours = "unlimited"
-identity_fields = [ "identifiers", "vendors_products",]
-material_fact_types = [ "identifiers", "vendors_products",]
-authoritative_sources = [ "CISA",]
-[rules.entries.criteria]
-cvss_min = 7
-exploitation_signals = [ "exploited in the wild", "proof of concept", "active exploitation",]
-product_catalog = "popular_products"
-[[rules.entries]]
 id = "popular-products"
 enabled = true
 priority = "high"
