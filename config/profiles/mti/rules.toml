@@ -179,6 +179,5 @@ enterprise_platforms = [ "Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux"
 technology_vendors = [ "Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm",]
 banking_technology = [ "SWIFT", "ISO 20022", "Temenos Transact", "Temenos", "Oracle FLEXCUBE", "Finacle", "FIS", "Fiserv", "Jack Henry", "Mambu", "Thought Machine", "T24", "IBM MQ", "Apache Kafka", "MuleSoft", "Kong", "Apigee", "Thales HSM", "Utimaco HSM", "Entrust", "nCipher", "PCI DSS", "EMV", "3-D Secure", "Visa", "Mastercard", "ATM", "POS", "payment gateway", "payment switch", "card management", "core banking", "digital banking", "mobile banking", "open banking", "banking API", "fraud detection",]
 asia_sea_countries = [ "Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste",]
-android_platforms = [ "Android",]
 e_wallet_targets = [ "e-wallets", "mobile wallets",]
 public_service_targets = [ "government portals", "public services",]
