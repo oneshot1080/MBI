@@ -1014,9 +1014,12 @@ ensure_admin_layout() {
     [ ! -d "$STATE_DIR" ] || chmod g+s "$STATE_DIR" 2>/dev/null || :
     [ ! -d "$STATE_DIR/sni" ] || chmod 0770 "$STATE_DIR/sni" 2>/dev/null || :
     [ ! -d "$STATE_DIR/sni" ] || chmod g+s "$STATE_DIR/sni" 2>/dev/null || :
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR/admin" 2>/dev/null || :
+    chmod g+s "$STATE_DIR/admin" 2>/dev/null || :
 
     # SQLite state and session files
     chmod 0660 "$STATE_DIR"/mti-state.sqlite* "$STATE_DIR/sni"/mti-state.sqlite* "$STATE_DIR"/jobs.sqlite* 2>/dev/null || :
+    chmod 0660 "$STATE_DIR/admin"/jobs.sqlite* 2>/dev/null || :
     chmod 0660 "$STATE_DIR"/state.json* "$STATE_DIR/sni"/state.json* 2>/dev/null || :
     chmod 0660 "$STATE_DIR"/*.session* "$STATE_DIR/sni"/*.session* 2>/dev/null || :
 

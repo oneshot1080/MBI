@@ -72,6 +72,17 @@ class JobStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _relax_permissions(self) -> None:
+        for path in (
+            self.db_path,
+            self.db_path.with_name(f"{self.db_path.name}-wal"),
+            self.db_path.with_name(f"{self.db_path.name}-shm"),
+        ):
+            try:
+                path.chmod(0o660)
+            except OSError:
+                pass
+
     def initialize(self, *, mark_orphans: bool = True) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._get_connection()) as conn:
@@ -105,6 +116,7 @@ class JobStore:
                     (datetime.now(timezone.utc).isoformat(),),
                 )
             conn.commit()
+        self._relax_permissions()
 
     def create_job(
         self,
@@ -147,6 +159,7 @@ class JobStore:
                 ),
             )
             conn.commit()
+        self._relax_permissions()
         return record
 
     def update_job_status(
@@ -179,6 +192,7 @@ class JobStore:
                 (status, completed_at, new_exit, new_logs, new_err, job_id),
             )
             conn.commit()
+        self._relax_permissions()
         return self.get_job(job_id)
 
     def get_job(self, job_id: str) -> JobRecord | None:

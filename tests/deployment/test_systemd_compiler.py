@@ -82,11 +82,13 @@ def test_compiler_generates_profile_scoped_units() -> None:
     assert "python -m mbi run --profile alpha" in service
     assert "Environment=HOME=/var/lib/mbi" in service
     assert "Environment=CODEX_HOME=/var/lib/mbi/codex-runtime" in service
+    assert "Environment=MBI_ADMIN_STATE_DIR=/var/lib/mbi/admin" in service
     assert "User=mbi" in service
     assert "EnvironmentFile=/etc/mbi/mbi.env" in service
     assert "Environment=MBI_CONFIG_ROOT=/var/lib/mbi/runtime/config/profiles" in service
     assert "Environment=MBI_JOB_TRIGGER=systemd" in service
     assert "Environment=MBI_JOB_UNIT=mbi-alpha.service" in service
+    assert "/var/lib/mbi/admin" in service
 
 
 def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
@@ -107,6 +109,7 @@ def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
     service = compiler.compile_profile(metadata, config).unit("mbi-sni.service").content
 
     assert "/var/lib/shared" in service
+    assert "/var/lib/mbi/admin" in service
     assert "/var/lib/mbi/codex-runtime" in service
 
 

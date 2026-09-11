@@ -214,6 +214,7 @@ class SystemdCompiler:
         paths = self._paths
         desc = f"MBI {profile.name} service"
         writable_paths = set(spec.writable_paths)
+        writable_paths.add(paths.runtime_directory.parent / "admin")
         writable_paths.add(paths.runtime_directory.parent / "codex-runtime")
         writable = " ".join(str(p) for p in sorted(writable_paths, key=str))
         job_trigger = "realtime" if realtime else "systemd"
@@ -223,6 +224,7 @@ class SystemdCompiler:
             f"WorkingDirectory={spec.work_directory}\nEnvironmentFile={paths.environment_file}\n"
             f"Environment=HOME={paths.runtime_directory.parent}\n"
             f"Environment=CODEX_HOME={paths.runtime_directory.parent / 'codex-runtime'}\n"
+            f"Environment=MBI_ADMIN_STATE_DIR={paths.runtime_directory.parent / 'admin'}\n"
             f"Environment=MBI_CONFIG_ROOT={paths.runtime_directory / 'config/profiles'}\n"
             f"Environment=PYTHONPATH={paths.runtime_directory}\n"
             f"Environment=MBI_JOB_TRIGGER={job_trigger}\n"
