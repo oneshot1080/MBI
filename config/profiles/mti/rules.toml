@@ -108,6 +108,18 @@ ttl_hours = 72
 identity_fields = [ "identifiers", "actors",]
 material_fact_types = [ "identifiers", "actors",]
 authoritative_sources = [ "cisa.gov",]
+[[rules.entries]]
+id = "zero-day"
+enabled = true
+priority = "critical"
+description = "Vulnerabilities that have been exploited in the wild or publicly disclosed before patches."
+
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 72
+identity_fields = [ "vendors_products",]
+material_fact_types = [ "victims", "actors",]
+authoritative_sources = []
 
 [rules.priorities]
 critical = 100
