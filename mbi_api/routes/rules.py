@@ -76,9 +76,7 @@ def _rule_schema(data: dict[str, Any]) -> dict[str, Any]:
     criteria = [rule.get("criteria") for rule in get_rules(data)]
     discovered = {key for item in criteria if isinstance(item, dict) for key in item}
     fields: list[dict[str, Any]] = []
-    # Only expose optional fields already used by this profile. This prevents
-    # an MTI-specific condition from appearing in an unrelated profile editor.
-    for key in sorted(discovered):
+    for key in sorted(set(_CRITERIA_FIELDS.keys()) | discovered):
         definition = _CRITERIA_FIELDS.get(key)
         if definition is None:
             value = next((item.get(key) for item in criteria if isinstance(item, dict) and key in item), "")

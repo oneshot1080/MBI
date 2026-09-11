@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Sliders,
   Plus,
@@ -30,6 +30,61 @@ interface RuleDraft {
   dedup: NonNullable<RuleEntry['dedup']>;
   admission: Record<string, string[]>;
 }
+
+interface LinesTextareaProps {
+  value: string[] | string;
+  onChange: (lines: string[]) => void;
+  className?: string;
+  placeholder?: string;
+  rows?: number;
+  disabled?: boolean;
+}
+
+const LinesTextarea: React.FC<LinesTextareaProps> = ({
+  value,
+  onChange,
+  className,
+  placeholder,
+  rows = 3,
+  disabled = false,
+}) => {
+  const toText = (val: string[] | string) =>
+    Array.isArray(val) ? val.join('\n') : typeof val === 'string' ? val : '';
+
+  const [localText, setLocalText] = useState(() => toText(value));
+  const isInternalChangeRef = useRef(false);
+
+  useEffect(() => {
+    if (isInternalChangeRef.current) {
+      isInternalChangeRef.current = false;
+      return;
+    }
+    setLocalText(toText(value));
+  }, [value]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextText = e.target.value;
+    isInternalChangeRef.current = true;
+    setLocalText(nextText);
+    const parsed = nextText
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    onChange(parsed);
+  };
+
+  return (
+    <textarea
+      rows={rows}
+      value={localText}
+      onChange={handleChange}
+      className={className}
+      placeholder={placeholder}
+      disabled={disabled}
+      spellCheck={false}
+    />
+  );
+};
 
 export const RulesPage: React.FC<RulesPageProps> = ({
   rulesData,
@@ -64,6 +119,10 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const [renameCatalogName, setRenameCatalogName] = useState('');
   const [renameCatalogError, setRenameCatalogError] = useState<string | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
+
+  const [showCustomCriterionModal, setShowCustomCriterionModal] = useState(false);
+  const [customCriterionKey, setCustomCriterionKey] = useState('');
+  const [customCriterionKind, setCustomCriterionKind] = useState<'lines' | 'catalog' | 'catalogs' | 'boolean' | 'number' | 'text'>('lines');
 
   const profileFields = rulesData?.profile_fields || [];
   const identityFieldOptions = profileFields.filter((f) => f.dedup_identity);
@@ -178,22 +237,151 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     }
   };
 
+  const handleAddCustomCriterion = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanKey = customCriterionKey.trim().toLowerCase().replace(/\s+/g, '_');
+    if (!cleanKey) return;
+    if (!/^[a-z0-9_-]+$/.test(cleanKey)) {
+      alert('Tên khóa điều kiện chỉ được chứa chữ cái thường, số, dấu gạch ngang (-) và gạch dưới (_).');
+      return;
+    }
+    if (ruleDraft && cleanKey in ruleDraft.criteria) {
+      alert(`Điều kiện '${cleanKey}' đã có trong quy tắc này.`);
+      return;
+    }
+    const defaultValue =
+      customCriterionKind === 'boolean'
+        ? false
+        : customCriterionKind === 'number'
+        ? 0
+        : customCriterionKind === 'catalogs' || customCriterionKind === 'lines'
+        ? []
+        : '';
+    updateCriterion(cleanKey, defaultValue);
+    setShowCustomCriterionModal(false);
+    setCustomCriterionKey('');
+  };
+
   const renderCriterion = (field: RuleFieldSchema, value: unknown) => {
-    const inputClass = 'w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500';
+    const inputClass =
+      'w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500 transition leading-relaxed';
+    const catalogNames = Object.keys(rulesData?.catalogs || {});
+
     if (field.kind === 'boolean') {
-      return <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={Boolean(value)} onChange={(event) => updateCriterion(field.key, event.target.checked)} /> Bật điều kiện này</label>;
+      return (
+        <label className="flex items-center space-x-2.5 text-xs text-slate-300 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={Boolean(value)}
+            onChange={(event) => updateCriterion(field.key, event.target.checked)}
+            className="w-4 h-4 rounded border-slate-700 text-sky-600 focus:ring-sky-500 bg-slate-950"
+          />
+          <span>Kích hoạt điều kiện này ({Boolean(value) ? 'Đang bật' : 'Đang tắt'})</span>
+        </label>
+      );
     }
-    if (field.kind === 'catalog' || field.kind === 'catalogs') {
-      const multiple = field.kind === 'catalogs';
-      return <select multiple={multiple} value={multiple ? (Array.isArray(value) ? value.map(String) : []) : String(value ?? '')} onChange={(event) => updateCriterion(field.key, multiple ? Array.from(event.target.selectedOptions, (option) => option.value) : event.target.value)} className={`${inputClass} ${multiple ? 'min-h-24' : ''}`}>
-        {!multiple && <option value="">Chọn catalog...</option>}
-        {Object.keys(rulesData?.catalogs || {}).map((catalog) => <option key={catalog} value={catalog}>{catalog}</option>)}
-      </select>;
+
+    if (field.kind === 'catalog') {
+      return (
+        <select
+          value={String(value ?? '')}
+          onChange={(event) => updateCriterion(field.key, event.target.value)}
+          className={inputClass}
+        >
+          <option value="">-- Chọn catalog... --</option>
+          {catalogNames.map((catalog) => (
+            <option key={catalog} value={catalog}>
+              {catalog} ({rulesData?.catalogs[catalog]?.length || 0} mục)
+            </option>
+          ))}
+        </select>
+      );
     }
+
+    if (field.kind === 'catalogs') {
+      const selectedCatalogs = Array.isArray(value) ? value.map(String) : [];
+      return (
+        <div className="space-y-2">
+          <div className="text-[11px] text-slate-400">Chọn các catalog áp dụng (nhấn để bật/tắt):</div>
+          <div className="flex flex-wrap gap-2">
+            {catalogNames.map((catalog) => {
+              const isSelected = selectedCatalogs.includes(catalog);
+              return (
+                <button
+                  key={catalog}
+                  type="button"
+                  onClick={() => {
+                    const next = isSelected
+                      ? selectedCatalogs.filter((c) => c !== catalog)
+                      : [...selectedCatalogs, catalog];
+                    updateCriterion(field.key, next);
+                  }}
+                  className={`px-2.5 py-1 rounded text-xs border transition flex items-center space-x-1.5 ${
+                    isSelected
+                      ? 'bg-sky-600/30 border-sky-500 text-sky-200 font-semibold shadow-sm'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  {isSelected && <Check className="w-3 h-3 text-sky-400 flex-shrink-0" />}
+                  <span>{catalog}</span>
+                  <span className="text-[10px] text-slate-500 font-mono">
+                    ({rulesData?.catalogs[catalog]?.length || 0})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {catalogNames.length === 0 && (
+            <p className="text-[11px] text-slate-500">Chưa có catalog nào trong profile này.</p>
+          )}
+        </div>
+      );
+    }
+
     if (field.kind === 'lines') {
-      return <textarea rows={3} value={Array.isArray(value) ? value.join('\n') : String(value ?? '')} onChange={(event) => updateCriterion(field.key, event.target.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))} className={inputClass} placeholder="Mỗi dòng một giá trị" />;
+      const lineArray = Array.isArray(value) ? value : [];
+      return (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Danh sách từ khóa (mỗi dòng một giá trị, nhấn Enter để xuống dòng):</span>
+            <span className="font-mono text-slate-500">{lineArray.length} từ khóa</span>
+          </div>
+          <LinesTextarea
+            rows={4}
+            value={lineArray}
+            onChange={(lines) => updateCriterion(field.key, lines)}
+            className={inputClass}
+            placeholder="Nhập từ khóa hoặc mẫu nhận diện...&#10;Mỗi dòng một từ khóa&#10;Nhấn Enter để xuống dòng mới"
+          />
+        </div>
+      );
     }
-    return <input type={field.kind === 'number' ? 'number' : 'text'} step={field.kind === 'number' ? '0.1' : undefined} value={String(value ?? '')} onChange={(event) => updateCriterion(field.key, field.kind === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)} className={inputClass} />;
+
+    if (field.kind === 'number') {
+      return (
+        <input
+          type="number"
+          step={field.key.includes('cvss') ? '0.1' : '1'}
+          value={value === undefined || value === null ? '' : String(value)}
+          onChange={(event) => {
+            const val = event.target.value === '' ? '' : Number(event.target.value);
+            updateCriterion(field.key, val);
+          }}
+          className={inputClass}
+          placeholder="Nhập giá trị số..."
+        />
+      );
+    }
+
+    return (
+      <input
+        type="text"
+        value={String(value ?? '')}
+        onChange={(event) => updateCriterion(field.key, event.target.value)}
+        className={inputClass}
+        placeholder="Nhập giá trị văn bản..."
+      />
+    );
   };
 
   const getRulesUsingCatalog = (catalogName: string): RuleEntry[] => {
@@ -804,7 +992,26 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                   </div>
                 </div>
 
-                <label className="block text-xs text-slate-300">Authoritative sources (mỗi dòng một domain)<textarea disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.authoritative_sources.join('\n')} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, authoritative_sources: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs text-slate-300">
+                      Authoritative sources (mỗi dòng một domain, nhấn Enter để xuống dòng)
+                    </label>
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {ruleDraft.dedup.authoritative_sources.length} domains
+                    </span>
+                  </div>
+                  <LinesTextarea
+                    disabled={!ruleDraft.dedup.enabled}
+                    value={ruleDraft.dedup.authoritative_sources}
+                    onChange={(sources) =>
+                      updateDraft({ dedup: { ...ruleDraft.dedup, authoritative_sources: sources } })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50"
+                    placeholder="example.com&#10;security.org"
+                    rows={3}
+                  />
+                </div>
               </section>
 
               {admissionFieldOptions.length > 0 && (
@@ -858,10 +1065,139 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                 </section>
               )}
 
-              <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
-                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Điều kiện lọc <span className="font-normal normal-case text-slate-500">(tùy chọn)</span></h4><p className="mt-1 text-[10px] text-slate-500">Chọn điều kiện cần dùng. Không cần biết cấu trúc JSON.</p></div><div className="flex gap-2"><select value={newCriterionKey} onChange={(event) => setNewCriterionKey(event.target.value)} className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-slate-200"><option value="">Thêm điều kiện...</option>{(rulesData?.rule_schema?.fields || []).filter((field) => !(field.key in ruleDraft.criteria)).map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><button type="button" disabled={!newCriterionKey} onClick={() => { const field = rulesData?.rule_schema?.fields.find((item) => item.key === newCriterionKey); if (field) updateCriterion(field.key, field.kind === 'boolean' ? false : field.kind === 'catalogs' || field.kind === 'lines' ? [] : ''); setNewCriterionKey(''); }} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Thêm</button></div></div>
-                <div className="space-y-3">{Object.entries(ruleDraft.criteria).map(([key, value]) => { const field = rulesData?.rule_schema?.fields.find((item) => item.key === key); if (!field) return null; return <div key={key} className="rounded-lg border border-slate-800 p-3"><div className="mb-2 flex items-start justify-between gap-3"><div><label className="text-xs font-semibold text-slate-200">{field.label}</label><p className="mt-1 text-[10px] text-slate-500">{field.help}</p></div><button type="button" onClick={() => removeCriterion(key)} className="text-[10px] text-slate-500 hover:text-rose-300">Bỏ điều kiện</button></div>{renderCriterion(field, value)}</div>; })}</div>
-                {!Object.keys(ruleDraft.criteria).length && <p className="rounded border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">Chưa có điều kiện tùy chọn.</p>}
+              <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-800/80 pb-3">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Điều kiện lọc <span className="font-normal normal-case text-slate-500">(tùy chọn)</span>
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Thêm, chỉnh sửa và xóa các điều kiện so khớp cho quy tắc này.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={newCriterionKey}
+                      onChange={(e) => {
+                        if (e.target.value === '__custom__') {
+                          setShowCustomCriterionModal(true);
+                          setNewCriterionKey('');
+                        } else {
+                          setNewCriterionKey(e.target.value);
+                        }
+                      }}
+                      className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500"
+                    >
+                      <option value="">-- Chọn điều kiện có sẵn --</option>
+                      <option value="__custom__">+ Thêm điều kiện tùy chỉnh...</option>
+                      {(rulesData?.rule_schema?.fields || [])
+                        .filter((field) => !(field.key in ruleDraft.criteria))
+                        .map((field) => (
+                          <option key={field.key} value={field.key}>
+                            {field.label} ({field.key})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!newCriterionKey}
+                      onClick={() => {
+                        const field = rulesData?.rule_schema?.fields.find((item) => item.key === newCriterionKey);
+                        if (field) {
+                          updateCriterion(
+                            field.key,
+                            field.kind === 'boolean'
+                              ? false
+                              : field.kind === 'number'
+                              ? 0
+                              : field.kind === 'catalogs' || field.kind === 'lines'
+                              ? []
+                              : ''
+                          );
+                        }
+                        setNewCriterionKey('');
+                      }}
+                      className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 transition flex items-center space-x-1 shadow-sm"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomCriterionModal(true)}
+                      className="rounded-lg border border-slate-700 hover:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition"
+                      title="Tự định nghĩa khóa điều kiện mới"
+                    >
+                      Tùy chỉnh
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {Object.entries(ruleDraft.criteria).map(([key, value]) => {
+                    let field = rulesData?.rule_schema?.fields.find((item) => item.key === key);
+                    if (!field) {
+                      const isBool = typeof value === 'boolean';
+                      const isNum = typeof value === 'number';
+                      const isArray = Array.isArray(value);
+                      const kind = isBool ? 'boolean' : isNum ? 'number' : isArray ? 'lines' : 'text';
+                      field = {
+                        key,
+                        label: key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+                        kind,
+                        help: 'Điều kiện tùy chỉnh hoặc mở rộng.',
+                        required: false,
+                      };
+                    }
+                    return (
+                      <div
+                        key={key}
+                        className="rounded-lg border border-slate-800 bg-slate-900/50 p-3.5 space-y-3 shadow-sm transition hover:border-slate-700"
+                      >
+                        <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-bold text-white">{field.label}</span>
+                              <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                                {field.key}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/70 text-sky-300 border border-sky-800/60 font-mono">
+                                {field.kind === 'lines'
+                                  ? 'danh sách dòng'
+                                  : field.kind === 'catalogs'
+                                  ? 'nhiều catalog'
+                                  : field.kind === 'catalog'
+                                  ? '1 catalog'
+                                  : field.kind === 'boolean'
+                                  ? 'bật/tắt'
+                                  : field.kind === 'number'
+                                  ? 'số'
+                                  : 'văn bản'}
+                              </span>
+                            </div>
+                            {field.help && <p className="mt-1 text-[11px] text-slate-400">{field.help}</p>}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeCriterion(key)}
+                            className="flex items-center space-x-1 text-xs text-rose-400 hover:text-rose-200 hover:bg-rose-950/60 border border-rose-800/50 rounded-lg px-2.5 py-1 transition flex-shrink-0"
+                            title={`Xóa điều kiện ${field.label}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xóa điều kiện</span>
+                          </button>
+                        </div>
+                        <div>{renderCriterion(field, value)}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!Object.keys(ruleDraft.criteria).length && (
+                  <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+                    Chưa có điều kiện lọc nào. Chọn một điều kiện từ menu trên hoặc nhấn "Tùy chỉnh" để thêm.
+                  </div>
+                )}
               </section>
               <div className="flex justify-end gap-2"><button type="button" onClick={closeRuleEditor} className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Hủy</button><button type="submit" disabled={isSavingRule} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isSavingRule ? 'Đang lưu...' : ruleEditorMode === 'create' ? 'Tạo quy tắc' : 'Lưu thay đổi'}</button></div>
             </form>
@@ -1006,6 +1342,83 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{isRenaming ? 'Đang lưu...' : 'Lưu tên mới'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Thêm điều kiện tùy chỉnh */}
+      {showCustomCriterionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Thêm điều kiện tùy chỉnh</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Tạo khóa điều kiện lọc tùy ý cho quy tắc này.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomCriterionModal(false)}
+                className="text-slate-400 hover:text-slate-200 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCustomCriterion} className="space-y-4">
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">
+                  Tên khóa điều kiện (Field Key) <span className="text-rose-300">*</span>
+                </label>
+                <input
+                  required
+                  pattern="[a-zA-Z0-9_-]+"
+                  value={customCriterionKey}
+                  onChange={(e) => setCustomCriterionKey(e.target.value)}
+                  placeholder="ví dụ: target_industries, cvss_max"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+                />
+                <span className="mt-1 block text-[10px] text-slate-500">
+                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">
+                  Kiểu dữ liệu <span className="text-rose-300">*</span>
+                </label>
+                <select
+                  value={customCriterionKind}
+                  onChange={(e) => setCustomCriterionKind(e.target.value as any)}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500"
+                >
+                  <option value="lines">Danh sách dòng / từ khóa (lines)</option>
+                  <option value="catalogs">Nhiều catalogs (catalogs)</option>
+                  <option value="catalog">1 catalog đơn (catalog)</option>
+                  <option value="text">Văn bản (text)</option>
+                  <option value="number">Số (number)</option>
+                  <option value="boolean">Bật / Tắt (boolean)</option>
+                </select>
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCustomCriterionModal(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm điều kiện</span>
                 </button>
               </div>
             </form>
