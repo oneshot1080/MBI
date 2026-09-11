@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
-import json
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -98,6 +98,33 @@ def _merge_analysis_results(results: tuple[AnalysisResult, ...]) -> AnalysisResu
     )
 
 
+_SUMMARY_PRIORITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def _attach_finding_summaries(
+    plans: tuple[IncidentMutationPlan, ...], analysis: AnalysisResult
+) -> tuple[IncidentMutationPlan, ...]:
+    """Keep the strongest synthesized summary with its source observation."""
+    summaries: dict[int, tuple[int, str]] = {}
+    for finding in analysis.findings:
+        summary = finding.summary.strip()
+        if not summary:
+            continue
+        rank = _SUMMARY_PRIORITY_RANK.get(finding.priority.casefold(), 0)
+        for reference in finding.source_refs:
+            existing = summaries.get(reference.message_id)
+            if existing is None or rank > existing[0]:
+                summaries[reference.message_id] = (rank, summary)
+    return tuple(
+        replace(plan, observation=replace(
+            plan.observation,
+            canonical_summary=summaries[plan.observation.message_id][1],
+        ))
+        if plan.observation.message_id in summaries else plan
+        for plan in plans
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RunDigestRequest:
     """Explicit input for one run; supplied messages bypass source fetching."""
@@ -181,6 +208,7 @@ class RunDigest:
                 plans, orphan_decisions = self._resolve_incident_plans(
                     observations, messages, started_at, dependencies, policies_by_message
                 )
+                plans = _attach_finding_summaries(plans, analysis)
                 incident_counts = _incident_counts(messages, observations, plans, orphan_decisions)
                 manifest = replace(
                     manifest,

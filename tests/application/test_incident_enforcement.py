@@ -14,8 +14,8 @@ Debt locked by this file:
 
 from __future__ import annotations
 
-import sqlite3
 import json
+import sqlite3
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -39,8 +39,8 @@ from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
 from mbi.domain.incidents import IncidentCounts, ObservationFact, ObservationFeatures
 from mbi.domain.models import (
     AnalysisPolicy,
-    AnalysisRule,
     AnalysisResult,
+    AnalysisRule,
     BatchWindow,
     Checkpoint,
     ChunkResult,
@@ -374,6 +374,11 @@ async def test_production_path_persists_real_decision_kinds(tmp_path: Path) -> N
     assert snapshot["rules_hash"] == "rules"
     assert "rules" in snapshot
     assert "priorities" in snapshot
+    with sqlite3.connect(database) as connection:
+        audit = json.loads(connection.execute(
+            "SELECT audit_json FROM observations WHERE message_id = 43"
+        ).fetchone()[0])
+    assert audit["canonical_summary"] == "Repeated incident body"
 
 
 @pytest.mark.asyncio

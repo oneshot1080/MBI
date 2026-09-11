@@ -402,13 +402,14 @@ def _build_fallback_summary(
         return _build_service_summary(rule_label, targets, products)
 
     ev_lower = rule_label.lower()
-    cve_str = ", ".join(cves[:2])
-    prod_str = ", ".join(products[:2])
-    tgt_str = ", ".join(targets[:2])
+    cve_str = _join_naturally(cves[:2])
+    prod_str = _join_naturally(products[:2])
+    tgt_str = _join_naturally(targets[:2])
 
     if cve_str and prod_str:
         if threat_actor:
-            return f"Lỗ hổng mới {cve_str} trên {prod_str} bị nhóm {threat_actor} khai thác."
+            target_clause = f" nhằm vào {tgt_str}" if tgt_str else ""
+            return f"{threat_actor} đã khai thác các lỗ hổng {cve_str} trên {prod_str}{target_clause}."
         return f"Lỗ hổng mới {cve_str} ảnh hưởng đến {prod_str}."
     if cve_str:
         if threat_actor:
@@ -431,6 +432,12 @@ def _build_fallback_summary(
     return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
 
+def _join_naturally(values: list[str]) -> str:
+    if len(values) < 2:
+        return "".join(values)
+    return ", ".join(values[:-1]) + f" và {values[-1]}"
+
+
 def _derive_quick_summary(
     rule_label: str,
     facts: list[dict[str, Any]],
@@ -445,17 +452,20 @@ def _derive_quick_summary(
     candidate_sentences = _extract_candidate_summary_sentences(facts)
     if candidate_sentences:
         first = candidate_sentences[0].rstrip(".")
-        if len(first) >= 50 or len(candidate_sentences) == 1:
+        if len(first) >= 50:
             summary_text = f"{first}."
-        else:
+        elif len(candidate_sentences) > 1:
             second = candidate_sentences[1].rstrip(".")
             if len(first) + len(second) <= 150:
                 summary_text = f"{first}. {second}."
             else:
                 summary_text = f"{first}."
-        if len(summary_text) > 180:
-            summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
-        return summary_text
+        else:
+            summary_text = ""
+        if summary_text:
+            if len(summary_text) > 180:
+                summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
+            return summary_text
 
     return _build_fallback_summary(
         rule_label,
@@ -537,6 +547,26 @@ def _query_observation_features(cursor: sqlite3.Cursor, inc_id: str) -> list[dic
         return features
     except Exception:
         return []
+
+
+def _query_canonical_summary(cursor: sqlite3.Cursor, inc_id: str) -> str | None:
+    try:
+        cursor.execute(
+            """
+            SELECT audit_json FROM observations
+            WHERE incident_id = ?
+            ORDER BY message_id DESC
+            """,
+            (inc_id,),
+        )
+        for row in cursor.fetchall():
+            audit = json.loads(row[0]) if row[0] else {}
+            summary = audit.get("canonical_summary") if isinstance(audit, dict) else None
+            if isinstance(summary, str) and summary.strip():
+                return summary.strip()
+    except (sqlite3.Error, json.JSONDecodeError, TypeError):
+        pass
+    return None
 
 
 def _connect_sqlite_ro(path: Path) -> sqlite3.Connection | None:
@@ -775,7 +805,7 @@ def load_incident_cards(
 
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
-            summary = _derive_quick_summary(
+            summary = _query_canonical_summary(cursor, inc_id) or _derive_quick_summary(
                 ", ".join(rule["id"] for rule in matched_rules) or "incident",
                 facts,
                 threat_actor,

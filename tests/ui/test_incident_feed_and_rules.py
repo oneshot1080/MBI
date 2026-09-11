@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ui._lib.incident_feed import format_source_url, load_incident_cards
+from ui._lib.incident_feed import _derive_quick_summary, format_source_url, load_incident_cards
 from ui._lib.rules_manager import (
     RuleValidationError,
     add_catalog_item,
@@ -50,6 +50,23 @@ def test_format_source_url() -> None:
     assert format_source_url(None, 123) is None
     assert format_source_url("channel", None) is None
     assert format_source_url("", 123) is None
+
+
+def test_quick_summary_rejects_fragment_and_uses_complete_fallback() -> None:
+    summary = _derive_quick_summary(
+        "rce-lpe-vulnerability",
+        [{"type": "summary", "value": "Khai thác CVE-2026-81578 và CVE-2026-82078"}],
+        "Nhóm tấn công nghi nói tiếng Nga",
+        ["395 tổ chức ở 48 quốc gia"],
+        ["CVE-2026-81578", "CVE-2026-82078"],
+        ["PaperCut NG", "PaperCut MF"],
+    )
+
+    assert summary == (
+        "Nhóm tấn công nghi nói tiếng Nga đã khai thác các lỗ hổng "
+        "CVE-2026-81578 và CVE-2026-82078 trên PaperCut NG và PaperCut MF "
+        "nhằm vào 395 tổ chức ở 48 quốc gia."
+    )
 
 
 def test_load_incident_cards_missing_db(tmp_path: Path) -> None:
@@ -156,7 +173,9 @@ def test_load_incident_cards_with_database(tmp_path: Path) -> None:
         INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json)
         VALUES (?, ?, ?, ?, ?)
         """,
-        (999, "inc-2026-001", "{}", "new_incident", "{}"),
+        (999, "inc-2026-001", "{}", "new_incident", json.dumps({
+            "canonical_summary": "APT29 đã khai thác CVE-2026-1234 trên Exchange Server."
+        })),
     )
 
     cur.execute(
@@ -186,7 +205,7 @@ def test_load_incident_cards_with_database(tmp_path: Path) -> None:
         load_incident_cards(db_path, source_channel="-1001640733377")[0].source_url
         == "https://t.me/c/1640733377/999"
     )
-    assert "CVE-2026-1234" in card.summary and "Exchange Server" in card.summary
+    assert card.summary == "APT29 đã khai thác CVE-2026-1234 trên Exchange Server."
 
 
 def test_load_incident_cards_sorted_by_severity(tmp_path: Path) -> None:

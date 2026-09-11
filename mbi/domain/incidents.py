@@ -70,6 +70,7 @@ class Observation:
     canonical_url: str | None
     content_hash: str
     features: ObservationFeatures
+    canonical_summary: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

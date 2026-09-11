@@ -468,6 +468,8 @@ class SQLiteIncidentRepository:
             "canonical_url": observation.canonical_url,
             "content_hash": observation.content_hash,
         }
+        if observation.canonical_summary:
+            audit["canonical_summary"] = observation.canonical_summary
         audit.update(_decision_audit(decision))
         decision_kind = decision.kind if decision is not None else _UNASSIGNED_DECISION
         try:
