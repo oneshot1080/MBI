@@ -9,6 +9,9 @@
     {"key": "vendors_products", "label": "Nhà cung cấp / Sản phẩm", "allowed_values": [], "dedup_identity": true, "material_fact": false}
     ,{"key": "release_cycle", "label": "Chu kỳ phát hành", "allowed_values": [], "dedup_identity": true, "material_fact": false}
     ,{"key": "advisory_id", "label": "Mã advisory", "allowed_values": [], "dedup_identity": true, "material_fact": false}
+    ,{"key": "cve", "label": "Mã CVE", "allowed_values": [], "dedup_identity": false, "material_fact": true}
+    ,{"key": "affected_product", "label": "Sản phẩm ảnh hưởng", "allowed_values": [], "dedup_identity": false, "material_fact": true}
+    ,{"key": "exploitation", "label": "Tình trạng khai thác", "allowed_values": [], "dedup_identity": false, "material_fact": true}
   ],
   "type": "object",
   "additionalProperties": false,

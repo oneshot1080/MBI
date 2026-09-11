@@ -853,6 +853,26 @@ async def test_api_rule_update_rejects_unknown_identity_key(client: AsgiClient) 
     assert "identity field" in resp.json().get("error", "")
 
 
+@pytest.mark.asyncio
+async def test_api_rule_update_mti_material_fact_fields(client: AsgiClient) -> None:
+    resp = await client.put(
+        "/api/profiles/mti/rules/entry/microsoft-patch-tuesday",
+        json={
+            "description": "Microsoft Patch Tuesday release coverage, including associated zero-days and advisories.",
+            "dedup": {
+                "enabled": True,
+                "ttl_hours": 72,
+                "identity_fields": ["release_cycle"],
+                "material_fact_types": ["cve", "affected_product", "exploitation"],
+                "authoritative_sources": ["microsoft.com", "cisa.gov"],
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.json()
+    data = resp.json()
+    assert data.get("profile_id") == "mti"
+
+
 def test_job_store_list_jobs_clamps_limit(tmp_path: Path) -> None:
     from mbi_api.job_store import JobStore
 
