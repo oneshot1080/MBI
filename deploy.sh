@@ -170,6 +170,17 @@ migrate_profile_sessions() {
             install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0660 "$mti_session" "$sni_session"
         fi
     fi
+    for p_dir in "$CHECKOUT_DIR"/config/profiles/*; do
+        [ -d "$p_dir" ] || continue
+        p_name=$(basename "$p_dir")
+        case "$p_name" in
+            .*) continue ;;
+        esac
+        target_session="/var/lib/$p_name/telegram.session"
+        if [ ! -f "$target_session" ] && [ -f "$mti_session" ]; then
+            install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0660 "$mti_session" "$target_session"
+        fi
+    done
 }
 
 verify_credentials() {
@@ -675,6 +686,12 @@ sample() {
         target_profile=${2:?profile ID is required}
         load_environment
         run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi bootstrap --profile "$target_profile"
+        return
+    fi
+    if [ "$limit" = "py" ]; then
+        shift
+        load_environment
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" "$@"
         return
     fi
     if [ "$limit" = "install-admin" ]; then
