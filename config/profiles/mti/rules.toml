@@ -16,22 +16,6 @@ cvss_min = 7
 exploitation_signals = [ "exploited in the wild", "proof of concept", "active exploitation",]
 product_catalog = "popular_products"
 [[rules.entries]]
-id = "vulnerability-critical"
-enabled = true
-priority = "critical"
-description = "Critical vulnerabilities requiring immediate attention."
-
-[rules.entries.dedup]
-enabled = true
-ttl_hours = 72
-identity_fields = [ "identifiers",]
-material_fact_types = []
-authoritative_sources = []
-[rules.entries.criteria]
-cvss_min = 9.0
-exploitation_signals = [ "exploited in the wild", "zero-day", "active exploitation",]
-product_catalog = "popular_products"
-[[rules.entries]]
 id = "popular-products"
 enabled = true
 priority = "high"
