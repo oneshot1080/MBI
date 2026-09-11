@@ -61,22 +61,6 @@ authoritative_sources = []
 country_catalog = "asia_sea_countries"
 malware_novelty_evidence = "require-source-and-behavior"
 [[rules.entries]]
-id = "banking-public-service-malware"
-enabled = true
-priority = "critical"
-description = "Malware targeting banking, public services, Android, e-wallets, or e-ID."
-
-[rules.entries.dedup]
-enabled = true
-ttl_hours = 72
-identity_fields = [ "malware",]
-material_fact_types = []
-authoritative_sources = []
-[rules.entries.criteria]
-target_catalogs = [ "banking_targets", "e_wallet_targets", "e_id_targets", "public_service_targets",]
-platform_catalogs = [ "android_platforms",]
-malware_novelty_evidence = "require-source-and-behavior"
-[[rules.entries]]
 id = "rce-lpe-vulnerability"
 enabled = true
 priority = "critical"
