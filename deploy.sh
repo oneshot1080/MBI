@@ -671,6 +671,12 @@ sample() {
         activate_profile "${2:?profile ID is required}"
         return
     fi
+    if [ "$limit" = "bootstrap-profile" ]; then
+        target_profile=${2:?profile ID is required}
+        load_environment
+        run_as_service_user env PYTHONPATH="$RUNTIME_DIR" "$PYTHON" -m mbi bootstrap --profile "$target_profile"
+        return
+    fi
     if [ "$limit" = "install-admin" ]; then
         install_admin
         return
