@@ -248,12 +248,35 @@ export const api = {
     });
   },
 
-  async updateCatalog(profileId: string, name: string, items: string[]): Promise<RuleMutationResult> {
+  async addCatalog(profileId: string, name: string, items: string[] = []): Promise<RuleMutationResult> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/catalog`, {
+      method: 'POST',
+      body: JSON.stringify({ name, items }),
+    });
+  },
+
+  async updateCatalog(
+    profileId: string,
+    name: string,
+    items: string[],
+    newName?: string
+  ): Promise<RuleMutationResult> {
     const pid = requireProfileId(profileId);
     return fetchJson<RuleMutationResult>(`${API_BASE}/profiles/${pid}/rules/catalog`, {
       method: 'PUT',
-      body: JSON.stringify({ name, items }),
+      body: JSON.stringify({ name, items, new_name: newName }),
     });
+  },
+
+  async deleteCatalog(profileId: string, name: string): Promise<RuleMutationResult> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<RuleMutationResult>(
+      `${API_BASE}/profiles/${pid}/rules/catalog/${encodeURIComponent(name)}`,
+      {
+        method: 'DELETE',
+      }
+    );
   },
 
   // Reports

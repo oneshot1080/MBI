@@ -11,8 +11,10 @@ import pytest
 from ui._lib.incident_feed import _derive_quick_summary, format_source_url, load_incident_cards
 from ui._lib.rules_manager import (
     RuleValidationError,
+    add_catalog,
     add_catalog_item,
     add_rule,
+    delete_catalog,
     delete_rule,
     get_catalogs,
     get_priorities,
@@ -597,16 +599,45 @@ technology_vendors = ["Microsoft", "Oracle"]
     doc4 = update_catalog(doc3, "technology_vendors", ["Google", "Amazon"])
     assert get_catalogs(doc4)["technology_vendors"] == ["Google", "Amazon"]
 
-    # Add to brand new catalog
+    # Add to brand new catalog via add_catalog_item
     doc5 = add_catalog_item(doc4, "banking_services", "Internet Banking")
     assert get_catalogs(doc5)["banking_services"] == ["Internet Banking"]
 
+    # Explicit add_catalog
+    doc6 = add_catalog(doc5, "cloud_providers", ["AWS", "GCP"])
+    assert get_catalogs(doc6)["cloud_providers"] == ["AWS", "GCP"]
+
+    # add_catalog duplicate error
+    with pytest.raises(RuleValidationError, match="already exists"):
+        add_catalog(doc6, "cloud_providers", ["Azure"])
+
+    # add_catalog invalid identifier
+    with pytest.raises(RuleValidationError, match="can only contain"):
+        add_catalog(doc6, "invalid name with spaces!")
+
+    # Rename catalog via update_catalog
+    doc7 = update_catalog(doc6, "cloud_providers", ["AWS", "GCP", "Azure"], new_name="major_clouds")
+    assert "cloud_providers" not in get_catalogs(doc7)
+    assert get_catalogs(doc7)["major_clouds"] == ["AWS", "GCP", "Azure"]
+
+    # Rename to existing catalog raises error
+    with pytest.raises(RuleValidationError, match="already exists"):
+        update_catalog(doc7, "major_clouds", ["item"], new_name="technology_vendors")
+
+    # Delete catalog
+    doc8 = delete_catalog(doc7, "major_clouds")
+    assert "major_clouds" not in get_catalogs(doc8)
+
+    # Delete non-existent catalog
+    with pytest.raises(RuleValidationError, match="not found"):
+        delete_catalog(doc8, "major_clouds")
+
     # Validation errors
     with pytest.raises(RuleValidationError):
-        add_catalog_item(doc5, "banking_services", "  ")
+        add_catalog_item(doc8, "banking_services", "  ")
 
     with pytest.raises(RuleValidationError):
-        update_catalog(doc5, "", ["Item"])
+        update_catalog(doc8, "", ["Item"])
 
 
 def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

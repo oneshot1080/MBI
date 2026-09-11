@@ -474,6 +474,50 @@ async def test_profile_rules_lifecycle_and_catalog_update(
     assert catalog.status_code == 200
     assert catalog.json()["catalog_name"] == "tracked_entities"
 
+    # Add catalog POST
+    add_cat = await client.post(
+        "/api/profiles/gamma/rules/catalog",
+        json={"name": "finance_banks", "items": ["VCB", "TCB"]},
+    )
+    assert add_cat.status_code == 201, add_cat.json()
+    assert add_cat.json()["catalog_name"] == "finance_banks"
+
+    # Duplicate catalog creation returns 400
+    dup_cat = await client.post(
+        "/api/profiles/gamma/rules/catalog",
+        json={"name": "finance_banks", "items": ["BIDV"]},
+    )
+    assert dup_cat.status_code == 400
+
+    # Rename catalog via PUT with new_name
+    ren_cat = await client.put(
+        "/api/profiles/gamma/rules/catalog/finance_banks",
+        json={"name": "finance_banks", "new_name": "banking_institutions", "items": ["VCB", "TCB", "MBB"]},
+    )
+    assert ren_cat.status_code == 200
+    assert ren_cat.json()["catalog_name"] == "banking_institutions"
+
+    # Verify catalogs in get_rules
+    rules_resp = await client.get("/api/profiles/gamma/rules")
+    assert rules_resp.status_code == 200
+    catalogs_data = rules_resp.json()["catalogs"]
+    assert "banking_institutions" in catalogs_data
+    assert "finance_banks" not in catalogs_data
+    assert catalogs_data["banking_institutions"] == ["VCB", "TCB", "MBB"]
+
+    # Delete catalog via DELETE
+    del_cat = await client.delete("/api/profiles/gamma/rules/catalog/banking_institutions")
+    assert del_cat.status_code == 200
+    assert del_cat.json()["catalog_name"] == "banking_institutions"
+
+    # Verify catalog is gone
+    rules_resp2 = await client.get("/api/profiles/gamma/rules")
+    assert "banking_institutions" not in rules_resp2.json()["catalogs"]
+
+    # Delete non-existent catalog returns 400
+    del_cat_404 = await client.delete("/api/profiles/gamma/rules/catalog/banking_institutions")
+    assert del_cat_404.status_code == 400
+
     delete = await client.delete("/api/profiles/gamma/rules/entry/new-rule")
     assert delete.status_code == 200
 

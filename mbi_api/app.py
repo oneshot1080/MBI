@@ -47,7 +47,9 @@ from mbi_api.routes.reports import (
     scrape_content,
 )
 from mbi_api.routes.rules import (
+    add_catalog_entry,
     add_rule_entry,
+    delete_catalog_entry,
     delete_rule_entry,
     get_raw_rules,
     get_rules_data,
@@ -113,7 +115,10 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", update_rule_entry, methods=["PUT"]),
     Route("/api/profiles/{profile_id}/rules/entry/{rule_id}", delete_rule_entry, methods=["DELETE"]),
     Route("/api/profiles/{profile_id}/rules/toggle", toggle_rule_entry, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/rules/catalog", add_catalog_entry, methods=["POST"]),
     Route("/api/profiles/{profile_id}/rules/catalog", update_catalog_entry, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/rules/catalog/{catalog_name}", update_catalog_entry, methods=["PUT"]),
+    Route("/api/profiles/{profile_id}/rules/catalog/{catalog_name}", delete_catalog_entry, methods=["DELETE"]),
     Route("/api/profiles/{profile_id}/incidents", list_incidents, methods=["GET"]),
     Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
@@ -126,6 +131,10 @@ routes: list[BaseRoute] = [
     Route("/api/rules/{profile_id}/entry/{rule_id}", update_rule_entry, methods=["PUT"]),
     Route("/api/rules/{profile_id}/entry/{rule_id}", delete_rule_entry, methods=["DELETE"]),
     Route("/api/rules/{profile_id}/toggle", toggle_rule_entry, methods=["POST"]),
+    Route("/api/rules/{profile_id}/catalog", add_catalog_entry, methods=["POST"]),
+    Route("/api/rules/{profile_id}/catalog", update_catalog_entry, methods=["PUT"]),
+    Route("/api/rules/{profile_id}/catalog/{catalog_name}", update_catalog_entry, methods=["PUT"]),
+    Route("/api/rules/{profile_id}/catalog/{catalog_name}", delete_catalog_entry, methods=["DELETE"]),
     # Reports
     Route("/api/reports/scrape", scrape_content, methods=["POST"]),
     Route("/api/reports/draft", draft_report, methods=["POST"]),

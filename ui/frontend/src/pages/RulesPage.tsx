@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Edit3,
   Search,
+  X,
 } from 'lucide-react';
 import { RuleEntry, RuleFieldSchema, RulesData } from '../types';
 import { api } from '../api';
@@ -49,7 +50,20 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [selectedCatalog, setSelectedCatalog] = useState('');
   const [catalogItems, setCatalogItems] = useState('');
-  const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
+  const [catalogMessage, setCatalogMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [isSavingCatalog, setIsSavingCatalog] = useState(false);
+  const [isDeletingCatalog, setIsDeletingCatalog] = useState(false);
+
+  const [showAddCatalogModal, setShowAddCatalogModal] = useState(false);
+  const [newCatalogName, setNewCatalogName] = useState('');
+  const [newCatalogItems, setNewCatalogItems] = useState('');
+  const [addCatalogError, setAddCatalogError] = useState<string | null>(null);
+  const [isAddingCatalog, setIsAddingCatalog] = useState(false);
+
+  const [showRenameModal, setShowRenameModal] = useState(false);
+  const [renameCatalogName, setRenameCatalogName] = useState('');
+  const [renameCatalogError, setRenameCatalogError] = useState<string | null>(null);
+  const [isRenaming, setIsRenaming] = useState(false);
 
   const profileFields = rulesData?.profile_fields || [];
   const identityFieldOptions = profileFields.filter((f) => f.dedup_identity);
@@ -182,6 +196,18 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     return <input type={field.kind === 'number' ? 'number' : 'text'} step={field.kind === 'number' ? '0.1' : undefined} value={String(value ?? '')} onChange={(event) => updateCriterion(field.key, field.kind === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)} className={inputClass} />;
   };
 
+  const getRulesUsingCatalog = (catalogName: string): RuleEntry[] => {
+    if (!rulesData?.rules) return [];
+    return rulesData.rules.filter((rule) => {
+      if (!rule.criteria) return false;
+      return Object.values(rule.criteria).some((val) => {
+        if (typeof val === 'string' && val === catalogName) return true;
+        if (Array.isArray(val) && val.includes(catalogName)) return true;
+        return false;
+      });
+    });
+  };
+
   const handleSelectCatalog = (name: string) => {
     setSelectedCatalog(name);
     setCatalogItems((rulesData?.catalogs[name] || []).join('\n'));
@@ -191,15 +217,115 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const handleSaveCatalog = async () => {
     if (!selectedCatalog) return;
     try {
-      const result = await api.updateCatalog(
-        activeProfile,
-        selectedCatalog,
-        catalogItems.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-      );
-      setCatalogMessage(`${result.message} (deployment pending)`);
+      setIsSavingCatalog(true);
+      const items = catalogItems
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const result = await api.updateCatalog(activeProfile, selectedCatalog, items);
+      setCatalogMessage({ text: `${result.message} (deployment pending)`, isError: false });
       await onRefresh();
     } catch (err: any) {
-      setCatalogMessage(`Lỗi lưu catalog: ${err.message}`);
+      setCatalogMessage({ text: `Lỗi lưu catalog: ${err.message}`, isError: true });
+    } finally {
+      setIsSavingCatalog(false);
+    }
+  };
+
+  const handleCreateCatalog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newCatalogName.trim();
+    if (!name) {
+      setAddCatalogError('Tên catalog không được để trống.');
+      return;
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+      setAddCatalogError('Tên catalog chỉ được chứa chữ cái, số, dấu gạch ngang (-) và gạch dưới (_).');
+      return;
+    }
+    if (rulesData?.catalogs && name in rulesData.catalogs) {
+      setAddCatalogError(`Catalog '${name}' đã tồn tại.`);
+      return;
+    }
+
+    try {
+      setIsAddingCatalog(true);
+      setAddCatalogError(null);
+      const items = newCatalogItems
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      await api.addCatalog(activeProfile, name, items);
+      setShowAddCatalogModal(false);
+      setNewCatalogName('');
+      setNewCatalogItems('');
+      await onRefresh();
+      setSelectedCatalog(name);
+      setCatalogItems(items.join('\n'));
+      setCatalogMessage({ text: `Catalog '${name}' đã được tạo thành công.`, isError: false });
+    } catch (err: any) {
+      setAddCatalogError(err.message || 'Lỗi tạo catalog');
+    } finally {
+      setIsAddingCatalog(false);
+    }
+  };
+
+  const handleRenameCatalog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const newName = renameCatalogName.trim();
+    if (!newName) {
+      setRenameCatalogError('Tên mới không được để trống.');
+      return;
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(newName)) {
+      setRenameCatalogError('Tên catalog chỉ được chứa chữ cái, số, dấu gạch ngang (-) và gạch dưới (_).');
+      return;
+    }
+    if (newName !== selectedCatalog && rulesData?.catalogs && newName in rulesData.catalogs) {
+      setRenameCatalogError(`Catalog '${newName}' đã tồn tại.`);
+      return;
+    }
+
+    try {
+      setIsRenaming(true);
+      setRenameCatalogError(null);
+      const items = catalogItems
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      await api.updateCatalog(activeProfile, selectedCatalog, items, newName);
+      setShowRenameModal(false);
+      setSelectedCatalog(newName);
+      await onRefresh();
+      setCatalogMessage({ text: `Đã đổi tên catalog thành '${newName}'.`, isError: false });
+    } catch (err: any) {
+      setRenameCatalogError(err.message || 'Lỗi đổi tên catalog');
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
+  const handleDeleteCatalog = async () => {
+    if (!selectedCatalog) return;
+    const rulesUsing = getRulesUsingCatalog(selectedCatalog);
+    let confirmPrompt = `Bạn có chắc chắn muốn xóa catalog '${selectedCatalog}'?`;
+    if (rulesUsing.length > 0) {
+      const ruleIds = rulesUsing.map((r) => r.id).join(', ');
+      confirmPrompt += `\n\nCẢNH BÁO: Catalog này đang được tham chiếu bởi các quy tắc: ${ruleIds}.\nViệc xóa có thể ảnh hưởng đến kết quả đánh giá cảnh báo!`;
+    }
+    if (!window.confirm(confirmPrompt)) return;
+
+    try {
+      setIsDeletingCatalog(true);
+      await api.deleteCatalog(activeProfile, selectedCatalog);
+      setSelectedCatalog('');
+      setCatalogItems('');
+      setCatalogMessage(null);
+      await onRefresh();
+    } catch (err: any) {
+      alert(`Lỗi xóa catalog: ${err.message}`);
+    } finally {
+      setIsDeletingCatalog(false);
     }
   };
 
@@ -458,21 +584,136 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-            <div className="px-2 py-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Catalogs ({Object.keys(rulesData?.catalogs || {}).length})</div>
-            {Object.keys(rulesData?.catalogs || {}).map((name) => (
-              <button key={name} onClick={() => handleSelectCatalog(name)} className={`w-full rounded-lg p-2 text-left text-xs ${selectedCatalog === name ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
-                {name}<span className="float-right text-slate-500">{rulesData?.catalogs[name].length}</span>
+            <div className="flex items-center justify-between px-2 py-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Catalogs ({Object.keys(rulesData?.catalogs || {}).length})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewCatalogName('');
+                  setNewCatalogItems('');
+                  setAddCatalogError(null);
+                  setShowAddCatalogModal(true);
+                }}
+                className="flex items-center space-x-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-xs font-semibold text-white transition shadow-sm"
+                title="Tạo catalog mới"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm</span>
               </button>
-            ))}
+            </div>
+            {Object.keys(rulesData?.catalogs || {}).length === 0 ? (
+              <p className="px-2 py-4 text-xs text-slate-500 text-center">Chưa có catalog nào.</p>
+            ) : (
+              Object.keys(rulesData?.catalogs || {}).map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => handleSelectCatalog(name)}
+                  className={`w-full rounded-lg p-2 text-left text-xs transition flex items-center justify-between ${
+                    selectedCatalog === name
+                      ? 'bg-sky-600 text-white font-medium shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="truncate">{name}</span>
+                  <span
+                    className={`text-[11px] px-1.5 py-0.5 rounded ${
+                      selectedCatalog === name ? 'bg-sky-700 text-sky-100' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {rulesData?.catalogs[name].length}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
+
           <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
             {selectedCatalog ? (
               <>
-                <div className="mb-3 flex items-center justify-between"><h3 className="text-sm font-bold text-white">Catalog: {selectedCatalog}</h3><button onClick={handleSaveCatalog} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">Lưu catalog</button></div>
-                <textarea value={catalogItems} onChange={(event) => setCatalogItems(event.target.value)} rows={20} className="w-full rounded-lg border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-slate-200 outline-none" placeholder="Mỗi dòng một giá trị" />
-                {catalogMessage && <p className="mt-2 text-xs text-slate-300">{catalogMessage}</p>}
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                  <div className="flex items-center space-x-2">
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span className="text-slate-400 font-normal">Catalog:</span>
+                      <span className="font-mono text-sky-400 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-800/50">
+                        {selectedCatalog}
+                      </span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameCatalogName(selectedCatalog);
+                        setRenameCatalogError(null);
+                        setShowRenameModal(true);
+                      }}
+                      className="p-1.5 text-slate-400 hover:text-sky-300 hover:bg-slate-800 rounded transition"
+                      title="Đổi tên catalog"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={handleDeleteCatalog}
+                      disabled={isDeletingCatalog}
+                      className="flex items-center space-x-1.5 rounded-lg bg-rose-900/30 hover:bg-rose-900/60 border border-rose-800/40 px-3 py-1.5 text-xs font-semibold text-rose-300 transition"
+                      title="Xóa catalog này"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{isDeletingCatalog ? 'Đang xóa...' : 'Xóa catalog'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveCatalog}
+                      disabled={isSavingCatalog}
+                      className="flex items-center space-x-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white transition shadow-sm"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingCatalog ? 'Đang lưu...' : 'Lưu catalog'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs text-slate-400">
+                      Danh sách phần tử (mỗi dòng một giá trị):
+                    </label>
+                    <span className="text-[11px] text-slate-500">
+                      {catalogItems.split(/\r?\n/).filter((line) => line.trim()).length} phần tử
+                    </span>
+                  </div>
+                  <textarea
+                    value={catalogItems}
+                    onChange={(event) => setCatalogItems(event.target.value)}
+                    rows={18}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-slate-200 outline-none focus:border-sky-500 transition leading-relaxed"
+                    placeholder="Mỗi dòng một giá trị"
+                  />
+                </div>
+
+                {catalogMessage && (
+                  <div
+                    className={`mt-3 rounded-lg p-3 text-xs flex items-center space-x-2 ${
+                      catalogMessage.isError
+                        ? 'border border-rose-500/30 bg-rose-500/10 text-rose-300'
+                        : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    }`}
+                  >
+                    {catalogMessage.isError && <AlertCircle className="w-4 h-4 shrink-0" />}
+                    <span>{catalogMessage.text}</span>
+                  </div>
+                )}
               </>
-            ) : <p className="text-xs text-slate-500">Chọn một catalog để chỉnh sửa.</p>}
+            ) : (
+              <div className="flex flex-col items-center justify-center py-20 text-slate-500">
+                <Sliders className="w-10 h-10 mb-2 stroke-[1.5] text-slate-600" />
+                <p className="text-xs">Chọn một catalog từ danh sách bên trái hoặc nhấn "+ Thêm" để tạo mới.</p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -623,6 +864,150 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                 {!Object.keys(ruleDraft.criteria).length && <p className="rounded border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">Chưa có điều kiện tùy chọn.</p>}
               </section>
               <div className="flex justify-end gap-2"><button type="button" onClick={closeRuleEditor} className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Hủy</button><button type="submit" disabled={isSavingRule} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isSavingRule ? 'Đang lưu...' : ruleEditorMode === 'create' ? 'Tạo quy tắc' : 'Lưu thay đổi'}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Thêm catalog mới */}
+      {showAddCatalogModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Thêm catalog mới</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Tạo catalog mới để dùng trong các quy tắc lọc.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddCatalogModal(false)}
+                className="text-slate-400 hover:text-slate-200 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {addCatalogError && (
+              <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+                {addCatalogError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateCatalog} className="space-y-4">
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">
+                  Tên catalog <span className="text-rose-300">*</span>
+                </label>
+                <input
+                  required
+                  pattern="[A-Za-z0-9_-]+"
+                  value={newCatalogName}
+                  onChange={(e) => setNewCatalogName(e.target.value)}
+                  placeholder="ví dụ: cloud_services"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+                />
+                <span className="mt-1 block text-[10px] text-slate-500">
+                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">
+                  Các phần tử ban đầu (mỗi dòng một giá trị)
+                </label>
+                <textarea
+                  rows={5}
+                  value={newCatalogItems}
+                  onChange={(e) => setNewCatalogItems(e.target.value)}
+                  placeholder="AWS&#10;Azure&#10;GCP"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddCatalogModal(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAddingCatalog}
+                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isAddingCatalog ? 'Đang tạo...' : 'Tạo catalog'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Đổi tên catalog */}
+      {showRenameModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Đổi tên catalog</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Đổi tên catalog <span className="font-mono text-sky-300">{selectedCatalog}</span>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRenameModal(false)}
+                className="text-slate-400 hover:text-slate-200 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {renameCatalogError && (
+              <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+                {renameCatalogError}
+              </div>
+            )}
+
+            <form onSubmit={handleRenameCatalog} className="space-y-4">
+              <div>
+                <label className="text-xs text-slate-300 block mb-1">
+                  Tên mới <span className="text-rose-300">*</span>
+                </label>
+                <input
+                  required
+                  pattern="[A-Za-z0-9_-]+"
+                  value={renameCatalogName}
+                  onChange={(e) => setRenameCatalogName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+                />
+                <span className="mt-1 block text-[10px] text-slate-500">
+                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+                </span>
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRenameModal(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isRenaming}
+                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isRenaming ? 'Đang lưu...' : 'Lưu tên mới'}</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>

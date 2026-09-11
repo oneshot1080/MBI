@@ -270,8 +270,61 @@ def serialize_rules(data: dict[str, Any]) -> str:
     return str(toml.dumps(data))
 
 
-def update_catalog(data: dict[str, Any], catalog_name: str, items: list[str]) -> dict[str, Any]:
-    """Update or replace a catalog list in the rules document."""
+def _validate_catalog_name(catalog_name: str) -> str:
+    clean_name = catalog_name.strip()
+    if not clean_name:
+        raise RuleValidationError("Catalog name cannot be empty.")
+    if not all(c.isalnum() or c in "-_" for c in clean_name):
+        raise RuleValidationError(
+            "Catalog name can only contain letters, numbers, hyphens, and underscores."
+        )
+    return clean_name
+
+
+def add_catalog(
+    data: dict[str, Any],
+    catalog_name: str,
+    items: list[str] | None = None,
+) -> dict[str, Any]:
+    """Create a new catalog in the rules document."""
+    clean_name = _validate_catalog_name(catalog_name)
+    catalogs = get_catalogs(data)
+    if clean_name in catalogs:
+        raise RuleValidationError(f"Catalog '{clean_name}' already exists.")
+
+    new_data = copy.deepcopy(data)
+    if "rules" not in new_data:
+        new_data["rules"] = {}
+    if "catalogs" not in new_data["rules"]:
+        new_data["rules"]["catalogs"] = {}
+    clean_items = [str(item).strip() for item in (items or []) if str(item).strip()]
+    new_data["rules"]["catalogs"][clean_name] = clean_items
+    return new_data
+
+
+def delete_catalog(data: dict[str, Any], catalog_name: str) -> dict[str, Any]:
+    """Remove a catalog by name from the rules document."""
+    clean_name = catalog_name.strip()
+    if not clean_name:
+        raise RuleValidationError("Catalog name cannot be empty.")
+    catalogs = get_catalogs(data)
+    if clean_name not in catalogs:
+        raise RuleValidationError(f"Catalog '{clean_name}' not found.")
+
+    new_data = copy.deepcopy(data)
+    if "rules" in new_data and "catalogs" in new_data["rules"]:
+        if clean_name in new_data["rules"]["catalogs"]:
+            del new_data["rules"]["catalogs"][clean_name]
+    return new_data
+
+
+def update_catalog(
+    data: dict[str, Any],
+    catalog_name: str,
+    items: list[str],
+    new_name: str | None = None,
+) -> dict[str, Any]:
+    """Update or replace a catalog list in the rules document, optionally renaming it."""
     clean_name = catalog_name.strip()
     if not clean_name:
         raise RuleValidationError("Catalog name cannot be empty.")
@@ -281,7 +334,17 @@ def update_catalog(data: dict[str, Any], catalog_name: str, items: list[str]) ->
     if "catalogs" not in new_data["rules"]:
         new_data["rules"]["catalogs"] = {}
     clean_items = [str(item).strip() for item in items if str(item).strip()]
-    new_data["rules"]["catalogs"][clean_name] = clean_items
+
+    if new_name is not None and new_name.strip() != clean_name:
+        clean_new_name = _validate_catalog_name(new_name)
+        if clean_new_name in new_data["rules"]["catalogs"]:
+            raise RuleValidationError(f"Catalog '{clean_new_name}' already exists.")
+        if clean_name in new_data["rules"]["catalogs"]:
+            del new_data["rules"]["catalogs"][clean_name]
+        new_data["rules"]["catalogs"][clean_new_name] = clean_items
+    else:
+        new_data["rules"]["catalogs"][clean_name] = clean_items
+
     return new_data
 
 

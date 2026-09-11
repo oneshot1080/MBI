@@ -15,7 +15,9 @@ from mbi_api.profile_transactions import (
 )
 from ui._lib.rules_manager import (
     RuleValidationError,
+    add_catalog,
     add_rule,
+    delete_catalog,
     delete_rule,
     get_catalogs,
     get_priorities,
@@ -343,8 +345,8 @@ async def toggle_rule_entry(request: Request) -> JSONResponse:
         return JSONResponse({"error": f"Failed to toggle rule: {exc}"}, status_code=500)
 
 
-async def update_catalog_entry(request: Request) -> JSONResponse:
-    """Replace one catalog list in a profile ruleset atomically."""
+async def add_catalog_entry(request: Request) -> JSONResponse:
+    """Create a new catalog list in a profile ruleset atomically."""
     profile_id = request.path_params["profile_id"]
     rules_file = _get_rules_file(profile_id)
     if not rules_file.exists():
@@ -358,23 +360,69 @@ async def update_catalog_entry(request: Request) -> JSONResponse:
         return JSONResponse({"error": "JSON payload must be an object"}, status_code=400)
 
     catalog_name = body.get("name")
+    items = body.get("items", [])
+    if not isinstance(catalog_name, str) or not isinstance(items, list):
+        return JSONResponse({"error": "Payload requires string 'name' and array 'items'"}, status_code=400)
+
+    try:
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = add_catalog(load_rules_doc(current_content), catalog_name, items)
+        updated_content = serialize_rules(data)
+        commit_hash, bundle_hash = create_profile_config_transaction(_PROJECT_ROOT).commit(
+            profile_id, {"rules.toml": updated_content}, actor=body.get("actor", "admin")
+        )
+        clean_name = catalog_name.strip()
+        return _mutation_response(
+            profile_id,
+            f"Catalog '{clean_name}' created successfully",
+            commit_hash,
+            bundle_hash,
+            status_code=201,
+            catalog_name=clean_name,
+        )
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to create catalog: {exc}"}, status_code=500)
+
+
+async def update_catalog_entry(request: Request) -> JSONResponse:
+    """Replace one catalog list in a profile ruleset atomically."""
+    profile_id = request.path_params["profile_id"]
+    catalog_name_from_path = request.path_params.get("catalog_name")
+    rules_file = _get_rules_file(profile_id)
+    if not rules_file.exists():
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON payload must be an object"}, status_code=400)
+
+    catalog_name = catalog_name_from_path or body.get("name")
+    new_name = body.get("new_name")
     items = body.get("items")
     if not isinstance(catalog_name, str) or not isinstance(items, list):
         return JSONResponse({"error": "Payload requires string 'name' and array 'items'"}, status_code=400)
 
     try:
         current_content = rules_file.read_text(encoding="utf-8")
-        data = update_catalog(load_rules_doc(current_content), catalog_name, items)
+        data = update_catalog(load_rules_doc(current_content), catalog_name, items, new_name=new_name)
         updated_content = serialize_rules(data)
         commit_hash, bundle_hash = create_profile_config_transaction(_PROJECT_ROOT).commit(
             profile_id, {"rules.toml": updated_content}, actor=body.get("actor", "admin")
         )
+        effective_name = new_name.strip() if (new_name and isinstance(new_name, str) and new_name.strip()) else catalog_name.strip()
         return _mutation_response(
             profile_id,
-            f"Catalog '{catalog_name}' updated successfully",
+            f"Catalog '{effective_name}' updated successfully",
             commit_hash,
             bundle_hash,
-            catalog_name=catalog_name,
+            catalog_name=effective_name,
         )
     except RuleValidationError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -382,3 +430,46 @@ async def update_catalog_entry(request: Request) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception as exc:
         return JSONResponse({"error": f"Failed to update catalog: {exc}"}, status_code=500)
+
+
+async def delete_catalog_entry(request: Request) -> JSONResponse:
+    """Delete a catalog from a profile ruleset atomically."""
+    profile_id = request.path_params["profile_id"]
+    catalog_name = request.path_params.get("catalog_name")
+    rules_file = _get_rules_file(profile_id)
+    if not rules_file.exists():
+        return JSONResponse({"error": f"Rules file for '{profile_id}' not found"}, status_code=404)
+
+    if not catalog_name:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                catalog_name = body.get("name")
+        except Exception:
+            pass
+
+    if not isinstance(catalog_name, str) or not catalog_name.strip():
+        return JSONResponse({"error": "Catalog name is required"}, status_code=400)
+
+    try:
+        current_content = rules_file.read_text(encoding="utf-8")
+        data = delete_catalog(load_rules_doc(current_content), catalog_name)
+        updated_content = serialize_rules(data)
+        commit_hash, bundle_hash = create_profile_config_transaction(_PROJECT_ROOT).commit(
+            profile_id, {"rules.toml": updated_content}, actor="admin"
+        )
+        clean_name = catalog_name.strip()
+        return _mutation_response(
+            profile_id,
+            f"Catalog '{clean_name}' deleted successfully",
+            commit_hash,
+            bundle_hash,
+            catalog_name=clean_name,
+        )
+    except RuleValidationError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except ConfigTransactionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to delete catalog: {exc}"}, status_code=500)
+
