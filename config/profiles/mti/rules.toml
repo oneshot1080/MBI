@@ -104,7 +104,7 @@ description = "The vulnerability has been exploited in the wild by malicious act
 exploitation_signals = [ "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
 [rules.entries.dedup]
 enabled = true
-ttl_hours = "unlimited"
+ttl_hours = 72
 identity_fields = [ "identifiers", "actors",]
 material_fact_types = [ "identifiers", "actors",]
 authoritative_sources = [ "cisa.gov",]
