@@ -216,6 +216,7 @@ class SystemdCompiler:
         writable_paths = set(spec.writable_paths)
         writable_paths.add(paths.runtime_directory.parent / "codex-runtime")
         writable = " ".join(str(p) for p in sorted(writable_paths, key=str))
+        job_trigger = "realtime" if realtime else "systemd"
         content = (
             f"[Unit]\nDescription={desc}\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n"
             f"Type={'simple' if realtime else 'oneshot'}\nUser={paths.service_user}\nGroup={paths.service_group}\n"
@@ -224,6 +225,8 @@ class SystemdCompiler:
             f"Environment=CODEX_HOME={paths.runtime_directory.parent / 'codex-runtime'}\n"
             f"Environment=MBI_CONFIG_ROOT={paths.runtime_directory / 'config/profiles'}\n"
             f"Environment=PYTHONPATH={paths.runtime_directory}\n"
+            f"Environment=MBI_JOB_TRIGGER={job_trigger}\n"
+            f"Environment=MBI_JOB_UNIT={name}\n"
             "UMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=tmpfs\n"
             "ProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nLockPersonality=true\n"
             f"ReadWritePaths={writable}\nTimeoutStartSec={paths.timeout_start_seconds}s\n{restart}"

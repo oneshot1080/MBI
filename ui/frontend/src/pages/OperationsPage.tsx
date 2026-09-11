@@ -45,6 +45,14 @@ function getSpecSideEffects(spec: OperationSpec, profileId: string): string[] {
   return effects;
 }
 
+function getJobTriggerLabel(job: JobRecord): string {
+  const trigger = String(job.metadata?.trigger || 'manual');
+  if (trigger === 'realtime') return 'Realtime';
+  if (trigger === 'systemd') return 'Systemd';
+  if (trigger === 'cli') return 'CLI';
+  return 'Manual';
+}
+
 export const OperationsPage: React.FC<OperationsPageProps> = ({
   specs,
   jobs,
@@ -239,6 +247,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
               <tr>
                 <th className="px-5 py-3">Tác Vụ</th>
                 <th className="px-5 py-3">Kênh</th>
+                <th className="px-5 py-3">Nguồn</th>
                 <th className="px-5 py-3">Trạng Thái</th>
                 <th className="px-5 py-3">Bắt Đầu</th>
                 <th className="px-5 py-3">Thời Gian Hoàn Tất</th>
@@ -248,7 +257,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
             <tbody className="divide-y divide-slate-800/60 text-xs font-mono">
               {jobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-500 font-sans">
+                  <td colSpan={7} className="px-5 py-8 text-center text-slate-500 font-sans">
                     Chưa có tác vụ nào được kích hoạt.
                   </td>
                 </tr>
@@ -260,6 +269,9 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     </td>
                     <td className="px-5 py-3.5 uppercase font-bold text-sky-400">
                       {job.profile_id}
+                    </td>
+                    <td className="px-5 py-3.5 text-slate-300 font-sans">
+                      {getJobTriggerLabel(job)}
                     </td>
                     <td className="px-5 py-3.5 font-sans">
                       {job.status === 'succeeded' ? (

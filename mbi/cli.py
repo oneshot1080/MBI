@@ -66,6 +66,10 @@ _CODEX_ENV_ALLOWLIST = (
     "LC_ALL",
     "LC_CTYPE",
 )
+_JOB_HISTORY_SUPPRESS_ENV = "MBI_JOB_HISTORY_SUPPRESS"
+_JOB_TRIGGER_ENV = "MBI_JOB_TRIGGER"
+_JOB_UNIT_ENV = "MBI_JOB_UNIT"
+_ADMIN_STATE_DIR_ENV = "MBI_ADMIN_STATE_DIR"
 
 
 class ApplicationOperations(Protocol):
@@ -240,21 +244,31 @@ def _dispatch_application_command(
 def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None) -> int:
     dependencies = deps or CliDependencies()
     parser = _parser()
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    exit_code = EXIT_INTERNAL
+    history: tuple[Any, str] | None = None
+    history_error: str | None = None
     try:
         arguments = parser.parse_args(argv)
         command = arguments.command
 
         if command == "profiles":
-            return _handle_profiles_command(dependencies)
+            exit_code = _handle_profiles_command(dependencies)
+            return exit_code
         if command == "compile-deployment":
-            return _handle_compile_deployment(arguments, dependencies)
+            exit_code = _handle_compile_deployment(arguments, dependencies)
+            return exit_code
         if command == "migrate-state":
-            return _handle_migrate_state(arguments, dependencies)
+            exit_code = _handle_migrate_state(arguments, dependencies)
+            return exit_code
 
         profile_id = _require_profile(arguments, parser, dependencies)
 
         if command in ("incident-status", "incident-show", "incident-explain"):
-            return _handle_incident_cli(profile_id, arguments, dependencies)
+            exit_code = _handle_incident_cli(profile_id, arguments, dependencies)
+            return exit_code
+
+        history = _start_external_job_history(command, profile_id, raw_argv, dependencies.environ)
 
         if dependencies.load_profile_application is not None:
             application = dependencies.load_profile_application(profile_id, dependencies.environ)
@@ -277,15 +291,23 @@ def main(argv: Sequence[str] | None = None, deps: CliDependencies | None = None)
                 else None
             )
             _print_status(dependencies, state_dir, database_path=db_path)
-            return EXIT_OK
+            exit_code = EXIT_OK
+            return exit_code
 
         _dispatch_application_command(command, application, arguments, dependencies)
-        return EXIT_OK
+        exit_code = EXIT_OK
+        return exit_code
     except SystemExit as error:
-        return error.code if isinstance(error.code, int) else 1
+        exit_code = error.code if isinstance(error.code, int) else 1
+        return exit_code
     except Exception as error:
-        _write(dependencies.stderr, _safe_error(error))
-        return _exit_code(error)
+        history_error = _safe_error(error)
+        _write(dependencies.stderr, history_error)
+        exit_code = _exit_code(error)
+        return exit_code
+    finally:
+        if history is not None:
+            _finish_external_job_history(history, exit_code, dependencies, history_error)
 
 
 async def _run_realtime(application: ApplicationOperations) -> None:
@@ -407,6 +429,75 @@ def _parser() -> argparse.ArgumentParser:
                 help="exact source message id to explain",
             )
     return parser
+
+
+def _start_external_job_history(
+    command: str,
+    profile_id: str,
+    argv: Sequence[str],
+    environ: Mapping[str, str],
+) -> tuple[Any, str] | None:
+    if environ.get(_JOB_HISTORY_SUPPRESS_ENV):
+        return None
+    try:
+        from mbi_api.job_store import JobStore
+
+        db_path = Path(environ.get(_ADMIN_STATE_DIR_ENV, "/var/lib/mbi/admin")) / "jobs.sqlite"
+        store = JobStore(db_path=db_path, mark_orphans=False)
+        job = store.create_job(
+            profile_id,
+            command,
+            command,
+            metadata={
+                "runner": "external-cli",
+                "trigger": _job_trigger(command, environ),
+                "service_unit": environ.get(_JOB_UNIT_ENV),
+                "argv": ["mbi", *argv],
+            },
+        )
+        store.update_job_status(job.id, "running")
+        return store, job.id
+    except Exception:
+        return None
+
+
+def _finish_external_job_history(
+    history: tuple[Any, str],
+    exit_code: int,
+    deps: CliDependencies,
+    error_message: str | None,
+) -> None:
+    store, job_id = history
+    try:
+        log_output = _history_log_output(deps, exit_code, error_message)
+        store.update_job_status(
+            job_id,
+            "succeeded" if exit_code == EXIT_OK else "failed",
+            exit_code=exit_code,
+            log_output=log_output,
+            error_message=error_message,
+        )
+    except Exception:
+        pass
+
+
+def _job_trigger(command: str, environ: Mapping[str, str]) -> str:
+    if command == "realtime":
+        return "realtime"
+    return environ.get(_JOB_TRIGGER_ENV) or ("systemd" if environ.get("INVOCATION_ID") else "cli")
+
+
+def _history_log_output(deps: CliDependencies, exit_code: int, error_message: str | None) -> str:
+    parts: list[str] = []
+    for stream in (deps.stdout, deps.stderr):
+        getvalue = getattr(stream, "getvalue", None)
+        if callable(getvalue):
+            value = str(getvalue()).strip()
+            if value:
+                parts.append(value)
+    if error_message and error_message not in parts:
+        parts.append(error_message)
+    return "\n".join(parts) or f"mbi command exited with code {exit_code}"
 
 
 def _compile_deployment(

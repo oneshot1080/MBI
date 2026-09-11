@@ -106,6 +106,46 @@ def test_run_dispatches_to_immutable_application_with_dry_run(cli) -> None:
     assert "run delivered: run-1" in stdout.getvalue()
 
 
+def test_cli_records_external_job_history(cli, tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    deps, _application, _load_application, _load_config, _stdout, _stderr = cli
+    deps.environ = {
+        **deps.environ,
+        "MBI_ADMIN_STATE_DIR": str(tmp_path / "admin"),
+        "MBI_JOB_TRIGGER": "systemd",
+        "MBI_JOB_UNIT": "mbi-mti.service",
+    }
+
+    assert main(["run", "--profile", "mti"], deps) == 0
+
+    store = JobStore(db_path=tmp_path / "admin" / "jobs.sqlite")
+    jobs = store.list_jobs(profile_id="mti")
+    assert len(jobs) == 1
+    assert jobs[0].operation_key == "run"
+    assert jobs[0].status == "succeeded"
+    assert jobs[0].exit_code == 0
+    assert jobs[0].metadata["trigger"] == "systemd"
+    assert jobs[0].metadata["service_unit"] == "mbi-mti.service"
+    assert jobs[0].metadata["runner"] == "external-cli"
+
+
+def test_cli_suppresses_external_history_when_admin_api_owns_job(cli, tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    deps, _application, _load_application, _load_config, _stdout, _stderr = cli
+    deps.environ = {
+        **deps.environ,
+        "MBI_ADMIN_STATE_DIR": str(tmp_path / "admin"),
+        "MBI_JOB_HISTORY_SUPPRESS": "1",
+    }
+
+    assert main(["run", "--profile", "mti"], deps) == 0
+
+    store = JobStore(db_path=tmp_path / "admin" / "jobs.sqlite")
+    assert store.list_jobs(profile_id="mti") == []
+
+
 def test_bootstrap_dispatches_to_application(cli) -> None:
     deps, application, _load_application, _load_config, stdout, _stderr = cli
     assert main(["bootstrap", "--profile", "mti"], deps) == 0

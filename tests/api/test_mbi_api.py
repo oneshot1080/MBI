@@ -168,11 +168,17 @@ def test_profile_timer_status_reads_next_systemd_run(monkeypatch) -> None:
         returncode = 0
         stdout = "active\nWed 2026-09-09 15:00:00 +07\n"
 
-    monkeypatch.setattr("mbi_api.routes.operations.subprocess.run", lambda *_args, **_kwargs: Result())
+    monkeypatch.setattr(
+        "mbi_api.routes.operations.subprocess.run", lambda *_args, **_kwargs: Result()
+    )
 
-    assert _profile_timer_status("mti") == [{
-        "unit": "mbi-mti.timer", "state": "active", "next_run": "Wed 2026-09-09 15:00:00 +07",
-    }]
+    assert _profile_timer_status("mti") == [
+        {
+            "unit": "mbi-mti.timer",
+            "state": "active",
+            "next_run": "Wed 2026-09-09 15:00:00 +07",
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -322,12 +328,18 @@ async def test_profile_create_and_delete_lifecycle(
 
         config_resp = await client.get("/api/profiles/gamma/config")
         assert config_resp.status_code == 200
-        components = next(item for item in config_resp.json()["files"] if item["name"] == "components.toml")
+        components = next(
+            item for item in config_resp.json()["files"] if item["name"] == "components.toml"
+        )
         assert components["metadata"]["title"]
         assert components["metadata"]["docs"]["analyzer"]
         assert "codex" in components["component_options"]["analyzer"]
-        service = next(item for item in config_resp.json()["files"] if item["name"] == "service.toml")
-        mode = next(item for item in service["form_schema"]["parameters"] if item["key"] == "service.mode")
+        service = next(
+            item for item in config_resp.json()["files"] if item["name"] == "service.toml"
+        )
+        mode = next(
+            item for item in service["form_schema"]["parameters"] if item["key"] == "service.mode"
+        )
         assert mode["control_type"] == "select"
         assert mode["options"] == ["triggered", "realtime"]
 
@@ -406,7 +418,10 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
     assert "catalogs" in data
     assert "priorities" in data
     assert {"id", "priority", "description"} == set(data["rule_schema"]["required"])
-    assert any(field["key"] == "cvss_min" and field["kind"] == "number" for field in data["rule_schema"]["fields"])
+    assert any(
+        field["key"] == "cvss_min" and field["kind"] == "number"
+        for field in data["rule_schema"]["fields"]
+    )
 
     # Raw rules
     resp_raw = await client.get("/api/profiles/mti/rules/raw")
@@ -564,7 +579,9 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
     )
 
     class FakeAdapter:
-        async def draft_vulnerability(self, article, *, severity, qualifier_sentence, date_str, report_prefix):
+        async def draft_vulnerability(
+            self, article, *, severity, qualifier_sentence, date_str, report_prefix
+        ):
             assert article.raw_text == source.raw_text
             assert qualifier_sentence == ""
             return VulnerabilityReportData(
@@ -635,7 +652,9 @@ async def test_spa_serving(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_incidents_endpoint(client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_list_incidents_endpoint(
+    client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import sqlite3
 
     db_path = tmp_path / "sni" / "mti-state.sqlite"
@@ -700,13 +719,25 @@ async def test_list_incidents_endpoint(client: AsgiClient, tmp_path: Path, monke
 
 
 @pytest.mark.asyncio
-async def test_incidents_endpoint_uses_cursor_and_time_range(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_incidents_endpoint_uses_cursor_and_time_range(
+    client: AsgiClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def card(index: int, timestamp: str) -> IncidentCard:
         return IncidentCard(
-            incident_id=f"inc-{index:03}", matched_rules=(), severity="HIGH",
-            first_seen_at=timestamp, last_seen_at=timestamp, observation_count=1,
-            revision_count=0, threat_actor=None, targets=(), cves=(), affected_products=(),
-            evidence_summary=(), source_message_id=index, source_url=None,
+            incident_id=f"inc-{index:03}",
+            matched_rules=(),
+            severity="HIGH",
+            first_seen_at=timestamp,
+            last_seen_at=timestamp,
+            observation_count=1,
+            revision_count=0,
+            threat_actor=None,
+            targets=(),
+            cves=(),
+            affected_products=(),
+            evidence_summary=(),
+            source_message_id=index,
+            source_url=None,
         )
 
     cards = [card(index, f"2026-09-09T{index:02}:00:00Z") for index in range(13)]
@@ -727,7 +758,8 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(client: AsgiClient,
     second = await client.get(
         "/api/profiles/mti/incidents",
         params={
-            "from": "2026-09-09T00:00:00Z", "to": "2026-09-09T12:00:00Z",
+            "from": "2026-09-09T00:00:00Z",
+            "to": "2026-09-09T12:00:00Z",
             "cursor": first_data["next_cursor"],
         },
     )
@@ -811,9 +843,43 @@ def test_job_store_marks_orphaned_running_job_interrupted_on_restart(tmp_path: P
     assert restored.completed_at is not None
 
 
+def test_job_store_keeps_external_cli_running_jobs_on_admin_restart(tmp_path: Path) -> None:
+    from mbi_api.job_store import JobStore
+
+    database = tmp_path / "jobs.sqlite"
+    first = JobStore(db_path=database)
+    job = first.create_job(
+        "mti",
+        "realtime",
+        "realtime",
+        metadata={"runner": "external-cli", "trigger": "realtime"},
+    )
+    first.update_job_status(job.id, "running")
+
+    restored = JobStore(db_path=database).get_job(job.id)
+
+    assert restored is not None
+    assert restored.status == "running"
+
+
+def test_execute_operation_suppresses_nested_cli_job_history() -> None:
+    import mbi_api.executor as executor
+
+    captured: dict[str, str] = {}
+
+    def fake_cli_main(_argv: list[str], deps: object) -> int:
+        captured.update(getattr(deps, "environ"))
+        return 0
+
+    with patch.object(executor, "cli_main", side_effect=fake_cli_main):
+        exit_code, _log_output = executor.execute_operation("status", profile_id="mti")
+
+    assert exit_code == 0
+    assert captured["MBI_JOB_HISTORY_SUPPRESS"] == "1"
+
+
 @pytest.mark.asyncio
 async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
-
     from mbi_api.job_store import JobRunner, JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
@@ -841,7 +907,9 @@ async def test_job_runner_marks_dict_failure_with_its_cli_exit_code(tmp_path: Pa
     runner = JobRunner(store=store)
     job = store.create_job("mti", "run", "Start batch run")
 
-    await runner._run_job(job.id, lambda: {"succeeded": False, "exit_code": 40, "output": "timeout"})
+    await runner._run_job(
+        job.id, lambda: {"succeeded": False, "exit_code": 40, "output": "timeout"}
+    )
 
     stored = store.get_job(job.id)
     assert stored is not None

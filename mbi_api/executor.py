@@ -74,6 +74,8 @@ def execute_operation(
     environ = dict(os.environ)
     if extra_env:
         environ.update(extra_env)
+    environ["MBI_JOB_HISTORY_SUPPRESS"] = "1"
+    environ.setdefault("MBI_JOB_TRIGGER", "manual")
 
     # Audit intent
     try:
@@ -104,7 +106,11 @@ def execute_operation(
             out_str = stdout.getvalue().strip()
             err_str = stderr.getvalue().strip()
             parts = [p for p in (out_str, err_str) if p]
-            log_output = "\n".join(parts) if parts else f"Command '{' '.join(argv)}' completed with code {exit_code}."
+            log_output = (
+                "\n".join(parts)
+                if parts
+                else f"Command '{' '.join(argv)}' completed with code {exit_code}."
+            )
         else:
             completed = subprocess.run(
                 argv,
@@ -120,7 +126,11 @@ def execute_operation(
             out_str = completed.stdout.strip()
             err_str = completed.stderr.strip()
             parts = [p for p in (out_str, err_str) if p]
-            log_output = "\n".join(parts) if parts else f"Script '{' '.join(argv)}' completed with code {exit_code}."
+            log_output = (
+                "\n".join(parts)
+                if parts
+                else f"Script '{' '.join(argv)}' completed with code {exit_code}."
+            )
     except subprocess.TimeoutExpired:
         exit_code = 1
         log_output = "Execution timed out after 600s"

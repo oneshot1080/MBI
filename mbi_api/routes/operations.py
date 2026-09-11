@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from typing import Any
 
@@ -19,8 +18,18 @@ def _profile_timer_status(profile_id: str) -> list[dict[str, str]]:
     unit = f"mbi-{profile_id}.timer"
     try:
         result = subprocess.run(
-            ["systemctl", "show", unit, "--property=ActiveState", "--property=NextElapseUSecRealtime", "--value"],
-            capture_output=True, text=True, timeout=3, check=False,
+            [
+                "systemctl",
+                "show",
+                unit,
+                "--property=ActiveState",
+                "--property=NextElapseUSecRealtime",
+                "--value",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
         )
     except OSError:
         return []
@@ -94,6 +103,8 @@ async def run_operation(request: Request) -> JSONResponse:
         operation_name=spec.label,
         task_func=task,
         metadata={
+            "runner": "admin-api",
+            "trigger": "manual",
             "confirmed": confirmed,
             "risk": spec.risk.value,
             "argv": build_operation_argv(spec, profile_id),
@@ -146,6 +157,8 @@ async def run_profile_operation(request: Request) -> JSONResponse:
         operation_name=spec.label,
         task_func=task,
         metadata={
+            "runner": "admin-api",
+            "trigger": "manual",
             "confirmed": confirmed,
             "risk": spec.risk.value,
             "argv": build_operation_argv(spec, profile_id),
@@ -172,12 +185,14 @@ async def list_profile_operations(request: Request) -> JSONResponse:
     ]
     store = get_job_store()
     jobs = store.list_jobs(limit=20, profile_id=profile_id)
-    return JSONResponse({
-        "profile_id": profile_id,
-        "operations": specs_data,
-        "jobs": [j.to_dict() for j in jobs],
-        "scheduled": _profile_timer_status(profile_id),
-    })
+    return JSONResponse(
+        {
+            "profile_id": profile_id,
+            "operations": specs_data,
+            "jobs": [j.to_dict() for j in jobs],
+            "scheduled": _profile_timer_status(profile_id),
+        }
+    )
 
 
 async def list_jobs(request: Request) -> JSONResponse:

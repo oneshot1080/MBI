@@ -14,9 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-_DEFAULT_STATE_DIR = Path(
-    os.environ.get("MBI_ADMIN_STATE_DIR") or "/var/lib/mbi/admin"
-)
+_DEFAULT_STATE_DIR = Path(os.environ.get("MBI_ADMIN_STATE_DIR") or "/var/lib/mbi/admin")
 
 
 def _resolve_db_path(state_dir: Path | None = None) -> Path:
@@ -50,26 +48,31 @@ class JobRecord:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        try:
-            data["metadata"] = json.loads(self.metadata_json)
-        except Exception:
-            data["metadata"] = {}
+        data["metadata"] = self.metadata
         return data
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        try:
+            value = json.loads(self.metadata_json)
+        except Exception:
+            return {}
+        return value if isinstance(value, dict) else {}
 
 
 class JobStore:
     """SQLite-backed persistent storage for operation jobs."""
 
-    def __init__(self, db_path: Path | None = None) -> None:
+    def __init__(self, db_path: Path | None = None, *, mark_orphans: bool = True) -> None:
         self.db_path = db_path or _resolve_db_path()
-        self.initialize()
+        self.initialize(mark_orphans=mark_orphans)
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def initialize(self) -> None:
+    def initialize(self, *, mark_orphans: bool = True) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._get_connection()) as conn:
             conn.execute(
@@ -92,13 +95,15 @@ class JobStore:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_jobs_profile_started ON operation_jobs (profile_id, started_at DESC)"
             )
-            conn.execute(
-                """UPDATE operation_jobs
-                   SET status = 'interrupted', completed_at = ?,
-                       error_message = COALESCE(error_message, 'Admin Console restarted before completion')
-                   WHERE status IN ('pending', 'running')""",
-                (datetime.now(timezone.utc).isoformat(),),
-            )
+            if mark_orphans:
+                conn.execute(
+                    """UPDATE operation_jobs
+                       SET status = 'interrupted', completed_at = ?,
+                           error_message = COALESCE(error_message, 'Admin Console restarted before completion')
+                       WHERE status IN ('pending', 'running')
+                         AND metadata_json NOT LIKE '%"runner"%external-cli%'""",
+                    (datetime.now(timezone.utc).isoformat(),),
+                )
             conn.commit()
 
     def create_job(
@@ -154,21 +159,15 @@ class JobStore:
         error_message: str | None = None,
     ) -> JobRecord | None:
         completed_at = (
-            datetime.now(timezone.utc).isoformat()
-            if status in ("succeeded", "failed")
-            else None
+            datetime.now(timezone.utc).isoformat() if status in ("succeeded", "failed") else None
         )
         with closing(self._get_connection()) as conn:
             current = self.get_job(job_id)
             if not current:
                 return None
 
-            new_logs = (
-                log_output if log_output is not None else current.log_output
-            )
-            new_err = (
-                error_message if error_message is not None else current.error_message
-            )
+            new_logs = log_output if log_output is not None else current.log_output
+            new_err = error_message if error_message is not None else current.error_message
             new_exit = exit_code if exit_code is not None else current.exit_code
 
             conn.execute(
@@ -184,9 +183,7 @@ class JobStore:
 
     def get_job(self, job_id: str) -> JobRecord | None:
         with closing(self._get_connection()) as conn:
-            row = conn.execute(
-                "SELECT * FROM operation_jobs WHERE id = ?", (job_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM operation_jobs WHERE id = ?", (job_id,)).fetchone()
             if row is None:
                 return None
             return JobRecord(
@@ -203,9 +200,7 @@ class JobStore:
                 metadata_json=row["metadata_json"] or "{}",
             )
 
-    def list_jobs(
-        self, limit: int = 50, profile_id: str | None = None
-    ) -> list[JobRecord]:
+    def list_jobs(self, limit: int = 50, profile_id: str | None = None) -> list[JobRecord]:
         try:
             limit = int(limit)
         except (TypeError, ValueError):
@@ -256,9 +251,7 @@ class JobRunner:
         task_func: Callable[[], Any],
         metadata: dict[str, Any] | None = None,
     ) -> JobRecord:
-        job = self.store.create_job(
-            profile_id, operation_key, operation_name, metadata
-        )
+        job = self.store.create_job(profile_id, operation_key, operation_name, metadata)
         asyncio.create_task(self._run_job(job.id, task_func))
         return job
 

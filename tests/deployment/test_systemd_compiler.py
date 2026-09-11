@@ -85,6 +85,8 @@ def test_compiler_generates_profile_scoped_units() -> None:
     assert "User=mbi" in service
     assert "EnvironmentFile=/etc/mbi/mbi.env" in service
     assert "Environment=MBI_CONFIG_ROOT=/var/lib/mbi/runtime/config/profiles" in service
+    assert "Environment=MBI_JOB_TRIGGER=systemd" in service
+    assert "Environment=MBI_JOB_UNIT=mbi-alpha.service" in service
 
 
 def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
@@ -95,7 +97,10 @@ def test_compiler_grants_write_access_to_profile_telegram_session() -> None:
         config,
         providers={
             **config.providers,
-            "telegram": {**config.providers["telegram"], "session": "/var/lib/shared/telegram.session"},
+            "telegram": {
+                **config.providers["telegram"],
+                "session": "/var/lib/shared/telegram.session",
+            },
         },
     )
 
@@ -159,6 +164,8 @@ def test_realtime_compilation_emits_profile_scoped_units_without_codex_coupling(
     assert "python -m mbi realtime --profile mti" in realtime
     assert "Environment=HOME=/var/lib/mbi" in realtime
     assert "Environment=CODEX_HOME=/var/lib/mbi/codex-runtime" in realtime
+    assert "Environment=MBI_JOB_TRIGGER=realtime" in realtime
+    assert "Environment=MBI_JOB_UNIT=mbi-mti-realtime.service" in realtime
 
 
 def test_continuous_realtime_compilation_enables_only_the_listener() -> None:

@@ -13,6 +13,14 @@ interface JobModalProps {
   timezone?: string;
 }
 
+function getJobTriggerLabel(job: JobRecord): string {
+  const trigger = String(job.metadata?.trigger || 'manual');
+  if (trigger === 'realtime') return 'Realtime';
+  if (trigger === 'systemd') return 'Systemd';
+  if (trigger === 'cli') return 'CLI';
+  return 'Manual';
+}
+
 export const JobModal: React.FC<JobModalProps> = ({
   isOpen,
   onClose,
@@ -188,7 +196,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                       {getStatusBadge(job.status)}
                     </div>
                     <p className="text-xs text-slate-400 font-mono mt-1">
-                      Job ID: {job.id} • Kênh: <span className="uppercase font-bold text-sky-400">{job.profile_id}</span>
+                      Job ID: {job.id} • Kênh: <span className="uppercase font-bold text-sky-400">{job.profile_id}</span> • Nguồn: {getJobTriggerLabel(job)}
                     </p>
                   </div>
                   <div className="text-right text-xs text-slate-400 space-y-1">
