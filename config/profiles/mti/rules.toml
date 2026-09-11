@@ -44,6 +44,23 @@ identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [[rules.entries]]
+id = "technology-vendor-exposure"
+enabled = true
+priority = "high"
+description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor, enterprise platform, developer framework, infrastructure product, cloud, identity, database, network, or security product. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
+
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 72
+identity_fields = [ "identifiers",]
+material_fact_types = []
+authoritative_sources = []
+[rules.entries.criteria]
+vendor_catalog = "technology_vendors"
+product_catalogs = [ "popular_products", "enterprise_platforms",]
+security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+requires_explicit_source_evidence = true
+[[rules.entries]]
 id = "banking-technology-exposure"
 enabled = true
 priority = "critical"
