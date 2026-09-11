@@ -4,6 +4,7 @@ id = "vulnerability-high"
 enabled = true
 priority = "high"
 description = "High-severity vulnerabilities affecting tracked products."
+
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
@@ -23,7 +24,7 @@ description = "Critical vulnerabilities requiring immediate attention."
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["identifiers"]
+identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -39,7 +40,7 @@ description = "Security events affecting popular products in the tracked catalog
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["identifiers"]
+identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -53,7 +54,7 @@ description = "Novel malware campaigns targeting Asia and Southeast Asia."
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["malware"]
+identity_fields = [ "malware",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -68,7 +69,7 @@ description = "Malware targeting banking, public services, Android, e-wallets, o
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["malware"]
+identity_fields = [ "malware",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -88,7 +89,7 @@ requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["identifiers"]
+identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [[rules.entries]]
@@ -100,7 +101,7 @@ description = "High-sensitivity alert for a reported vulnerability or security i
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["identifiers"]
+identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -117,7 +118,7 @@ description = "Immediate alert for an explicitly reported vulnerability or secur
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = ["identifiers"]
+identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
@@ -181,5 +182,4 @@ asia_sea_countries = [ "Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesi
 banking_targets = [ "banks", "financial institutions",]
 android_platforms = [ "Android",]
 e_wallet_targets = [ "e-wallets", "mobile wallets",]
-e_id_targets = [ "e-ID", "digital identity",]
 public_service_targets = [ "government portals", "public services",]
