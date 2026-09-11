@@ -27,6 +27,60 @@ interface ReportGeneratorPageProps {
   activeProfile: string;
 }
 
+const ReportPreview: React.FC<{ type: 'vulnerability' | 'malware'; data: any }> = ({ type, data }) => {
+  const versionGroups = data.affected_versions?.length
+    ? data.affected_versions
+    : data.versions_list?.length
+      ? [{ product: data.products, versions: data.versions_list }]
+      : [];
+
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold text-slate-200">Bản xem trước trong trình duyệt</h3>
+      <div className="max-h-[80vh] overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-4 sm:p-8">
+        <article className="mx-auto min-h-[297mm] w-full max-w-[210mm] bg-white px-[18mm] py-[20mm] font-serif text-[13pt] leading-7 text-black shadow-2xl">
+          <h1 className="mb-2 text-[17pt] font-bold leading-6 text-[#c69300]">
+            [{data.report_id}] Cảnh báo về {type === 'vulnerability' ? data.title : data.name}
+          </h1>
+          <h2 className="mb-1 text-[14pt] font-bold">Tóm tắt cảnh báo</h2>
+          <p className="mb-2 text-justify">{type === 'vulnerability'
+            ? <>TT.ATTT cảnh báo lỗ hổng mức <strong>{data.severity}</strong> trên {data.products}. {data.summary}</>
+            : data.summary}</p>
+          {data.qualifier_sentence && <p className="mb-3 font-bold">{data.qualifier_sentence}</p>}
+
+          {type === 'vulnerability' ? <>
+            <h2 className="mb-1 text-[14pt] font-bold">Mô tả về lỗ hổng</h2>
+            {(data.cve_list || []).map((cve: any) => <section key={cve.cve_id} className="mb-3">
+              <h3 className="font-bold">{cve.cve_id}: Lỗ hổng {cve.name} trên {cve.product || data.products}</h3>
+              <p className="font-bold text-red-600">Điểm CVSS: {cve.cvss}</p>
+              <p className="font-bold">Chi tiết lỗ hổng:</p>
+              {(cve.detail_paragraphs || []).map((paragraph: string, index: number) => <p key={index} className="mb-2 text-justify">{paragraph}</p>)}
+              {!!cve.attack_scenarios?.length && <><p className="font-bold">Kịch bản tấn công:</p><ul className="mb-2 list-disc pl-6">{cve.attack_scenarios.map((step: string, index: number) => <li key={index}>{step}</li>)}</ul></>}
+            </section>)}
+            {!!data.conditions_list?.length && <><h2 className="mb-1 text-[14pt] font-bold">Điều kiện khai thác</h2><ul className="mb-3 list-disc pl-6">{data.conditions_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul></>}
+            {!!versionGroups.length && <VersionGroups title="Phiên bản bị ảnh hưởng" groups={versionGroups} />}
+            {!!data.fixed_versions?.length && <VersionGroups title="Phiên bản vá lỗi" groups={data.fixed_versions} />}
+            {!!data.recommendations_list?.length && <><h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2><ul className="mb-3 list-disc pl-6">{data.recommendations_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul></>}
+          </> : <>
+            <h2 className="mb-1 text-[14pt] font-bold">Phân tích chi tiết</h2>
+            {(data.analysis_paragraphs || []).map((paragraph: string, index: number) => <p key={index} className="mb-2 text-justify">{paragraph}</p>)}
+            <h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2>
+            <p className="mb-3 text-justify">{data.recommendations}</p>
+          </>}
+          {!!data.reference_urls?.length && <><h2 className="mb-1 text-[14pt] font-bold">Tham khảo tại</h2><ul className="list-disc pl-6 text-blue-700">{data.reference_urls.map((url: string) => <li key={url}>{url}</li>)}</ul></>}
+        </article>
+      </div>
+    </section>
+  );
+};
+
+const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; versions: string[] }> }> = ({ title, groups }) => (
+  <section className="mb-3">
+    <h2 className="mb-1 text-[14pt] font-bold">{title}</h2>
+    {groups.map((group, index) => <div key={`${group.product}-${index}`} className="mb-1"><p className="font-bold">{group.product}:</p><ul className="list-disc pl-10">{group.versions.map((version, versionIndex) => <li key={versionIndex}>{version}</li>)}</ul></div>)}
+  </section>
+);
+
 export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   activeProfile,
 }) => {
@@ -41,6 +95,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
   // Structured Draft Data
   const [draftData, setDraftData] = useState<any>(null);
+  const [previewData, setPreviewData] = useState<any>(null);
 
   const handleScrape = async () => {
     const urls = [...new Set(sourceUrls.split('\n').map((url) => url.trim()).filter(Boolean))];
@@ -53,6 +108,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
       setStatusMessage(null);
       setScrapedArticles([]);
       setDraftData(null);
+      setPreviewData(null);
       const articles = await Promise.all(urls.map(async (url) => {
         try {
           const article = await api.scrapeContent(url);
@@ -94,12 +150,22 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         scrapedArticles.map((article) => article.url)
       );
       setDraftData(res.report);
+      setPreviewData(null);
       setStatusMessage({ text: 'Bản thảo báo cáo đã được AI tạo thành công!', isError: false });
     } catch (err: any) {
       setStatusMessage({ text: `Lỗi soạn thảo AI: ${err.message}`, isError: true });
     } finally {
       setIsDrafting(false);
     }
+  };
+
+  const handleRenderPreview = () => {
+    if (!draftData) {
+      alert('Vui lòng soạn thảo báo cáo trước khi render bản xem trước.');
+      return;
+    }
+    setPreviewData(JSON.parse(JSON.stringify(draftData)));
+    setStatusMessage({ text: 'Đã render bản xem trước từ nội dung hiện tại.', isError: false });
   };
 
   const handleRenderDocx = async () => {
@@ -151,6 +217,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             onClick={() => {
               setReportType('vulnerability');
               setDraftData(null);
+              setPreviewData(null);
             }}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
               reportType === 'vulnerability'
@@ -164,6 +231,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             onClick={() => {
               setReportType('malware');
               setDraftData(null);
+              setPreviewData(null);
             }}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
               reportType === 'malware'
@@ -261,18 +329,17 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               <span>Bước 3: Biên Tập Chi Tiết & Xuất Bản</span>
             </h3>
 
-            <button
-              onClick={handleRenderDocx}
-              disabled={isRendering}
-              className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-600/20 flex items-center space-x-2"
-            >
-              {isRendering ? (
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              <span>Tải Xuống Báo Cáo Word (.docx)</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={handleRenderPreview} className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-white transition flex items-center space-x-2"><FileText className="w-4 h-4" /><span>Render bản xem trước</span></button>
+              <button
+                onClick={handleRenderDocx}
+                disabled={isRendering}
+                className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-600/20 flex items-center space-x-2"
+              >
+                {isRendering ? <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Download className="w-4 h-4" />}
+                <span>Tải Xuống Báo Cáo Word (.docx)</span>
+              </button>
+            </div>
           </div>
 
           {/* Form Fields for Vulnerability */}
@@ -473,6 +540,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               </details>
             </div>
           )}
+          {previewData && <ReportPreview type={reportType} data={previewData} />}
         </div>
       )}
     </div>
