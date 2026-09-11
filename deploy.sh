@@ -95,15 +95,21 @@ ensure_layout() {
         usermod -aG mti-digest "$SERVICE_USER" 2>/dev/null || addgroup "$SERVICE_USER" mti-digest 2>/dev/null || :
     fi
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "$STATE_DIR" "$CODEX_HOME" "$STATE_DIR/work"
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/mti" "/var/lib/mti/work" "/var/lib/mti/reports" "/var/lib/mti/locks" 2>/dev/null || :
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/sni" "/var/lib/sni/work" "/var/lib/sni/reports" "/var/lib/sni/locks" 2>/dev/null || :
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/mti/reports/.runs" "/var/lib/sni/reports/.runs" 2>/dev/null || :
-    chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti" "/var/lib/mti/work" "/var/lib/mti/reports" "/var/lib/mti/locks" "/var/lib/sni" "/var/lib/sni/work" "/var/lib/sni/reports" "/var/lib/sni/locks" 2>/dev/null || :
-    chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti/reports/.runs" "/var/lib/sni/reports/.runs" 2>/dev/null || :
-    touch "/var/lib/mti/locks/run.lock" "/var/lib/sni/locks/run.lock"
-    chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti/locks/run.lock" "/var/lib/sni/locks/run.lock" "/var/lib/mti/mti-state.sqlite"* "/var/lib/sni/sni-state.sqlite"* 2>/dev/null || :
-    chmod 0660 "/var/lib/mti/locks/run.lock" "/var/lib/sni/locks/run.lock" "/var/lib/mti/mti-state.sqlite"* "/var/lib/sni/sni-state.sqlite"* 2>/dev/null || :
-    chmod -R g+rwX "/var/lib/mti" "/var/lib/sni" 2>/dev/null || :
+    for p_dir in "$CHECKOUT_DIR"/config/profiles/*; do
+        [ -d "$p_dir" ] || continue
+        p_name=$(basename "$p_dir")
+        case "$p_name" in
+            .*) continue ;;
+        esac
+        install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0770 "/var/lib/$p_name" "/var/lib/$p_name/work" "/var/lib/$p_name/reports" "/var/lib/$p_name/locks" "/var/lib/$p_name/reports/.runs" 2>/dev/null || :
+        chown -R "$SERVICE_USER:$SERVICE_USER" "/var/lib/$p_name" 2>/dev/null || :
+        touch "/var/lib/$p_name/locks/run.lock" 2>/dev/null || :
+        chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/$p_name/locks/run.lock" "/var/lib/$p_name/"*.sqlite* 2>/dev/null || :
+        chmod 0660 "/var/lib/$p_name/locks/run.lock" "/var/lib/$p_name/"*.sqlite* 2>/dev/null || :
+        chmod -R g+rwX "/var/lib/$p_name" 2>/dev/null || :
+    done
+    chown "$SERVICE_USER:$SERVICE_USER" "/var/lib/mti-state.sqlite"* 2>/dev/null || :
+    chmod 0660 "/var/lib/mti-state.sqlite"* 2>/dev/null || :
     install -d -o root -g "$SERVICE_USER" -m 0750 "$ENV_DIR"
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/log/mbi 2>/dev/null || :
 

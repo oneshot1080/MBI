@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mti-digest/extraction/v1",
+  "x-mbi-fields": [
+    {"key": "identifiers", "label": "Định danh (CVE/ID)", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "actors", "label": "Nhóm tấn công", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "malware", "label": "Mã độc", "allowed_values": [], "dedup_identity": true, "material_fact": false},
+    {"key": "victims", "label": "Nạn nhân / Mục tiêu", "allowed_values": [], "dedup_identity": false, "material_fact": false},
+    {"key": "vendors_products", "label": "Nhà cung cấp / Sản phẩm", "allowed_values": [], "dedup_identity": true, "material_fact": false}
+    ,{"key": "release_cycle", "label": "Chu kỳ phát hành", "allowed_values": [], "dedup_identity": true, "material_fact": false}
+    ,{"key": "advisory_id", "label": "Mã advisory", "allowed_values": [], "dedup_identity": true, "material_fact": false}
+    ,{"key": "cve", "label": "Mã CVE", "allowed_values": [], "dedup_identity": false, "material_fact": true}
+    ,{"key": "affected_product", "label": "Sản phẩm ảnh hưởng", "allowed_values": [], "dedup_identity": false, "material_fact": true}
+    ,{"key": "exploitation", "label": "Tình trạng khai thác", "allowed_values": [], "dedup_identity": false, "material_fact": true}
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["accounts"],
+          "properties": {
+    "accounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["message_id", "disposition", "matched_rule_ids", "evidence", "observation"],
+        "properties": {
+          "message_id": {"type": "integer"},
+          "disposition": {"type": "string", "enum": ["matched", "excluded", "duplicate"]},
+          "matched_rule_ids": {"type": "array", "items": {"type": "string"}},
+          "identity_by_rule": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}},
+          "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "observation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "identifiers",
+              "actors",
+              "malware",
+              "victims",
+              "vendors_products",
+              "event_time",
+              "facts",
+              "impact",
+              "exploitation",
+              "source_role",
+              "confidence"
+            ],
+            "properties": {
+              "identifiers": {"type": "array", "items": {"type": "string"}},
+              "actors": {"type": "array", "items": {"type": "string"}},
+              "malware": {"type": "array", "items": {"type": "string"}},
+              "victims": {"type": "array", "items": {"type": "string"}},
+              "vendors_products": {"type": "array", "items": {"type": "string"}},
+              "event_time": {"type": ["string", "null"]},
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type", "value", "claim_status", "evidence"],
+                  "properties": {
+                    "type": {"type": "string", "minLength": 1},
+                    "value": {"type": "string", "minLength": 1},
+                    "claim_status": {
+                      "type": "string",
+                      "enum": ["confirmed", "unverified", "disputed"]
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {"type": "string", "minLength": 1},
+                      "minItems": 1
+                    }
+                  }
+                }
+              },
+              "impact": {"type": "array", "items": {"type": "string"}},
+              "exploitation": {"type": "array", "items": {"type": "string"}},
+              "source_role": {
+                "type": "string",
+                "enum": [
+                  "official",
+                  "vendor",
+                  "victim",
+                  "law_enforcement",
+                  "news",
+                  "researcher",
+                  "community",
+                  "unknown"
+                ]
+              },
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+            }
+          }
+        }
+      }
+    }
+  }
+}

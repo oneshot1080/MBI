@@ -1,0 +1,9 @@
+# ==============================================================================
+# @title: Chính sách Lưu trữ & Dọn dẹp Dữ liệu (Data Retention Policy)
+# @description: Kiểm soát thời hạn lưu trữ các file báo cáo kết xuất và manifest kiểm toán trên máy chủ để tối ưu hóa không gian lưu trữ ổ cứng.
+# ==============================================================================
+
+[retention]
+# @doc: Số ngày tối đa lưu giữ các file báo cáo và manifest trong thư mục reports (mặc định: 30 ngày, các file cũ hơn sẽ được tự động dọn dẹp).
+report_days = 30
+

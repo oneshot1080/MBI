@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mbi/mti/synthesis/v1",
+  "x-mbi-summary": {"fields": ["subject", "technical_change", "impact", "status"], "template": "{subject}: {technical_change}. {impact} Tình trạng: {status}."},
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "processed_message_ids", "excluded_message_ids", "duplicate_groups", "overview", "findings"],
+  "properties": {
+    "contract_version": {"type": "string", "const": "v1"},
+    "processed_message_ids": {"type": "array", "items": {"type": "integer"}},
+    "excluded_message_ids": {"type": "array", "items": {"type": "integer"}},
+    "duplicate_groups": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["canonical_message_id", "duplicate_message_ids", "source_refs"], "properties": {"canonical_message_id": {"type": "integer"}, "duplicate_message_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1}, "source_refs": {"type": "array", "items": {"$ref": "#/$defs/source_ref"}, "minItems": 2}}}},
+    "overview": {"type": "string"},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["rule_id", "matched_rule_ids", "priority", "confidence", "summary_components", "evidence", "uncertainty", "recommended_actions", "cves", "cvss", "exploitation_status", "affected_products", "platforms", "regions", "targets", "malware_or_actor", "source_refs"], "properties": {"rule_id": {"type": "string"}, "matched_rule_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "priority": {"type": "string"}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}, "summary_components": {"type": "object", "additionalProperties": false, "required": ["subject", "technical_change", "impact", "status"], "properties": {"subject": {"type": "string", "minLength": 1}, "technical_change": {"type": "string", "minLength": 1}, "impact": {"type": "string", "minLength": 1}, "status": {"type": "string", "minLength": 1}}}, "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "uncertainty": {"type": "array", "items": {"type": "string"}}, "recommended_actions": {"type": "array", "items": {"type": "string"}}, "cves": {"type": "array", "items": {"type": "string"}}, "cvss": {"type": "array", "items": {"type": "string"}}, "exploitation_status": {"type": ["string", "null"]}, "affected_products": {"type": "array", "items": {"type": "string"}}, "platforms": {"type": "array", "items": {"type": "string"}}, "regions": {"type": "array", "items": {"type": "string"}}, "targets": {"type": "array", "items": {"type": "string"}}, "malware_or_actor": {"type": "array", "items": {"type": "string"}}, "source_refs": {"type": "array", "items": {"$ref": "#/$defs/source_ref"}, "minItems": 1}}}}
+  },
+  "$defs": {"source_ref": {"type": "object", "additionalProperties": false, "required": ["message_id", "link"], "properties": {"message_id": {"type": "integer"}, "link": {"type": ["string", "null"]}}}}
+}

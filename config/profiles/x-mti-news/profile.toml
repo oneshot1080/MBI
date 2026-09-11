@@ -1,0 +1,7 @@
+[profile]
+id = "x-mti-news"
+name = "MTI — MB Threat Intelligence (X Channel)"
+domain = "Threat Intelligence"
+description = "Giám sát và phân tích mối đe doạ đối với MB."
+enabled = true
+config_version = 1
