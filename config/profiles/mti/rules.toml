@@ -120,6 +120,20 @@ ttl_hours = 72
 identity_fields = [ "vendors_products",]
 material_fact_types = [ "victims", "actors",]
 authoritative_sources = []
+[[rules.entries]]
+id = "android-banking-malware"
+enabled = true
+priority = "high"
+description = "Malwares that target Android phones or banking-related applications."
+
+[rules.entries.criteria]
+banking_relevance_terms = [ "banking", "ngân hàng",]
+[rules.entries.dedup]
+enabled = true
+ttl_hours = "unlimited"
+identity_fields = [ "malware",]
+material_fact_types = []
+authoritative_sources = []
 
 [rules.priorities]
 critical = 100
