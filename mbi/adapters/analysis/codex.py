@@ -22,6 +22,7 @@ from mbi.application.stages import JsonObject, canonical_message_json
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
+from .prompts import load_and_render_prompt
 
 _ENV_ALLOWLIST = (
     "PATH",
@@ -140,22 +141,7 @@ class CodexCliAnalyzer:
             self._write_json(schema_path, self._schema(stage, expected_ids, policy.get("schema_directory")))
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
-        prompt_file = self._prompts / f"{stage}.md"
-        if isinstance(policy, Mapping):
-            prompts = policy.get("prompts")
-            if isinstance(prompts, Mapping) and stage in prompts:
-                target_str = str(prompts[stage]).strip()
-                if target_str:
-                    candidate = Path(target_str)
-                    if not candidate.is_absolute():
-                        root_candidate = Path(__file__).resolve().parents[3] / candidate
-                        if root_candidate.is_file():
-                            prompt_file = root_candidate
-                        elif (self._prompts / candidate.name).is_file():
-                            prompt_file = self._prompts / candidate.name
-                    elif candidate.is_file():
-                        prompt_file = candidate
-        prompt = prompt_file.read_text(encoding="utf-8").strip()
+        prompt = load_and_render_prompt(stage, self._prompts, policy)
         command = (
             self._binary.as_posix(),
             "exec",

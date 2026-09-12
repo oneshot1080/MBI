@@ -22,6 +22,7 @@ from mbi.application.stages import JsonObject, canonical_message_json
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult
 from mbi.errors import AnalysisError, ConfigError
+from .prompts import load_and_render_prompt
 
 _DEFAULT_MODEL = "opencode/mimo-v2.5-free"
 
@@ -198,22 +199,7 @@ class OpencodeCliAnalyzer:
         return _extract_json(_collect_text(stdout.decode(errors="replace")))
 
     def _prompt(self, stage: str, policy: Mapping[str, object]) -> str:
-        prompt_file = self._prompts / f"{stage}.md"
-        if isinstance(policy, Mapping):
-            prompts = policy.get("prompts")
-            if isinstance(prompts, Mapping) and stage in prompts:
-                target_str = str(prompts[stage]).strip()
-                if target_str:
-                    candidate = Path(target_str)
-                    if not candidate.is_absolute():
-                        root_candidate = Path(__file__).resolve().parents[3] / candidate
-                        if root_candidate.is_file():
-                            prompt_file = root_candidate
-                        elif (self._prompts / candidate.name).is_file():
-                            prompt_file = self._prompts / candidate.name
-                    elif candidate.is_file():
-                        prompt_file = candidate
-        return prompt_file.read_text(encoding="utf-8").strip()
+        return load_and_render_prompt(stage, self._prompts, policy)
 
     def _child_environment(self) -> dict[str, str]:
         return {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}

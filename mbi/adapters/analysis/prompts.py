@@ -1,0 +1,207 @@
+"""Dynamic prompt resolution and rendering for analysis stages."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+CRITERIA_LABELS: dict[str, str] = {
+    "impact_terms": "Từ khóa tác động",
+    "severity_terms": "Từ khóa mức độ nghiêm trọng",
+    "security_event_terms": "Từ khóa sự kiện an ninh",
+    "banking_relevance_terms": "Từ khóa liên quan ngân hàng / thanh toán",
+    "complaint_terms": "Từ khóa phản ánh / khiếu nại",
+    "feedback_terms": "Từ khóa đóng góp / góp ý",
+    "outage_terms": "Từ khóa sự cố gián đoạn",
+    "transaction_error_terms": "Từ khóa lỗi giao dịch tài chính",
+    "product_catalogs": "Danh mục sản phẩm áp dụng",
+    "product_catalog": "Danh mục sản phẩm áp dụng",
+    "technology_product_catalogs": "Danh mục sản phẩm công nghệ liên quan",
+    "vendor_catalog": "Danh mục nhà cung cấp áp dụng",
+    "vendor": "Nhà cung cấp cụ thể",
+    "country_catalog": "Danh mục khu vực / quốc gia",
+    "release_terms": "Từ khóa phát hành",
+    "exploitation_signals": "Dấu hiệu khai thác thực tế",
+}
+
+
+def _get_attr(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, Mapping):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> str:
+    """Format a single rule into clear, structured markdown for LLM prompt context."""
+    rule_id = _get_attr(rule, "id")
+    if not rule_id:
+        return ""
+    priority = _get_attr(rule, "priority", "standard")
+    description = _get_attr(rule, "description", "")
+    criteria = _get_attr(rule, "criteria", {}) or {}
+    admission = _get_attr(rule, "admission", {}) or {}
+    dedup = _get_attr(rule, "dedup", {}) or {}
+    attention = _get_attr(rule, "attention", "standard")
+    exclusive = _get_attr(rule, "exclusive", False)
+
+    tags = [f"Mức độ: `{priority}`"]
+    if attention and attention != "standard":
+        tags.append(f"Attention: `{attention}`")
+    if exclusive:
+        tags.append("Exclusive: True")
+
+    lines = [f"- **`{rule_id}`** ({', '.join(tags)}):"]
+    if description:
+        lines.append(f"  - **Mô tả**: {description}")
+
+    if admission and isinstance(admission, Mapping):
+        adm_parts = []
+        for key, vals in admission.items():
+            if isinstance(vals, (list, tuple)):
+                formatted_vals = ", ".join(repr(v) for v in vals)
+                adm_parts.append(f"`{key}` phải thuộc [{formatted_vals}]")
+            else:
+                adm_parts.append(f"`{key}` = {vals!r}")
+        if adm_parts:
+            lines.append(f"  - **Điều kiện tiếp nhận (admission)**: {'; '.join(adm_parts)}")
+
+    if criteria and isinstance(criteria, Mapping):
+        for crit_key, crit_val in criteria.items():
+            if not crit_val or crit_key == "requires_explicit_source_evidence":
+                continue
+            label = CRITERIA_LABELS.get(crit_key, crit_key.replace("_", " ").capitalize())
+            if isinstance(crit_val, (list, tuple)):
+                rendered_val = ", ".join(str(v) for v in crit_val)
+            else:
+                rendered_val = str(crit_val)
+            lines.append(f"  - **{label}**: {rendered_val}")
+
+        if criteria.get("requires_explicit_source_evidence"):
+            lines.append("  - **Yêu cầu bằng chứng**: Phải có bằng chứng trực tiếp nêu rõ trong tin nhắn nguồn, tuyệt đối không suy đoán.")
+
+    if dedup and isinstance(dedup, Mapping):
+        ident_fields = dedup.get("identity_fields", [])
+        if ident_fields:
+            if "release_cycle" in ident_fields:
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất "
+                    f"`identity_by_rule['{rule_id}'].release_cycle` theo định dạng `<vendor>:<cycle-name>:YYYY-MM` "
+                    f"(ví dụ: `microsoft:patch-tuesday:2026-09`) khi nguồn đề cập chu kỳ phát hành này."
+                )
+            elif "advisory_id" in ident_fields:
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất "
+                    f"`identity_by_rule['{rule_id}'].advisory_id` khi nguồn nêu mã advisory ID hoặc CVE ổn định; không đoán giá trị."
+                )
+            else:
+                formatted_fields = ", ".join(f"`{f}`" for f in ident_fields)
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Trích xuất các trường định danh "
+                    f"[{formatted_fields}] vào `identity_by_rule['{rule_id}']`."
+                )
+
+    return "\n".join(lines)
+
+
+def format_dynamic_rules(
+    rules: Iterable[Any],
+    catalogs: Mapping[str, Any] | None = None,
+) -> str:
+    """Build the complete active rules section dynamically from policy rules."""
+    rule_list = list(rules)
+    active_ids = [
+        rule_id
+        for rule in rule_list
+        if (rule_id := (_get_attr(rule, "id")))
+    ]
+    if not active_ids:
+        return (
+            "### QUY TẮC ĐANG KÍCH HOẠT (ACTIVE RULES)\n"
+            "Hiện tại không có quy tắc nào đang được kích hoạt. Mọi tin nhắn phải phân loại là `excluded` với `matched_rule_ids: []`."
+        )
+
+    ids_csv = ", ".join(f"`{rid}`" for rid in active_ids)
+    formatted_entries = [
+        format_rule_entry(r, catalogs)
+        for r in rule_list
+        if _get_attr(r, "id")
+    ]
+
+    header = (
+        "### QUY TẮC ĐANG KÍCH HOẠT (ACTIVE RULES)\n"
+        f"Danh sách các mã quy tắc (Rule IDs) hợp lệ đang kích hoạt:\n[{ids_csv}]\n\n"
+        "CÁC NGUYÊN TẮC KHỚP QUY TẮC BẮT BUỘC:\n"
+        "1. CHỈ ĐƯỢC PHÉP gán các Rule ID nằm trong danh sách kích hoạt ở trên vào `matched_rule_ids`. Tuyệt đối KHÔNG gán bất kỳ Rule ID nào khác ngoài danh sách này.\n"
+        "2. Nếu tin nhắn không khớp bất kỳ quy tắc nào trong danh sách trên, BẮT BUỘC phân loại tin là `excluded` và để `matched_rule_ids: []`.\n"
+        "3. Đối với mỗi tin `matched`, chỉ gán Rule ID khi nội dung tin nhắn thỏa mãn đầy đủ mô tả, tiêu chí và điều kiện admission của quy tắc đó.\n\n"
+        "Chi tiết từng quy tắc đang kích hoạt:\n"
+    )
+    return header + "\n\n".join(formatted_entries)
+
+
+def resolve_prompt_file(
+    stage: str,
+    default_prompts_dir: Path,
+    policy: Mapping[str, object] | None = None,
+) -> Path:
+    """Locate the appropriate prompt markdown file for the given stage and policy."""
+    prompt_file = default_prompts_dir / f"{stage}.md"
+    if isinstance(policy, Mapping):
+        prompts = policy.get("prompts")
+        if isinstance(prompts, Mapping) and stage in prompts:
+            target_str = str(prompts[stage]).strip()
+            if target_str:
+                candidate = Path(target_str)
+                if not candidate.is_absolute():
+                    repo_root = Path(__file__).resolve().parents[3]
+                    root_candidate = repo_root / candidate
+                    if root_candidate.is_file():
+                        prompt_file = root_candidate
+                    elif (default_prompts_dir / candidate.name).is_file():
+                        prompt_file = default_prompts_dir / candidate.name
+                elif candidate.is_file():
+                    prompt_file = candidate
+    return prompt_file
+
+
+def render_stage_prompt(
+    stage: str,
+    prompt_template: str,
+    policy: Mapping[str, object] | None = None,
+) -> str:
+    """Render the stage prompt, injecting dynamic rules for the extraction stage."""
+    text = prompt_template.strip()
+    if stage != "extract" or not policy:
+        return text
+
+    rules = policy.get("rules") if isinstance(policy, Mapping) else getattr(policy, "rules", None)
+    if rules is None:
+        rules = ()
+    catalogs = policy.get("catalogs") if isinstance(policy, Mapping) else getattr(policy, "catalogs", None)
+
+    dynamic_section = format_dynamic_rules(rules, catalogs)
+
+    placeholders = (
+        "{{ dynamic_rules }}",
+        "{{dynamic_rules}}",
+        "{{ rules }}",
+        "{{rules}}",
+        "<!-- DYNAMIC_RULES -->",
+    )
+    for placeholder in placeholders:
+        if placeholder in text:
+            return text.replace(placeholder, dynamic_section).strip()
+
+    return f"{text}\n\n{dynamic_section}".strip()
+
+
+def load_and_render_prompt(
+    stage: str,
+    default_prompts_dir: Path,
+    policy: Mapping[str, object] | None = None,
+) -> str:
+    """Resolve, read, and dynamically render the prompt for an analysis stage."""
+    prompt_file = resolve_prompt_file(stage, default_prompts_dir, policy)
+    prompt_text = prompt_file.read_text(encoding="utf-8").strip()
+    return render_stage_prompt(stage, prompt_text, policy)

@@ -1,0 +1,162 @@
+"""Tests for dynamic prompt rendering and rule injection."""
+
+from pathlib import Path
+from types import MappingProxyType
+
+import pytest
+
+from mbi.adapters.analysis.prompts import (
+    format_dynamic_rules,
+    format_rule_entry,
+    load_and_render_prompt,
+    render_stage_prompt,
+    resolve_prompt_file,
+)
+from mbi.domain.models import AnalysisPolicy, AnalysisRule
+
+
+def test_format_rule_entry_includes_all_key_metadata() -> None:
+    rule = AnalysisRule(
+        id="rce-lpe-vulnerability",
+        priority="critical",
+        description="High-sensitivity alert for remote code execution.",
+        criteria=MappingProxyType({
+            "impact_terms": ("remote code execution", "RCE"),
+            "severity_terms": ("critical",),
+            "requires_explicit_source_evidence": True,
+        }),
+        dedup=MappingProxyType({
+            "enabled": True,
+            "identity_fields": ("identifiers",),
+        }),
+        admission=MappingProxyType({}),
+        attention="standard",
+        exclusive=False,
+    )
+    formatted = format_rule_entry(rule)
+    assert "rce-lpe-vulnerability" in formatted
+    assert "Mức độ: `critical`" in formatted
+    assert "High-sensitivity alert for remote code execution." in formatted
+    assert "Từ khóa tác động" in formatted
+    assert "remote code execution, RCE" in formatted
+    assert "Yêu cầu bằng chứng" in formatted
+    assert "identifiers" in formatted
+
+
+def test_format_rule_entry_special_identity_fields() -> None:
+    patch_rule = {
+        "id": "microsoft-patch-tuesday",
+        "priority": "critical",
+        "description": "Patch Tuesday updates",
+        "criteria": {"vendor": "Microsoft"},
+        "dedup": {"identity_fields": ["release_cycle"]},
+    }
+    formatted = format_rule_entry(patch_rule)
+    assert "release_cycle" in formatted
+    assert "microsoft:patch-tuesday" in formatted
+
+    advisory_rule = {
+        "id": "vendor-security-advisory",
+        "priority": "high",
+        "description": "Advisory updates",
+        "criteria": {},
+        "dedup": {"identity_fields": ["advisory_id"]},
+    }
+    formatted_advisory = format_rule_entry(advisory_rule)
+    assert "advisory_id" in formatted_advisory
+
+
+def test_format_rule_entry_admission_constraints() -> None:
+    sni_rule = {
+        "id": "service-outage-critical",
+        "priority": "critical",
+        "description": "Sự cố gián đoạn dịch vụ diện rộng",
+        "admission": {"scope": ["widespread"]},
+        "criteria": {"impact_terms": ["sập", "lỗi hệ thống"]},
+    }
+    formatted = format_rule_entry(sni_rule)
+    assert "Điều kiện tiếp nhận (admission)" in formatted
+    assert "`scope` phải thuộc ['widespread']" in formatted
+
+
+def test_format_dynamic_rules_empty_rules() -> None:
+    result = format_dynamic_rules([])
+    assert "QUY TẮC ĐANG KÍCH HOẠT" in result
+    assert "không có quy tắc nào đang được kích hoạt" in result
+
+
+def test_format_dynamic_rules_lists_active_ids_and_details() -> None:
+    rules = [
+        {"id": "rule-a", "priority": "high", "description": "Rule A desc"},
+        {"id": "rule-b", "priority": "medium", "description": "Rule B desc"},
+    ]
+    result = format_dynamic_rules(rules)
+    assert "`rule-a`, `rule-b`" in result
+    assert "Rule A desc" in result
+    assert "Rule B desc" in result
+
+
+def test_render_stage_prompt_substitutes_placeholder() -> None:
+    template = "Header\n\n{{ dynamic_rules }}\n\nFooter"
+    policy = {
+        "rules": [
+            {"id": "test-vuln", "priority": "critical", "description": "Test vulnerability rule"},
+        ]
+    }
+    rendered = render_stage_prompt("extract", template, policy)
+    assert "{{ dynamic_rules }}" not in rendered
+    assert "Header" in rendered
+    assert "Footer" in rendered
+    assert "test-vuln" in rendered
+    assert "Test vulnerability rule" in rendered
+
+
+def test_render_stage_prompt_appends_when_no_placeholder() -> None:
+    template = "Header without placeholder"
+    policy = {
+        "rules": [
+            {"id": "test-vuln", "priority": "high", "description": "Test rule"},
+        ]
+    }
+    rendered = render_stage_prompt("extract", template, policy)
+    assert "Header without placeholder" in rendered
+    assert "test-vuln" in rendered
+
+
+def test_render_stage_prompt_leaves_synthesize_intact() -> None:
+    template = "Synthesize template content"
+    policy = {
+        "rules": [
+            {"id": "test-vuln", "priority": "high", "description": "Test rule"},
+        ]
+    }
+    rendered = render_stage_prompt("synthesize", template, policy)
+    assert rendered == "Synthesize template content"
+
+
+def test_load_and_render_prompt_with_mti_profile() -> None:
+    default_prompts = Path("mbi/prompts")
+    policy = {
+        "prompts": {"extract": "config/profiles/mti/prompts/extract.md"},
+        "rules": [
+            {
+                "id": "rce-lpe-vulnerability",
+                "priority": "critical",
+                "description": "Explicitly reported RCE/LPE",
+                "criteria": {"impact_terms": ["RCE", "LPE"]},
+            },
+            {
+                "id": "new-custom-rule",
+                "priority": "high",
+                "description": "Newly introduced dynamic rule",
+                "criteria": {},
+            },
+        ],
+    }
+    prompt = load_and_render_prompt("extract", default_prompts, policy)
+    assert "{{ dynamic_rules }}" not in prompt
+    assert "rce-lpe-vulnerability" in prompt
+    assert "new-custom-rule" in prompt
+    assert "Newly introduced dynamic rule" in prompt
+    # Check that deleted/unconfigured rule does NOT appear
+    assert "deleted-nonexistent-rule" not in prompt
