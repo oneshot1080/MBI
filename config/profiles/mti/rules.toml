@@ -89,7 +89,7 @@ description = "Microsoft Patch Tuesday release coverage, including associated ze
 [rules.entries.dedup]
 enabled = true
 ttl_hours = 72
-identity_fields = [ "release_cycle", "identifiers",]
+identity_fields = [ "release_cycle",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "cisa.gov",]
 [rules.entries.criteria]
