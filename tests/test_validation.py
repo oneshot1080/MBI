@@ -107,6 +107,18 @@ def test_extraction_accepts_complete_known_accounting(schema_dir: Path):
     assert result.message_ids == (1,)
 
 
+def test_extraction_discards_invalid_optional_rule_identity(schema_dir: Path) -> None:
+    payload = extraction_payload()
+    payload["accounts"][0]["identity_by_rule"] = {  # type: ignore[index]
+        "vulnerability-high": {"identifiers": ""},
+        "message_id": {"value": "1"},
+    }
+
+    result = validate_extraction(payload, {1}, {"vulnerability-high"}, schema_dir)
+
+    assert result.observations[0].identity_by_rule == {}
+
+
 def test_extraction_rejects_rule_when_profile_data_fails_admission(
     profile_data_schema_dir: Path,
 ) -> None:
