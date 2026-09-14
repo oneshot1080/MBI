@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,27 @@ def test_extract_json_rejects_missing_object() -> None:
 def test_extract_json_rejects_malformed_json() -> None:
     with pytest.raises(AnalysisError, match="malformed JSON"):
         _extract_json('{"accounts": [}')
+
+
+def test_artifacts_remain_writable_by_the_runtime_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mbi.adapters.analysis.opencode import OpencodeCliAnalyzer
+
+    analyzer = OpencodeCliAnalyzer(
+        {"binary": "opencode", "model": "opencode/mimo-v2.5-free"}, _resilience(), platform="posix"
+    )
+    artifact_dir = tmp_path / "extract-0000"
+    artifact_dir.mkdir()
+    artifact = artifact_dir / "input.json"
+    artifact.write_text("{}", encoding="utf-8")
+    modes: list[int] = []
+    monkeypatch.setattr(os, "chmod", lambda _path, mode: modes.append(mode))
+
+    analyzer._restrict(artifact_dir, directory=True)
+    analyzer._restrict(artifact)
+
+    assert modes == [0o770, 0o660]
 
 
 def _resilience() -> ResilienceConfig:

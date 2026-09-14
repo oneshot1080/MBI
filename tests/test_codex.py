@@ -99,6 +99,23 @@ def test_child_environment_keeps_proxy_vars(
     assert child_env["NO_PROXY"] == "localhost"
 
 
+def test_artifacts_remain_writable_by_the_runtime_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5"})
+    artifact_dir = tmp_path / "extract-0000"
+    artifact_dir.mkdir()
+    artifact = artifact_dir / "input.json"
+    artifact.write_text("{}", encoding="utf-8")
+    modes: list[int] = []
+    monkeypatch.setattr(os, "chmod", lambda _path, mode: modes.append(mode))
+
+    analyzer._restrict(artifact_dir, directory=True)
+    analyzer._restrict(artifact)
+
+    assert modes == [0o770, 0o660]
+
+
 @pytest.mark.asyncio
 async def test_retry_backoff_between_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

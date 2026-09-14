@@ -311,7 +311,7 @@ class CodexCliAnalyzer:
 
     def _restrict(self, path: Path, *, directory: bool = False) -> None:
         try:
-            os.chmod(path, 0o700 if directory else 0o600)
+            os.chmod(path, 0o770 if directory else 0o660)
         except OSError as error:
             raise AnalysisError(f"unable to restrict permissions on {path}") from error
 
