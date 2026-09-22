@@ -26,3 +26,7 @@ D:\MBI_SNAPSHOT\
 - Use Operations to run a profile manually. Telegram delivery remains enabled.
 - Never copy `data`, `secrets`, `.env`, reports, or `.git` from `D:\MTI` using the update script.
 - Before `Update-From-MTI.ps1`, commit or discard local source experiments. The script refuses a dirty local repository.
+
+## Updating local source
+
+Commit or discard local source changes first, then run `powershell -ExecutionPolicy Bypass -File .\Update-From-MTI.ps1`. It copies source/config only. It never deletes files and never copies `data`, `secrets`, `.env`, `.git`, reports, or `.venv`.
