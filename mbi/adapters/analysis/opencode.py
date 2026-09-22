@@ -22,6 +22,7 @@ from mbi.application.stages import JsonObject, canonical_message_json
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult
 from mbi.errors import AnalysisError, ConfigError
+from mbi.local_runtime import is_windows_local_artifact
 from .prompts import load_and_render_prompt
 
 _DEFAULT_MODEL = "opencode/mimo-v2.5-free"
@@ -134,10 +135,12 @@ class OpencodeCliAnalyzer:
         artifacts: Path,
         expected_ids: set[int],
     ) -> JsonObject:
-        if self._platform == "nt":
+        is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
+        if self._platform == "nt" and not is_local_windows:
             raise AnalysisError("OpenCode runner requires POSIX permission enforcement")
         artifacts.mkdir(parents=True, exist_ok=True)
-        self._restrict(artifacts, directory=True)
+        if not is_local_windows:
+            self._restrict(artifacts, directory=True)
         input_path, rules_path, schema_path = (
             artifacts / "input.json",
             artifacts / "rules.json",
@@ -211,7 +214,8 @@ class OpencodeCliAnalyzer:
             ),
             encoding="utf-8",
         )
-        self._restrict(path)
+        if self._platform != "nt":
+            self._restrict(path)
 
     def _restrict(self, path: Path, *, directory: bool = False) -> None:
         try:

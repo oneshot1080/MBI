@@ -22,6 +22,7 @@ from mbi.application.stages import JsonObject, canonical_message_json
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
+from mbi.local_runtime import is_windows_local_artifact
 from .prompts import load_and_render_prompt
 
 _ENV_ALLOWLIST = (
@@ -125,10 +126,12 @@ class CodexCliAnalyzer:
         artifacts: Path,
         expected_ids: set[int],
     ) -> JsonObject:
-        if self._platform == "nt":
+        is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
+        if self._platform == "nt" and not is_local_windows:
             raise AnalysisError("Codex runner requires POSIX permission enforcement")
         artifacts.mkdir(parents=True, exist_ok=True)
-        self._restrict(artifacts, directory=True)
+        if not is_local_windows:
+            self._restrict(artifacts, directory=True)
         input_path, rules_path, schema_path, result_path = (
             artifacts / "input.json",
             artifacts / "rules.json",
@@ -191,7 +194,8 @@ class CodexCliAnalyzer:
             raise AnalysisError(
                 f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]}"
             )
-        self._restrict(result_path)
+        if not is_local_windows:
+            self._restrict(result_path)
         try:
             value = json.loads(result_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
@@ -296,7 +300,8 @@ class CodexCliAnalyzer:
             ),
             encoding="utf-8",
         )
-        self._restrict(path)
+        if self._platform != "nt":
+            self._restrict(path)
 
     def _reasoning_args(self) -> tuple[str, ...]:
         if self._reasoning_effort is None:

@@ -1,6 +1,10 @@
 from pathlib import Path
 
-from mbi.local_runtime import check_local_readiness, prepare_local_environment
+from mbi.local_runtime import (
+    check_local_readiness,
+    is_windows_local_artifact,
+    prepare_local_environment,
+)
 
 from mbi.local_runtime import LocalLayout
 
@@ -41,3 +45,13 @@ def test_readiness_names_every_missing_profile_artifact(tmp_path: Path) -> None:
     assert any("mti" in error and "mti-state.sqlite" in error for error in errors)
     assert any("sni" in error and "telegram.session" in error for error in errors)
     assert any("x-mti-news" in error and "state.sqlite" in error for error in errors)
+
+
+def test_windows_analyzer_bypass_requires_local_data_root(tmp_path: Path) -> None:
+    root = tmp_path / "MTI_LOCAL"
+    environment = {"MBI_LOCAL_WINDOWS": "1", "MBI_LOCAL_ROOT": str(root)}
+
+    assert is_windows_local_artifact(root / "data" / "mti" / "work", environment, "nt")
+    assert not is_windows_local_artifact(root / "reports", environment, "nt")
+    assert not is_windows_local_artifact(root / "data" / "mti", {}, "nt")
+    assert not is_windows_local_artifact(root / "data" / "mti", environment, "posix")

@@ -83,3 +83,18 @@ def check_local_readiness(layout: LocalLayout, environ: Mapping[str, str]) -> li
     if Path(binary).is_absolute() and not Path(binary).is_file():
         errors.append(f"missing Codex executable: {binary}")
     return errors
+
+
+def is_windows_local_artifact(
+    artifacts: Path, environ: Mapping[str, str], platform: str,
+) -> bool:
+    if platform != "nt" or environ.get("MBI_LOCAL_WINDOWS") != "1":
+        return False
+    configured_root = environ.get("MBI_LOCAL_ROOT")
+    if not configured_root:
+        return False
+    try:
+        artifacts.resolve().relative_to(Path(configured_root).resolve() / "data")
+    except ValueError:
+        return False
+    return True
