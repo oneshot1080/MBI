@@ -1,13 +1,13 @@
+import shutil
 from pathlib import Path
 
-from start import server_options
 from mbi.local_runtime import (
+    LocalLayout,
     check_local_readiness,
     is_windows_local_artifact,
     prepare_local_environment,
 )
-
-from mbi.local_runtime import LocalLayout
+from start import server_options
 
 
 def test_layout_uses_only_root_data_paths(tmp_path: Path) -> None:
@@ -60,3 +60,13 @@ def test_windows_analyzer_bypass_requires_local_data_root(tmp_path: Path) -> Non
 
 def test_local_server_is_loopback_only() -> None:
     assert server_options() == {"host": "127.0.0.1", "port": 8501}
+
+
+def test_readiness_reports_profile_configuration_errors(tmp_path: Path) -> None:
+    root = tmp_path / "MTI_LOCAL"
+    shutil.copytree(Path("config/profiles"), root / "config" / "profiles")
+    layout = LocalLayout.from_root(root)
+
+    errors = check_local_readiness(layout, {"MTI_CODEX_BIN": "codex"})
+
+    assert any(error.startswith("mti: invalid profile configuration:") for error in errors)

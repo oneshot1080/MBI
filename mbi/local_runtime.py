@@ -1,8 +1,9 @@
-import os
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mbi.configuration.loader import load_profile_config
+from mbi.errors import ConfigError
 
 LOCAL_PROFILES = ("mti", "sni", "x-mti-news")
 
@@ -79,6 +80,12 @@ def check_local_readiness(layout: LocalLayout, environ: Mapping[str, str]) -> li
             errors.append(f"{profile_id}: missing {state.name}")
         if not session.is_file():
             errors.append(f"{profile_id}: missing telegram.session")
+        profile_directory = layout.root / "config" / "profiles" / profile_id
+        if profile_directory.is_dir():
+            try:
+                load_profile_config(profile_directory, environ)
+            except ConfigError as error:
+                errors.append(f"{profile_id}: invalid profile configuration: {error}")
     binary = environ.get("MTI_CODEX_BIN", "codex")
     if Path(binary).is_absolute() and not Path(binary).is_file():
         errors.append(f"missing Codex executable: {binary}")

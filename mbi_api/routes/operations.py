@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from typing import Any
 
@@ -10,11 +11,21 @@ from starlette.responses import JSONResponse
 
 from mbi_api.executor import build_operation_argv, execute_operation
 from mbi_api.job_store import get_job_runner, get_job_store
-from ui._lib.operations import OPERATION_REGISTRY, operation_spec
+from ui._lib.operations import OperationArea, operation_keys, operation_spec
+
+
+def _visible_operations() -> list[object]:
+    return [
+        operation_spec(key)
+        for area in OperationArea
+        for key in operation_keys(area)
+    ]
 
 
 def _profile_timer_status(profile_id: str) -> list[dict[str, str]]:
     """Read the actual next systemd activation for one profile timer."""
+    if os.environ.get("MBI_LOCAL_MANUAL_ONLY") == "1":
+        return []
     unit = f"mbi-{profile_id}.timer"
     try:
         result = subprocess.run(
@@ -42,7 +53,7 @@ def _profile_timer_status(profile_id: str) -> list[dict[str, str]]:
 async def list_specs(request: Request) -> JSONResponse:
     """Return all approved operations in the closed registry."""
     specs_data = []
-    for key, spec in OPERATION_REGISTRY.items():
+    for spec in _visible_operations():
         specs_data.append(
             {
                 "key": spec.key,
@@ -181,7 +192,7 @@ async def list_profile_operations(request: Request) -> JSONResponse:
             "area": spec.area.value,
             "executor": spec.executor.value,
         }
-        for spec in OPERATION_REGISTRY.values()
+        for spec in _visible_operations()
     ]
     store = get_job_store()
     jobs = store.list_jobs(limit=20, profile_id=profile_id)

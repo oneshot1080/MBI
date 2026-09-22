@@ -153,6 +153,22 @@ async def test_operations_specs(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_local_operations_hide_linux_scripts_and_schedule(
+    client: AsgiClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MBI_LOCAL_MANUAL_ONLY", "1")
+
+    specs = await client.get("/api/operations/specs")
+    profile_operations = await client.get("/api/profiles/mti/operations")
+
+    assert specs.status_code == 200
+    assert profile_operations.status_code == 200
+    assert all(operation["executor"] == "cli" for operation in specs.json()["operations"])
+    assert all(operation["executor"] == "cli" for operation in profile_operations.json()["operations"])
+    assert profile_operations.json()["scheduled"] == []
+
+
+@pytest.mark.asyncio
 async def test_operations_jobs_list(client: AsgiClient) -> None:
     response = await client.get("/api/operations/jobs")
     assert response.status_code == 200

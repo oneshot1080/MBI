@@ -20,7 +20,7 @@ source_channel = "${X_MTI_NEWS_SOURCE_CHANNEL}"
 bot_token = "${MTI_BOT_TOKEN}"
 
 # @doc: ID hoặc username nhóm chat/kênh Telegram nhận báo cáo và cảnh báo (qua biến môi trường ${MTI_DESTINATION_CHAT}).
-destination_chat = "${MTI_DESTINATION_CHAT}"
+destination_chat = "${X_MTI_NEWS_DESTINATION_CHAT}"
 
 [providers.codex]
 # @doc: Đường dẫn tới file thực thi nhị phân của Codex/LLM CLI runner (qua biến môi trường ${MTI_CODEX_BIN}).
