@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -304,16 +305,24 @@ _ALLOWED_ACTIVATION_VECTORS = frozenset(
 def operation_spec(key: str) -> OperationSpec:
     """Resolve one operation without accepting caller-supplied arguments."""
     try:
-        return OPERATION_REGISTRY[key]
+        spec = OPERATION_REGISTRY[key]
     except KeyError as error:
         raise ValueError("unsupported admin operation") from error
+    if os.environ.get("MBI_LOCAL_MANUAL_ONLY") == "1" and spec.executor is not OperationExecutor.CLI:
+        raise ValueError("operation is unavailable in manual-only mode")
+    return spec
 
 
 def operation_keys(area: OperationArea) -> tuple[str, ...]:
     """Return registry keys approved for exactly one page area."""
     if not isinstance(area, OperationArea):
         raise ValueError("unsupported operation area")
-    return tuple(key for key, spec in OPERATION_REGISTRY.items() if spec.area is area)
+    return tuple(
+        key
+        for key, spec in OPERATION_REGISTRY.items()
+        if spec.area is area
+        and not (os.environ.get("MBI_LOCAL_MANUAL_ONLY") == "1" and spec.executor is not OperationExecutor.CLI)
+    )
 
 
 def run_registered_operation(key: str, *, confirmed: bool = False) -> UiResult:

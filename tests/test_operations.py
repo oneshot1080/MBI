@@ -9,7 +9,18 @@ from pathlib import Path
 
 import pytest
 
+from ui._lib.operations import OperationArea, OperationExecutor, operation_keys, operation_spec
+
 ROOT = Path(__file__).parents[1]
+
+
+def test_local_mode_exposes_only_cli_operations(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBI_LOCAL_MANUAL_ONLY", "1")
+
+    keys = operation_keys(OperationArea.OPERATIONS)
+
+    assert {"status", "validate", "run-dry", "run", "bootstrap", "probe-delivery"} <= set(keys)
+    assert all(operation_spec(key).executor is OperationExecutor.CLI for key in keys)
 MANAGED_UNITS = (
     "mti-digest.service",
     "mti-digest.timer",

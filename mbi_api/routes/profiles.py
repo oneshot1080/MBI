@@ -27,6 +27,8 @@ _PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve(
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 def _profile_runtime_state(profile_id: str) -> str:
+    if os.environ.get("MBI_LOCAL_MANUAL_ONLY") == "1":
+        return "manual-only"
     systemctl = shutil.which("systemctl")
     if not systemctl:
         return "unknown"
@@ -48,7 +50,7 @@ def _profile_runtime_state(profile_id: str) -> str:
 def _profile_state_fields(profile: Any) -> dict[str, str]:
     config_state = "enabled" if profile.enabled else "disabled"
     runtime_state = _profile_runtime_state(profile.id)
-    if runtime_state == "unknown":
+    if runtime_state in {"unknown", "manual-only"}:
         deployment_state = "unknown"
     else:
         deployment_state = (
