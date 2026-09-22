@@ -30,3 +30,7 @@ D:\MBI_SNAPSHOT\
 ## Updating local source
 
 Commit or discard local source changes first, then run `powershell -ExecutionPolicy Bypass -File .\Update-From-MTI.ps1`. It copies source/config only. It never deletes files and never copies `data`, `secrets`, `.env`, `.git`, reports, or `.venv`.
+
+## Recovery use
+
+When production is unavailable, start this Console and run `run-dry` for the profile first. If the result is correct, run `run`; its publisher sends Telegram using the local `.env`. Local and production checkpoints do not reconcile automatically when production returns.

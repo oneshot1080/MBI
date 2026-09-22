@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from start import server_options
 from mbi.local_runtime import (
     check_local_readiness,
     is_windows_local_artifact,
@@ -55,3 +56,7 @@ def test_windows_analyzer_bypass_requires_local_data_root(tmp_path: Path) -> Non
     assert not is_windows_local_artifact(root / "reports", environment, "nt")
     assert not is_windows_local_artifact(root / "data" / "mti", {}, "nt")
     assert not is_windows_local_artifact(root / "data" / "mti", environment, "posix")
+
+
+def test_local_server_is_loopback_only() -> None:
+    assert server_options() == {"host": "127.0.0.1", "port": 8501}

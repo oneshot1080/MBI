@@ -7,6 +7,10 @@ from pathlib import Path
 from mbi.local_runtime import check_local_readiness, prepare_local_environment
 
 
+def server_options() -> dict[str, object]:
+    return {"host": "127.0.0.1", "port": 8501}
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent
     layout = prepare_local_environment(root, os.environ)
@@ -16,7 +20,7 @@ def main() -> int:
         return 2
     import uvicorn
 
-    uvicorn.run("mbi_api.app:app", host="127.0.0.1", port=8501)
+    uvicorn.run("mbi_api.app:app", **server_options())
     return 0
 
 
