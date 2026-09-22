@@ -37,6 +37,28 @@ def test_seed_snapshot_maps_all_three_profiles(tmp_path: Path) -> None:
     assert layout.profile_session_path("mti").read_bytes() == b"telegram-session"
 
 
+def test_seed_snapshot_copies_one_shared_session_to_every_profile(tmp_path: Path) -> None:
+    root = tmp_path / "MTI_LOCAL"
+    root.mkdir()
+    layout = LocalLayout.from_root(root)
+    snapshot = tmp_path / "snapshot"
+    for profile, state_name in (
+        ("mti", "mti-state.sqlite"),
+        ("sni", "sni-state.sqlite"),
+        ("x-mti-news", "state.sqlite"),
+    ):
+        _sqlite(snapshot / profile / state_name)
+    shared_session = tmp_path / "telegram.session"
+    shared_session.write_bytes(b"shared-telegram-session")
+
+    seed_snapshot(snapshot, layout, replace=False, shared_session=shared_session)
+
+    assert all(
+        layout.profile_session_path(profile).read_bytes() == b"shared-telegram-session"
+        for profile in ("mti", "sni", "x-mti-news")
+    )
+
+
 def test_seed_snapshot_refuses_existing_state_without_explicit_restore(tmp_path: Path) -> None:
     root = tmp_path / "MTI_LOCAL"
     root.mkdir()

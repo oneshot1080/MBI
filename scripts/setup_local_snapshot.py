@@ -24,13 +24,19 @@ def _validate_sqlite(path: Path) -> None:
         connection.close()
 
 
-def seed_snapshot(snapshot_root: Path, layout: LocalLayout, *, replace: bool) -> None:
+def seed_snapshot(
+    snapshot_root: Path,
+    layout: LocalLayout,
+    *,
+    replace: bool,
+    shared_session: Path | None = None,
+) -> None:
     sources: list[tuple[Path, Path]] = []
     for profile_id in LOCAL_PROFILES:
         state = layout.profile_state_path(profile_id)
         session = layout.profile_session_path(profile_id)
         source_state = snapshot_root / profile_id / state.name
-        source_session = snapshot_root / profile_id / session.name
+        source_session = shared_session or snapshot_root / profile_id / session.name
         _validate_sqlite(source_state)
         if not source_session.is_file():
             raise SnapshotError(f"missing snapshot session: {source_session}")
@@ -47,10 +53,16 @@ def seed_snapshot(snapshot_root: Path, layout: LocalLayout, *, replace: bool) ->
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed MBI_local state from an offline snapshot.")
     parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--shared-session", type=Path)
     parser.add_argument("--replace", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    seed_snapshot(args.snapshot, LocalLayout.from_root(root), replace=args.replace)
+    seed_snapshot(
+        args.snapshot,
+        LocalLayout.from_root(root),
+        replace=args.replace,
+        shared_session=args.shared_session,
+    )
     print("snapshot seeded: mti, sni, x-mti-news")
     return 0
 
