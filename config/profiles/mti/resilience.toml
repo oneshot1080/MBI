@@ -7,8 +7,8 @@
 # @doc: Thời gian tối đa (giây) chờ tiến trình AI CLI thực thi trước khi ngắt kết nối.
 codex_timeout_seconds = 1200
 
-# @doc: Số lần thử lại tối đa nếu tiến trình AI CLI gặp lỗi thoát hoặc timeout (mặc định: 1 lần).
-codex_max_attempts = 1
+# @doc: Số lần thử lại tối đa nếu tiến trình AI CLI gặp lỗi thoát hoặc timeout (mặc định: 3 lần).
+codex_max_attempts = 3
 
 # @doc: Số lần thử lại tối đa khi gửi tin nhắn báo cáo qua Telegram API thất bại (mặc định: 3 lần).
 delivery_max_attempts = 3

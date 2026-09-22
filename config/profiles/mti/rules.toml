@@ -151,6 +151,20 @@ ttl_hours = "unlimited"
 identity_fields = [ "malware",]
 material_fact_types = []
 authoritative_sources = []
+[[rules.entries]]
+id = "novel-malware"
+enabled = true
+priority = "high"
+description = "Phát hiện và ghi nhận các dòng mã độc mới hoặc biến thể mã độc chưa biết (infostealer, trojan, loader, backdoor, botnet, wiper, RAT, stealer, dropper, rootkit, ransomware) vào cơ sở dữ liệu theo định danh tên mã độc."
+
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 72
+identity_fields = [ "malware",]
+material_fact_types = []
+authoritative_sources = []
+[rules.entries.criteria]
+security_event_terms = [ "malware", "mã độc", "infostealer", "trojan", "loader", "backdoor", "botnet", "spyware", "stealer", "phần mềm độc hại", "dropper", "rootkit", "wiper", "RAT", "ransomware",]
 
 [rules.priorities]
 critical = 100
