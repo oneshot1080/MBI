@@ -29,7 +29,7 @@ D:\MBI_SNAPSHOT\
 
 ## Updating local source
 
-Commit or discard local source changes first, then run `powershell -ExecutionPolicy Bypass -File .\Update-From-MTI.ps1`. It copies source/config only. It never deletes files and never copies `data`, `secrets`, `.env`, `.git`, reports, or `.venv`.
+Commit or discard local source changes first, then run `powershell -ExecutionPolicy Bypass -File .\Update-From-MTI.ps1`. It copies source/config only, preserving each profile's local `runtime.toml` and `providers.toml`. It never deletes files and never copies `data`, `secrets`, `.env`, `.git`, reports, or `.venv`.
 
 ## Recovery use
 

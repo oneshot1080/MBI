@@ -33,11 +33,16 @@ def sync_local_source(
         if not source_item.exists():
             continue
         if source_item.is_dir():
+            ignored = shutil.ignore_patterns("__pycache__", ".pytest_cache")
+            if item_name == "config":
+                ignored = shutil.ignore_patterns(
+                    "__pycache__", ".pytest_cache", "runtime.toml", "providers.toml"
+                )
             shutil.copytree(
                 source_item,
                 destination_item,
                 dirs_exist_ok=True,
-                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+                ignore=ignored,
             )
         else:
             destination_item.parent.mkdir(parents=True, exist_ok=True)

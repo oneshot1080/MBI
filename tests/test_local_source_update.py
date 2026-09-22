@@ -30,3 +30,18 @@ def test_source_update_refuses_dirty_destination(tmp_path: Path) -> None:
 
     with pytest.raises(LocalUpdateError, match="dirty"):
         sync_local_source(source, destination, is_dirty=lambda _: True)
+
+
+def test_source_update_preserves_local_runtime_configuration(tmp_path: Path) -> None:
+    source, destination = tmp_path / "source", tmp_path / "destination"
+    (source / "config" / "profiles" / "mti").mkdir(parents=True)
+    (source / "config" / "profiles" / "mti" / "rules.toml").write_text("rules = []\n")
+    (source / "config" / "profiles" / "mti" / "runtime.toml").write_text('database = "/var/lib/mti.sqlite"\n')
+    (destination / "config" / "profiles" / "mti").mkdir(parents=True)
+    (destination / "config" / "profiles" / "mti" / "runtime.toml").write_text('database = "D:/MTI_LOCAL/data/mti/mti-state.sqlite"\n')
+    (destination / ".git").mkdir()
+
+    sync_local_source(source, destination, is_dirty=lambda _: False)
+
+    assert (destination / "config" / "profiles" / "mti" / "rules.toml").exists()
+    assert "D:/MTI_LOCAL" in (destination / "config" / "profiles" / "mti" / "runtime.toml").read_text()
