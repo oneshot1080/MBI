@@ -1,11 +1,20 @@
+import os
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
+
+
+LOCAL_PROFILES = ("mti", "sni", "x-mti-news")
 
 
 @dataclass(frozen=True, slots=True)
 class LocalLayout:
     root: Path
     data_root: Path
+
+    @property
+    def job_store(self) -> Path:
+        return self.data_root / "admin" / "jobs.sqlite"
 
     @classmethod
     def from_root(cls, root: Path) -> "LocalLayout":
@@ -18,3 +27,59 @@ class LocalLayout:
             "x-mti-news": "state.sqlite",
         }
         return self.data_root / profile_id / filenames[profile_id]
+
+    def profile_session_path(self, profile_id: str) -> Path:
+        return self.data_root / profile_id / "telegram.session"
+
+
+def load_dotenv(path: Path, environ: MutableMapping[str, str]) -> None:
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        environ.setdefault(key.strip(), value.strip())
+
+
+def prepare_local_environment(root: Path, environ: MutableMapping[str, str]) -> LocalLayout:
+    root = root.resolve()
+    profiles = root / "config" / "profiles"
+    if root.name != "MTI_LOCAL" or not (root / "start.py").is_file() or not profiles.is_dir():
+        raise RuntimeError(f"not an MBI_local bundle: {root}")
+    load_dotenv(root / ".env", environ)
+    layout = LocalLayout.from_root(root)
+    for profile_id in LOCAL_PROFILES:
+        for directory in (layout.data_root / profile_id / "work", layout.data_root / profile_id / "reports", layout.data_root / profile_id / "locks"):
+            directory.mkdir(parents=True, exist_ok=True)
+    layout.job_store.parent.mkdir(parents=True, exist_ok=True)
+    environ.update({
+        "MBI_CONFIG_ROOT": str(profiles),
+        "MBI_CONFIG_SOURCE": str(root),
+        "MBI_LOCAL_ROOT": str(root),
+        "MBI_LOCAL_WINDOWS": "1",
+        "MBI_LOCAL_MANUAL_ONLY": "1",
+        "MBI_ADMIN_STATE_DIR": str(layout.job_store.parent),
+        "MBI_JOB_STORE": str(layout.job_store),
+    })
+    return layout
+
+
+def check_local_readiness(layout: LocalLayout, environ: Mapping[str, str]) -> list[str]:
+    errors: list[str] = []
+    if not (layout.root / ".env").is_file():
+        errors.append("missing .env")
+    for profile_id in LOCAL_PROFILES:
+        if not (layout.root / "config" / "profiles" / profile_id).is_dir():
+            errors.append(f"{profile_id}: missing profile config")
+        state = layout.profile_state_path(profile_id)
+        session = layout.profile_session_path(profile_id)
+        if not state.is_file():
+            errors.append(f"{profile_id}: missing {state.name}")
+        if not session.is_file():
+            errors.append(f"{profile_id}: missing telegram.session")
+    binary = environ.get("MTI_CODEX_BIN", "codex")
+    if Path(binary).is_absolute() and not Path(binary).is_file():
+        errors.append(f"missing Codex executable: {binary}")
+    return errors
