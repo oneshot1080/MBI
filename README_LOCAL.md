@@ -9,6 +9,18 @@ This repository is a manual fallback and development runtime. It has no producti
 3. Run `powershell -ExecutionPolicy Bypass -File .\Setup-Local.ps1 -Snapshot D:\MBI_SNAPSHOT`.
 4. Run `uv run start.py`, then open <http://127.0.0.1:8501>.
 
+The snapshot must use this layout:
+
+```text
+D:\MBI_SNAPSHOT\
+  mti\mti-state.sqlite
+  mti\telegram.session
+  sni\sni-state.sqlite
+  sni\telegram.session
+  x-mti-news\state.sqlite
+  x-mti-news\telegram.session
+```
+
 ## Operating rules
 
 - Use Operations to run a profile manually. Telegram delivery remains enabled.
