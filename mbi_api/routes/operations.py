@@ -11,10 +11,10 @@ from starlette.responses import JSONResponse
 
 from mbi_api.executor import build_operation_argv, execute_operation
 from mbi_api.job_store import get_job_runner, get_job_store
-from ui._lib.operations import OperationArea, operation_keys, operation_spec
+from ui._lib.operations import OperationArea, OperationSpec, operation_keys, operation_spec
 
 
-def _visible_operations() -> list[object]:
+def _visible_operations() -> list[OperationSpec]:
     return [
         operation_spec(key)
         for area in OperationArea
