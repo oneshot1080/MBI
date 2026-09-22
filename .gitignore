@@ -11,6 +11,7 @@ logs/*.jsonl
 *.session-journal
 data/audit_labels.csv
 .env
+.env.local
 *.session
 *.session-journal
 auth.json
@@ -52,6 +53,12 @@ worktrees/
 .state/
 *.sqlite
 *.sqlite-journal
+
+# Windows MBI_local runtime state (never synchronize or commit)
+data/**
+!data/.gitkeep
+secrets/**
+!secrets/.gitkeep
 
 # Frontend
 ui/frontend/node_modules/

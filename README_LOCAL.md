@@ -1,0 +1,16 @@
+# MBI_local (Windows)
+
+This repository is a manual fallback and development runtime. It has no production remote and never synchronizes state automatically.
+
+## Initial setup
+
+1. Copy `.env.example` to `.env` and set the local Telegram/Codex values.
+2. Prepare the six files described in `Setup-Local.ps1 -Help` from a production snapshot.
+3. Run `powershell -ExecutionPolicy Bypass -File .\Setup-Local.ps1 -Snapshot D:\MBI_SNAPSHOT`.
+4. Run `uv run start.py`, then open <http://127.0.0.1:8501>.
+
+## Operating rules
+
+- Use Operations to run a profile manually. Telegram delivery remains enabled.
+- Never copy `data`, `secrets`, `.env`, reports, or `.git` from `D:\MTI` using the update script.
+- Before `Update-From-MTI.ps1`, commit or discard local source experiments. The script refuses a dirty local repository.
