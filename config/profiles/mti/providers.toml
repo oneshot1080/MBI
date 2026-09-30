@@ -33,8 +33,8 @@ model = "gpt-5.6-luna"
 reasoning_effort = "medium"
 
 [providers.agy]
-# @doc: Đường dẫn tới file thực thi nhị phân của Agy CLI runner (qua biến môi trường ${MTI_AGY_BIN}).
-binary = "${MTI_AGY_BIN}"
+# @doc: Đường dẫn tới file thực thi nhị phân của Agy CLI runner (mặc định 'agy' hoặc đường dẫn cụ thể).
+binary = "agy"
 
 # @doc: Tên mô hình AI được chỉ định sử dụng để phân tích tin tức (ví dụ: 'gemini-3.8-flash-high', 'claude-sonnet-4-6').
 model = "gemini-3.8-flash-high"
