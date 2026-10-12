@@ -10,6 +10,7 @@ from pathlib import Path
 
 import aiohttp
 
+from mbi.adapters.analysis.agy import AgyAnalysisAdapter
 from mbi.adapters.analysis.codex import CodexAnalysisAdapter
 from mbi.adapters.analysis.opencode import OpencodeAnalysisAdapter
 from mbi.adapters.publishing.telegram import TelegramReportPublisher
@@ -70,6 +71,7 @@ def create_builtin_registry() -> ComponentRegistry:
     registry.sources.register("telegram", _telegram_source)
     registry.analyzers.register("codex", _codex_analyzer)
     registry.analyzers.register("opencode", _opencode_analyzer)
+    registry.analyzers.register("agy", _agy_analyzer)
     registry.renderers.register("markdown", MarkdownReportAdapter)
     registry.publishers.register("telegram", _telegram_publisher)
     registry.state_stores.register("filesystem", _filesystem_repositories)
@@ -108,6 +110,12 @@ def _opencode_analyzer(
     settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
 ) -> Analyzer:
     return OpencodeAnalysisAdapter(settings, resilience, work_directory)
+
+
+def _agy_analyzer(
+    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
+) -> Analyzer:
+    return AgyAnalysisAdapter(settings, resilience, work_directory)
 
 
 def _telegram_settings(settings: Mapping[str, JsonValue]) -> TelegramProviderConfig:

@@ -80,8 +80,8 @@ def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> s
         if criteria.get("requires_explicit_source_evidence"):
             lines.append("  - **Yêu cầu bằng chứng**: Phải có bằng chứng trực tiếp nêu rõ trong tin nhắn nguồn, tuyệt đối không suy đoán.")
 
-    if dedup and isinstance(dedup, Mapping):
-        ident_fields = dedup.get("identity_fields", [])
+    if dedup:
+        ident_fields = _get_attr(dedup, "identity_fields", []) or []
         if ident_fields:
             if "release_cycle" in ident_fields:
                 lines.append(
@@ -93,6 +93,22 @@ def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> s
                 lines.append(
                     f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất "
                     f"`identity_by_rule['{rule_id}'].advisory_id` khi nguồn nêu mã advisory ID hoặc CVE ổn định; không đoán giá trị."
+                )
+            elif "malware" in ident_fields and "actors" not in ident_fields:
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất chính xác tên dòng mã độc/chủng virus "
+                    f"vào `identity_by_rule['{rule_id}'].malware` (ví dụ: `MovieReaper`, `Lumma`, `RedLine`). "
+                    f"Chỉ chứa tên mã độc, tuyệt đối không đưa tên nhóm tin tặc (actors), hãng bảo mật hay phần mềm của nạn nhân."
+                )
+            elif "identifiers" in ident_fields and len(ident_fields) == 1:
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Trích xuất mã định danh kỹ thuật chuẩn mực (như mã CVE) "
+                    f"thuộc `identifiers` vào `identity_by_rule['{rule_id}'].identifiers`."
+                )
+            elif "vendors_products" in ident_fields and len(ident_fields) == 1:
+                lines.append(
+                    f"  - **Trường định danh (identity_by_rule)**: Trích xuất cặp nhà cung cấp và sản phẩm bị ảnh hưởng "
+                    f"theo định dạng `<Vendor>; <Product>` vào `identity_by_rule['{rule_id}'].vendors_products`."
                 )
             else:
                 formatted_fields = ", ".join(f"`{f}`" for f in ident_fields)

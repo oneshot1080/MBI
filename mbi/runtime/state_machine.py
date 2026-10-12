@@ -24,8 +24,16 @@ class RealtimeStateMachine:
 
     def transition(self, target: RuntimeState) -> None:
         allowed = {
-            RuntimeState.OFF_HOURS: {RuntimeState.STARTUP_CATCH_UP, RuntimeState.STOPPED},
-            RuntimeState.STARTUP_CATCH_UP: {RuntimeState.MONITORING, RuntimeState.STOPPED},
+            RuntimeState.OFF_HOURS: {
+                RuntimeState.STARTUP_CATCH_UP,
+                RuntimeState.SHUTTING_DOWN,
+                RuntimeState.STOPPED,
+            },
+            RuntimeState.STARTUP_CATCH_UP: {
+                RuntimeState.MONITORING,
+                RuntimeState.SHUTTING_DOWN,
+                RuntimeState.STOPPED,
+            },
             RuntimeState.MONITORING: {
                 RuntimeState.STARTUP_CATCH_UP,
                 RuntimeState.FLUSHING,

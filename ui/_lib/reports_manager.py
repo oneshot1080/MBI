@@ -57,11 +57,12 @@ def _resolve_database_path(profile_id: str = "mti") -> Path:
     state_dir = resolve_state_dir("", os.environ)
     if profile_id != "mti":
         candidate_dbs = [
-            state_dir / profile_id / "mti-state.sqlite",
+            state_dir / profile_id / f"{profile_id}-state.sqlite",
             state_dir / f"{profile_id}-state.sqlite",
+            state_dir / profile_id / "mti-state.sqlite",
         ]
         return next(
-            (p for p in candidate_dbs if p.exists()), state_dir / profile_id / "mti-state.sqlite"
+            (p for p in candidate_dbs if p.exists()), state_dir / profile_id / f"{profile_id}-state.sqlite"
         )
     return state_dir / "mti-state.sqlite"
 

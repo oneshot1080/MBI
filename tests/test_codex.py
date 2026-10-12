@@ -297,3 +297,79 @@ def test_reasoning_effort_rejects_unknown_value() -> None:
 
     with pytest.raises(ConfigError, match="invalid codex reasoning_effort"):
         _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna", "reasoning_effort": "ultra"})
+
+
+@pytest.mark.asyncio
+async def test_codex_streams_prompt_via_stdin_avoiding_long_argv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    class StreamCapturingProcess(_FakeCodexProcess):
+        async def communicate(self, *args: object, **kwargs: object) -> tuple[bytes, bytes]:
+            seen["input"] = kwargs.get("input")
+            return b"", b""
+
+    async def fake_exec(*args: str, **kwargs: object) -> StreamCapturingProcess:
+        seen["args"] = args
+        seen["stdin"] = kwargs.get("stdin")
+        argv = list(args)
+        result_path = Path(argv[argv.index("--output-last-message") + 1])
+        result_path.write_text('{"accounts": []}', encoding="utf-8")
+        return StreamCapturingProcess(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5.6-luna"})
+
+    await analyzer.extract(ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path)
+
+    argv = list(seen["args"])
+    assert argv[-1] == "-"
+    assert seen["stdin"] == asyncio.subprocess.PIPE
+    assert isinstance(seen["input"], bytes)
+    assert b"input.json" in seen["input"]
+
+
+def test_codex_account_map_includes_all_properties_in_required() -> None:
+    from mbi.adapters.analysis.codex import _account_map
+
+    account = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["message_id", "disposition"],
+        "properties": {
+            "message_id": {"type": "integer"},
+            "disposition": {"type": "string"},
+            "identity_by_rule": {"type": "object"},
+            "observation": {"type": "object"},
+        },
+    }
+    mapped = _account_map(account, {123}, "disposition", ("matched", "excluded"))
+    item_schema = mapped["properties"]["123"]
+    assert set(item_schema["properties"].keys()) == set(item_schema["required"])
+    assert item_schema["properties"]["identity_by_rule"]["type"] == "array"
+    assert item_schema["properties"]["identity_by_rule"]["items"]["additionalProperties"] is False
+
+
+def test_codex_normalize_extraction_converts_identity_by_rule_array() -> None:
+    from mbi.adapters.analysis.codex import CodexCliAnalyzer
+
+    payload = {
+        "accounts": [
+            {
+                "message_id": 123,
+                "disposition": "matched",
+                "matched_rule_ids": ["novel-malware"],
+                "identity_by_rule": [
+                    {"rule_id": "novel-malware", "key": "malware", "value": "MovieReaper"}
+                ],
+            }
+        ]
+    }
+    normalized = CodexCliAnalyzer._normalize_extraction(payload)
+    assert normalized["accounts"][0]["identity_by_rule"] == {
+        "novel-malware": {"malware": "MovieReaper"}
+    }
+
+
+

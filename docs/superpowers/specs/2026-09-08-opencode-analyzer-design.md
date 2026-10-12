@@ -1,5 +1,7 @@
 # OpenCode Analyzer (MiMo V2.5 Free) Design
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 ## Goal
 
 Thêm một analyzer `opencode` (model mặc định `opencode/mimo-v2.5-free`) vào

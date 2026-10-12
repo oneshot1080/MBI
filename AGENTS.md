@@ -1,7 +1,16 @@
+# MTI_LOCAL — môi trường hiện hành
+
+- Repository này chạy native trên máy dev Windows tại `D:/MTI_LOCAL`, không phải production Linux.
+- Dữ liệu hiện hành: `data/<profile>/`; job history: `data/admin/jobs.sqlite`. Tra cứu hệ thống này dùng DB local, không SSH tới host cũ.
+- Entry points: `start.py` hoặc `Start-MBI.ps1`; Console loopback `127.0.0.1:8501`, realtime theo phiên mặc định cho `mti`.
+- Local/offline không đồng nghĩa không mạng hoặc không side effects: Telegram/analyzer/web vẫn dùng providers; không khởi runtime để kiểm tra docs.
+- `deploy.sh`, `systemd/`, production-named types/helpers và plan/spec cũ là capability/tài liệu kế thừa. Handbook active trong README.md và docs/ là hướng dẫn Windows.
+- Giữ nguyên các thay đổi chưa commit của người dùng; không đồng bộ source/state hoặc sửa runtime chỉ để cập nhật docs.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **MTI** (3624 symbols, 8050 relationships, 310 execution flows).
+This project is indexed by GitNexus as **MTI_LOCAL**. Check current index statistics and freshness with `node .gitnexus/run.cjs status`.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 
@@ -25,10 +34,10 @@ This project is indexed by GitNexus as **MTI** (3624 symbols, 8050 relationships
 
 | Resource | Use for |
 | --- | --- |
-| `gitnexus://repo/MTI/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/MTI/clusters` | All functional areas |
-| `gitnexus://repo/MTI/processes` | All execution flows |
-| `gitnexus://repo/MTI/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/MTI_LOCAL/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/MTI_LOCAL/clusters` | All functional areas |
+| `gitnexus://repo/MTI_LOCAL/processes` | All execution flows |
+| `gitnexus://repo/MTI_LOCAL/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 

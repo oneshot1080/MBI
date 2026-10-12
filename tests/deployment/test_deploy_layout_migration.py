@@ -14,7 +14,11 @@ def _shell() -> str:
     discovered = shutil.which("sh")
     if discovered:
         return discovered
-    return "/bin/sh"
+    git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+    if git_bash.is_file():
+        return str(git_bash)
+    import pytest
+    pytest.skip("a POSIX shell is required for deploy lifecycle tests")
 
 
 def _shell_path(path: Path) -> str:

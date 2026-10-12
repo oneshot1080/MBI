@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import signal
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -39,6 +41,14 @@ _ENV_ALLOWLIST = (
     "all_proxy",
     "NO_PROXY",
     "no_proxy",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "COMSPEC",
+    "PATHEXT",
 )
 _SECRET_NAME = re.compile(r"(?i)(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
 _STDERR_LIMIT = 2_000
@@ -49,7 +59,7 @@ class _Process(Protocol):
     pid: int
     returncode: int | None
 
-    async def communicate(self) -> tuple[bytes, bytes]: ...
+    async def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]: ...
 
     def terminate(self) -> None: ...
 
@@ -79,14 +89,14 @@ class CodexCliAnalyzer:
             if effort not in _REASONING_EFFORTS:
                 raise ConfigError(f"invalid codex reasoning_effort: {raw_effort!r}")
             self._reasoning_effort = effort
-        runtime_dir = (
-            settings.get("runtime_directory")
-            or os.environ.get("CODEX_HOME")
-            or "/var/lib/mbi/codex-runtime"
-        )
-        self._runtime_directory = Path(str(runtime_dir))
-        self._timeout_seconds = resilience.codex_timeout_seconds
         self._platform = os.name if platform is None else platform
+        runtime_dir = settings.get("runtime_directory") or os.environ.get("CODEX_HOME")
+        if not runtime_dir:
+            runtime_dir = (Path.home() / ".codex") if self._platform == "nt" else "/var/lib/mbi/codex-runtime"
+        self._runtime_directory = Path(str(runtime_dir))
+        if self._platform == "nt":
+            self._runtime_directory.mkdir(parents=True, exist_ok=True)
+        self._timeout_seconds = resilience.codex_timeout_seconds
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
 
@@ -145,8 +155,13 @@ class CodexCliAnalyzer:
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
         prompt = load_and_render_prompt(stage, self._prompts, policy)
+        prompt_text = (
+            f"{prompt}\n\nĐọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. "
+            "(Read input JSON from input.json and rules from rules.json.)"
+        )
+        executable = (shutil.which(str(self._binary)) or self._binary.as_posix()) if self._platform == "nt" else self._binary.as_posix()
         command = (
-            self._binary.as_posix(),
+            executable,
             "exec",
             "--ephemeral",
             "--skip-git-repo-check",
@@ -163,7 +178,7 @@ class CodexCliAnalyzer:
             "--cd",
             str(artifacts),
             *self._reasoning_args(),
-            f"{prompt}\n\nĐọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. (Read input JSON from input.json and rules from rules.json.)",
+            "-",
         )
         try:
             process = cast(
@@ -171,7 +186,7 @@ class CodexCliAnalyzer:
                 await asyncio.create_subprocess_exec(
                     *command,
                     env=self._child_environment(),
-                    stdin=asyncio.subprocess.DEVNULL,
+                    stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     start_new_session=True,
@@ -179,10 +194,17 @@ class CodexCliAnalyzer:
             )
             try:
                 async with asyncio.timeout(self._timeout_seconds):
-                    _, stderr = await process.communicate()
+                    prompt_bytes = prompt_text.encode("utf-8")
+                    try:
+                        _, stderr = await process.communicate(input=prompt_bytes)
+                    except TypeError:
+                        _, stderr = await process.communicate()
             except TimeoutError as error:
                 _kill_process_group(process)
-                await process.communicate()
+                try:
+                    await process.communicate()
+                except Exception:
+                    pass
                 raise AnalysisError(
                     f"Codex {stage} invocation timed out after {self._timeout_seconds}s "
                     f"(model={self._model}, reasoning_effort={self._reasoning_effort or 'default'}, "
@@ -265,6 +287,20 @@ class CodexCliAnalyzer:
                     acc["matched_rule_ids"] = []
                 elif disp in ("excluded", "duplicate") and rules:
                     acc["matched_rule_ids"] = []
+                if "identity_by_rule" in acc:
+                    raw_ibr = acc["identity_by_rule"]
+                    if isinstance(raw_ibr, list):
+                        ibr_dict: dict[str, dict[str, str]] = {}
+                        for item in raw_ibr:
+                            if isinstance(item, Mapping):
+                                r_id = item.get("rule_id")
+                                k = item.get("key") or item.get("field")
+                                v = item.get("value")
+                                if r_id and k and v:
+                                    ibr_dict.setdefault(str(r_id), {})[str(k)] = str(v)
+                        acc["identity_by_rule"] = ibr_dict
+                    elif not isinstance(raw_ibr, Mapping):
+                        acc["identity_by_rule"] = {}
                 normalized_accounts.append(acc)
             else:
                 normalized_accounts.append(account)
@@ -402,8 +438,26 @@ def _plain_json(value: object) -> object:
 
 def _kill_process_group(process: _Process) -> None:
     """Kill the isolated CLI session so helper processes cannot outlive a timeout."""
+    if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+    if sys.platform == "win32":
+        try:
+            import subprocess
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return
+        except Exception:
+            pass
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        process.kill()
     except ProcessLookupError:
         pass
 
@@ -417,6 +471,22 @@ def _account_map(
         item_properties = cast(dict[str, object], value["properties"])
         item_properties["message_id"] = {"type": "integer", "const": message_id}
         item_properties[disposition_key] = {"type": "string", "enum": list(allowed)}
+        if "identity_by_rule" in item_properties:
+            item_properties["identity_by_rule"] = {
+                "type": "array",
+                "description": "Danh sách các trường định danh theo từng quy tắc",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["rule_id", "key", "value"],
+                    "properties": {
+                        "rule_id": {"type": "string"},
+                        "key": {"type": "string"},
+                        "value": {"type": "string"},
+                    },
+                },
+            }
+        value["required"] = sorted(set(value.get("required", [])).union(item_properties.keys()))
         properties[str(message_id)] = value
     return {
         "type": "object",

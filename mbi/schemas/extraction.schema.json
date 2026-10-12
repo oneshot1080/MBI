@@ -49,6 +49,9 @@
                   "properties": {
                     "type": {"type": "string", "minLength": 1},
                     "value": {"type": "string", "minLength": 1},
+                    "fact_id": {"type": ["string", "null"]},
+                    "supersedes": {"type": ["string", "null"]},
+                    "retracts": {"type": ["string", "null"]},
                     "claim_status": {
                       "type": "string",
                       "enum": ["confirmed", "unverified", "disputed"]

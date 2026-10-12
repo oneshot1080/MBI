@@ -1,5 +1,7 @@
 # MTI Focus Incidents and Database Summary
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 ## Objective
 
 Make MTI an admin-console-managed intelligence workflow. Normal collection batches must classify and persist incidents but must not synthesize reports or send Telegram messages. A deterministic daily summary, generated from persisted incidents without an LLM, gives operators one consolidated view. Focus rules make high-interest release events, beginning with Microsoft Patch Tuesday and vendor advisories, deduplicate into one incident with revisions and source evidence.

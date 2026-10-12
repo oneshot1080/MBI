@@ -722,10 +722,10 @@ def test_sni_profile_database_isolation(tmp_path: Path, monkeypatch: pytest.Monk
     assert tele_sni["total_incidents"] == 0
     assert tele_sni["source_checkpoint"] == "None"
 
-    # 3. Now create SNI database in state_dir / 'sni' / 'mti-state.sqlite'
+    # 3. Now create SNI database in state_dir / 'sni' / 'sni-state.sqlite'
     sni_dir = state_dir / "sni"
     sni_dir.mkdir()
-    sni_db = sni_dir / "mti-state.sqlite"
+    sni_db = sni_dir / "sni-state.sqlite"
     conn_sni = sqlite3.connect(sni_db)
     cur_sni = conn_sni.cursor()
     cur_sni.execute(
@@ -862,7 +862,7 @@ def test_profiles_and_reports_isolation(tmp_path: Path) -> None:
     # SNI should NOT resolve to mti-state.sqlite
     sni_db = _resolve_database_path(profile_id="sni")
     # Even if default fallback path is returned when nonexistent, candidate check doesn't choose mti-state.sqlite
-    assert sni_db.name == "mti-state.sqlite"
+    assert sni_db.name == "sni-state.sqlite"
     assert "sni" in str(sni_db)
 
     # Checkpoint inspection for SNI when SNI db doesn't exist should return Chưa có
@@ -899,3 +899,95 @@ def test_rule_save_rejects_unknown_identity_key() -> None:
             dedup={"enabled": True, "identity_fields": ["not_a_profile_field"]},
             allowed_fields={"service", "symptom", "scope"},
         )
+
+
+def test_incident_card_supports_actor_and_malware_together() -> None:
+    from ui._lib.incident_feed import _build_fallback_summary, _extract_incident_entities
+
+    facts = [
+        {"type": "malware_attack", "value": "N0n ransomware tấn công AFRICA-TECH", "evidence": []},
+    ]
+    features = [
+        {
+            "actors": ["N0n"],
+            "malware": ["N0n ransomware"],
+            "victims": ["AFRICA-TECH"],
+            "facts": [],
+        }
+    ]
+    threat_actor, targets, cves, products, evidence, malware = _extract_incident_entities(
+        facts=facts,
+        identity_keys=["N0n", "N0n ransomware"],
+        features_list=features,
+    )
+    assert threat_actor == "N0n"
+    assert "N0n ransomware" in malware
+    assert "AFRICA-TECH" in targets
+
+    summary = _build_fallback_summary(
+        "novel-malware",
+        threat_actor=threat_actor,
+        targets=targets,
+        cves=cves,
+        products=products,
+        malware=malware,
+    )
+    assert "Nhóm N0n" in summary
+    assert "mã độc N0n ransomware" in summary
+    assert "nhằm vào AFRICA-TECH" in summary
+
+
+def test_incident_card_malware_only_clears_actor() -> None:
+    from ui._lib.incident_feed import _build_fallback_summary, _extract_incident_entities
+
+    facts = [
+        {"type": "malware_behavior", "value": "MovieReaper lây nhiễm qua torrent", "evidence": []},
+    ]
+    features = [
+        {
+            "actors": [],
+            "malware": ["MovieReaper"],
+            "victims": ["người dùng torrent"],
+            "facts": [],
+            "identity_by_rule": {"novel-malware": {"malware": "MovieReaper"}},
+        }
+    ]
+    threat_actor, targets, cves, products, evidence, malware = _extract_incident_entities(
+        facts=facts,
+        identity_keys=["MovieReaper"],
+        features_list=features,
+    )
+    assert threat_actor is None
+    assert malware == ["MovieReaper"]
+    assert "người dùng torrent" in targets
+
+    summary = _build_fallback_summary(
+        "novel-malware",
+        threat_actor=threat_actor,
+        targets=targets,
+        cves=cves,
+        products=products,
+        malware=malware,
+    )
+    assert "Phát hiện dòng mã độc mới MovieReaper" in summary
+    assert "nhằm vào người dùng torrent" in summary
+
+
+def test_quick_summary_prefers_complete_cti_statement_over_dangling_fragment() -> None:
+    from ui._lib.incident_feed import _derive_quick_summary
+
+    facts = [
+        {"type": "malware_behavior", "value": "Duy trì truy cập lâu dài và hỗ trợ hoạt động tiếp theo"},
+        {"type": "malware_detection", "value": "NeedyMantis là malware hậu xâm nhập dạng mô-đun được dùng trong các cuộc tấn công có chủ đích"},
+    ]
+    summary = _derive_quick_summary(
+        rule_label="novel-malware",
+        facts=facts,
+        threat_actor="Storm-3069",
+        targets=["tổ chức mục tiêu"],
+        cves=[],
+        products=[],
+        malware=["NeedyMantis"],
+    )
+    assert summary == "NeedyMantis là malware hậu xâm nhập dạng mô-đun được dùng trong các cuộc tấn công có chủ đích."
+

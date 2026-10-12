@@ -1,5 +1,7 @@
 # Thiết kế MBI Profile-First và Control Plane trung lập
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 Ngày: 2026-09-06  
 Trạng thái: Đã được người quản lý duyệt trong phiên thiết kế  
 Phạm vi: kiến trúc profile, cấu hình, state, deployment, Admin Console, migration production và tài liệu

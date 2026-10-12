@@ -16,8 +16,8 @@ data/audit_labels.csv
 *.session-journal
 auth.json
 state/
-!mti_digest/adapters/state/
-!mti_digest/adapters/state/**
+!mbi/adapters/state/
+!mbi/adapters/state/**
 reports/
 !templates/reports/
 !templates/reports/**
@@ -64,7 +64,7 @@ secrets/**
 ui/frontend/node_modules/
 
 # Re-excluded build artifacts re-included by adapter negations above
-mti_digest/adapters/state/**/__pycache__/
+mbi/adapters/state/**/__pycache__/
 # Profile backups & transactions staging
 .profile-backups/
 config/profiles/.staging/

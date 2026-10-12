@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import asdict, fields, is_dataclass
 from datetime import UTC, datetime
@@ -37,7 +38,7 @@ from mbi.domain.incidents import (
     RuleIncidentDecision,
 )
 from mbi.domain.models import Checkpoint, RunManifest
-from mbi.errors import StateError
+from mbi.errors import CheckpointNotInitialized, StateError
 
 _PENDING_STATUS = "pending"
 _DELIVERED_STATUS = "delivered"
@@ -110,6 +111,9 @@ def _facts_from_json(payload: str) -> tuple[ObservationFact, ...]:
             value=fact["value"],
             claim_status=fact["claim_status"],
             evidence=tuple(fact["evidence"]),
+            fact_id=fact.get("fact_id"),
+            supersedes=fact.get("supersedes"),
+            retracts=fact.get("retracts"),
         )
         for fact in raw
     )
@@ -164,7 +168,7 @@ class SQLiteCheckpointRepository:
     def load_required(self) -> Checkpoint:
         checkpoint = self.load()
         if checkpoint is None:
-            raise StateError("no checkpoint recorded")
+            raise CheckpointNotInitialized("no checkpoint recorded")
         return checkpoint
 
     def put(self, checkpoint: Checkpoint) -> None:
@@ -258,6 +262,98 @@ class SQLiteRunRepository:
         )
 
 
+_JUNK_PUNCTUATION_RE = re.compile(r"^[:\s,;\[\]\{\}\(\)\"\'\\/]+$")
+_JUNK_IDENTITY_WORDS = frozenset({
+    "attacker", "attackers", "kẻ tấn công", "unknown", "invalid", "none", ":none", "null",
+    "actors", "identifiers", "malware", "victim", "victims", ":[]}},", ":[", "[]", "{}",
+})
+
+
+def _sanitize_identity_value(val: str) -> list[str]:
+    if not val or not isinstance(val, str):
+        return []
+    parts = re.split(r'[,;]\s*', val) if (',' in val or ';' in val) else [val]
+    results: list[str] = []
+    for part in parts:
+        clean = re.sub(r'^[:\s\[\]\{\}"]+|[:\s\[\]\{\}"]+$', '', part).strip()
+        if not clean or len(clean) < 2:
+            continue
+        if _JUNK_PUNCTUATION_RE.match(part) or _JUNK_PUNCTUATION_RE.match(clean):
+            continue
+        if clean.lower() in _JUNK_IDENTITY_WORDS:
+            continue
+        if any(ch in clean for ch in ('{', '}', '[', ']')):
+            continue
+        if clean not in results:
+            results.append(clean)
+    return results
+
+
+def _safe_insert_identities(
+    connection: sqlite3.Connection,
+    incident_id: str,
+    identity_keys: Iterable[str],
+    rule_id: str,
+    first_seen: str,
+    last_seen: str,
+) -> None:
+    try:
+        clean_keys: list[str] = []
+        for raw_key in identity_keys:
+            clean_keys.extend(_sanitize_identity_value(raw_key))
+        for key in dict.fromkeys(clean_keys):
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO incident_identities
+                (incident_id, identity_key, rule_id, first_seen_at, last_seen_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (incident_id, key, rule_id, first_seen, last_seen),
+            )
+    except sqlite3.OperationalError:
+        pass
+
+
+def _safe_delete_identities(
+    connection: sqlite3.Connection,
+    incident_id: str,
+    rule_id: str = "",
+) -> None:
+    try:
+        connection.execute(
+            "DELETE FROM incident_identities WHERE incident_id = ? AND rule_id = ?",
+            (incident_id, rule_id),
+        )
+    except sqlite3.OperationalError:
+        pass
+
+
+def _safe_index_semantic(
+    connection: sqlite3.Connection,
+    incident_id: str,
+    text: str,
+) -> None:
+    if not text.strip():
+        return
+    try:
+        from mbi.adapters.analysis.semantic_matcher import TFIDFVectorEncoder
+        vector = TFIDFVectorEncoder().encode(text)
+        now_iso = _utc_now()
+        connection.execute(
+            """
+            INSERT INTO incident_semantic_vectors(incident_id, text_content, vector_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(incident_id) DO UPDATE SET
+              text_content = excluded.text_content,
+              vector_json = excluded.vector_json,
+              updated_at = excluded.updated_at
+            """,
+            (incident_id, text, json.dumps(vector), now_iso),
+        )
+    except (sqlite3.OperationalError, ImportError):
+        pass
+
+
 class SQLiteIncidentRepository:
     def __init__(self, session: ConnectionSession) -> None:
         self._session = session
@@ -281,6 +377,19 @@ class SQLiteIncidentRepository:
                         _facts_to_json(incident.current_facts, "incident fact"),
                     ),
                 )
+                _safe_insert_identities(
+                    connection,
+                    incident.incident_id,
+                    incident.identity_keys,
+                    rule_id="",
+                    first_seen=_timestamp(incident.first_seen_at),
+                    last_seen=_timestamp(incident.last_seen_at),
+                )
+                _safe_index_semantic(
+                    connection,
+                    incident.incident_id,
+                    " ".join([*incident.identity_keys, *(f.value for f in incident.current_facts)]),
+                )
         except sqlite3.Error as error:
             raise _raise_state_error("incident write", error) from error
 
@@ -296,6 +405,20 @@ class SQLiteIncidentRepository:
                 )
                 if cursor.rowcount != 1:
                     raise StateError(f"unknown incident {incident.incident_id!r}")
+                _safe_delete_identities(connection, incident.incident_id, rule_id="")
+                _safe_insert_identities(
+                    connection,
+                    incident.incident_id,
+                    incident.identity_keys,
+                    rule_id="",
+                    first_seen=_timestamp(incident.first_seen_at),
+                    last_seen=_timestamp(incident.last_seen_at),
+                )
+                _safe_index_semantic(
+                    connection,
+                    incident.incident_id,
+                    " ".join([*incident.identity_keys, *(f.value for f in incident.current_facts)]),
+                )
         except sqlite3.Error as error:
             raise _raise_state_error("incident update", error) from error
 
@@ -304,6 +427,20 @@ class SQLiteIncidentRepository:
         identity: Mapping[str, str] | None = None,
     ) -> None:
         try:
+            sanitized_identity: dict[str, str] = {}
+            if identity:
+                for k, v in identity.items():
+                    clean_k = re.sub(r'[^a-zA-Z0-9_\-]', '', str(k)).strip()
+                    clean_v = str(v).strip()
+                    if (
+                        clean_k
+                        and clean_v
+                        and len(clean_v) >= 2
+                        and not _JUNK_PUNCTUATION_RE.match(clean_v)
+                        and clean_v.lower() not in _JUNK_IDENTITY_WORDS
+                        and not any(clean_v.startswith(pfx) for pfx in (":", "[", "{", ",", "/"))
+                    ):
+                        sanitized_identity[clean_k] = clean_v
             with self._session() as connection:
                 connection.execute(
                     """INSERT INTO incident_rule_state
@@ -314,8 +451,17 @@ class SQLiteIncidentRepository:
                        last_seen_at=MAX(last_seen_at, excluded.last_seen_at),
                        identity_json=CASE WHEN excluded.identity_json != '{}' THEN excluded.identity_json ELSE identity_json END""",
                     (incident_id, rule_id, _timestamp(first_seen_at), _timestamp(last_seen_at),
-                     _json_encode(dict(identity or {}), "rule identity")),
+                     _json_encode(sanitized_identity, "rule identity")),
                 )
+                if sanitized_identity:
+                    _safe_insert_identities(
+                        connection,
+                        incident_id,
+                        sanitized_identity.values(),
+                        rule_id=rule_id,
+                        first_seen=_timestamp(first_seen_at),
+                        last_seen=_timestamp(last_seen_at),
+                    )
         except sqlite3.Error as error:
             raise _raise_state_error("rule state write", error) from error
 
@@ -376,29 +522,43 @@ class SQLiteIncidentRepository:
         semantics are owned by the Task 6 candidate-matching slice.
         """
         del as_of
+        stable_cves = [
+            v.strip().upper() for v in features.identifiers
+            if re.match(r"^CVE-\d{4}-\d+$", v.strip().upper())
+        ]
         if rule_id:
             mapped = features.identity_by_rule.get(rule_id, {})
             mapped_identity = {
                 field: mapped[field] for field in identity_fields
-                if field in mapped and str(mapped[field]).strip()
+                if field in mapped and str(mapped[field]).strip() and not _JUNK_PUNCTUATION_RE.match(str(mapped[field]).strip())
             }
-            if not mapped_identity:
+            if not mapped_identity and not stable_cves:
                 return ()
             match_clauses = [
                 "EXISTS (SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
-                "WHERE identity_pair.key = ? AND identity_pair.value = ?)"
+                "WHERE identity_pair.key = ? AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%'))))"
                 for _ in mapped_identity.items()
             ]
-            identity_params = [item for pair in mapped_identity.items() for item in pair]
+            rule_params = [x for k, v in mapped_identity.items() for x in (k, v, v, v, v)]
+            rule_match = " AND ".join(match_clauses) if match_clauses else "0 = 1"
+
+            if stable_cves:
+                cve_placeholders = ",".join("?" for _ in stable_cves)
+                cve_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({cve_placeholders}))"
+                where_match = f"(({rule_match}) AND rule_state.incident_id IS NOT NULL) OR ({cve_match})"
+                identity_params = [*rule_params, *stable_cves]
+            else:
+                where_match = f"({rule_match}) AND rule_state.incident_id IS NOT NULL"
+                identity_params = rule_params
         else:
             identity_keys = list(dict.fromkeys((*features.identifiers, *features.actors, *features.malware)))
-            if not identity_keys:
-                return ()
-            match_clauses = [
-                "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
-                for _ in identity_keys
-            ]
-            identity_params = identity_keys
+            if identity_keys:
+                placeholders = ",".join("?" for _ in identity_keys)
+                where_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({placeholders}))"
+                identity_params = identity_keys
+            else:
+                where_match = "0 = 1"
+                identity_params = []
         try:
             with self._session() as connection:
                 rows = connection.execute(
@@ -411,15 +571,102 @@ class SQLiteIncidentRepository:
                     LEFT JOIN incident_rule_state AS rule_state
                       ON rule_state.incident_id = incidents.incident_id
                      AND rule_state.rule_id = ?
-                    WHERE {" AND ".join(match_clauses)}
-                    AND (? IS NULL OR rule_state.incident_id IS NOT NULL)
+                    WHERE ({where_match})
                     ORDER BY 3 DESC, 1 ASC
                     LIMIT ?
                     """,
-                    (rule_id, *identity_params, rule_id, _CANDIDATE_LIMIT),
+                    (rule_id, *identity_params, _CANDIDATE_LIMIT),
                 ).fetchall()
+        except sqlite3.OperationalError as op_err:
+            if "incident_identities" in str(op_err):
+                if rule_id and stable_cves:
+                    cve_clauses = [
+                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
+                        for _ in stable_cves
+                    ]
+                    cve_match = " OR ".join(cve_clauses)
+                    fallback_where = f"(({rule_match}) AND rule_state.incident_id IS NOT NULL) OR ({cve_match})"
+                    fallback_params = [*rule_params, *stable_cves]
+                else:
+                    fallback_clauses = [
+                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
+                        for _ in (identity_keys if not rule_id else stable_cves)
+                    ]
+                    fallback_match = " OR ".join(fallback_clauses) if fallback_clauses else "0 = 1"
+                    fallback_where = fallback_match
+                    fallback_params = (identity_keys if not rule_id else stable_cves)
+                with self._session() as connection:
+                    rows = connection.execute(
+                        f"""
+                        SELECT incidents.incident_id,
+                               COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
+                               COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
+                               incidents.identity_json, incidents.current_facts_json
+                        FROM incidents
+                        LEFT JOIN incident_rule_state AS rule_state
+                          ON rule_state.incident_id = incidents.incident_id
+                         AND rule_state.rule_id = ?
+                        WHERE ({fallback_where})
+                        ORDER BY 3 DESC, 1 ASC
+                        LIMIT ?
+                        """,
+                        (rule_id, *fallback_params, _CANDIDATE_LIMIT),
+                    ).fetchall()
+            else:
+                raise _raise_state_error("incident candidate read", op_err) from op_err
         except sqlite3.Error as error:
             raise _raise_state_error("incident candidate read", error) from error
+
+        if not rows and not rule_id:
+            query_text = " ".join([
+                *features.identifiers,
+                *features.actors,
+                *features.malware,
+                *features.vendors_products,
+                *(f.value for f in features.facts),
+            ]).strip()
+            if query_text:
+                try:
+                    from mbi.adapters.analysis.semantic_matcher import (
+                        TFIDFVectorEncoder,
+                        cosine_similarity,
+                    )
+                    encoder = TFIDFVectorEncoder()
+                    query_vec = encoder.encode(query_text)
+                    with self._session() as connection:
+                        vec_rows = connection.execute(
+                            "SELECT incident_id, vector_json FROM incident_semantic_vectors"
+                        ).fetchall()
+                        matched_ids = []
+                        for inc_id, vec_json in vec_rows:
+                            try:
+                                vec = json.loads(vec_json)
+                                if cosine_similarity(query_vec, vec) >= 0.80:
+                                    matched_ids.append(inc_id)
+                            except Exception:
+                                continue
+                        if matched_ids:
+                            placeholders = ",".join("?" for _ in matched_ids[:_CANDIDATE_LIMIT])
+                            rows = connection.execute(
+                                f"""
+                                SELECT incidents.incident_id,
+                                       COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
+                                       COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
+                                       incidents.identity_json, incidents.current_facts_json
+                                FROM incidents
+                                LEFT JOIN incident_rule_state AS rule_state
+                                  ON rule_state.incident_id = incidents.incident_id
+                                 AND rule_state.rule_id = ?
+                                WHERE incidents.incident_id IN ({placeholders})
+                                AND (? IS NULL OR rule_state.incident_id IS NOT NULL)
+                                ORDER BY 3 DESC, 1 ASC
+                                LIMIT ?
+                                """,
+                                (rule_id, *matched_ids[:_CANDIDATE_LIMIT], rule_id, _CANDIDATE_LIMIT),
+                            ).fetchall()
+                except Exception:
+                    pass
+
         return tuple(_incident_from_row(row) for row in rows)
 
     def add_source(self, incident_id: str, observation: Observation) -> None:
@@ -467,6 +714,9 @@ class SQLiteIncidentRepository:
         audit: dict[str, object] = {
             "canonical_url": observation.canonical_url,
             "content_hash": observation.content_hash,
+            "ingested_at": _utc_now(),
+            "published_at": _timestamp(observation.published_at) if observation.published_at else None,
+            "identity_shadow": dict(observation.identity_shadow),
         }
         if observation.canonical_summary:
             audit["canonical_summary"] = observation.canonical_summary
@@ -783,6 +1033,10 @@ class SQLiteOperationalStore:
                         self._upgrade_v3(connection)
                     elif version is not None and int(version[0]) == 4:
                         self._upgrade_v4(connection)
+                    elif version is not None and int(version[0]) == 5:
+                        self._upgrade_v5(connection)
+                    elif version is not None and int(version[0]) == 6:
+                        self._upgrade_v6(connection)
                     else:
                         self._verify_schema_version(connection)
                     self._backfill_rule_state()
@@ -938,11 +1192,101 @@ class SQLiteOperationalStore:
                     connection.execute("DELETE FROM incident_sources WHERE incident_id = ?", (duplicate,))
                     connection.execute("DELETE FROM incident_rule_state WHERE incident_id = ?", (duplicate,))
                     connection.execute("DELETE FROM incidents WHERE incident_id = ?", (duplicate,))
-            connection.execute("UPDATE schema_metadata SET version = ?", (SCHEMA_VERSION,))
+            connection.execute("UPDATE schema_metadata SET version = 5")
             connection.execute("COMMIT")
         except sqlite3.Error as error:
             connection.execute("ROLLBACK")
             raise StateError(f"schema migration v4 to v{SCHEMA_VERSION} failed: {error}") from error
+
+        SQLiteOperationalStore._upgrade_v5(connection)
+
+    @staticmethod
+    def _upgrade_v5(connection: sqlite3.Connection) -> None:
+        """Add incident_identities and incident_semantic_vectors tables and indexes, backfill from incidents."""
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS incident_identities(
+                    incident_id TEXT NOT NULL,
+                    identity_key TEXT NOT NULL,
+                    rule_id TEXT NOT NULL DEFAULT '',
+                    first_seen_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    PRIMARY KEY(incident_id, identity_key, rule_id),
+                    FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS incident_semantic_vectors(
+                    incident_id TEXT PRIMARY KEY,
+                    text_content TEXT NOT NULL,
+                    vector_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
+                )
+                """
+            )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_incident_identities_key ON incident_identities(identity_key)")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_incident_identities_rule ON incident_identities(rule_id, identity_key)")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_incident_identities_incident ON incident_identities(incident_id)")
+
+            rows = connection.execute("SELECT incident_id, first_seen_at, last_seen_at, identity_json FROM incidents").fetchall()
+            for inc_id, first_seen, last_seen, id_json in rows:
+                try:
+                    keys = json.loads(id_json) if id_json else []
+                    if isinstance(keys, list):
+                        for k in keys:
+                            if k and isinstance(k, str):
+                                connection.execute(
+                                    """INSERT OR IGNORE INTO incident_identities
+                                       (incident_id, identity_key, rule_id, first_seen_at, last_seen_at)
+                                       VALUES (?, ?, '', ?, ?)""",
+                                    (inc_id, k, first_seen, last_seen),
+                                )
+                except Exception:
+                    pass
+
+            rule_rows = connection.execute("SELECT incident_id, rule_id, first_seen_at, last_seen_at, identity_json FROM incident_rule_state").fetchall()
+            for inc_id, rule_id, first_seen, last_seen, id_json in rule_rows:
+                try:
+                    mapped = json.loads(id_json) if id_json else {}
+                    if isinstance(mapped, dict):
+                        for val in mapped.values():
+                            if val and isinstance(val, str):
+                                connection.execute(
+                                    """INSERT OR IGNORE INTO incident_identities
+                                       (incident_id, identity_key, rule_id, first_seen_at, last_seen_at)
+                                       VALUES (?, ?, ?, ?, ?)""",
+                                    (inc_id, val, rule_id or '', first_seen, last_seen),
+                                )
+                except Exception:
+                    pass
+
+            connection.execute("UPDATE schema_metadata SET version = 6")
+            connection.execute("COMMIT")
+        except sqlite3.Error as error:
+            connection.execute("ROLLBACK")
+            raise StateError(f"schema migration v5 to v{SCHEMA_VERSION} failed: {error}") from error
+
+        SQLiteOperationalStore._upgrade_v6(connection)
+
+    @staticmethod
+    def _upgrade_v6(connection: sqlite3.Connection) -> None:
+        from mbi.adapters.state.workflow_schema import WORKFLOW_STATEMENTS
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in WORKFLOW_STATEMENTS:
+                for kind in ("TABLE", "INDEX", "TRIGGER"):
+                    statement = statement.replace(f"CREATE {kind} ", f"CREATE {kind} IF NOT EXISTS ", 1)
+                connection.execute(statement)
+            connection.execute("UPDATE schema_metadata SET version = 7")
+            connection.execute("COMMIT")
+        except sqlite3.Error:
+            connection.execute("ROLLBACK")
+            raise
 
     @staticmethod
     def _verify_schema_version(connection: sqlite3.Connection) -> None:

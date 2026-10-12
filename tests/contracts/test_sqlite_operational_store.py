@@ -352,7 +352,7 @@ def test_initialize_records_schema_version_one_and_enforces_it(tmp_path: Path) -
     finally:
         connection.close()
     assert row == (SCHEMA_VERSION,)
-    assert SCHEMA_VERSION == 5
+    assert SCHEMA_VERSION == 7
 
     foreign_connection = sqlite3.connect(path)
     try:
@@ -476,6 +476,22 @@ def test_incident_candidates_matches_identity_keys_for_same_event_type(
         uow.commit()
     candidates = store.incidents.candidates(_features(("example.com", "198.51.100.7")), _now())
     assert [incident.incident_id for incident in candidates] == ["incident-1"]
+
+
+def test_incident_candidates_matches_when_observation_has_extra_identifiers(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "mti-state.sqlite")
+    store.initialize()
+    with store.transaction() as uow:
+        uow.incidents.create(_incident("incident-1"))  # has ("example.com", "198.51.100.7")
+        uow.commit()
+    # Observation has a superset with an extra identifier "new-target.org"
+    candidates = store.incidents.candidates(
+        _features(("example.com", "198.51.100.7", "new-target.org")), _now()
+    )
+    assert [incident.incident_id for incident in candidates] == ["incident-1"]
+
 
 
 def test_incident_repository_round_trip_create_get_revision_observation(
@@ -771,3 +787,90 @@ def test_read_checkpoint_message_id_raises_on_corrupt_file(tmp_path: Path) -> No
     path.write_bytes(b"not a database")
     with pytest.raises((sqlite3.Error, StateError)):
         read_checkpoint_message_id(path)
+
+
+def test_v5_upgrade_creates_identities_and_vectors_tables(tmp_path: Path) -> None:
+    path = tmp_path / "v5-upgrade.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+                     ("inc-100", "2026-09-01T00:00:00Z", "2026-09-01T00:00:00Z", '["CVE-2026-9999", "VendorX"]', "[]"))
+        conn.execute("DROP TABLE incident_identities")
+        conn.execute("UPDATE schema_metadata SET version = 5")
+        conn.commit()
+
+    store.initialize()
+
+    with sqlite3.connect(path) as conn:
+        version = conn.execute("SELECT version FROM schema_metadata").fetchone()
+        assert version == (SCHEMA_VERSION,)
+        rows = conn.execute("SELECT incident_id, identity_key FROM incident_identities ORDER BY identity_key").fetchall()
+        assert rows == [("inc-100", "CVE-2026-9999"), ("inc-100", "VendorX")]
+
+
+def test_candidates_tier2_semantic_fallback(tmp_path: Path) -> None:
+    path = tmp_path / "semantic-fallback.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+
+    now = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    incident = Incident(
+        incident_id="inc-phish",
+        first_seen_at=now,
+        last_seen_at=now,
+        identity_keys=("CampaignAlpha",),
+        current_facts=(
+            ObservationFact(type="campaign", value="Spearphishing targeting banking tokens", claim_status="confirmed", evidence=()),
+        ),
+    )
+    store.incidents.create(incident)
+
+    # Query with non-matching deterministic identity, but identical semantic facts
+    obs_features = ObservationFeatures(
+        message_id=999,
+        source_role="test",
+        event_time=now,
+        identifiers=(),
+        actors=(),
+        malware=(),
+        vendors_products=(),
+        victims=(),
+        facts=(
+            ObservationFact(type="campaign", value="Spearphishing targeting banking tokens", claim_status="confirmed", evidence=()),
+        ),
+        impact=(),
+        exploitation=(),
+        confidence=0.9,
+    )
+
+    candidates = store.incidents.candidates(obs_features, now)
+    assert len(candidates) == 1
+    assert candidates[0].incident_id == "inc-phish"
+
+
+def test_rule_candidates_include_matching_stable_cve_identifiers(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    incident = replace(_incident("inc-cve"), identity_keys=("CVE-2026-88771", "Citrix; NetScaler"))
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.upsert_rule_state(
+            incident.incident_id, "zero-day", _now(), _now(),
+            {"vendors_products": "Citrix; NetScaler"},
+        )
+        uow.commit()
+
+    features = replace(
+        _features(),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identifiers=("CVE-2026-88771",),
+        identity_by_rule={"rce-lpe-vulnerability": {"identifiers": "CVE-2026-88771"}},
+    )
+    candidates = store.incidents.candidates(
+        features, _now(), "rce-lpe-vulnerability", identity_fields=("identifiers",)
+    )
+    assert len(candidates) == 1
+    assert candidates[0].incident_id == "inc-cve"
+
+

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -12,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from mbi.runtime.session_realtime import SessionRealtimeManager
 from mbi_api.routes.config import (
     get_config_file,
     get_profile_config,
@@ -22,7 +25,13 @@ from mbi_api.routes.config import (
     update_profile_prompts,
 )
 from mbi_api.routes.docs import get_doc_file, list_docs
-from mbi_api.routes.incidents import list_incidents
+from mbi_api.routes.incidents import (
+    api_merge_incidents,
+    api_split_incident,
+    get_incident,
+    incident_workflow,
+    list_incidents,
+)
 from mbi_api.routes.operations import (
     get_job,
     list_jobs,
@@ -64,6 +73,46 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _FRONTEND_DIST = _PROJECT_ROOT / "ui" / "frontend" / "dist"
 
 
+
+async def get_realtime_status(request: Request) -> JSONResponse:
+    """Status of in-process session realtime monitoring."""
+    manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
+    if manager is None:
+        return JSONResponse({"active": False, "workers": {}})
+    return JSONResponse({"active": True, "workers": manager.status_summary()})
+
+
+@asynccontextmanager
+async def lifespan(app: Starlette):
+    manager = None
+    app.state.realtime_manager = None
+    console_lock = None
+    if os.environ.get("MBI_LOCAL_WINDOWS") == "1":
+        from filelock import FileLock
+        lock_path = Path(os.environ.get("MBI_LOCAL_ROOT", str(_PROJECT_ROOT))) / "data/admin/.console.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        console_lock = FileLock(lock_path, timeout=0)
+        console_lock.acquire()
+    try:
+        if os.environ.get("MBI_SESSION_REALTIME") == "1":
+            profiles_str = os.environ.get("MBI_REALTIME_PROFILES", "mti")
+            profile_ids = [p.strip() for p in profiles_str.split(",") if p.strip()]
+            config_root = Path(os.environ.get("MBI_CONFIG_ROOT", "config/profiles"))
+            manager = SessionRealtimeManager(profile_ids, os.environ, config_root=config_root)
+            app.state.realtime_manager = manager
+            await manager.start()
+        yield
+    finally:
+        try:
+            if manager is not None:
+                await manager.stop()
+            from mbi_api.job_store import shutdown_job_runner
+            await shutdown_job_runner()
+        finally:
+            if console_lock is not None:
+                console_lock.release()
+
+
 async def health_check(request: Request) -> JSONResponse:
     """Basic health check endpoint."""
     return JSONResponse({"status": "ok", "service": "mbi-admin-api"})
@@ -93,6 +142,7 @@ async def serve_spa_index(request: Request) -> Response:
 routes: list[BaseRoute] = [
     # Health check
     Route("/health", health_check, methods=["GET"]),
+    Route("/api/realtime/status", get_realtime_status, methods=["GET"]),
     # Platform Overview / Telemetry
     Route("/api/telemetry", get_telemetry, methods=["GET"]),
     # Profiles Management
@@ -120,6 +170,17 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/rules/catalog/{catalog_name}", update_catalog_entry, methods=["PUT"]),
     Route("/api/profiles/{profile_id}/rules/catalog/{catalog_name}", delete_catalog_entry, methods=["DELETE"]),
     Route("/api/profiles/{profile_id}/incidents", list_incidents, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/incidents/review", incident_workflow, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/incidents/review/{message_id}", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/merge/preview", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/split/preview", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/operations", incident_workflow, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/incidents/operations/{operation_id}/undo", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/backup", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/{incident_id}/read", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/merge", api_merge_incidents, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/split", api_split_incident, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/{incident_id}", get_incident, methods=["GET"]),
     Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations/run", run_profile_operation, methods=["POST"]),
@@ -170,4 +231,4 @@ middleware = [
     )
 ]
 
-app = Starlette(debug=False, routes=routes, middleware=middleware)
+app = Starlette(debug=False, routes=routes, middleware=middleware, lifespan=lifespan)

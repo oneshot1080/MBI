@@ -257,20 +257,20 @@ def test_deploy_repairs_ownership_for_all_profile_runtime_paths() -> None:
     deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
     layout = deploy.split("ensure_layout() {", 1)[1].split("\n}", 1)[0]
 
-    assert '"/var/lib/mti/locks/run.lock" "/var/lib/sni/locks/run.lock"' in layout
-    assert '"/var/lib/mti/mti-state.sqlite"* "/var/lib/sni/sni-state.sqlite"*' in layout
-    assert '"/var/lib/mti/reports/.runs" "/var/lib/sni/reports/.runs"' in layout
+    assert '"/var/lib/$p_name/locks/run.lock"' in layout
+    assert '"/var/lib/$p_name/"*.sqlite*' in layout
+    assert '"/var/lib/$p_name/reports/.runs"' in layout
 
 
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     runbook = (ROOT / "docs" / "operations-runbook.md").read_text(encoding="utf-8")
     for path in (
-        "/var/lib/mbi/codex-runtime",
-        "/var/lib/mbi/runtime/config/platform.toml",
-        "/etc/mbi/mbi.env",
+        "D:/MTI_LOCAL",
+        "data/admin/jobs.sqlite",
+        "config/platform.toml",
     ):
         assert path in runbook
-    assert "Không sửa systemd unit trực tiếp" in runbook
+    assert "capability Linux kế thừa" in runbook
 
 
 def test_deploy_stops_before_backup_migration_readiness_then_start() -> None:

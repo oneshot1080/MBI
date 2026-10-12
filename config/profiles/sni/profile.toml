@@ -3,5 +3,5 @@ id = "sni"
 name = "SNI — Service Intelligence"
 domain = "Service Intelligence"
 description = "Giám sát phản ánh và khiếu nại của khách hàng về dịch vụ MB."
-enabled = true
+enabled = false
 config_version = 1

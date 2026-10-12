@@ -25,6 +25,9 @@ class ObservationFact:
     value: str
     claim_status: str
     evidence: tuple[str, ...]
+    fact_id: str | None = None
+    supersedes: str | None = None
+    retracts: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +74,8 @@ class Observation:
     content_hash: str
     features: ObservationFeatures
     canonical_summary: str | None = None
+    published_at: datetime | None = None
+    identity_shadow: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

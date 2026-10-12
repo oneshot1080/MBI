@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import subprocess
+import shutil
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +13,21 @@ from mbi_api.profile_transactions import (
     ProfileConfigTransaction,
     create_profile_config_transaction,
 )
+
+
+def test_new_local_profile_has_windows_runtime_paths(tmp_path, monkeypatch):
+    shutil.copytree(Path("config/templates/profile"), tmp_path / "config/templates/profile")
+    tx = ProfileConfigTransaction(tmp_path, {"MBI_LOCAL_WINDOWS": "1", "MBI_LOCAL_ROOT": str(tmp_path)})
+    monkeypatch.setattr(tx, "_run_git", lambda *a: "abc")
+    monkeypatch.setattr("mbi_api.profile_transactions.load_profile_config", lambda *a: SimpleNamespace(bundle_hash="hash"))
+    monkeypatch.setattr("mbi_api.profile_transactions.append_audit_event", lambda *a: None)
+    tx.create_profile("alpha", "Alpha", "Threat", "Test")
+    runtime = tomllib.loads((tmp_path / "config/profiles/alpha/runtime.toml").read_text())["runtime"]
+    assert Path(runtime["database"]) == tmp_path / "data/alpha/state.sqlite"
+    assert Path(runtime["work_directory"]) == tmp_path / "data/alpha/work"
+    providers = tomllib.loads((tmp_path / "config/profiles/alpha/providers.toml").read_text())["providers"]
+    assert Path(providers["codex"]["runtime_directory"]) == tmp_path / "data/providers/codex"
+    assert providers["telegram"]["session"] == "${ALPHA_SOURCE_SESSION}"
 
 
 def test_deactivate_profile_units_stops_active_and_disables_enabled_units(

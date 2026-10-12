@@ -410,6 +410,7 @@ class RunDigest:
         for features in observations:
             observed_ids.add(features.message_id)
             feature_observed_at = source_times.get(features.message_id, observed_at)
+            shadow_candidates = ()
             try:
                 snapshot = policies_by_message.get(features.message_id)
                 active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver
@@ -429,18 +430,32 @@ class RunDigest:
                         source_urls.get(features.message_id),
                     )
                     plan = self._combine_rule_plans(rule_plans)
+                    shadow_candidates = tuple({item.incident_id: item for rows in candidates_by_rule.values() for item in rows}.values())
                 else:
                     persisted = store.incidents.candidates(features, feature_observed_at)
                     candidates = tuple({
                         item.incident_id: item for item in (*persisted, *planned_incidents.values())
                     }.values())
-                    plan = active_resolver.resolve(
-                        features, candidates, feature_observed_at, source_urls.get(features.message_id)
-                    )
+                    shadow_candidates = candidates
+                    if candidates:
+                        plan = active_resolver.resolve(
+                            features, candidates, feature_observed_at, source_urls.get(features.message_id)
+                        )
+                        if plan.decision.kind == "new_incident":
+                            plan = _uncertain_plan(
+                                features, "no_rule_match", source_urls.get(features.message_id)
+                            )
+                    else:
+                        plan = _uncertain_plan(
+                            features, "no_rule_match", source_urls.get(features.message_id)
+                        )
             except Exception:
                 plan = _uncertain_plan(
                     features, "resolver_error", source_urls.get(features.message_id)
                 )
+            from mbi.domain.incident_quality import shadow_identity
+            shadow = shadow_identity(features, shadow_candidates)
+            plan = replace(plan, observation=replace(plan.observation, published_at=source_times.get(features.message_id), identity_shadow=shadow))
             plans.append(plan)
             if plan.incident is not None:
                 planned_incidents[plan.incident.incident_id] = plan.incident
@@ -472,8 +487,12 @@ class RunDigest:
         if not rule_plans:
             raise ValueError("matched rules produced no plans")
         all_duplicate = all(item.decision.kind == "duplicate_observation" for item in rule_plans)
-        rank = {"uncertain": 0, "authoritative_confirmation": 2,
-                "material_update": 3, "new_incident": 4}
+        rank = {
+            "uncertain": 0,
+            "new_incident": 1,
+            "authoritative_confirmation": 2,
+            "material_update": 3,
+        }
         selected = (rule_plans[0] if all_duplicate else
                     max(rule_plans, key=lambda item: rank.get(item.decision.kind, -1)))
         decision = replace(
@@ -495,25 +514,28 @@ class RunDigest:
         Replay is idempotent by message ID: a duplicate observation row keeps
         its provenance and only refreshes the stored decision.
         """
-        subplans = plan.per_rule_plans or (plan,)
-        for subplan in subplans:
-            if subplan.incident is not None:
-                if unit_of_work.incidents.get(subplan.incident.incident_id) is None:
-                    unit_of_work.incidents.create(subplan.incident)
-                else:
-                    unit_of_work.incidents.update(subplan.incident)
-            if subplan.revision is not None:
-                unit_of_work.incidents.add_revision(subplan.revision)
+        if plan.decision.incident_id is not None:
+            subplans = plan.per_rule_plans or (plan,)
+            for subplan in subplans:
+                if subplan.incident is not None:
+                    if unit_of_work.incidents.get(subplan.incident.incident_id) is None:
+                        unit_of_work.incidents.create(subplan.incident)
+                    else:
+                        unit_of_work.incidents.update(subplan.incident)
+                if subplan.revision is not None:
+                    unit_of_work.incidents.add_revision(subplan.revision)
         unit_of_work.incidents.add_observation(
             plan.decision.incident_id, plan.observation, decision=plan.decision
         )
-        for subplan in subplans:
-            if subplan.incident is not None:
-                unit_of_work.incidents.add_source(subplan.incident.incident_id, plan.observation)
+        if plan.decision.incident_id is not None:
+            subplans = plan.per_rule_plans or (plan,)
+            for subplan in subplans:
+                if subplan.incident is not None:
+                    unit_of_work.incidents.add_source(subplan.incident.incident_id, plan.observation)
         for rule_decision in plan.rule_decisions:
             unit_of_work.incidents.add_rule_decision(rule_decision, plan.observation.message_id)
             if rule_decision.incident_id is not None:
-                owner = next((item for item in subplans if any(
+                owner = next((item for item in (plan.per_rule_plans or (plan,)) if any(
                     d.rule_id == rule_decision.rule_id for d in item.rule_decisions
                 )), None)
                 if owner is not None and owner.incident is not None:

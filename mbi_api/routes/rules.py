@@ -122,6 +122,7 @@ async def get_rules_data(request: Request) -> JSONResponse:
         content = rules_file.read_text(encoding="utf-8")
         data = load_rules_doc(content)
         profile_fields = _load_profile_fields(profile_id)
+        from mbi.domain.incident_quality import rule_warnings
         return JSONResponse(
             {
                 "profile_id": profile_id,
@@ -131,6 +132,7 @@ async def get_rules_data(request: Request) -> JSONResponse:
                 "priorities": get_priorities(data),
                 "rule_schema": _rule_schema(data),
                 "profile_fields": profile_fields,
+                "warnings": rule_warnings(get_rules(data)),
             }
         )
     except Exception as exc:

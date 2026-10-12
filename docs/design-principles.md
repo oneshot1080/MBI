@@ -1,5 +1,7 @@
 # Nguyên lý và tư duy thiết kế
 
+Phạm vi: MTI_LOCAL chạy trên máy dev Windows tại `D:/MTI_LOCAL`. Mã deployment Linux còn trong repo là capability kế thừa, không phải môi trường hiện hành.
+
 Tài liệu này giải thích **vì sao** codebase được tổ chức như hiện tại. Nó không chỉ liệt kê SOLID hay pattern; mỗi mục gắn nguyên lý với quyết định cụ thể, lợi ích, giới hạn và dấu hiệu cho thấy thiết kế đang bị phá vỡ.
 
 ## 1. Ý định của người thiết kế
@@ -19,10 +21,10 @@ Vì vậy thiết kế ưu tiên theo thứ tự:
 2. **Cấu hình tập trung, fail-fast và audit được.**
 3. **Core độc lập provider.**
 4. **Thay đổi cục bộ, blast radius nhìn thấy được.**
-5. **Operation production có guardrail và rollback.**
+5. **Operations local có kiểm soát side effects và recovery.**
 6. **Tối ưu tốc độ phát triển bằng boundary rõ, không bằng bỏ validation quan trọng.**
 
-Exactly-once không khả thi khi transaction đi qua Telegram API và filesystem. Thiết kế chủ động chọn at-least-once: duplicate có thể điều tra được tốt hơn một batch bị mất vĩnh viễn.
+Exactly-once không được bảo đảm qua ranh giới Telegram API và local persistence. Thiết kế chủ động chọn at-least-once: duplicate có thể điều tra được tốt hơn một batch bị mất vĩnh viễn.
 
 ## 2. Nguyên lý “một nguồn chân lý”
 
@@ -30,14 +32,14 @@ Mỗi loại quyết định chỉ có một owner:
 
 | Quyết định | Owner |
 | --- | --- |
-| Mode, lịch, timezone | `config/service.toml` |
-| Component implementation | `config/components.toml` + `ComponentRegistry` |
-| Provider/model/secret path | `config/providers.toml` + environment allowlist |
+| Mode, lịch, timezone | `config/profiles/<id>/service.toml` |
+| Component implementation | `config/profiles/<id>/components.toml` + `ComponentRegistry` |
+| Provider/model/secret path | `config/profiles/<id>/providers.toml` + environment allowlist |
 | Rule và catalog | `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`) |
 | Thứ tự transaction batch | `RunDigest.execute()` |
 | Accounting contract | JSON schema + `application/stages.py` |
 | Dependency wiring | `composition/` |
-| Unit cần cài/enable/start | `SystemdCompiler` output |
+| Listener trong phiên Windows | `start.py` + API lifespan + `SessionRealtimeManager` |
 | Vị trí nguồn đã commit | checkpoint repository |
 | Kết quả từng run | manifest repository |
 
@@ -56,12 +58,14 @@ Clean Code ở đây không đồng nghĩa với nhiều class hoặc file ngắ
 - comment giải thích **lý do/ràng buộc**, không kể lại syntax;
 - duplication chỉ được loại khi hai đoạn thật sự chia sẻ cùng một concept.
 
-Ví dụ tốt:
+Ví dụ ordering rút gọn (các bước stage được lược bỏ):
 
 ```python
-receipt = await publisher.publish(report, report_path)
-manifests.write_manifest(delivered)
-checkpoint = checkpoints.commit(Checkpoint(messages[-1].id))
+with store.transaction() as unit:
+    # Stage mutations, run, outbox intent and checkpoint together.
+    unit.checkpoints.put(checkpoint)
+    unit.commit()
+await dispatcher.drain()
 ```
 
 Thứ tự thể hiện invariant. Tách đoạn này thành helper mơ hồ như `finish_run()` có thể làm code ngắn hơn nhưng che mất ý nghĩa transaction; đó không phải cải thiện Clean Code.
@@ -80,7 +84,7 @@ Một module/class nên có một lý do chính để thay đổi:
 | `TelegramMessageSource` | Telethon/source API thay đổi |
 | `TelegramReportPublisher` | Telegram Bot delivery thay đổi |
 | `SQLiteOperationalStore` | persistence checkpoint/incident/outbox thay đổi |
-| `SystemdCompiler` | mapping runtime config → deployment plan thay đổi |
+| `SessionRealtimeManager` | startup/retry/cancellation của profile workers thay đổi |
 | `ApplicationFactory` | cách lắp object graph thay đổi |
 
 Dấu hiệu vi phạm:
@@ -177,7 +181,7 @@ Dấu hiệu vi phạm rõ nhất là import `mbi.adapters...` từ `domain/` ho
 
 ### 5.4 Repository
 
-**Áp dụng:** checkpoint, manifest và report filesystem adapter.
+**Áp dụng:** SQLite operational checkpoint/run/incident/outbox repositories và filesystem report adapter.
 
 **Ý định:** core nói bằng operation nghiệp vụ (`commit`, `write_manifest`, `write`) thay vì JSON/path/fsync.
 
@@ -229,13 +233,13 @@ Không nhét service method hoặc client hạ tầng vào policy object; chúng
 
 Giữ trong code khi:
 
-- đó là thứ tự an toàn như delivery trước checkpoint;
+- đó là thứ tự transaction operational và drain outbox sau commit;
 - đó là security boundary như environment allowlist;
 - đó là accounting invariant;
 - nhiều lựa chọn chưa có use case thật;
-- config hoá sẽ biến lỗi compile/test thành lỗi production.
+- config hoá sẽ biến lỗi compile/test thành lỗi runtime.
 
-Ví dụ: `messages_per_batch` là config hợp lý; cho phép config đảo `commit_checkpoint_before_delivery = true` là sai thiết kế.
+Ví dụ: `messages_per_batch` là config hợp lý; cho phép tùy ý tách checkpoint khỏi transaction mutations/outbox là sai thiết kế.
 
 ## 7. Thiết kế lỗi
 
@@ -243,7 +247,7 @@ Lỗi được phân theo boundary:
 
 | Exception | Exit code | Owner xử lý đầu tiên |
 | --- | ---: | --- |
-| `ConfigError` | 10 | config/deploy |
+| `ConfigError` | 10 | config/startup |
 | `StateError` | 20 | state/lock/recovery |
 | `SourceError` | 30 | Telegram source/network |
 | `AnalysisError` | 40 | Codex/schema/output |
@@ -252,7 +256,7 @@ Lỗi được phân theo boundary:
 | lock đang giữ | 75 | operator/scheduler |
 | lỗi không phân loại | 1 | developer |
 
-Boundary adapter phải chuyển exception thư viện thành taxonomy này và redact secret. Application không bắt mọi lỗi để tiếp tục mù quáng; nó ghi manifest failure rồi fail rõ ràng để systemd/operator nhìn thấy.
+Boundary adapter phải chuyển exception thư viện thành taxonomy này và redact secret. Application không bắt mọi lỗi để tiếp tục mù quáng; nó ghi manifest failure rồi fail rõ ràng để worker status/operator nhìn thấy.
 
 ## 8. Thiết kế consistency và durability
 
@@ -261,12 +265,12 @@ Boundary adapter phải chuyển exception thư viện thành taxonomy này và 
 - là source position đã commit, không phải “ID cuối đã đọc thử”;
 - commit bình thường monotonic;
 - update có lock riêng;
-- persistence atomically replace;
+- SQLite persistence trong transaction operational; atomic replace thuộc filesystem adapter lịch sử;
 - rebase là maintenance operation rõ ràng, không phải nhánh ẩn trong commit.
 
 ### Run lock
 
-Một lock bao trùm toàn batch để timer, manual run và recovery script không cùng xử lý một checkpoint. Fail-fast thay vì chờ vô hạn giúp operator phát hiện duplicate trigger.
+Một lock bao trùm toàn batch để session realtime, manual run và recovery script không cùng xử lý một checkpoint. Fail-fast thay vì chờ vô hạn giúp operator phát hiện duplicate trigger.
 
 ### Manifest
 
@@ -274,18 +278,18 @@ Manifest là write-ahead audit trail ở mức ứng dụng. Nó không phải l
 
 ### Delivery
 
-Hai Telegram request không nằm cùng transaction với filesystem. Thứ tự durable manifest trước checkpoint giảm xác suất mất tin. `delivered_uncommitted` là trạng thái được thiết kế, không phải “file rác”.
+Telegram requests không nằm trong transaction SQLite. Operational branch commit mutations/run/outbox intent/checkpoint trước rồi drain và lưu receipts. Checkpoint không chứng minh report đã giao. `delivered_uncommitted` còn có ý nghĩa ở legacy path; không áp thứ tự của path đó lên SQLite local.
 
 ## 9. Thiết kế bảo mật
 
 - Message nguồn là untrusted evidence.
-- Prompt nằm trong package, không lấy từ source channel.
+- Prompt nằm trong profile bundle hoặc shared fallback, không lấy từ source channel.
 - Rule projection chỉ lấy từ config đã validate.
 - Codex chạy ephemeral, bỏ user config/rules, environment allowlist và sandbox read-only.
 - File input/rule/schema/result được giới hạn permission.
 - stderr bị giới hạn độ dài và redact secret.
 - Environment interpolation chỉ cho path/variable được allowlist.
-- Service chạy user riêng, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs`, `UMask=0077`.
+- Process local chạy bằng Windows user hiện tại, Console bind loopback. Các directive hardening Linux còn trong deployment code không tự áp dụng trên Windows.
 - Tài liệu và log không chứa secret hoặc message content.
 
 Không coi sandbox LLM là lớp bảo vệ duy nhất. Schema, validation, permission, state ordering và operator policy tạo defense in depth.
@@ -332,9 +336,9 @@ Nếu chưa trả lời được, ưu tiên code cụ thể, rõ ràng và dễ 
 - Adapter tự quyết định rule/priority/checkpoint.
 - Nới schema/validator để chấp nhận output thiếu ID.
 - Catch `Exception` rồi tiếp tục như thành công.
-- Commit checkpoint trước delivery hoặc trước durable manifest.
-- Sửa file SQLite vật lý `/var/lib/mti/mti-state.sqlite` hay `/var/lib/sni/sni-state.sqlite` trực tiếp bằng editor trong quy trình bình thường.
-- Sửa unit trong `/etc/systemd/system` mà không sửa config/compiler.
+- Commit checkpoint tách khỏi mutations/run/outbox intent của operational transaction.
+- Sửa SQLite trong `data/<profile>/` bằng editor hoặc xóa state để xử lý lỗi provider.
+- Dùng systemd/deploy.sh làm thao tác vận hành Windows.
 - Copy một use case cho triggered và realtime thay vì dùng chung `RunDigest`.
 - Tạo tài liệu mới để né cập nhật tài liệu owner hiện có.
 - Giữ plan/spec hoàn tất trong handbook active khiến người mới phải phân biệt bằng suy đoán.
@@ -365,10 +369,10 @@ Tốc độ phát triển quan trọng. Không cần tạo abstraction, mock ho�
 - config validation trước side effect;
 - secret isolation;
 - mutual exclusion;
-- deployment rollback;
+- code/config recovery và backup/restore state;
 - khả năng xác định mode/lịch active.
 
-Đây là ranh giới giữa “test vừa đủ” và “bỏ guardrail production”.
+Đây là ranh giới giữa “test vừa đủ” và “bỏ kiểm soát vận hành local”.
 
 ## 14. Schema-driven configuration
 

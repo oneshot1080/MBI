@@ -1,5 +1,7 @@
 # Thiết kế Profile Workspace tương đương UI Streamlit cũ
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 Ngày: 2026-09-07  
 Trạng thái: Đã được duyệt để lập kế hoạch triển khai  
 Phạm vi: Khôi phục đầy đủ năng lực quản trị profile của Streamlit cũ trên Admin Console React/API hiện tại

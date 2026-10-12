@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { api } from '../api';
 import {
   Activity,
   CheckCircle,
@@ -11,7 +12,7 @@ import {
   ShieldCheck,
   ExternalLink,
 } from 'lucide-react';
-import { Profile, TelemetryData } from '../types';
+import { Profile, RealtimeStatus, TelemetryData } from '../types';
 import { ActiveTab } from '../components/Sidebar';
 
 interface OverviewPageProps {
@@ -32,9 +33,34 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onTriggerQuickOp,
 }) => {
   const metrics = telemetry?.profile_metrics || {};
+  const [realtime, setRealtime] = useState<RealtimeStatus | null>(null);
+  const [connectionError, setConnectionError] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const status = await api.getRealtimeStatus();
+        if (alive) { setRealtime(status); setConnectionError(false); }
+      } catch { if (alive) setConnectionError(true); }
+      if (alive) timer = setTimeout(poll, 5000);
+    };
+    void poll();
+    return () => { alive = false; clearTimeout(timer); };
+  }, []);
 
   return (
     <div className="space-y-6">
+      <section aria-label="Trạng thái realtime" aria-live="polite" className="rounded-xl border border-slate-700 p-4 text-sm text-slate-200 space-y-2">
+        <h2 className="font-semibold">Realtime trong phiên Windows</h2>
+        {connectionError ? <p role="alert">Mất kết nối API; trạng thái worker chưa xác định.</p> :
+          !realtime ? <p>Đang kiểm tra…</p> : !realtime.active ? <p>API đang hoạt động · Realtime tắt</p> :
+          Object.entries(realtime.workers).map(([id, worker]) => <div key={id}>
+            <span className="font-mono">{id}</span>: {worker.status} · {worker.reason}
+            {worker.retry_at && <span> · Thử lại: {new Date(worker.retry_at).toLocaleString()}</span>}
+            {worker.error && <p className="text-amber-300 break-words">{worker.error}</p>}
+          </div>)}
+      </section>
       {/* Top Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 rounded-xl p-6 shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">

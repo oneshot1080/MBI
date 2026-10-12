@@ -580,6 +580,10 @@ export const RulesPage: React.FC<RulesPageProps> = ({
 
   return (
     <div className="space-y-6">
+      {(rulesData?.warnings || []).length > 0 && <div role="status" className="rounded-xl border border-amber-700 p-4 text-sm text-amber-200 space-y-1">
+        <h2 className="font-semibold">Cảnh báo dedup policy</h2>
+        {rulesData?.warnings?.map(warning => <p key={`${warning.rule_id}-${warning.code}`}>{warning.rule_id}: {warning.message}</p>)}
+      </div>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -914,6 +918,11 @@ export const RulesPage: React.FC<RulesPageProps> = ({
               <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold uppercase text-sky-300">{activeProfile}</span>
             </div>
             {ruleEditorError && <div className="mb-4 rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">{ruleEditorError}</div>}
+            {ruleDraft.enabled && ruleDraft.dedup.enabled && <div role="status" className="mb-4 rounded border border-amber-700 p-3 text-xs text-amber-200 space-y-1">
+              {!ruleDraft.dedup.material_fact_types.length && <p>material_fact_types rỗng có thể suppression fact mới.</p>}
+              {ruleDraft.dedup.identity_fields.length <= 1 && <p>Identity rộng có thể gom nhiều sự việc; kiểm tra mẫu trước khi lưu.</p>}
+              {ruleDraft.dedup.ttl_hours === 'unlimited' && <p>TTL vô hạn có thể gom tin nhiều năm sau vào cùng sự việc.</p>}
+            </div>}
             <form onSubmit={handleSaveRule} className="space-y-5">
               <section className="grid gap-4 rounded-lg border border-slate-800 bg-slate-950/40 p-4 md:grid-cols-2">
                 <label className="text-xs text-slate-300">Mã quy tắc <span className="text-rose-300">*</span><input required pattern="[A-Za-z0-9_-]+" disabled={ruleEditorMode === 'edit'} value={ruleDraft.id} onChange={(event) => updateDraft({ id: event.target.value })} placeholder="rule-critical-cve" className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-60" /><span className="mt-1 block text-[10px] text-slate-500">Chỉ dùng chữ, số, dấu gạch ngang hoặc gạch dưới.</span></label>

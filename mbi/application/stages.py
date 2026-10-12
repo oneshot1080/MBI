@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from typing import Protocol, TypeVar, cast
 
 from jsonschema import Draft202012Validator
 
+from mbi.application.summary_contract import SummaryContract
 from mbi.domain.incidents import ObservationFact, ObservationFeatures
 from mbi.domain.models import (
     AnalysisResult,
@@ -23,7 +25,6 @@ from mbi.domain.models import (
     SourceReference,
 )
 from mbi.errors import ValidationError
-from mbi.application.summary_contract import SummaryContract
 
 Input = TypeVar("Input", contravariant=True)
 Output = TypeVar("Output", covariant=True)
@@ -215,6 +216,12 @@ def _freeze_json(value: object) -> object:
     return value
 
 
+_JUNK_IDENTITY_VAL_RE = re.compile(r"^[:\s,;\[\]\{\}\(\)\"\'\\/]+$")
+_JUNK_IDENTITY_WORDS = frozenset({
+    "none", ":none", "unknown", "invalid", "null", "n/a", ":[]}},", ":[", "[]", "{}"
+})
+
+
 def _identity_by_rule(
     account: JsonObject, matched_rule_ids: tuple[str, ...]
 ) -> Mapping[str, Mapping[str, str]]:
@@ -225,11 +232,19 @@ def _identity_by_rule(
     for rule_id, identity in raw.items():
         if not isinstance(rule_id, str) or rule_id not in matched_rule_ids or not isinstance(identity, Mapping):
             continue
-        values: dict[str, str] = {
-            key: value.strip()
-            for key, value in identity.items()
-            if isinstance(key, str) and isinstance(value, str) and value.strip()
-        }
+        values: dict[str, str] = {}
+        for key, value in identity.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            k_clean = key.strip()
+            v_clean = value.strip()
+            if not k_clean or not v_clean or len(v_clean) < 2:
+                continue
+            if _JUNK_IDENTITY_VAL_RE.match(v_clean) or v_clean.lower() in _JUNK_IDENTITY_WORDS:
+                continue
+            if any(bad in k_clean for bad in (",", ":[", ":none", ":[]", "]}}")):
+                continue
+            values[k_clean] = v_clean
         if values:
             result[rule_id] = values
     return result
@@ -244,6 +259,9 @@ def _observation_fact(value: JsonObject) -> ObservationFact:
         value=_string(value, "value"),
         claim_status=_string(value, "claim_status"),
         evidence=evidence,
+        fact_id=_optional_string(value, "fact_id"),
+        supersedes=_optional_string(value, "supersedes"),
+        retracts=_optional_string(value, "retracts"),
     )
 
 

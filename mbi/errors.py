@@ -27,3 +27,7 @@ class DeliveryError(DigestError):
 
 class StateError(DigestError):
     """Raised when persisted run state is invalid."""
+
+
+class CheckpointNotInitialized(StateError):
+    """No checkpoint exists; safe to request an explicit bootstrap."""

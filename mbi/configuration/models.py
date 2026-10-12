@@ -98,6 +98,13 @@ class CodexProviderConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class AgyProviderConfig:
+    binary: Path
+    model: str = "gemini-3.8-flash-high"
+    reasoning_effort: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProvidersConfig:
     telegram: TelegramProviderConfig
     codex: CodexProviderConfig
@@ -219,6 +226,7 @@ class ProfileConfig:
 
 
 __all__ = [
+    "AgyProviderConfig",
     "CodexProviderConfig",
     "ComponentConfig",
     "DispatchPolicy",

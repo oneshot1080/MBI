@@ -139,6 +139,14 @@ async def test_health_check(client: AsgiClient) -> None:
     assert data["status"] == "ok"
     assert data["service"] == "mbi-admin-api"
 
+@pytest.mark.asyncio
+async def test_realtime_status_endpoint(client: AsgiClient) -> None:
+    response = await client.get("/api/realtime/status")
+    assert response.status_code == 200
+    data = response.json()
+    assert "active" in data
+    assert "workers" in data
+
 
 @pytest.mark.asyncio
 async def test_operations_specs(client: AsgiClient) -> None:
@@ -271,10 +279,10 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
     assert mti["runtime_state"] in {"active", "inactive", "unknown"}
     assert mti["deployment_state"] in {"applied", "pending", "unknown"}
     assert mti["mode"] == "realtime"
-    assert mti["analyzer"]["vendor"] == "codex"
-    assert mti["analyzer"]["model"] == "gpt-5.6-luna"
+    assert mti["analyzer"]["vendor"] in {"codex", "agy"}
+    assert mti["analyzer"]["model"] in {"gpt-5.6-luna", "gemini-3.8-flash-high"}
     assert mti["schedule"]["trigger_interval_minutes"] == 60
-    assert mti["runtime"]["database"] == "/var/lib/mti-state.sqlite"
+    assert Path(mti["runtime"]["database"]).name == "mti-state.sqlite"
     assert "effective_source_channel" in mti["metrics"]
 
     # Cannot delete profile without confirmation
@@ -803,6 +811,7 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(
     cards = [card(index, f"2026-09-09T{index:02}:00:00Z") for index in range(13)]
     cards.append(card(99, "2026-09-08T23:00:00Z"))
     monkeypatch.setattr("mbi_api.routes.incidents.load_incident_cards", lambda **_kwargs: cards)
+    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _: None)
 
     first = await client.get(
         "/api/profiles/mti/incidents",
@@ -831,6 +840,7 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(
 
 @pytest.mark.asyncio
 async def test_incidents_endpoint_sorts_by_latest_when_requested(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _: None)
     def card(incident_id: str, severity: str, timestamp: str) -> IncidentCard:
         return IncidentCard(
             incident_id=incident_id, matched_rules=(), severity=severity,
@@ -1048,3 +1058,21 @@ def test_execute_operation_timeout(tmp_path: Path) -> None:
         )
     assert exit_code == 1
     assert log_output == "Execution timed out after 600s"
+
+
+@pytest.mark.asyncio
+async def test_incident_api_merge_and_split_validation(client: AsgiClient) -> None:
+    # Validation failure: missing merge_ids
+    res = await client.post("/api/profiles/mti/incidents/merge", json={"canonical_id": "inc-1"})
+    assert res.status_code == 400
+    assert "required" in res.json().get("error", "")
+
+    # Validation failure: missing observation_ids
+    res = await client.post("/api/profiles/mti/incidents/split", json={"incident_id": "inc-1"})
+    assert res.status_code == 400
+    assert "required" in res.json().get("error", "")
+
+    # Not found on nonexistent incident detail
+    res = await client.get("/api/profiles/mti/incidents/nonexistent-inc-12345")
+    assert res.status_code == 404
+

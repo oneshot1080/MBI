@@ -46,9 +46,9 @@ def _populate_test_sqlite(db_path: Path, checkpoint_id: int, incident_count: int
         for i in range(incident_count):
             inc_id = f"inc-{i}"
             conn.execute(
-                "INSERT INTO incidents(incident_id, event_type, first_seen_at, last_seen_at, identity_json, current_facts_json) "
-                "VALUES(?, ?, ?, ?, ?, ?)",
-                (inc_id, "leak", "2026-09-01T00:00:00Z", "2026-09-01T01:00:00Z", "{}", "[]"),
+                "INSERT INTO incidents(incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json) "
+                "VALUES(?, ?, ?, ?, ?)",
+                (inc_id, "2026-09-01T00:00:00Z", "2026-09-01T01:00:00Z", "{}", "[]"),
             )
             conn.execute(
                 "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) "

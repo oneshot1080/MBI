@@ -1,3 +1,39 @@
+export interface RealtimeStatus {
+  active: boolean;
+  workers: Record<string, {
+    status: string; error: string | null; reason: string;
+    last_error_at: string | null; retry_at: string | null;
+  }>;
+}
+
+export interface IncidentFact { type: string; value: string; claim_status?: string; evidence?: string[]; fact_id?: string; supersedes?: string; retracts?: string; status?: string }
+export interface IncidentObservation {
+  message_id: number; decision: string; canonical_url: string | null; canonical_summary: string | null;
+  features: Record<string, unknown>; reason_codes: string[]; candidate_ids: string[];
+  identity_confidence: number | null; material_fact_types: string[]; matched_rule_ids: string[];
+  event_time: string | null; published_at: string | null; ingested_at: string | null;
+  identity_shadow?: { mode?: string; reason?: string; decision?: string; typed_identities?: { type: string; value: string }[] };
+}
+export interface IncidentDetail {
+  incident_id: string; first_seen_at: string; last_seen_at: string;
+  identity_keys: string[]; current_facts: IncidentFact[]; observations: IncidentObservation[];
+  revisions: { revision_id: string; observed_at: string; material_facts: IncidentFact[]; source_message_id: number }[];
+  sources: { message_id: number; canonical_url: string | null; source_role: string }[];
+  timeline: Record<string, unknown>[];
+  fact_history?: IncidentFact[];
+  read_state?: { sequence: number; read_sequence: number; unread: boolean };
+}
+
+export interface IncidentOperationPreview {
+  kind: string; args: Record<string, unknown>; version: string;
+  counts: Record<string, number>; incident_ids: string[]; observations: number[]; warning: string;
+}
+export interface IncidentReviewItem {
+  message_id: number; incident_id: string | null; decision: string; reasons: string[];
+  audit: { candidate_ids?: string[]; canonical_url?: string; canonical_summary?: string };
+  features: Record<string, unknown>; version: string;
+}
+
 export interface ProfileRuntimeStatus {
   service_mode?: string;
   systemd_units?: string[];
@@ -226,6 +262,8 @@ export interface ScheduledOperation {
 }
 
 export interface IncidentCard {
+  unread?: boolean;
+  change_sequence?: number;
   incident_id: string;
   matched_rules: { id: string; description: string; priority: string }[];
   severity: string;
@@ -234,6 +272,7 @@ export interface IncidentCard {
   observation_count: number;
   revision_count: number;
   threat_actor: string | null;
+  malware?: string[];
   targets: string[];
   cves: string[];
   affected_products: string[];
@@ -246,6 +285,7 @@ export interface IncidentCard {
 }
 
 export interface IncidentQuery {
+  unread?: boolean;
   search?: string;
   severity?: string;
   from?: string;
@@ -303,6 +343,7 @@ export interface RuleMutationResult {
 }
 
 export interface RulesData {
+  warnings?: { rule_id: string; code: string; message: string }[];
   profile_id: string;
   file_path: string;
   rules: RuleEntry[];

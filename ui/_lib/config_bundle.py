@@ -699,7 +699,13 @@ def get_bundle_file_doc(name: str, content: str | None = None) -> dict[str, Any]
 
 
 _DEFAULT_STATE_ROOT = (
-    Path("/var/lib/mbi") if Path("/var/lib/mbi").is_dir() else Path("/var/lib/mti-digest")
+    Path("/var/lib/mbi")
+    if Path("/var/lib/mbi").is_dir()
+    else (
+        Path(__file__).resolve().parents[2] / "data"
+        if (Path(__file__).resolve().parents[2] / "data").is_dir() or os.name == "nt"
+        else Path("/var/lib/mti-digest")
+    )
 )
 _STATE_DIR_ENV = "MTI_STATE_DIR"
 _CONFIG_ENVIRONMENT_NAMES = (
@@ -809,6 +815,20 @@ def resolve_profile_database(
 
     env = os.environ if environ is None else environ
 
+    raw_sdir = env.get("MBI_STATE_DIR") or env.get(_STATE_DIR_ENV)
+    sdir_override = state_dir or (Path(raw_sdir.strip()) if raw_sdir and raw_sdir.strip() else None)
+    if sdir_override is not None:
+        local_candidates = [
+            sdir_override / profile_id / f"{profile_id}-state.sqlite",
+            sdir_override / f"{profile_id}-state.sqlite",
+            sdir_override / profile_id / "mti-state.sqlite",
+            sdir_override / "mti-state.sqlite" if profile_id == "mti" else None,
+        ]
+        found_local = next((p for p in local_candidates if p is not None and p.is_file()), None)
+        if found_local is not None:
+            return found_local
+        return None
+
     # 1. Inspect profile runtime.toml
     configured_root = env.get("MBI_CONFIG_ROOT", "").strip()
     candidate_dirs = [Path(configured_root)] if configured_root else []
@@ -857,6 +877,19 @@ def resolve_profile_reports_dir(
     import os
 
     env = os.environ if environ is None else environ
+
+    # Check explicit state_dir or MBI_STATE_DIR first if provided
+    sdir_override = state_dir or (Path(env["MBI_STATE_DIR"]) if env.get("MBI_STATE_DIR") else None)
+    if sdir_override is not None:
+        local_candidates = [
+            sdir_override / profile_id / f"{profile_id}-state.sqlite",
+            sdir_override / f"{profile_id}-state.sqlite",
+            sdir_override / profile_id / "mti-state.sqlite",
+            sdir_override / "mti-state.sqlite" if profile_id == "mti" else None,
+        ]
+        found_local = next((p for p in local_candidates if p is not None and p.is_file()), None)
+        if found_local is not None:
+            return found_local
 
     # 1. Inspect profile runtime.toml
     configured_root = env.get("MBI_CONFIG_ROOT", "").strip()

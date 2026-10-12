@@ -47,6 +47,15 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  async incidentWorkflow<T>(profileId: string, suffix: string, payload?: unknown): Promise<T> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<T>(`${API_BASE}/profiles/${pid}/incidents/${suffix}`, payload === undefined ? {} : {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+  },
+  async getRealtimeStatus(): Promise<import('./types').RealtimeStatus> {
+    return fetchJson<import('./types').RealtimeStatus>(`${API_BASE}/realtime/status`);
+  },
   // Profiles
   async getProfiles(): Promise<Profile[]> {
     const data = await fetchJson<{ profiles: Profile[] }>(`${API_BASE}/profiles`);
@@ -193,7 +202,7 @@ export const api = {
     const pid = requireProfileId(profileId);
     const params = new URLSearchParams();
     Object.entries(query).forEach(([key, value]) => {
-      if (value) params.append(key, value);
+      if (value) params.append(key, String(value));
     });
     return fetchJson<IncidentPage>(`${API_BASE}/profiles/${pid}/incidents?${params}`);
   },
@@ -354,5 +363,27 @@ export const api = {
     return fetchJson<{ path: string; title: string; content: string }>(
       `${API_BASE}/docs/file?path=${encodeURIComponent(path)}`
     );
+  },
+
+  // Incidents Management
+  async getIncidentDetail(profileId: string, incidentId: string): Promise<import('./types').IncidentDetail> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<import('./types').IncidentDetail>(`${API_BASE}/profiles/${pid}/incidents/${encodeURIComponent(incidentId)}`);
+  },
+
+  async mergeIncidents(profileId: string, canonicalId: string, mergeIds: string[]): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<any>(`${API_BASE}/profiles/${pid}/incidents/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ canonical_id: canonicalId, merge_ids: mergeIds }),
+    });
+  },
+
+  async splitIncident(profileId: string, incidentId: string, observationIds: number[], newIncidentId?: string): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<any>(`${API_BASE}/profiles/${pid}/incidents/split`, {
+      method: 'POST',
+      body: JSON.stringify({ incident_id: incidentId, observation_ids: observationIds, new_incident_id: newIncidentId }),
+    });
   },
 };

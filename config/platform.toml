@@ -1,4 +1,4 @@
 [platform]
-runtime_directory = "/var/lib/mbi/runtime"
-provider_directory = "/var/lib/mbi/providers"
-admin_database = "/var/lib/mbi/admin/jobs.sqlite"
+runtime_directory = "data"
+provider_directory = "data"
+admin_database = "data/admin/jobs.sqlite"

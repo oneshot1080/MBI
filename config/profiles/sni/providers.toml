@@ -31,3 +31,14 @@ model = "gpt-5.6-luna"
 
 # @doc: Mức reasoning effort của model ('low', 'medium', 'high'); bỏ trống để dùng mặc định của Codex.
 reasoning_effort = "high"
+
+[providers.agy]
+# @doc: Đường dẫn tới file thực thi nhị phân của Agy CLI runner (mặc định 'agy' hoặc đường dẫn cụ thể).
+binary = "agy"
+
+# @doc: Tên mô hình AI được chỉ định sử dụng để phân tích tin tức (ví dụ: 'gemini-3.8-flash-high', 'claude-sonnet-4-6').
+model = "gemini-3.8-flash-high"
+
+# @doc: Mức reasoning effort của model ('low', 'medium', 'high', 'max'); bỏ trống để dùng mặc định của Agy.
+reasoning_effort = "high"
+

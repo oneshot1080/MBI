@@ -1,5 +1,7 @@
 # Học tập và mở rộng hệ thống
 
+Phạm vi: máy dev Windows `D:/MTI_LOCAL`, session realtime và database local. Mục systemd chỉ giải thích capability Linux kế thừa.
+
 Tài liệu này vừa là giáo trình nhập môn cho người mới, vừa là playbook thay đổi codebase. Mục tiêu không phải học thuộc tên pattern mà là biết **đặt thay đổi vào đúng boundary, bảo vệ đúng invariant và chỉ chạy lượng test tương xứng với rủi ro**.
 
 ## 1. Kết quả học tập
@@ -13,7 +15,7 @@ Sau khi hoàn thành lộ trình, một developer phải có thể:
 - nhận ra vi phạm SRP, ISP, DIP và LSP trong code thực;
 - chọn Strategy, Adapter, Repository, Factory/Registry, Decorator hoặc State Machine đúng lúc;
 - thay rule/config/LLM contract theo đúng thứ tự;
-- xác định test tối thiểu cần chạy và bằng chứng production cần thu.
+- xác định test tối thiểu cần chạy và bằng chứng runtime local cần thu.
 
 ## 2. Lộ trình đọc code cho người mới
 
@@ -30,7 +32,7 @@ Không đọc repository theo thứ tự alphabet. Đọc từ abstraction cao x
 Câu hỏi tự kiểm tra:
 
 - Checkpoint biểu diễn gì?
-- Vì sao manifest `delivered` được ghi trước checkpoint?
+- Vì sao SQLite commit outbox intent/checkpoint trước drain, và vì sao checkpoint không chứng minh delivery?
 - Khi không có message, trạng thái nào được tạo?
 - Dry-run khác run thật ở bước nào?
 
@@ -51,7 +53,7 @@ Câu hỏi:
 
 ### Buổi 3: hiểu composition và config
 
-1. `config/production.toml` và từng include.
+1. `config/platform.toml` và bundle `config/profiles/<id>/`.
 2. `configuration/models.py`.
 3. `configuration/loader.py`.
 4. `composition/registry.py`.
@@ -66,16 +68,16 @@ Câu hỏi:
 
 ### Buổi 4: hiểu vận hành
 
-1. `runtime/triggered.py` và `runtime/realtime.py`.
-2. `deployment/systemd_compiler.py`.
-3. `cli.py`.
-4. `deploy.sh`.
-5. `docs/control-and-activation.md` và runbook.
+1. `start.py`, `Start-MBI.ps1` và `mbi/local_runtime.py`.
+2. `mbi_api/app.py` và `mbi/runtime/session_realtime.py`.
+3. `runtime/realtime.py`, `runtime/triggered.py` và `cli.py`.
+4. Job store/executor và profile runtime config.
+5. `docs/control-and-activation.md` và runbook Windows.
 
 Câu hỏi:
 
-- Scheduler nằm ở Python hay systemd?
-- Deploy loại bỏ unit mode cũ bằng cách nào?
+- Session workers bắt đầu/dừng ở đâu?
+- Vì sao manual-only không chứng minh realtime đã tắt?
 - Config mới có hiệu lực khi nào?
 
 ## 3. Cách dùng GitNexus khi học hoặc sửa
@@ -108,7 +110,7 @@ Một function thuần như `chunk_messages()` dễ kiểm tra bằng input/outp
 Comment tốt:
 
 ```python
-# Delivery precedes checkpoint so a crash may duplicate but cannot silently lose the batch.
+# Persist the delivery intent with checkpoint before draining the committed outbox.
 ```
 
 Comment kém:
@@ -212,7 +214,7 @@ Với config-only: config → validation/compile test → docs.
 
 ### Bước 7: activation plan
 
-Ghi rõ: deploy lúc nào, batch nào dùng behavior mới, probe/dry-run có cần không, checkpoint có thể đổi không, rollback bằng commit hay state backup.
+Ghi rõ: restart/apply config lúc nào, batch nào dùng behavior mới, probe/dry-run có cần không, checkpoint có thể đổi không, rollback bằng commit hay state backup.
 
 ## 8. Recipe: thêm hoặc sửa rule
 
@@ -244,7 +246,7 @@ uv run pytest tests/test_configuration.py tests/application/test_analysis_pipeli
 
 ### Activation
 
-Deploy config; rule mới áp dụng từ batch triggered kế tiếp. Không cần reset checkpoint trừ khi có quyết định replay tin cũ.
+Lưu rule trong bundle local; áp dụng khi policy được nạp lại hoặc restart phiên. Không cần reset checkpoint trừ khi có quyết định replay tin cũ.
 
 ## 9. Recipe: thêm catalog hoặc priority
 
@@ -263,11 +265,11 @@ Không đưa danh sách catalog vào prompt hard-code; policy projection phải 
 
 Nếu chỉ đổi model cùng Codex CLI:
 
-1. sửa `config/providers.toml` tại `providers.codex.model`;
+1. sửa `config/profiles/<id>/providers.toml` tại `providers.codex.model`;
 2. chạy config test;
-3. validate readiness bằng service context;
+3. validate readiness bằng Windows user/context local;
 4. chạy recent sample hoặc dry-run có expected accounting;
-5. deploy giữa hai batch.
+5. restart phiên ở thời điểm không có writer đang xử lý.
 
 Không cần tạo analyzer mới chỉ vì đổi model string. Cần analyzer mới khi invocation/auth/protocol/output mapping khác Codex CLI contract.
 
@@ -389,16 +391,9 @@ Không ghép upload/publish vào store; publisher là boundary riêng.
 
 ## 17. Recipe: thêm state store
 
-State store phải cung cấp cả checkpoint và manifest repositories.
+Adapter thay thế SQLite operational cần giữ ports/repository và Unit of Work cho checkpoint, run, incident, policy snapshot và outbox; không chỉ checkpoint/manifest kiểu filesystem cũ. Giữ monotonic commit, explicit rebase, lock và atomic transaction. Register builder, chọn components.state_store, chạy operational-store contract/rollback/receipt tests và thiết kế migration/backup trước khi chuyển local data.
 
-1. Implement `StateRepositories` trong adapter mới.
-2. Giữ monotonic commit, explicit rebase, mutual exclusion và durability semantic.
-3. Register `state_stores` builder.
-4. Chọn `components.state_store`.
-5. Chạy cùng contract suite với filesystem adapter.
-6. Thiết kế migration và rollback trước khi production chuyển.
-
-Database transaction có thể cải thiện atomicity nội bộ nhưng không tạo exactly-once với Telegram; delivery ordering vẫn giữ.
+Transaction nội bộ không bảo đảm exactly-once qua Telegram. Delivery drain chỉ xử lý intent đã commit; receipts lưu riêng.
 
 ## 18. Recipe: thêm pipeline stage
 
@@ -431,28 +426,15 @@ Không cho phép config tuỳ ý sắp xếp stage nếu các stage có precondi
 
 1. thêm table/file TOML có đúng một top-level table;
 2. thêm responsibility vào loader allowset và `ProductionConfig`;
-3. thêm include vào `production.toml`;
+3. thêm responsibility vào bundle/profile manifest và loader tương ứng;
 4. cập nhật hash/config tests;
 5. cập nhật tree và source-of-truth table trong docs.
 
-Không dùng fallback im lặng cho field production bắt buộc. Migration có thể có default tạm nhưng phải có removal plan rõ.
+Không dùng fallback im lặng cho field runtime bắt buộc. Migration có thể có default tạm nhưng phải có removal plan rõ.
 
 ## 20. Recipe: đổi lịch hoặc interval
 
-1. sửa `config/service.toml`;
-2. validate cross-field: positive interval, valid time range, active days/timezone;
-3. compile deployment vào thư mục rỗng;
-4. đọc toàn bộ `OnCalendar` output, đếm mốc đầu/cuối;
-5. chạy deployment compiler tests;
-6. cập nhật README/control/runbook nếu đây là production schedule mới;
-7. deploy khi service inactive;
-8. xác nhận next trigger sau deploy.
-
-```bash
-uv run pytest tests/test_configuration.py tests/deployment/test_systemd_compiler.py tests/test_cli.py -q
-```
-
-Schedule mới có hiệu lực ở timer plan sau deploy; batch đang chạy không hot-reload.
+Sửa `config/profiles/<id>/service.toml`, validate interval/timezone/active days và chạy config/runtime/dispatch tests. Session Windows dùng dispatch policy bên trong Python, không cài timer từ service.trigger. Restart phiên để áp dụng runtime/provider config chắc chắn; các analysis policies có thể load theo chunk. Cập nhật README/control khi thay đổi mặc định local. Không dùng compile/systemctl làm bằng chứng listener Windows khỏe.
 
 ## 21. Recipe: thêm dispatch policy
 
@@ -464,26 +446,13 @@ Chỉ dùng cho realtime capability.
 4. mở rộng config literal/validation;
 5. test concurrency, flush rỗng, duplicate và discard-through;
 6. test runtime shutdown/reconnect;
-7. cập nhật control doc nếu policy được phép chọn production.
+7. cập nhật control doc nếu policy được phép chọn trong runtime local.
 
 Policy không tự publish hoặc commit checkpoint; nó chỉ quyết định message nào được release cho `RunDigest`.
 
 ## 22. Recipe: thêm runtime mode
 
-Đây là thay đổi lớn vì chạm lifecycle và deployment topology.
-
-1. định nghĩa semantic mode và state transitions;
-2. implement `RuntimeStrategy` trong `runtime/`;
-3. tái dùng `RunDigest` thay vì copy transaction;
-4. mở rộng `RuntimeMode` và loader validation;
-5. nối operation trong `Application`/CLI;
-6. thêm branch pure trong `SystemdCompiler`;
-7. đưa mọi unit mode cũ/mới vào managed set để switch sạch;
-8. test strategy, compiler plan, deploy rollback và graceful stop;
-9. cập nhật architecture, control và runbook;
-10. dry-run/staging rồi mới chuyển production.
-
-Không triển khai mode mới bằng shell loop hoặc cron riêng ngoài compiler; như vậy sẽ tạo hai nguồn kích hoạt.
+Định nghĩa lifecycle/state transitions; implement RuntimeStrategy và tái dùng RunDigest. Mở rộng typed config/validation, CLI và session-manager wiring nếu cần. Test catch-up, retry, cancellation, shutdown và checkpoint/outbox consistency. Cập nhật Windows startup/control/runbook. Compiler Linux chỉ cần đổi nếu chủ động mở rộng capability Linux; không phải prerequisite cho phiên dev.
 
 ## 23. Recipe: thêm CLI command
 
@@ -499,16 +468,7 @@ Output mặc định ngắn, không in secret/message. Machine-readable output c
 
 ## 24. Recipe: thay đổi systemd/deployment
 
-1. sửa `DeploymentPaths` hoặc `SystemdCompiler`, không sửa unit active;
-2. đảm bảo compiler deterministic;
-3. cập nhật `MANAGED_UNITS`, desired/enable/start plan;
-4. test content hardening, calendar và topology;
-5. test deploy transaction/rollback;
-6. compile vào thư mục rỗng và chạy `systemd-analyze verify` trên Linux;
-7. cập nhật control/runbook;
-8. deploy và xác nhận systemctl.
-
-Các directive bảo vệ mặc định (`User`, `Group`, `UMask`, `NoNewPrivileges`, `ProtectSystem`, `ProtectHome`, timeout, read-write path) không được bỏ nếu không có threat/risk review.
+Đây là capability Linux kế thừa, ngoài runtime Windows. Nếu cần duy trì compatibility, sửa compiler/DeploymentPaths và test deterministic unit/rollback behavior; verification systemd chỉ có ý nghĩa trên Linux. Không cài/chạy deploy.sh để xác minh local. Đối với Windows startup, sửa đúng launcher/local_runtime/session manager và tests liên quan sau impact.
 
 ## 25. Recipe: thêm retry, logging hoặc metrics
 
@@ -521,7 +481,7 @@ Các directive bảo vệ mặc định (`User`, `Group`, `UMask`, `NoNewPrivile
 5. register/wrap tại composition boundary;
 6. test số lần gọi, terminal error và cancellation.
 
-Không retry toàn `RunDigest` bên trong process sau partial delivery. Retry transport phải biết receipt/partial state; systemd retry batch có thể tạo duplicate theo at-least-once.
+Không retry toàn `RunDigest` bên trong process sau partial delivery. Retry transport phải biết receipt/partial state; manual retry hoặc listener reconnect cần đối chiếu receipts/outbox.
 
 ## 26. Recipe: thay đổi state schema
 
@@ -538,36 +498,21 @@ Không migration ngầm trong getter nếu nó có thể thay đổi state mà o
 
 ## 27. Recipe: thêm provider secret
 
-1. thêm placeholder `${MTI_*}` trong đúng provider table;
-2. thêm exact path → variable mapping vào `_ENV_ALLOWLIST`;
-3. thêm typed validation và không log value;
-4. cập nhật `/etc/mbi/mbi.env` qua vận hành, owner root/group service/mode 0640;
-5. thêm redaction nếu secret có thể xuất hiện trong stderr/response;
-6. validate bằng service account;
-7. cập nhật runbook rotation.
-
-Không cho interpolation ở path tuỳ ý và không truyền toàn environment cho child process.
+Thêm placeholder đúng provider table và exact allowlist mapping; typed validation/redaction không log value. Cập nhật `.env.example` với giá trị rỗng nếu phù hợp; điền `.env` trên máy, không commit. Restart process để dotenv/provider mới có hiệu lực. Kiểm tra bằng profile local và không truyền toàn environment cho subprocess ngoài allowlist.
 
 ## 28. Recipe: đổi retention
 
-1. sửa `config/retention.toml`;
+1. sửa `config/profiles/<id>/retention.toml`;
 2. kiểm tra positive days;
 3. test prune chỉ xóa report thuộc phạm vi adapter, không xóa `.runs`, state hoặc file ngoài directory;
 4. xem dung lượng hiện tại;
-5. deploy từ batch kế tiếp.
+5. áp dụng ở lượt config load thích hợp hoặc restart.
 
 Retention là policy artifact, không áp dụng cho checkpoint/manifest nếu chưa có thiết kế audit retention riêng.
 
 ## 29. Recipe: đổi Telegram destination
 
-1. rotate `MTI_DESTINATION_CHAT` trong env file; không commit ID;
-2. xác nhận type integer và bot có quyền;
-3. chạy `deploy.sh check`;
-4. chạy `probe-delivery` và xác nhận summary + attachment ở destination mới;
-5. xác nhận checkpoint không đổi;
-6. start/giữ timer cho batch kế tiếp.
-
-Không dùng batch thật làm probe đầu tiên.
+Cập nhật biến destination của đúng profile trong `.env`, giữ giá trị ngoài Git. Đối chiếu type/quyền bot, restart process nếu cần, rồi chỉ chạy probe-delivery khi đã chủ động muốn gửi kiểm tra. Xác nhận receipt/checkpoint; không dùng run thật làm probe đầu tiên. Không có timer server cần bật lại trên Windows.
 
 ## 30. Recipe: thêm artifact stage
 
@@ -580,7 +525,7 @@ Không dùng batch thật làm probe đầu tiên.
 
 ## 30b. Recipe: thêm một kênh giám sát mới (Profile Abstraction & Multi-Channel)
 
-Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi`, `cloud`) mà **không cần sửa mã nguồn**, tuân thủ nguyên tắc Open/Closed Principle.
+Bundle discovery hỗ trợ thêm profile bằng cấu hình. Windows local setup/readiness hiện chỉ biết ba profile mặc định; tạo profile mới cần kiểm tra paths/session/provider riêng.
 
 ### Cách 1: Thao tác tự động qua Admin Console (Khuyến nghị)
 1. Truy cập trang **Overview** hoặc **Config** trên MBI Admin Console.
@@ -594,10 +539,10 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
    - `runtime.toml`: Khai báo database/work/report directory riêng:
      ```toml
      [runtime]
-     database = "/var/lib/<new_id>/<new_id>-state.sqlite"
-     work_directory = "/var/lib/<new_id>/work"
-     report_directory = "/var/lib/<new_id>/reports"
-     lock_directory = "/var/lib/<new_id>/locks"
+     database = "D:/MTI_LOCAL/data/<new_id>/<new_id>-state.sqlite"
+     work_directory = "D:/MTI_LOCAL/data/<new_id>/work"
+     report_directory = "D:/MTI_LOCAL/data/<new_id>/reports"
+     lock_directory = "D:/MTI_LOCAL/data/<new_id>/locks"
      ```
    - `providers.toml`: Khai báo nguồn đọc Telegram, nhóm chat đích và LLM model/binary cho kênh.
    - `rules.toml`: Định nghĩa danh mục quy tắc, trọng số ưu tiên và từ khóa domain riêng.
@@ -609,59 +554,15 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
 2. Khởi tạo checkpoint ban đầu: `python -m mbi bootstrap --profile <new_id>`
 3. Chạy thử dry-run: `python -m mbi run --profile <new_id> --dry-run`
 4. Quản trị qua UI: Admin Console tự động hiển thị kênh mới trong Profile Selector.
-5. Kích hoạt định kỳ: Kích hoạt độc lập qua `sudo ./deploy.sh activate-profile <new_id>`.
+5. Kiểm tra runtime paths Windows (CRUD còn defaults Linux), chuẩn bị session và enable metadata; chọn profile trong MBI_REALTIME_PROFILES rồi restart phiên. Local setup/readiness tự động chỉ biết ba profile mặc định.
 
 ## 30c. Recipe: Kiến trúc Fullstack Decoupled (Starlette ASGI API + React SPA)
 
-Để giải quyết triệt để vấn đề mất trạng thái khi chuyển tab hoặc reload trang khiến các tiến trình vận hành dài bị gián đoạn hoặc mất dấu log, MBI sử dụng kiến trúc **Decoupled SPA + Async API**:
+Starlette/uvicorn API chạy loopback 8501 và phục vụ React/TypeScript/Vite dist. APIs gồm profiles/config/rules/incidents/operations/jobs/telemetry/docs/reports. Job store tại `data/admin/jobs.sqlite`; reload browser không hủy job, nhưng tắt Python backend có thể ngắt việc đang chạy.
 
-### 1. Kiến trúc tổng thể
-- **Backend API (`mbi_api/`)**: Dựng trên `Starlette` và `uvicorn` siêu nhẹ (<30MB RAM trên Snapdragon 625 `qcom-msm8953`), cung cấp REST API cho toàn bộ chức năng quản trị:
-  - `/api/operations`: Quản lý danh mục operation và kích hoạt chạy nền out-of-band.
-  - `/api/profiles`: Quản lý channel profiles (liệt kê, thêm mới, sửa, xóa profile).
-  - `/api/telemetry`: Thu thập checkpoint offset, rule counts, database size, channel health.
-  - `/api/incidents`: Tra cứu incident registry, filter theo severity, CVE, từ khóa và render Telegram link trực tiếp.
-  - `/api/rules`: Đọc/ghi catalog rules (bật/tắt rule tức thời, sửa raw TOML).
-  - `/api/reports`: Cào bài viết web, gọi AI LLM draft báo cáo kỹ thuật và render file `.docx` trả về client.
-  - `/api/config`: Duyệt cây cấu hình và chỉnh sửa file cấu hình profile.
-  - `/api/docs`: Đọc tài liệu hệ thống dạng Markdown trực tiếp trong console.
-- **Persistent Job Store (`mbi_api/job_store.py`)**:
-  - Lưu trữ trạng thái tiến trình độc lập vào `jobs.sqlite` (`/var/lib/mbi/jobs.sqlite` hoặc local `.state/jobs.sqlite`), tách biệt hoàn toàn khỏi operational store.
-  - Thực thi qua Thread Pool nền (`ThreadPoolExecutor`). Khi operator bấm chạy lệnh, đóng tab, reload trang hoặc mất kết nối mạng, tiến trình vẫn chạy bình thường trên server. Khi mở lại, trạng thái và toàn bộ stdout/stderr logs vẫn được bảo toàn nguyên vẹn.
-- **Frontend SPA (`ui/frontend/`)**:
-  - React 18 + TypeScript + Vite + TailwindCSS + Lucide Icons.
-  - Tối ưu cho thiết bị nhúng: Biên dịch thành bundle tĩnh nhẹ (~250KB uncompressed, ~70KB gzipped) tại `ui/frontend/dist/`.
-  - Server Starlette phục vụ trực tiếp `ui/frontend/dist/` qua `StaticFiles` với fallback về `index.html` cho client routing. Thiết bị production (Snapdragon 625) **không cần cài đặt Node.js hay NPM**, chỉ cần Python runtime chạy `uvicorn`.
+Operations specs thuộc `ui/_lib/operations.py`; executor/routes chọn vector cố định theo profile. Không thêm command template tùy ý từ frontend. Session worker lifecycle thuộc API lifespan và SessionRealtimeManager, tách khỏi job store.
 
-### 2. Cách thêm một Operation mới vào hệ thống
-1. Mở `mbi_api/routes/operations.py`.
-2. Khai báo thêm spec trong `OPERATION_SPECS`:
-   ```python
-   OperationSpec(
-       id="custom-action",
-       name="Tên hành động",
-       description="Mô tả công việc thực hiện",
-       area="Runtime / Maintenance / ...",
-       risk="safe" | "destructive",
-       command_template=["python", "-m", "mbi", "custom-subcommand", "--profile", "{profile_id}"],
-   )
-   ```
-3. Frontend tại trang **Operations** sẽ tự động nhận diện spec mới, hiển thị badge phân loại rủi ro (safe/destructive) và yêu cầu xác thực rủi ro trước khi bấm chạy.
-
-### 3. Quy trình phát triển và kiểm thử UI/API
-1. **Chạy dev backend**: `uv run uvicorn mbi_api.app:app --host 0.0.0.0 --port 8501 --reload`
-2. **Chạy dev frontend (HMR)**:
-   ```bash
-   cd ui/frontend
-   npm run dev  # Vite dev server chạy tại port 5173 và proxy request /api sang port 8501
-   ```
-3. **Biên dịch SPA trước khi commit**:
-   ```bash
-   cd ui/frontend
-   npm run build  # Sinh bundle vào ui/frontend/dist/
-   ```
-4. **Kiểm thử API tự động**:
-   - `uv run pytest tests/api -q`: Chạy bộ 12 integration tests sử dụng in-process `AsgiClient` không phụ thuộc thư viện HTTP ngoài.
+Chạy backend bằng Windows entrypoint hoặc Console-only trong runbook; dùng `npm run dev` trong ui/frontend cho HMR port 5173. Build bằng `npm run build`; start.py phục vụ dist, không chạy Vite. Bind 127.0.0.1 và không khởi listener chỉ để test UI/docs.
 
 ## 31. Ma trận test vừa đủ
 
@@ -678,7 +579,7 @@ Hệ thống MBI cho phép thêm kênh giám sát mới (ví dụ: `mti-x`, `fsi
 | state | repository contract + crash/lock cases | backup/restore rehearsal |
 | docs only | docs traceability + link/stale scan | không cần full suite nếu không chạm code |
 
-Full gate trước merge thay đổi kiến trúc hoặc production-critical:
+Full gate trước merge thay đổi kiến trúc hoặc state/delivery-critical:
 
 ```bash
 uv run pytest -q
@@ -686,7 +587,7 @@ uv run python scripts/validate_quality.py
 git diff --check
 ```
 
-Test không thay thế production verification; probe, timer status, manifest và receipt vẫn cần khi boundary bên ngoài thay đổi.
+Tests không chứng minh provider thực tế sẵn sàng; kiểm tra workers, job logs, run/outbox receipts khi boundary bên ngoài đổi. Probe chỉ dùng khi chủ động gửi thử.
 
 ## 32. Checklist Definition of Done
 
@@ -705,15 +606,15 @@ Test không thay thế production verification; probe, timer status, manifest v�
 
 ### Bài 1: trace một batch
 
-Từ CLI `run`, ghi lại symbol/path cho tới `checkpoint.commit()`. Xác định nơi có thể phát sinh từng exit category.
+Từ CLI `run`, ghi lại symbol/path tới transaction operational và outbox drain. Xác định nơi có thể phát sinh từng exit category.
 
 ### Bài 2: thêm rule tắt mặc định
 
-Thêm rule test-only vào fixture config, chứng minh loader nhận rule, analyzer projection chỉ gồm rule enabled và production config không đổi.
+Thêm rule test-only vào fixture config, chứng minh loader nhận rule, analyzer projection chỉ gồm rule enabled và profile config thật không đổi.
 
 ### Bài 3: fake publisher
 
-Viết fake publisher trả receipt và fake publisher lỗi sau summary. Dùng test `RunDigest` chứng minh checkpoint chỉ tiến trong trường hợp delivery contract hoàn tất.
+Viết fake publisher trả receipt và fake publisher lỗi sau summary. Dùng tests SQLite operational chứng minh mutations/checkpoint/outbox intent atomic và delivery retry giữ receipts; phân biệt legacy branch.
 
 ### Bài 4: component mới
 
@@ -746,7 +647,7 @@ trước khi nhìn report Markdown: domain policy typed, resolver thuần và ad
 | Adapter | implementation chuyển external API/format thành port |
 | Batch | tập message được xử lý trong một `RunDigest` |
 | Bundle hash | hash nội dung config/rule không chứa secret |
-| Checkpoint | source ID đã hoàn tất theo delivery policy |
+| Checkpoint | source position đã commit cùng mutations/outbox intent |
 | Composition root | nơi duy nhất dựng concrete object graph |
 | Contract | semantic mà implementation thay thế phải giữ |
 | Dispatch policy | cách release message realtime thành batch |

@@ -7,6 +7,11 @@ Không duyệt web. Đánh dấu các thông tin chưa được kiểm chứng l
 Phân loại từng tin nhắn đầu vào vào đúng một trong các trạng thái: `matched`, `excluded`, hoặc `duplicate`. Cung cấp bằng chứng cho từng phân loại và chỉ gán các mã quy tắc (rule IDs) đang kích hoạt cho các tin nhắn `matched`.
 - Nếu tin nhắn được phân loại là `matched`, BẮT BUỘC phải kèm ít nhất một mã quy tắc hợp lệ trong `matched_rule_ids`. Nếu không có quy tắc nào phù hợp, BẮT BUỘC phân loại là `excluded` và để `matched_rule_ids` là mảng rỗng `[]`.
 - Nếu tin nhắn được phân loại là `excluded` hoặc `duplicate`, `matched_rule_ids` luôn luôn phải là mảng rỗng `[]`.
+- Kỷ luật LOẠI TRỪ bài viết tổng hợp / điểm tin (Roundup / Recap / Aggregate Reports Exclusion):
+  + Tuyệt đối KHÔNG phân loại `matched` cho các bài viết mang tính chất "tổng hợp", "điểm tin", "recap", "roundup", "weekly/daily review", "báo cáo xu hướng chung" (ví dụ: Báo cáo InfraTrust, Cybersecurity Daily Recap, Weekly Security Roundup, tổng kết lỗ hổng tuần/tháng/ngày) liệt kê hoặc nhắc lại hàng loạt lỗ hổng, sản phẩm, chiến dịch đã biết trên nhiều hãng/nhiều sản phẩm khác nhau.
+  + Những bài viết này chỉ mang tính điểm tin thứ cấp, tổng hợp lại các tin tức/lỗ hổng đã biết, KHÔNG phải bản tin công bố kỹ thuật gốc hay cảnh báo tập trung về một lỗ hổng/sự cố/chiến dịch đơn lẻ cụ thể.
+  + BẮT BUỘC phân loại các bài viết tổng hợp này là `excluded` với `matched_rule_ids: []`. Tuyệt đối không trích xuất và gom thập cẩm các sản phẩm của nhiều hãng vào một incident duy nhất.
+
 
 {{ dynamic_rules }}
 

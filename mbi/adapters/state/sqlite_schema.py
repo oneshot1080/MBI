@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 5
+from mbi.adapters.state.workflow_schema import WORKFLOW_STATEMENTS
+
+SCHEMA_VERSION = 7
 
 PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys = ON",
@@ -111,10 +113,35 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         updated_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE incident_identities(
+        incident_id TEXT NOT NULL,
+        identity_key TEXT NOT NULL,
+        rule_id TEXT NOT NULL DEFAULT '',
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        PRIMARY KEY(incident_id, identity_key, rule_id),
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE incident_semantic_vectors(
+        incident_id TEXT PRIMARY KEY,
+        text_content TEXT NOT NULL,
+        vector_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
+    )
+    """,
     "CREATE INDEX incident_last_seen ON incidents(last_seen_at)",
     "CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at)",
     "CREATE INDEX observation_incident ON observations(incident_id)",
     "CREATE INDEX outbox_status ON delivery_outbox(status, updated_at)",
+    "CREATE INDEX idx_incident_identities_key ON incident_identities(identity_key)",
+    "CREATE INDEX idx_incident_identities_rule ON incident_identities(rule_id, identity_key)",
+    "CREATE INDEX idx_incident_identities_incident ON incident_identities(incident_id)",
 )
+
+SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS
 
 __all__ = ["PRAGMAS", "SCHEMA_STATEMENTS", "SCHEMA_VERSION"]

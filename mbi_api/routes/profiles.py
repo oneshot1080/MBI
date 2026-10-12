@@ -78,7 +78,12 @@ def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:
     components = _read_toml(profile_dir / "components.toml").get("components", {})
     providers = _read_toml(profile_dir / "providers.toml").get("providers", {})
     telegram = providers.get("telegram", {})
-    codex = providers.get("codex", {})
+    analyzer_vendor = components.get("analyzer", "unknown")
+    analyzer_model = (
+        providers.get(analyzer_vendor, {}).get("model")
+        or providers.get("codex", {}).get("model")
+        or providers.get("agy", {}).get("model", "unknown")
+    )
     runtime = _read_toml(profile_dir / "runtime.toml").get("runtime", {})
     trigger = service.get("trigger", {})
     realtime = service.get("realtime", {})
@@ -108,8 +113,8 @@ def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:
             "chat": telegram.get("destination_chat", ""),
         },
         "analyzer": {
-            "vendor": components.get("analyzer", "unknown"),
-            "model": codex.get("model", "unknown"),
+            "vendor": analyzer_vendor,
+            "model": analyzer_model,
         },
         "runtime": {
             "database": runtime.get("database"),

@@ -1,16 +1,22 @@
 import React, { useEffect, useState } from 'react';
+import { IncidentWorkflowPanel } from '../components/IncidentWorkflowPanel';
 import {
   Search,
   AlertOctagon,
   ExternalLink,
   ShieldAlert,
+  Bug,
   Tag,
   Calendar,
   Layers,
   Info,
   ChevronLeft,
   ChevronRight,
+  GitMerge,
+  Split,
+  X,
 } from 'lucide-react';
+import { api } from '../api';
 import { IncidentPage, IncidentQuery } from '../types';
 import { formatTimestamp, profileDayStart } from '../time';
 
@@ -36,9 +42,63 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   const [sort, setSort] = useState<'severity' | 'latest'>('severity');
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
 
+  // Merge & Split state
+  const [selectedIncidents, setSelectedIncidents] = useState<string[]>([]);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [canonicalId, setCanonicalId] = useState('');
+  const [detailModalIncident, setDetailModalIncident] = useState<import('../types').IncidentDetail | null>(null);
+  const [splitSelectedObs, setSplitSelectedObs] = useState<number[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [operationPreview, setOperationPreview] = useState<import('../types').IncidentOperationPreview | null>(null);
+  const [operationReason, setOperationReason] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  useEffect(() => { setOperationPreview(null); }, [canonicalId, selectedIncidents, splitSelectedObs, activeProfile]);
+
   useEffect(() => {
     setCursorHistory([]);
+    setSelectedIncidents([]);
   }, [activeProfile]);
+
+  const handleMerge = async () => {
+    if (!canonicalId || selectedIncidents.length < 2) return;
+    setIsProcessing(true);
+    try {
+      const mergeIds = selectedIncidents.filter((id) => id !== canonicalId);
+      if (!operationPreview || operationPreview.kind !== 'merge') {
+        setOperationPreview(await api.incidentWorkflow(activeProfile, 'merge/preview', { canonical_id: canonicalId, merge_ids: mergeIds }));
+        return;
+      }
+      if (!operationReason.trim()) return;
+      await api.incidentWorkflow(activeProfile, 'merge', { ...operationPreview.args, version: operationPreview.version, reason: operationReason });
+      setMergeModalOpen(false);
+      setSelectedIncidents([]);
+      onLoad(query());
+    } catch (err: any) {
+      alert('Lỗi gộp sự cố: ' + (err?.message || err));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSplit = async () => {
+    if (!detailModalIncident || splitSelectedObs.length === 0) return;
+    setIsProcessing(true);
+    try {
+      if (!operationPreview || operationPreview.kind !== 'split') {
+        setOperationPreview(await api.incidentWorkflow(activeProfile, 'split/preview', { incident_id: detailModalIncident.incident_id, observation_ids: splitSelectedObs }));
+        return;
+      }
+      if (!operationReason.trim()) return;
+      await api.incidentWorkflow(activeProfile, 'split', { ...operationPreview.args, version: operationPreview.version, reason: operationReason });
+      setDetailModalIncident(null);
+      setSplitSelectedObs([]);
+      onLoad(query());
+    } catch (err: any) {
+      alert('Lỗi tách sự cố: ' + (err?.message || err));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   const query = (cursor?: string): IncidentQuery => ({
     search: searchTerm || undefined,
@@ -47,6 +107,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
     to: to ? new Date(to).toISOString() : undefined,
     sort,
     cursor,
+    unread: unreadOnly || undefined,
   });
 
   const applyFilters = () => {
@@ -116,6 +177,12 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
     );
   };
 
+  const previewContent = operationPreview && <div className="border border-amber-700 rounded p-3 space-y-2 text-xs text-amber-200">
+    <p>Phạm vi: {operationPreview.incident_ids.join(', ')} · Tin: {operationPreview.observations.join(', ')}</p>
+    <p>{Object.entries(operationPreview.counts).map(([table, count]) => `${table}: ${count}`).join(' · ')}</p>
+    <p>Checkpoint/outbox được giữ; không gửi tin. Dữ liệu đổi sau preview sẽ yêu cầu tải lại.</p>
+    <label>Lý do thao tác <input className="bg-slate-800 rounded p-2 w-full mt-1" value={operationReason} onChange={e => setOperationReason(e.target.value)} /></label>
+  </div>;
   return (
     <div className="space-y-6">
       {/* Header and Controls */}
@@ -187,6 +254,19 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               {/* Card Top Row */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center space-x-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIncidents.includes(card.incident_id)}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIncidents((prev) => [...prev, card.incident_id]);
+                      } else {
+                        setSelectedIncidents((prev) => prev.filter((id) => id !== card.incident_id));
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-sky-600 focus:ring-sky-500 cursor-pointer"
+                    title="Chọn để gộp sự cố"
+                  />
                   {getSeverityBadge(card.severity)}
                   <span className="text-sm font-bold text-white tracking-wide">
                     {card.legacy_rule_trace_missing ? (
@@ -199,6 +279,7 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                   </span>
                   <span className="text-xs font-mono text-slate-400">
                     ID: {card.incident_id}
+                    {card.unread && <span className="ml-2 text-sky-300">● Cập nhật chưa xem</span>}
                   </span>
                   <span className="inline-flex items-center gap-1 text-xs text-slate-400">
                     <Layers className="h-3.5 w-3.5" /> {card.observation_count} tin nguồn
@@ -206,6 +287,26 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                 </div>
 
                 <div className="flex items-center space-x-3 text-xs text-slate-400">
+                  <button
+                    onClick={async () => {
+                      try {
+                        const detail = await api.getIncidentDetail(activeProfile, card.incident_id);
+                        setDetailModalIncident(detail);
+                        setSplitSelectedObs([]);
+                        if (detail.read_state) {
+                          await api.incidentWorkflow(activeProfile, `${encodeURIComponent(detail.incident_id)}/read`, { sequence: detail.read_state.sequence });
+                          onLoad(query());
+                        }
+                      } catch (err: any) {
+                        alert('Không thể tải chi tiết: ' + (err?.message || err));
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1 font-medium"
+                    title="Xem chi tiết các tin nguồn & tách sự cố"
+                  >
+                    <Split className="w-3 h-3 text-sky-400" />
+                    <span>Chi tiết / Tách</span>
+                  </button>
                   <div className="flex items-center space-x-1 font-mono">
                     <Calendar className="w-3.5 h-3.5" />
                     <span>{formatTimestamp(card.last_seen_at, timezone)}</span>
@@ -264,6 +365,16 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                         <span>Actor: {card.threat_actor}</span>
                       </span>
                     )}
+
+                    {card.malware?.map((m) => (
+                      <span
+                        key={m}
+                        className="px-2 py-0.5 rounded text-xs bg-purple-500/10 text-purple-300 border border-purple-500/20 font-medium flex items-center space-x-1"
+                      >
+                        <Bug className="w-3 h-3" />
+                        <span>Malware: {m}</span>
+                      </span>
+                    ))}
 
                     {card.cves?.map((cve) => (
                       <span
@@ -337,6 +448,205 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Floating Merge Action Bar */}
+      {selectedIncidents.length >= 2 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900/95 border border-sky-500/40 shadow-2xl backdrop-blur rounded-2xl px-6 py-3 flex items-center gap-4 z-40">
+          <div className="flex items-center gap-2">
+            <GitMerge className="w-4 h-4 text-sky-400" />
+            <span className="text-xs font-semibold text-slate-200">
+              Đã chọn <span className="text-sky-400 font-bold">{selectedIncidents.length}</span> sự cố
+            </span>
+          </div>
+          <button
+            onClick={() => {
+              setCanonicalId(selectedIncidents[0]);
+              setMergeModalOpen(true);
+            }}
+            className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs transition shadow"
+          >
+            Gộp thành 1 sự cố (Merge)
+          </button>
+          <button
+            onClick={() => setSelectedIncidents([])}
+            className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-400 text-xs transition"
+          >
+            Bỏ chọn
+          </button>
+        </div>
+      )}
+
+      <IncidentWorkflowPanel key={activeProfile} profile={activeProfile} onChanged={() => onLoad(query())} />
+      <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={unreadOnly} onChange={e => { setUnreadOnly(e.target.checked); setCursorHistory([]); onLoad({ ...query(), unread: e.target.checked || undefined }); }} />Chỉ cập nhật chưa xem</label>
+      {/* Merge Confirmation Modal */}
+      {mergeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <GitMerge className="w-5 h-5 text-sky-400" />
+                <h3 className="text-base font-bold text-white">Xác nhận Gộp Sự Cố (Merge)</h3>
+              </div>
+              <button onClick={() => setMergeModalOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300">
+              Hệ thống sẽ gom toàn bộ tin nguồn, dữ kiện và lịch sử cập nhật của các sự cố phụ vào sự cố chính được chọn dưới đây. Các sự cố phụ sau đó sẽ được dọn dẹp.
+            </p>
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-300">Chọn Sự Cố Đích (Canonical Incident ID):</label>
+              <select
+                value={canonicalId}
+                onChange={(e) => setCanonicalId(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
+              >
+                {selectedIncidents.map((id) => (
+                  <option key={id} value={id}>{id}</option>
+                ))}
+              </select>
+            </div>
+            <div className="bg-slate-950/60 p-3 rounded-lg border border-slate-800 text-xs text-slate-400 space-y-1">
+              <div>Sự cố chính: <span className="font-mono text-sky-300 font-bold">{canonicalId}</span></div>
+              <div>Các sự cố sẽ sáp nhập: <span className="font-mono text-slate-300">{selectedIncidents.filter((id) => id !== canonicalId).join(', ')}</span></div>
+            </div>
+            {operationPreview?.kind === 'merge' && previewContent}
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={() => setMergeModalOpen(false)}
+                disabled={isProcessing}
+                className="px-4 py-2 rounded-lg border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={handleMerge}
+                disabled={isProcessing}
+                className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition disabled:opacity-50"
+              >
+                {isProcessing ? 'Đang xử lý...' : operationPreview?.kind === 'merge' ? 'Xác nhận Gộp' : 'Xem trước Gộp'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Detail & Split Modal */}
+      {detailModalIncident && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Split className="w-5 h-5 text-sky-400" />
+                  <h3 className="text-base font-bold text-white">Chi tiết & Tách Sự Cố</h3>
+                </div>
+                <div className="text-xs font-mono text-slate-400">ID: {detailModalIncident.incident_id}</div>
+              </div>
+              <button onClick={() => setDetailModalIncident(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 space-y-4 pr-1">
+              <section className="text-xs text-slate-300 space-y-1">
+                <h4 className="font-semibold">Fact và lịch sử đính chính</h4>
+                {(detailModalIncident.fact_history || detailModalIncident.current_facts).map((fact, index) => <p key={fact.fact_id || index}>{fact.type}: {fact.value} · {fact.claim_status || 'Không rõ'} · {fact.status || 'legacy'} · Nguồn: {(fact.evidence || []).join(', ') || 'Không rõ'}</p>)}
+              </section>
+              <div className="text-xs text-slate-300">
+                Để tách các tin nguồn bị gom nhầm thành sự cố độc lập mới, hãy tích chọn các tin nguồn dưới đây và bấm <span className="font-semibold text-sky-400">"Tách thành sự cố mới"</span>.
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                  Danh sách tin nguồn ({detailModalIncident.observations?.length || 0}):
+                </div>
+                {detailModalIncident.observations?.map((obs) => (
+                  <div
+                    key={obs.message_id}
+                    className={`p-3 rounded-lg border text-xs transition flex items-start gap-3 ${
+                      splitSelectedObs.includes(obs.message_id)
+                        ? 'bg-sky-950/40 border-sky-500/50'
+                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={splitSelectedObs.includes(obs.message_id)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSplitSelectedObs([...splitSelectedObs, obs.message_id]);
+                        } else {
+                          setSplitSelectedObs(splitSelectedObs.filter((id) => id !== obs.message_id));
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-sky-600 focus:ring-sky-500 mt-0.5 cursor-pointer"
+                    />
+                    <div className="flex-1 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white font-mono">Tin nhắn #{obs.message_id}</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">
+                          {obs.decision}
+                          <span className="block text-slate-300">Lý do: {obs.reason_codes.join(', ') || 'Không có audit lịch sử'} · Rule: {obs.matched_rule_ids.join(', ') || 'Không rõ'}</span>
+                          <span className="block text-slate-300">Điểm heuristic: {obs.identity_confidence ?? 'Không rõ'} · Candidate: {obs.candidate_ids.join(', ') || 'Không rõ'}</span>
+                          <span className="block text-slate-300">Event: {obs.event_time || 'Không rõ'} · Published: {obs.published_at || 'Không rõ'} · Ingested: {obs.ingested_at || 'Không rõ'}</span>
+                          {obs.identity_shadow?.mode && <span className="block text-amber-300">Shadow: {obs.identity_shadow.decision} · {obs.identity_shadow.reason} · {obs.identity_shadow.typed_identities?.map(i => `${i.type}:${i.value}`).join(', ')} (không đổi matching)</span>}
+                        </span>
+                      </div>
+                      {obs.canonical_summary && (
+                        <p className="text-slate-300">{obs.canonical_summary}</p>
+                      )}
+                      {obs.canonical_url && (
+                        <a
+                          href={obs.canonical_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
+                        >
+                          <span>{obs.canonical_url}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {operationPreview?.kind === 'split' && previewContent}
+            <div className="flex items-center justify-between border-t border-slate-800 pt-3">
+              <span className="text-xs text-slate-400">
+                Đã chọn <span className="font-bold text-sky-400">{splitSelectedObs.length}</span> / {detailModalIncident.observations?.length || 0} tin nguồn
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setDetailModalIncident(null)}
+                  disabled={isProcessing}
+                  className="px-4 py-1.5 rounded-lg border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Đóng
+                </button>
+                <button
+                  onClick={handleSplit}
+                  disabled={
+                    isProcessing ||
+                    splitSelectedObs.length === 0 ||
+                    splitSelectedObs.length === (detailModalIncident.observations?.length || 0)
+                  }
+                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition disabled:opacity-40"
+                  title={
+                    splitSelectedObs.length === (detailModalIncident.observations?.length || 0)
+                      ? 'Không thể tách tất cả tin nguồn khỏi sự cố'
+                      : ''
+                  }
+                >
+                  {isProcessing ? 'Đang xử lý...' : operationPreview?.kind === 'split' ? 'Xác nhận Tách' : 'Xem trước Tách'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

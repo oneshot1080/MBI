@@ -37,6 +37,7 @@ class IncidentCard:
     summary: str = ""
     legacy_rule_trace_missing: bool = False
     profile_data: dict[str, Any] | None = None
+    malware: tuple[str, ...] = ()
 
 
 def format_source_url(
@@ -198,6 +199,24 @@ _THREAT_ACTOR_FACT_TYPES = (
     "ransomware_group",
 )
 
+_MALWARE_FACT_TYPES = (
+    "malware",
+    "malware_family",
+    "trojan",
+    "stealer",
+    "infostealer",
+    "ransomware",
+    "backdoor",
+    "loader",
+    "botnet",
+    "wiper",
+    "rat",
+    "rootkit",
+    "dropper",
+    "spyware",
+    "implant",
+)
+
 
 def _scan_cves(text: str, add_cve_fn: Any) -> None:
     for match in _CVE_REGEX.findall(text):
@@ -209,6 +228,7 @@ def _extract_from_features(
     add_cve_fn: Any,
     add_product_fn: Any,
     add_target_fn: Any,
+    add_malware_fn: Any,
 ) -> str | None:
     found_actor: str | None = None
     for feat in features_list:
@@ -218,6 +238,9 @@ def _extract_from_features(
         for vp in feat.get("vendors_products", []):
             if isinstance(vp, str):
                 add_product_fn(vp)
+        for mal in feat.get("malware", []):
+            if isinstance(mal, str):
+                add_malware_fn(mal)
         if not found_actor:
             for act in feat.get("actors", []):
                 if isinstance(act, str) and act.strip():
@@ -233,16 +256,30 @@ def _extract_from_features(
                 ftype = str(obs_fact.get("type", "")).lower()
                 if any(pt in ftype for pt in _PRODUCT_FACT_TYPES):
                     add_product_fn(fval)
+                elif ftype in _MALWARE_FACT_TYPES and len(fval.split()) <= 4:
+                    add_malware_fn(fval)
     return found_actor
 
 
-def _extract_from_identity(identity_keys: list[str], add_cve_fn: Any) -> str | None:
+def _extract_from_identity(
+    identity_keys: list[str],
+    add_cve_fn: Any,
+    known_malware: set[str] | None = None,
+    add_product_fn: Any = None,
+) -> str | None:
     found_actor: str | None = None
+    malware_set = {m.lower() for m in (known_malware or set())}
     for item in identity_keys:
         if isinstance(item, str):
             _scan_cves(item, add_cve_fn)
-            if not found_actor and not _CVE_REGEX.match(item.strip()) and len(item.split()) <= 4:
-                found_actor = item.strip()
+            clean = item.strip()
+            if ";" in clean:
+                if add_product_fn:
+                    add_product_fn(clean)
+                continue
+            if not found_actor and not _CVE_REGEX.match(clean) and len(clean.split()) <= 4 and not clean.isdigit():
+                if clean.lower() not in malware_set:
+                    found_actor = clean
     return found_actor
 
 
@@ -251,6 +288,7 @@ def _extract_from_facts(
     add_cve_fn: Any,
     add_product_fn: Any,
     add_target_fn: Any,
+    add_malware_fn: Any,
     evidence_list: list[str],
 ) -> str | None:
     found_actor: str | None = None
@@ -271,6 +309,8 @@ def _extract_from_facts(
             add_cve_fn(val)
         elif any(at in ftype for at in _THREAT_ACTOR_FACT_TYPES) and not found_actor and val:
             found_actor = val
+        elif ftype in _MALWARE_FACT_TYPES and val and len(val.split()) <= 4:
+            add_malware_fn(val)
         elif any(tt in ftype for tt in _TARGET_FACT_TYPES) and val:
             add_target_fn(val)
         elif any(pt in ftype for pt in _PRODUCT_FACT_TYPES) and val:
@@ -284,11 +324,12 @@ def _extract_incident_entities(
     facts: list[dict[str, Any]],
     identity_keys: list[str] | None = None,
     features_list: list[dict[str, Any]] | None = None,
-) -> tuple[str | None, list[str], list[str], list[str], list[str]]:
+) -> tuple[str | None, list[str], list[str], list[str], list[str], list[str]]:
     targets: list[str] = []
     cves: list[str] = []
     products: list[str] = []
     evidence_list: list[str] = []
+    malware: list[str] = []
 
     def _add_cve(val: str) -> None:
         clean = val.strip().upper()
@@ -298,6 +339,8 @@ def _extract_incident_entities(
     def _add_product(val: str) -> None:
         clean = val.strip()
         if clean and len(clean) <= 100:
+            if clean.upper().startswith("CVE-") or _CVE_REGEX.search(clean):
+                return
             if not any(clean.lower() == p.lower() for p in products):
                 products.append(clean)
 
@@ -307,64 +350,182 @@ def _extract_incident_entities(
             if not any(clean.lower() == t.lower() for t in targets):
                 targets.append(clean)
 
-    actor_feat = _extract_from_features(features_list or [], _add_cve, _add_product, _add_target)
-    actor_id = _extract_from_identity(identity_keys or [], _add_cve)
-    actor_facts = _extract_from_facts(facts, _add_cve, _add_product, _add_target, evidence_list)
+    def _add_malware(val: str) -> None:
+        clean = val.strip()
+        if clean and len(clean) <= 60 and len(clean.split()) <= 4:
+            if not any(clean.lower() == m.lower() for m in malware):
+                malware.append(clean)
 
-    threat_actor = actor_facts or actor_feat or actor_id
-    return threat_actor, targets, cves, products, evidence_list
+    actor_feat = _extract_from_features(features_list or [], _add_cve, _add_product, _add_target, _add_malware)
+    actor_facts = _extract_from_facts(facts, _add_cve, _add_product, _add_target, _add_malware, evidence_list)
+
+    # Check features identity_by_rule for explicit malware identities
+    for feat in (features_list or []):
+        id_by_rule = feat.get("identity_by_rule", {})
+        if isinstance(id_by_rule, dict):
+            for rule_dict in id_by_rule.values():
+                if isinstance(rule_dict, dict) and "malware" in rule_dict:
+                    val = rule_dict["malware"]
+                    if isinstance(val, str) and val.strip():
+                        _add_malware(val.strip())
+
+    # Check if identity keys contain malware names
+    for ik in (identity_keys or []):
+        if isinstance(ik, str):
+            clean_ik = ik.strip()
+            if clean_ik and not _CVE_REGEX.match(clean_ik) and len(clean_ik.split()) <= 5:
+                for feat in (features_list or []):
+                    if clean_ik in feat.get("malware", []):
+                        _add_malware(clean_ik)
+                lower_ik = clean_ik.lower()
+                if any(term in lower_ik for term in ("ransomware", "stealer", "trojan", "botnet", "loader", "backdoor", "wiper", "rootkit")):
+                    _add_malware(clean_ik)
+
+    malware_set = {m.lower() for m in malware}
+    actor_id = _extract_from_identity(identity_keys or [], _add_cve, malware_set, _add_product)
+
+    raw_threat_actor = actor_facts or actor_feat or actor_id
+    threat_actor = _clean_threat_actor(raw_threat_actor, malware_set, targets)
+
+    return threat_actor, targets, cves, products, evidence_list, malware
+
+
+_DANGLING_STARTS = (
+    "duy trì", "hỗ trợ", "khai thác", "cho phép", "sử dụng", "chiếm quyền",
+    "thiệt hại", "gây ra", "tấn công", "ảnh hưởng", "thực hiện", "kết hợp",
+    "phát tán", "bao gồm", "the vulnerabilities", "the vulnerability",
+    "the exploit", "the attack", "exploited in", "exploited", "enabling", "allowing", "causing"
+)
+
+_VERB_MARKERS = (
+    " là ", " được ", " bị ", " phát hiện ", " cảnh báo ", " tấn công ",
+    " khai thác ", " ảnh hưởng ", " sử dụng ", " ghi nhận ", " vận hành ",
+    " thực hiện ", " công bố ", " phát hành ", " vá ", " nhắm vào ", " nhắm tới ",
+    " gây ", " làm ", " dẫn đến ", " chiếm ", " đánh cắp ", " phát tán ", " lây nhiễm ",
+    " is ", " are ", " was ", " were ", " has ", " have ", " been ",
+    " released ", " addresses ", " reported ", " targets ", " targeted ",
+    " exploited ", " enables ", " allows ", " causes ", " operates ",
+    " discovered ", " published ", " warns ", " warned ", " patches ",
+    " patched ", " exposes ", " exposed ", " steals ", " stolen ",
+    " affects ", " affected ", " mitigates ", " provides "
+)
+
+
+def _clean_threat_actor(
+    actor: str | None, malware_set: set[str], targets: list[str]
+) -> str | None:
+    if not actor:
+        return None
+    act = actor.strip()
+    act_lower = act.lower()
+    if not act or act_lower in ("none", ":none", "unknown", "n/a", "null", "chưa rõ", "không rõ", "ไม่มี"):
+        return None
+    if any(ch in act for ch in "{}[];:"):
+        return None
+    if re.match(r"^(kb\d+|cve-\d+)", act_lower):
+        return None
+    if act_lower in malware_set:
+        return None
+    if any(act_lower == t.lower() for t in targets):
+        return None
+    return act
+
+
+def _clean_product_name(product: str) -> str:
+    clean = product.strip()
+    if ";" in clean:
+        parts = [p.strip() for p in clean.split(";") if p.strip()]
+        if len(parts) == 2:
+            vendor, prod = parts
+            if vendor.lower() in prod.lower():
+                return prod
+            return f"{vendor} {prod}"
+        elif len(parts) > 2:
+            return parts[1] if len(parts[1]) > len(parts[0]) else parts[0]
+    return clean
+
+
+def _is_complete_statement(text: str) -> bool:
+    t = text.strip()
+    words = t.split()
+    if len(words) < 5 or len(t) < 25:
+        return False
+    t_lower = t.lower()
+    if any(t_lower.startswith(ds) for ds in _DANGLING_STARTS):
+        return False
+    padded = f" {t_lower} "
+    has_verb = any(v in padded for v in _VERB_MARKERS)
+    if not has_verb:
+        return False
+    if ";" in t and len(words) < 8:
+        return False
+    return True
+
+
+def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
+    if not _is_complete_statement(val):
+        return -100
+
+    val_lower = val.lower()
+    score = 0
+    matched_ent = [e for e in entities if len(e) >= 3 and e in val_lower]
+    score += len(matched_ent) * 20
+
+    if any(ph in ftype for ph in (
+        "summary", "description", "incident_description", "malware_detection",
+        "campaign", "attack", "attack_campaign", "vulnerability_disclosure",
+        "advisory", "security_event", "security_issue", "vulnerability", "malware_campaign"
+    )):
+        score += 25
+
+    if any(val_lower.startswith(e) for e in entities):
+        score += 25
+
+    if any(val_lower.startswith(ds) for ds in _DANGLING_STARTS):
+        score -= 40
+
+    if not matched_ent:
+        score -= 40
+
+    if 40 <= len(val) <= 160:
+        score += 15
+    elif len(val) > 220:
+        score -= 10
+
+    return score
 
 
 def _extract_candidate_summary_sentences(facts: list[dict[str, Any]]) -> list[str]:
     candidate_sentences: list[str] = []
     preferred_types = (
-        "targeting",
         "summary",
         "description",
         "incident_description",
+        "malware_detection",
+        "campaign",
         "attack",
-        "vulnerability",
-        "exploit",
-        "exploitation",
-        "service_outage",
-        "incident_count",
-        "website_defacement",
-        "risk",
-        "telemetry",
+        "vulnerability_disclosure",
+        "advisory",
+        "security_event",
+        "targeting",
         "threat",
         "malware",
-        "data_breach",
-        "leak",
-        "affected_banks",
-        "impact",
-        "service_incident",
-        "customer_feedback",
-        "outage",
-        "incident",
-        "error",
-        "complaint",
-        "issue",
-        "observation",
-        "service",
     )
 
     for f in facts:
         ftype = str(f.get("type", "")).lower()
         val = str(f.get("value", "")).strip()
-        if not val:
+        if not val or not _is_complete_statement(val):
             continue
-        if ftype in ("cve", "threat_actor", "actor", "attacker") and len(val.split()) <= 3:
-            continue
-        if any(pt in ftype for pt in preferred_types) and len(val) >= 20:
+        if any(pt in ftype for pt in preferred_types):
             if val not in candidate_sentences:
                 candidate_sentences.append(val)
 
     if not candidate_sentences:
         for f in facts:
             val = str(f.get("value", "")).strip()
-            if len(val) >= 30 and len(val.split()) >= 5:
-                if val not in candidate_sentences:
-                    candidate_sentences.append(val)
+            if _is_complete_statement(val) and val not in candidate_sentences:
+                candidate_sentences.append(val)
 
     return candidate_sentences
 
@@ -374,7 +535,8 @@ def _build_service_summary(
     targets: list[str],
     products: list[str],
 ) -> str:
-    prod_str = ", ".join(products[:2])
+    clean_products = [_clean_product_name(p) for p in products]
+    prod_str = ", ".join(clean_products[:2])
     tgt_str = ", ".join(targets[:2])
     if prod_str and tgt_str:
         return f"Dịch vụ {prod_str} ghi nhận phản ánh {tgt_str}."
@@ -389,6 +551,26 @@ def _build_service_summary(
 _build_sni_summary = _build_service_summary
 
 
+def _join_naturally(values: list[str]) -> str:
+    if len(values) < 2:
+        return "".join(values)
+    return ", ".join(values[:-1]) + f" và {values[-1]}"
+
+
+def _format_actor(actor: str | None, capitalize: bool = True) -> str:
+    if not actor:
+        return ""
+    act = actor.strip()
+    act_lower = act.lower()
+    if act_lower.startswith(("nhóm", "apt", "tin tặc", "hacker")):
+        if capitalize:
+            return act[0].upper() + act[1:]
+        return act[0].lower() + act[1:]
+    if capitalize:
+        return f"Nhóm {act}"
+    return f"nhóm {act}"
+
+
 def _build_fallback_summary(
     rule_label: str,
     threat_actor: str | None,
@@ -397,30 +579,50 @@ def _build_fallback_summary(
     products: list[str],
     is_service: bool = False,
     is_sni: bool = False,
+    malware: list[str] | None = None,
 ) -> str:
     if is_service or is_sni:
         return _build_service_summary(rule_label, targets, products)
 
+    clean_products = [_clean_product_name(p) for p in products]
     ev_lower = rule_label.lower()
     cve_str = _join_naturally(cves[:2])
-    prod_str = _join_naturally(products[:2])
+    prod_str = _join_naturally(clean_products[:2])
     tgt_str = _join_naturally(targets[:2])
+    mal_str = _join_naturally((malware or [])[:2])
+
+    if threat_actor and mal_str:
+        target_clause = f" nhằm vào {tgt_str}" if tgt_str else ""
+        prod_clause = f" trên {prod_str}" if prod_str else ""
+        actor_str = _format_actor(threat_actor, capitalize=True)
+        return f"{actor_str} sử dụng mã độc {mal_str}{prod_clause}{target_clause}."
+
+    if mal_str:
+        target_clause = f" nhằm vào {tgt_str}" if tgt_str else ""
+        prod_clause = f" ảnh hưởng đến {prod_str}" if prod_str else ""
+        return f"Phát hiện dòng mã độc mới {mal_str}{prod_clause}{target_clause}."
 
     if cve_str and prod_str:
         if threat_actor:
             target_clause = f" nhằm vào {tgt_str}" if tgt_str else ""
-            return f"{threat_actor} đã khai thác các lỗ hổng {cve_str} trên {prod_str}{target_clause}."
-        return f"Lỗ hổng mới {cve_str} ảnh hưởng đến {prod_str}."
+            actor_str = _format_actor(threat_actor, capitalize=True)
+            return f"{actor_str} đã khai thác các lỗ hổng {cve_str} trên {prod_str}{target_clause}."
+        return f"Lỗ hổng bảo mật {cve_str} ảnh hưởng đến {prod_str}."
     if cve_str:
         if threat_actor:
-            return f"Lỗ hổng mới {cve_str} bị nhóm {threat_actor} khai thác."
+            actor_str = _format_actor(threat_actor, capitalize=False)
+            return f"Lỗ hổng mới {cve_str} bị {actor_str} khai thác."
         return f"Phát hiện lỗ hổng bảo mật mới {cve_str}."
     if threat_actor and tgt_str:
         target_info = f" ({prod_str})" if prod_str else ""
-        return f"Công ty/Tổ chức {tgt_str}{target_info} bị nhóm {threat_actor} tấn công."
+        actor_str = _format_actor(threat_actor, capitalize=True)
+        return f"{actor_str} tấn công vào {tgt_str}{target_info}."
     if threat_actor:
         target_info = f" nhắm vào {prod_str}" if prod_str else ""
-        return f"Phát hiện hoạt động tấn công mạng từ nhóm {threat_actor}{target_info}."
+        actor_str = _format_actor(threat_actor, capitalize=False)
+        return f"Phát hiện hoạt động tấn công mạng từ {actor_str}{target_info}."
+    if tgt_str and prod_str:
+        return f"Ghi nhận sự việc an toàn thông tin nhắm vào {tgt_str} ({prod_str})."
     if tgt_str:
         prod_info = f" ({prod_str})" if prod_str else ""
         return f"Ghi nhận sự việc bảo mật nhắm vào {tgt_str}{prod_info}."
@@ -432,12 +634,6 @@ def _build_fallback_summary(
     return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
 
-def _join_naturally(values: list[str]) -> str:
-    if len(values) < 2:
-        return "".join(values)
-    return ", ".join(values[:-1]) + f" và {values[-1]}"
-
-
 def _derive_quick_summary(
     rule_label: str,
     facts: list[dict[str, Any]],
@@ -447,25 +643,41 @@ def _derive_quick_summary(
     products: list[str],
     is_service: bool = False,
     is_sni: bool = False,
+    malware: list[str] | None = None,
 ) -> str:
-    """Produce 1-2 concise, high-value summary sentences about the incident."""
-    candidate_sentences = _extract_candidate_summary_sentences(facts)
-    if candidate_sentences:
-        first = candidate_sentences[0].rstrip(".")
-        if len(first) >= 50:
-            summary_text = f"{first}."
-        elif len(candidate_sentences) > 1:
-            second = candidate_sentences[1].rstrip(".")
-            if len(first) + len(second) <= 150:
-                summary_text = f"{first}. {second}."
-            else:
-                summary_text = f"{first}."
-        else:
-            summary_text = ""
-        if summary_text:
-            if len(summary_text) > 180:
-                summary_text = summary_text[:177].rsplit(" ", 1)[0] + "..."
-            return summary_text
+    """Produce 1-2 concise, high-value summary sentences with strict reading comprehension standards."""
+    if is_service or is_sni:
+        return _build_service_summary(rule_label, targets, products)
+
+    clean_products = [_clean_product_name(p) for p in products]
+    entities: list[str] = []
+    if threat_actor:
+        entities.append(threat_actor.lower())
+    for m in (malware or []):
+        entities.append(m.lower())
+    for cve in cves:
+        entities.append(cve.lower())
+    for prod in clean_products:
+        if len(prod) >= 4 and prod.lower() not in ("windows", "linux", "cloud", "products"):
+            entities.append(prod.lower())
+    for tgt in targets:
+        if len(tgt.strip()) >= 4:
+            entities.append(tgt.strip().lower())
+
+    scored_facts: list[tuple[int, str]] = []
+    for f in facts:
+        val = str(f.get("value", "")).strip()
+        ftype = str(f.get("type", "")).lower()
+        score = _evaluate_fact_score(val, ftype, entities)
+        if score > -60:
+            scored_facts.append((score, val))
+
+    scored_facts.sort(key=lambda item: item[0], reverse=True)
+    if scored_facts and scored_facts[0][0] >= 15:
+        best_sentence = scored_facts[0][1].rstrip(".")
+        if len(best_sentence) > 180:
+            best_sentence = best_sentence[:177].rsplit(" ", 1)[0] + "..."
+        return f"{best_sentence}."
 
     return _build_fallback_summary(
         rule_label,
@@ -475,6 +687,7 @@ def _derive_quick_summary(
         products,
         is_service=is_service,
         is_sni=is_sni,
+        malware=malware,
     )
 
 
@@ -658,6 +871,7 @@ def load_incident_cards(
     database_path: Path | None = None,
     source_channel: str | None = None,
     limit: int | None = 50,
+    incident_ids: tuple[str, ...] | None = None,
     profile_id: str = "mti",
 ) -> list[IncidentCard]:
     """Safely query incidents and build cards with clickable source links.
@@ -713,13 +927,19 @@ def load_incident_cards(
                    (SELECT COUNT(1) FROM incident_sources WHERE incident_sources.incident_id = incidents.incident_id),
                    (SELECT COUNT(1) FROM incident_revisions WHERE incident_revisions.incident_id = incidents.incident_id)
             FROM incidents
-            ORDER BY last_seen_at DESC, incident_id ASC
         """
+        params: list[Any] = []
+        if incident_ids is not None:
+            if not incident_ids:
+                return []
+            query += " WHERE incident_id IN (" + ",".join("?" for _ in incident_ids) + ")"
+            params.extend(incident_ids)
+        query += " ORDER BY last_seen_at DESC, incident_id ASC"
         if limit is not None:
             query += " LIMIT ?"
-            cursor.execute(query, (limit,))
+            cursor.execute(query, (*params, limit))
         else:
-            cursor.execute(query)
+            cursor.execute(query, params)
         rows = cursor.fetchall()
 
         from ui._lib.profiles_manager import get_profile
@@ -770,6 +990,7 @@ def load_incident_cards(
                 if profile_data_map is not None:
                     threat_actor = None
                     cves = ()
+                    malware = ()
                     services = [
                         str(f["profile_data"]["service"]).strip()
                         for f in obs_features
@@ -789,19 +1010,21 @@ def load_incident_cards(
                         if str(fact.get("value", "")).strip()
                     ]
                 else:
-                    threat_actor, targets_list, cves_list, products_list, evidence_list = _extract_incident_entities(
+                    threat_actor, targets_list, cves_list, products_list, evidence_list, malware_list = _extract_incident_entities(
                         facts, identity_keys=identity_keys, features_list=obs_features
                     )
                     targets = tuple(targets_list)
                     cves = tuple(cves_list)
                     products = tuple(products_list)
+                    malware = tuple(malware_list)
             else:
-                threat_actor, targets_list, cves_list, products_list, evidence_list = _extract_incident_entities(
+                threat_actor, targets_list, cves_list, products_list, evidence_list, malware_list = _extract_incident_entities(
                     facts, identity_keys=identity_keys, features_list=obs_features
                 )
                 targets = tuple(targets_list)
                 cves = tuple(cves_list)
                 products = tuple(products_list)
+                malware = tuple(malware_list)
 
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
@@ -814,6 +1037,7 @@ def load_incident_cards(
                 list(products),
                 is_service=is_service,
                 is_sni=(profile_id == "sni"),
+                malware=list(malware),
             )
 
             cards.append(
@@ -835,6 +1059,7 @@ def load_incident_cards(
                     summary=summary,
                     legacy_rule_trace_missing=legacy_rule_trace_missing,
                     profile_data=profile_data_map,
+                    malware=malware,
                 )
             )
 
@@ -953,7 +1178,7 @@ def get_source_and_vendor_status(
         "source_checkpoint": "None",
         "source_checkpoint_time": "None",
         "analyzer_vendor": "codex",
-        "analyzer_model": "gpt-5.6-luna",
+        "analyzer_model": "gpt-6-luna",
         "analyzer_binary": "",
         "total_incidents": 0,
         "total_observations": 0,
@@ -981,7 +1206,7 @@ def get_source_and_vendor_status(
             result["source_channel"] = resolve_channel_value(raw_channel, profile_id)
 
             codex = providers.get("codex", {})
-            result["analyzer_model"] = codex.get("model", "gpt-5.6-luna")
+            result["analyzer_model"] = codex.get("model", "gpt-6-luna")
             result["analyzer_binary"] = codex.get("binary", "")
 
         target_db = resolve_profile_database(profile_id)

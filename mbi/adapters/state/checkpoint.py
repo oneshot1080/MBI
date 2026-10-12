@@ -14,7 +14,7 @@ from filelock import FileLock, Timeout
 
 from mbi.adapters.state._atomic import atomic_json_write
 from mbi.domain.models import Checkpoint
-from mbi.errors import StateError
+from mbi.errors import CheckpointNotInitialized, StateError
 
 
 class StateDurabilityError(StateError):
@@ -61,7 +61,7 @@ class FilesystemCheckpointRepository:
     def load_required(self) -> Checkpoint:
         checkpoint = self.load()
         if checkpoint is None:
-            raise StateError("state is not initialized")
+            raise CheckpointNotInitialized("state is not initialized")
         return checkpoint
 
     def bootstrap(self, latest_id: int) -> Checkpoint:

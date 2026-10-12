@@ -144,6 +144,16 @@ async def test_realtime_cancellation_flushes_pending_messages_before_stopping() 
     assert runtime.state_machine.state is RuntimeState.STOPPED
 
 
+@pytest.mark.asyncio
+async def test_realtime_shutdown_from_startup_catch_up_transitions_cleanly() -> None:
+    source, operation = Mock(), Mock()
+    runtime = RealtimeRuntime(source, operation, _request(), Mock(), ImmediateDispatchPolicy())
+    runtime.state_machine.state = RuntimeState.STARTUP_CATCH_UP
+    await runtime.shutdown()
+    assert runtime.state_machine.state is RuntimeState.STOPPED
+
+
+
 async def _empty_listener():
     if False:
         yield _message(0)

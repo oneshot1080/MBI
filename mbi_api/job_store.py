@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-_DEFAULT_STATE_DIR = Path(os.environ.get("MBI_ADMIN_STATE_DIR") or "/var/lib/mbi/admin")
+_DEFAULT_STATE_DIR = Path(os.environ.get("MBI_ADMIN_STATE_DIR") or (Path(__file__).resolve().parents[1] / "data" / "admin" if os.name == "nt" else "/var/lib/mbi/admin"))
 
 
 def _resolve_db_path(state_dir: Path | None = None) -> Path:
@@ -256,6 +256,8 @@ class JobRunner:
     def __init__(self, store: JobStore | None = None) -> None:
         self.store = store or JobStore()
         self._executor = ThreadPoolExecutor(max_workers=4)
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._closing = False
 
     async def submit_job(
         self,
@@ -265,9 +267,19 @@ class JobRunner:
         task_func: Callable[[], Any],
         metadata: dict[str, Any] | None = None,
     ) -> JobRecord:
+        if self._closing:
+            raise RuntimeError("job runner is shutting down")
         job = self.store.create_job(profile_id, operation_key, operation_name, metadata)
-        asyncio.create_task(self._run_job(job.id, task_func))
+        task = asyncio.create_task(self._run_job(job.id, task_func))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         return job
+
+    async def shutdown(self) -> None:
+        self._closing = True
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.to_thread(self._executor.shutdown, wait=True)
 
     async def _run_job(self, job_id: str, task_func: Callable[[], Any]) -> None:
         self.store.update_job_status(job_id, "running")
@@ -314,3 +326,10 @@ def get_job_runner() -> JobRunner:
     if _GLOBAL_JOB_RUNNER is None:
         _GLOBAL_JOB_RUNNER = JobRunner(get_job_store())
     return _GLOBAL_JOB_RUNNER
+
+
+async def shutdown_job_runner() -> None:
+    global _GLOBAL_JOB_RUNNER
+    if _GLOBAL_JOB_RUNNER is not None:
+        await _GLOBAL_JOB_RUNNER.shutdown()
+        _GLOBAL_JOB_RUNNER = None

@@ -132,7 +132,7 @@ def test_deploy_admin_tailscale_ip_validation(tmp_path: Path) -> None:
         [
             _shell(),
             "-c",
-            f'. "{deploy_script}"; MBI_ADMIN_TAILSCALE_IP="" MTI_ADMIN_TAILSCALE_IP="" validate_admin_tailscale_ip',
+            f'. "{deploy_script}"; tailscale() {{ return 1; }}; MBI_ADMIN_TAILSCALE_IP="" MTI_ADMIN_TAILSCALE_IP="" validate_admin_tailscale_ip',
         ],
         capture_output=True,
         text=True,

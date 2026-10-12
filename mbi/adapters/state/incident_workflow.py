@@ -1,0 +1,422 @@
+"""Local operator workflow over the existing incident registry; no publishing."""
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mbi.adapters.state.incident_management import merge_incidents, split_incident
+from mbi.adapters.state.sqlite_store import SQLiteIncidentRepository, _facts_from_json
+from mbi.domain.incidents import Incident
+
+_TABLES = (
+    "incidents",
+    "observations",
+    "incident_revisions",
+    "incident_sources",
+    "incident_rule_state",
+    "observation_rule_decisions",
+    "incident_identities",
+    "incident_semantic_vectors",
+    "incident_redirects",
+)
+
+
+def _open(db: Path, *, readonly=False):
+    if not db.is_file():
+        raise ValueError("database does not exist")
+    c = sqlite3.connect(db.resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw"), uri=True)
+    c.execute("PRAGMA foreign_keys=ON")
+    c.execute("PRAGMA busy_timeout=15000")
+    return c
+
+
+@contextmanager
+def _write(db):
+    with closing(_open(db)) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            yield c
+            c.commit()
+        except BaseException:
+            if c.in_transaction:
+                c.rollback()
+            raise
+
+
+def _now():
+    return datetime.now(UTC).isoformat()
+
+
+def _digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _snapshot(c, ids):
+    marks = ",".join("?" for _ in ids)
+    result = {}
+    for table in _TABLES:
+        where = f"incident_id IN ({marks})"
+        values = ids
+        if table == "incident_redirects":
+            where = f"source_id IN ({marks}) OR target_id IN ({marks})"
+            values = ids + ids
+        rows = c.execute(f"SELECT * FROM {table} WHERE {where}", values).fetchall()
+        result[table] = sorted([list(row) for row in rows], key=lambda row: json.dumps(row))
+    return result
+
+
+def unread_state(db, incident_id):
+    with closing(_open(db, readonly=True)) as c:
+        sequence = c.execute(
+            "SELECT COALESCE(MAX(sequence),0) FROM incident_changes WHERE incident_id=?",
+            (incident_id,),
+        ).fetchone()[0]
+        row = c.execute(
+            "SELECT sequence FROM incident_reads WHERE incident_id=?", (incident_id,)
+        ).fetchone()
+        return {
+            "sequence": sequence,
+            "read_sequence": row[0] if row else 0,
+            "unread": sequence > (row[0] if row else 0),
+        }
+
+
+def mark_read(db, incident_id, sequence):
+    if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
+        raise ValueError("sequence must be a nonnegative integer")
+    with _write(db) as c:
+        if not c.execute("SELECT 1 FROM incidents WHERE incident_id=?", (incident_id,)).fetchone():
+            raise ValueError("incident not found")
+        highest = c.execute(
+            "SELECT COALESCE(MAX(sequence),0) FROM incident_changes WHERE incident_id=?",
+            (incident_id,),
+        ).fetchone()[0]
+        if sequence > highest:
+            raise ValueError("sequence is newer than this incident")
+        c.execute(
+            "INSERT INTO incident_reads VALUES(?,?) ON CONFLICT(incident_id) DO UPDATE SET sequence=MAX(sequence,excluded.sequence)",
+            (incident_id, sequence),
+        )
+
+
+def _review_version(c, row):
+    audit = json.loads(row[4])
+    ids = [i for i in audit.get("candidate_ids", []) if isinstance(i, str)]
+    last = c.execute(
+        "SELECT COALESCE(MAX(review_id),0) FROM observation_reviews WHERE message_id=?", (row[0],)
+    ).fetchone()[0]
+    return _digest([list(row), last, _snapshot(c, ids) if ids else {}])
+
+
+def list_review_queue(db, *, limit=25, after=0, reason=None):
+    limit = max(1, min(100, int(limit)))
+    with closing(_open(db, readonly=True)) as c:
+        c.execute("BEGIN")
+        query = """WITH pending AS (SELECT o.*,
+          CASE WHEN json_valid(features_json) THEN features_json ELSE '{}' END f,
+          CASE WHEN json_valid(audit_json) THEN audit_json ELSE '{}' END a,
+          (NOT json_valid(features_json) OR NOT json_valid(audit_json)) invalid_audit
+          FROM observations o
+          WHERE NOT EXISTS(SELECT 1 FROM observation_reviews r WHERE r.message_id=o.message_id)
+          ), flagged AS (SELECT *,
+          (decision='uncertain' OR incident_id IS NULL) uncertain,
+          (COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
+          (COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
+          (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact
+          FROM pending) SELECT message_id,incident_id,features_json,decision,audit_json FROM flagged
+          WHERE (uncertain OR multiple_candidates OR missing_identity OR unknown_fact OR invalid_audit)"""
+        allowed = {
+            "uncertain",
+            "multiple_candidates",
+            "missing_identity",
+            "unknown_fact",
+            "invalid_audit",
+        }
+        if reason:
+            if reason not in allowed:
+                raise ValueError("invalid review reason")
+            query += f" AND {reason}"
+        total = c.execute("SELECT COUNT(*) FROM (" + query + ")").fetchone()[0]
+        rows = c.execute(
+            query + " AND message_id>? ORDER BY message_id LIMIT ?", (after, limit + 1)
+        ).fetchall()
+        items = []
+        for row in rows:
+            try:
+                features, audit = json.loads(row[2]), json.loads(row[4])
+                reasons = []
+                if row[3] == "uncertain" or row[1] is None:
+                    reasons.append("uncertain")
+                if len(audit.get("candidate_ids", [])) > 1:
+                    reasons.append("multiple_candidates")
+                if not any(
+                    features.get(key)
+                    for key in ("identifiers", "actors", "malware", "victims", "identity_by_rule")
+                ):
+                    reasons.append("missing_identity")
+                if any(
+                    f.get("claim_status") == "unknown" or not f.get("type")
+                    for f in features.get("facts", [])
+                ):
+                    reasons.append("unknown_fact")
+                version = _review_version(c, row)
+            except (ValueError, TypeError, AttributeError):
+                features, audit, reasons = {}, {}, ["invalid_audit"]
+                version = _digest(list(row))
+            if reasons and (not reason or reason in reasons):
+                items.append(
+                    {
+                        "message_id": row[0],
+                        "incident_id": row[1],
+                        "decision": row[3],
+                        "reasons": reasons,
+                        "audit": audit,
+                        "features": features,
+                        "version": version,
+                    }
+                )
+        page = items[:limit]
+        return {
+            "items": page,
+            "total": total,
+            "next_cursor": page[-1]["message_id"] if page and len(rows) > limit else None,
+        }
+
+
+def review_observation(db, message_id, *, action, reason, version, incident_id=None):
+    if (
+        action not in {"ignore", "link", "create"}
+        or not isinstance(reason, str)
+        or not reason.strip()
+    ):
+        raise ValueError("review requires an action and a reason")
+    with _write(db) as c:
+        row = c.execute("SELECT * FROM observations WHERE message_id=?", (message_id,)).fetchone()
+        if row is None or _review_version(c, row) != version:
+            raise ValueError("observation or candidates changed; reload review")
+        features, audit = json.loads(row[2]), json.loads(row[4])
+        if action == "link":
+            if (
+                incident_id not in audit.get("candidate_ids", [])
+                or not c.execute(
+                    "SELECT 1 FROM incidents WHERE incident_id=?", (incident_id,)
+                ).fetchone()
+            ):
+                raise ValueError("select an existing candidate from the preview")
+        elif action == "create":
+            incident_id = "inc-review-" + uuid.uuid4().hex
+
+            @contextmanager
+            def session():
+                yield c
+
+            repository = SQLiteIncidentRepository(session)
+            now = datetime.now(UTC)
+            identities = tuple(
+                dict.fromkeys(
+                    value
+                    for key in ("identifiers", "actors", "malware", "victims")
+                    for value in features.get(key, [])
+                )
+            )
+            repository.create(
+                Incident(
+                    incident_id,
+                    now,
+                    now,
+                    identities,
+                    _facts_from_json(json.dumps(features.get("facts", []))),
+                )
+            )
+            for rule_id in dict.fromkeys(
+                (*features.get("matched_rule_ids", []), *features.get("identity_by_rule", {}))
+            ):
+                repository.upsert_rule_state(
+                    incident_id,
+                    rule_id,
+                    now,
+                    now,
+                    features.get("identity_by_rule", {}).get(rule_id, {}),
+                )
+        if action != "ignore":
+            c.execute(
+                "UPDATE observations SET incident_id=? WHERE message_id=?",
+                (incident_id, message_id),
+            )
+            c.execute(
+                "INSERT OR IGNORE INTO incident_sources VALUES(?,?,?,?)",
+                (
+                    incident_id,
+                    message_id,
+                    audit.get("canonical_url"),
+                    features.get("source_role", "unknown"),
+                ),
+            )
+            c.execute(
+                "INSERT INTO incident_changes(incident_id,kind,changed_at) VALUES(?,'review',?)",
+                (incident_id, _now()),
+            )
+        c.execute(
+            "INSERT INTO observation_reviews(message_id,action,reason,actor,created_at,version) VALUES(?,?,?,'local',?,?)",
+            (message_id, action, reason.strip(), _now(), version),
+        )
+    return {"status": "reviewed", "incident_id": incident_id}
+
+
+def _operation_args(kind, args):
+    if not isinstance(args, dict):
+        raise ValueError("operation arguments must be an object")
+    if kind == "merge":
+        canonical, merged = args.get("canonical_id"), args.get("merge_ids")
+        if (
+            not isinstance(canonical, str)
+            or not canonical
+            or not isinstance(merged, list)
+            or not merged
+            or not all(isinstance(i, str) and i for i in merged)
+        ):
+            raise ValueError("canonical_id and merge_ids are required")
+        merged = list(dict.fromkeys(i for i in merged if i != canonical))
+        if not merged:
+            raise ValueError("select distinct incidents")
+        return {"canonical_id": canonical, "merge_ids": merged}, [canonical, *merged]
+    if kind == "split":
+        incident, observations = args.get("incident_id"), args.get("observation_ids")
+        if (
+            not isinstance(incident, str)
+            or not incident
+            or not isinstance(observations, list)
+            or not observations
+            or not all(type(i) is int and i > 0 for i in observations)
+        ):
+            raise ValueError("incident_id and observation_ids are required")
+        new_id = args.get("new_incident_id") or "inc-split-" + uuid.uuid4().hex
+        if not isinstance(new_id, str) or not new_id or new_id == incident:
+            raise ValueError("invalid new incident id")
+        return {
+            "incident_id": incident,
+            "observation_ids": list(dict.fromkeys(observations)),
+            "new_incident_id": new_id,
+        }, [incident, new_id]
+    raise ValueError("unknown operation")
+
+
+def preview_operation(db, kind, args):
+    args, ids = _operation_args(kind, args)
+    with closing(_open(db, readonly=True)) as c:
+        c.execute("BEGIN")
+        before = _snapshot(c, ids)
+        required = ids if kind == "merge" else ids[:1]
+        found = {row[0] for row in before["incidents"]}
+        if not set(required) <= found:
+            raise ValueError("incident not found")
+        if kind == "split":
+            if ids[1] in found:
+                raise ValueError("new incident already exists")
+            available = {row[0] for row in before["observations"]}
+            chosen = set(args["observation_ids"])
+            if not chosen < available:
+                raise ValueError("split must select existing observations and leave some behind")
+        return {
+            "kind": kind,
+            "args": args,
+            "version": _digest([args, before]),
+            "counts": {table: len(rows) for table, rows in before.items()},
+            "incident_ids": ids,
+            "observations": [row[0] for row in before["observations"]],
+            "warning": "checkpoint/outbox unchanged; no messages will be published",
+        }
+
+
+def apply_operation(db, kind, args, *, version, reason):
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("reason is required")
+    args, ids = _operation_args(kind, args)
+    with _write(db) as c:
+        before = _snapshot(c, ids)
+        if _digest([args, before]) != version:
+            raise ValueError("incidents changed; preview again")
+        result = (
+            merge_incidents(db, **args, _connection=c)
+            if kind == "merge"
+            else split_incident(db, **args, _connection=c)
+        )
+        if kind == "merge":
+            for old in args["merge_ids"]:
+                c.execute(
+                    "INSERT OR REPLACE INTO incident_redirects VALUES(?,?)",
+                    (old, args["canonical_id"]),
+                )
+        after = _snapshot(c, ids)
+        op = uuid.uuid4().hex
+        c.execute(
+            "INSERT INTO incident_operations VALUES(?,?,?,?,?,?,?,?,NULL)",
+            (
+                op,
+                kind,
+                json.dumps(args),
+                reason.strip(),
+                "local",
+                _now(),
+                json.dumps(before),
+                json.dumps(after),
+            ),
+        )
+    return {**result, "operation_id": op}
+
+
+def undo_operation(db, operation_id):
+    with _write(db) as c:
+        row = c.execute(
+            "SELECT kind,args_json,before_json,after_json,undone_at FROM incident_operations WHERE operation_id=?",
+            (operation_id,),
+        ).fetchone()
+        if not row or row[4]:
+            raise ValueError("operation missing or already undone")
+        args, ids = _operation_args(row[0], json.loads(row[1]))
+        before, after = json.loads(row[2]), json.loads(row[3])
+        if _snapshot(c, ids) != after:
+            raise ValueError("affected incidents changed; manual review required")
+        # Remove children first, then restore parents first. No unrelated rows or outbox are touched.
+        marks = ",".join("?" for _ in ids)
+        for table in reversed(_TABLES):
+            where = f"incident_id IN ({marks})"
+            values = ids
+            if table == "incident_redirects":
+                where = f"source_id IN ({marks}) OR target_id IN ({marks})"
+                values = ids + ids
+            c.execute(f"DELETE FROM {table} WHERE {where}", values)
+        for table in _TABLES:
+            for record in before[table]:
+                c.execute(f"INSERT INTO {table} VALUES({','.join('?' for _ in record)})", record)
+        c.execute(
+            "UPDATE incident_operations SET undone_at=? WHERE operation_id=?",
+            (_now(), operation_id),
+        )
+        for incident_id in ids:
+            if c.execute("SELECT 1 FROM incidents WHERE incident_id=?", (incident_id,)).fetchone():
+                c.execute(
+                    "INSERT INTO incident_changes(incident_id,kind,changed_at) VALUES(?,'undo',?)",
+                    (incident_id, _now()),
+                )
+    return {"status": "undone", "operation_id": operation_id}
+
+
+def resolve_redirect(db, incident_id):
+    with closing(_open(db, readonly=True)) as c:
+        seen = set()
+        while incident_id not in seen:
+            seen.add(incident_id)
+            row = c.execute(
+                "SELECT target_id FROM incident_redirects WHERE source_id=?", (incident_id,)
+            ).fetchone()
+            if row is None:
+                return incident_id
+            incident_id = row[0]
+        raise ValueError("incident redirect cycle")

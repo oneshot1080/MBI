@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import signal
+import sys
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -38,6 +40,14 @@ _ENV_ALLOWLIST = (
     "all_proxy",
     "NO_PROXY",
     "no_proxy",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "COMSPEC",
+    "PATHEXT",
 )
 _SECRET_NAME_PATTERN = "(?i)(?:token|secret|password|api[_-]?key)\\s*[:=]\\s*\\S+"
 _STDERR_LIMIT = 2_000
@@ -156,8 +166,9 @@ class OpencodeCliAnalyzer:
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare OpenCode {stage} schema") from error
         prompt = self._prompt(stage, policy)
+        executable = (shutil.which(str(self._binary)) or self._binary.as_posix()) if self._platform == "nt" else self._binary.as_posix()
         command = (
-            self._binary.as_posix(),
+            executable,
             "run",
             "--format",
             "json",
@@ -186,10 +197,30 @@ class OpencodeCliAnalyzer:
                 async with asyncio.timeout(self._timeout_seconds):
                     stdout, stderr = await process.communicate()
             except TimeoutError as error:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                elif sys.platform == "win32":
+                    try:
+                        import subprocess
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                        )
+                    except Exception:
+                        try:
+                            process.kill()
+                        except ProcessLookupError:
+                            pass
+                else:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
                 await process.communicate()
                 raise AnalysisError("OpenCode invocation timed out") from error
         except OSError as error:
@@ -276,6 +307,22 @@ def _account_map(
         item_properties = cast(dict[str, object], value["properties"])
         item_properties["message_id"] = {"type": "integer", "const": message_id}
         item_properties[disposition_key] = {"type": "string", "enum": list(allowed)}
+        if "identity_by_rule" in item_properties:
+            item_properties["identity_by_rule"] = {
+                "type": "array",
+                "description": "Danh sách các trường định danh theo từng quy tắc",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["rule_id", "key", "value"],
+                    "properties": {
+                        "rule_id": {"type": "string"},
+                        "key": {"type": "string"},
+                        "value": {"type": "string"},
+                    },
+                },
+            }
+        value["required"] = sorted(set(value.get("required", [])).union(item_properties.keys()))
         properties[str(message_id)] = value
     return {
         "type": "object",
@@ -305,6 +352,20 @@ def _normalize_extraction(payload: JsonObject) -> JsonObject:
                 acc["matched_rule_ids"] = []
             elif disp in ("excluded", "duplicate") and rules:
                 acc["matched_rule_ids"] = []
+            if "identity_by_rule" in acc:
+                raw_ibr = acc["identity_by_rule"]
+                if isinstance(raw_ibr, list):
+                    ibr_dict: dict[str, dict[str, str]] = {}
+                    for item in raw_ibr:
+                        if isinstance(item, Mapping):
+                            r_id = item.get("rule_id")
+                            k = item.get("key") or item.get("field")
+                            v = item.get("value")
+                            if r_id and k and v:
+                                ibr_dict.setdefault(str(r_id), {})[str(k)] = str(v)
+                    acc["identity_by_rule"] = ibr_dict
+                elif not isinstance(raw_ibr, Mapping):
+                    acc["identity_by_rule"] = {}
             normalized_accounts.append(acc)
         else:
             normalized_accounts.append(account)

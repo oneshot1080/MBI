@@ -1,5 +1,7 @@
 # MBI_local trên Windows — thiết kế dự phòng và sandbox phát triển
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 ## 1. Mục tiêu
 
 `D:\MTI_LOCAL` là một bản MBI độc lập hoàn toàn chạy native trên máy Windows của operator. Nó là phương án vận hành thủ công khi production không truy cập được, đồng thời là nơi phát triển/tự do thử nghiệm tính năng mới mà không làm thay đổi `D:\MTI` hoặc server.

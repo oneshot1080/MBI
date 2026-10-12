@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from telethon import TelegramClient, events
@@ -94,7 +95,16 @@ class TelegramMessageSource:
                     client.add_event_handler(receive, event_filter)
                     try:
                         while True:
-                            item = await queue.get()
+                            try:
+                                item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                            except asyncio.TimeoutError:
+                                if hasattr(client, "is_connected") and not client.is_connected():
+                                    raise ConnectionError("Telegram client is no longer connected")
+                                for missed in await self._collect(client, entity, min_id=last_id, reverse=True):
+                                    if missed.id > last_id:
+                                        last_id = missed.id
+                                        yield missed
+                                continue
                             if item.id <= last_id:
                                 continue
                             last_id = item.id
@@ -117,14 +127,23 @@ class TelegramMessageSource:
     async def _fetch(
         self, *, min_id: int = 0, limit: int = 0, reverse: bool
     ) -> tuple[Message, ...]:
-        try:
-            async with self._client() as client:
-                entity = await self._resolve_entity(client)
-                return await self._collect(
-                    client, entity, min_id=min_id, limit=limit, reverse=reverse
-                )
-        except Exception as exc:
-            raise _source_error("failed to fetch MTI messages", exc) from exc
+        last_exc: Exception | None = None
+        for attempt in range(self.reconnect_attempts):
+            try:
+                async with self._client() as client:
+                    entity = await self._resolve_entity(client)
+                    return await self._collect(
+                        client, entity, min_id=min_id, limit=limit, reverse=reverse
+                    )
+            except Exception as exc:
+                last_exc = exc
+                if "database is locked" in str(exc).lower() and attempt + 1 < self.reconnect_attempts:
+                    await asyncio.sleep(self.reconnect_delay_seconds * (attempt + 1))
+                    continue
+                raise _source_error("failed to fetch MTI messages", exc) from exc
+        if last_exc is not None:
+            raise _source_error("failed to fetch MTI messages", last_exc) from last_exc
+        return ()
 
     async def _collect(
         self, client: Any, entity: Any, *, min_id: int = 0, limit: int = 0, reverse: bool
@@ -164,6 +183,15 @@ def _source_channel_ref(value: str) -> int | str:
 
 
 def _new_client(config: TelegramProviderConfig) -> TelegramClient:
+    session_path = Path(str(config.session))
+    if session_path.suffix == ".session" or session_path.is_file():
+        try:
+            import sqlite3
+            with sqlite3.connect(str(session_path), timeout=5.0) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA busy_timeout=30000")
+        except Exception:
+            pass
     return TelegramClient(str(config.session), config.api_id, config.api_hash)
 
 

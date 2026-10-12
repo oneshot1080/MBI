@@ -32,8 +32,9 @@ def test_profile_bundle_loads_without_parent_defaults(tmp_path: Path) -> None:
         manifest.replace('id = "mti"', 'id = "alpha"'), encoding="utf-8"
     )
     runtime = (profile_dir / "runtime.toml").read_text(encoding="utf-8")
+    import re
     (profile_dir / "runtime.toml").write_text(
-        runtime.replace("/var/lib/mti-state.sqlite", "/var/lib/alpha/alpha-state.sqlite"),
+        re.sub(r'database\s*=\s*".*?"', 'database = "/var/lib/alpha/alpha-state.sqlite"', runtime),
         encoding="utf-8",
     )
 

@@ -329,7 +329,7 @@ class LocalRuleDraftingAdapter:
 class CodexCliDraftingAdapter:
     """Invokes the system Codex CLI runner with structured output JSON schemas."""
 
-    def __init__(self, binary_path: Path | str | None = None, model: str = "gpt-5.6-luna") -> None:
+    def __init__(self, binary_path: Path | str | None = None, model: str = "gpt-6-luna") -> None:
         self._binary = str(
             binary_path
             or os.environ.get("MBI_CODEX_BIN")
@@ -365,7 +365,17 @@ class CodexCliDraftingAdapter:
             )
 
         prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
-        parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
+        raw_result = await self._run_codex(prompt_input)
+        if raw_result is None:
+            _LOGGER.warning("Codex CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
@@ -433,7 +443,16 @@ class CodexCliDraftingAdapter:
             )
 
         prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
-        parsed_json = canonicalize_security_terms(await self._run_codex(prompt_input))
+        raw_result = await self._run_codex(prompt_input)
+        if raw_result is None:
+            _LOGGER.warning("Codex CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo mã độc không đúng schema")
 
@@ -462,8 +481,9 @@ class CodexCliDraftingAdapter:
         )
 
     async def _run_codex(self, prompt: str) -> dict[str, Any] | None:
+        resolved_bin = shutil.which(self._binary) or self._binary
         cmd = [
-            self._binary,
+            resolved_bin,
             "exec",
             "--ephemeral",
             "--skip-git-repo-check",
@@ -481,7 +501,16 @@ class CodexCliDraftingAdapter:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await proc.communicate()
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+            except TimeoutError:
+                _LOGGER.warning("Codex CLI timed out after 30 seconds")
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return None
+
             if proc.returncode != 0:
                 _LOGGER.warning(
                     "Codex exited with status %s: %s",
@@ -505,8 +534,246 @@ class CodexCliDraftingAdapter:
         return None
 
 
+class AgyCliDraftingAdapter:
+    """Invokes the system Agy CLI runner with structured output JSON schemas."""
+
+    def __init__(
+        self,
+        binary_path: Path | str | None = None,
+        model: str = "gemini-3.8-flash-high",
+    ) -> None:
+        self._binary = str(
+            binary_path
+            or os.environ.get("MTI_AGY_BIN")
+            or os.environ.get("AGY_BIN")
+            or shutil.which("agy")
+            or "agy"
+        )
+        self._model = model
+        self._fallback = LocalRuleDraftingAdapter()
+
+    def is_available(self) -> bool:
+        return bool(shutil.which(self._binary) or os.path.isfile(self._binary))
+
+    async def draft_vulnerability(
+        self,
+        article: ScrapedArticle,
+        *,
+        severity: Severity,
+        qualifier_sentence: str,
+        date_str: str,
+        report_prefix: str = "MBI",
+    ) -> VulnerabilityReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
+        if not self.is_available():
+            _LOGGER.warning("Agy binary is unavailable; using local vulnerability fallback")
+            return await self._fallback.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+
+        prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        raw_result = await self._run_agy(prompt_input)
+        if raw_result is None:
+            _LOGGER.warning("Agy CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
+            raise RuntimeError("Agy trả về dữ liệu báo cáo lỗ hổng không đúng schema")
+
+        cve_items: list[CveItem] = []
+        for c in parsed_json.get("cve_list", []):
+            if isinstance(c, dict):
+                cve_items.append(
+                    CveItem(
+                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
+                        name=str(c.get("name", "")),
+                        product=str(c.get("product", "")),
+                        cvss=str(c.get("cvss", "")),
+                        detail_paragraphs=[
+                            str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()
+                        ],
+                        attack_scenarios=[
+                            str(s) for s in c.get("attack_scenarios", []) if str(s).strip()
+                        ],
+                    )
+                )
+
+        ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
+        if article.url and article.url not in ref_urls:
+            ref_urls.insert(0, article.url)
+
+        return VulnerabilityReportData(
+            report_id=f"{report_prefix}-{date_str}",
+            date_str=date_str,
+            title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
+            severity=severity,
+            products=str(parsed_json.get("products", article.title[:40])),
+            summary=_standard_vulnerability_summary(str(parsed_json.get("summary", ""))),
+            qualifier_sentence=qualifier_sentence,
+            cve_list=cve_items
+            or [CveItem(cve_id="CVE-2026-XXXX", name="lỗ hổng bảo mật", cvss="9.0")],
+            conditions_list=[
+                str(x) for x in parsed_json.get("conditions_list", []) if str(x).strip()
+            ],
+            affected_versions=_parse_version_groups(parsed_json.get("affected_versions")),
+            fixed_versions=_parse_version_groups(parsed_json.get("fixed_versions")),
+            versions_list=[str(x) for x in parsed_json.get("versions_list", []) if str(x).strip()],
+            recommendations_list=[
+                str(x) for x in parsed_json.get("recommendations_list", []) if str(x).strip()
+            ],
+            reference_urls=ref_urls,
+        )
+
+    async def draft_malware(
+        self,
+        article: ScrapedArticle,
+        *,
+        severity: Severity,
+        date_str: str,
+        report_prefix: str = "MBI",
+    ) -> MalwareReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
+        if not self.is_available():
+            _LOGGER.warning("Agy binary is unavailable; using local malware fallback")
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+
+        prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        raw_result = await self._run_agy(prompt_input)
+        if raw_result is None:
+            _LOGGER.warning("Agy CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
+            raise RuntimeError("Agy trả về dữ liệu báo cáo mã độc không đúng schema")
+
+        iocs = extract_iocs(article.raw_text)
+        analysis_paragraphs = [
+            str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
+        ]
+
+        return MalwareReportData(
+            report_id=f"{report_prefix}-{date_str}",
+            date_str=date_str,
+            name=str(parsed_json.get("name", article.title[:50])),
+            severity=severity,
+            summary=str(parsed_json.get("summary", "")),
+            region=str(parsed_json.get("region", "Toàn cầu")),
+            analysis_paragraphs=analysis_paragraphs or [article.raw_text[:300]],
+            md5_list=iocs["md5"],
+            sha1_list=iocs["sha1"],
+            sha256_list=iocs["sha256"],
+            domains_list=iocs["domains"],
+            ips_list=iocs["ips"],
+            recommendations=str(
+                parsed_json.get("recommendations", "Cập nhật giải pháp an ninh ATTT.")
+            ),
+            image_assignments={},
+        )
+
+    async def _run_agy(self, prompt: str) -> dict[str, Any] | None:
+        resolved_bin = shutil.which(self._binary) or self._binary
+        cmd = [
+            resolved_bin,
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+            "--output-format",
+            "json",
+            "--model",
+            self._model,
+        ]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    proc.communicate(input=prompt.encode("utf-8")),
+                    timeout=60.0,
+                )
+            except TimeoutError:
+                _LOGGER.warning("Agy CLI timed out after 60 seconds")
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return None
+
+            if proc.returncode != 0:
+                _LOGGER.warning(
+                    "Agy exited with status %s: %s",
+                    proc.returncode,
+                    stderr.decode("utf-8", errors="replace")[-500:],
+                )
+                return None
+
+            text_out = stdout.decode("utf-8", errors="replace")
+            try:
+                data = json.loads(text_out)
+                if isinstance(data, dict):
+                    if "structured_output" in data and isinstance(data["structured_output"], dict):
+                        return data["structured_output"]
+                    if "response" in data and isinstance(data["response"], str):
+                        resp_str = data["response"]
+                        decoder = json.JSONDecoder()
+                        for match in re.finditer(r"\{", resp_str):
+                            try:
+                                parsed, _ = decoder.raw_decode(resp_str[match.start() :])
+                                if isinstance(parsed, dict):
+                                    return parsed
+                            except json.JSONDecodeError:
+                                continue
+            except json.JSONDecodeError:
+                pass
+
+            decoder = json.JSONDecoder()
+            for match in re.finditer(r"\{", text_out):
+                try:
+                    parsed, _ = decoder.raw_decode(text_out[match.start() :])
+                    if isinstance(parsed, dict):
+                        if "structured_output" in parsed and isinstance(
+                            parsed["structured_output"], dict
+                        ):
+                            return parsed["structured_output"]
+                        return parsed
+                except json.JSONDecodeError:
+                    continue
+            _LOGGER.warning("Agy returned no JSON object")
+        except Exception as error:
+            _LOGGER.warning("Agy invocation failed: %s", error)
+            return None
+        return None
+
+
 def get_available_drafting_adapter() -> ReportDraftingPort:
     """Return the preferred available drafting adapter."""
+    agy_adapter = AgyCliDraftingAdapter()
+    if agy_adapter.is_available():
+        return agy_adapter
     codex_adapter = CodexCliDraftingAdapter()
     if codex_adapter.is_available():
         return codex_adapter

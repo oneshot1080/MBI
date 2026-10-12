@@ -434,7 +434,7 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
     }
     allowed = {
         "source": {"telegram"},
-        "analyzer": {"codex", "opencode"},
+        "analyzer": {"codex", "opencode", "agy"},
         "renderer": {"markdown"},
         "publisher": {"telegram"},
         "state_store": {"filesystem", "sqlite"},
@@ -456,7 +456,7 @@ def _pipeline(raw: Mapping[str, Any]) -> PipelineConfig:
 
 
 def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
-    _unknown("providers", raw, {"telegram", "codex"})
+    _unknown("providers", raw, {"telegram", "codex", "agy", "opencode"})
     telegram = _table(raw, "telegram", "providers.telegram")
     codex = _table(raw, "codex", "providers.codex")
     _unknown(
@@ -465,6 +465,9 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
         {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
     )
     _unknown("providers.codex", codex, {"binary", "model", "reasoning_effort"})
+    if "agy" in raw:
+        agy = _table(raw, "agy", "providers.agy")
+        _unknown("providers.agy", agy, {"binary", "model", "reasoning_effort"})
     return ProvidersConfig(
         TelegramProviderConfig(
             _positive_int(telegram, "api_id", "providers.telegram.api_id"),

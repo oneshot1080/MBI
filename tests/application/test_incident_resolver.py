@@ -35,6 +35,7 @@ def _features(
     actors: tuple[str, ...] = (),
     malware: tuple[str, ...] = (),
     victims: tuple[str, ...] = (),
+    vendors_products: tuple[str, ...] = (),
     facts: tuple[ObservationFact, ...] = (),
     source_role: str = "news",
 ) -> ObservationFeatures:
@@ -44,7 +45,7 @@ def _features(
         actors=actors,
         malware=malware,
         victims=victims,
-        vendors_products=(),
+        vendors_products=vendors_products,
         event_time=datetime(2026, 8, 25, tzinfo=UTC),
         facts=facts,
         impact=(),
@@ -314,3 +315,95 @@ def test_unknown_fact_type_fails_open_to_uncertain() -> None:
     )
     plan = _resolver().resolve(features, (candidate,), OBSERVED_AT)
     assert plan.decision.kind == "uncertain"
+
+
+def test_multi_candidate_resolves_to_strictly_higher_confidence() -> None:
+    fact = _background_fact()
+    features = _features(
+        message_id=48,
+        identifiers=("CVE-2026-0001",),
+        actors=("APT29",),
+        facts=(fact,),
+    )
+    exact_candidate = _incident(
+        incident_id="inc-exact",
+        identity_keys=("CVE-2026-0001",),
+        current_facts=(fact,),
+    )
+    actor_only_candidate = _incident(
+        incident_id="inc-actor",
+        identity_keys=("APT29",),
+        current_facts=(fact,),
+    )
+    plan = _resolver().resolve(features, (exact_candidate, actor_only_candidate), OBSERVED_AT)
+    assert plan.decision.kind == "duplicate_observation"
+    assert plan.decision.incident_id == "inc-exact"
+
+
+def test_empty_allowlist_does_not_fail_to_uncertain() -> None:
+    fact = _background_fact()
+    features = _features(
+        message_id=49,
+        identifiers=("CVE-2026-0001",),
+        facts=(fact,),
+    )
+    candidate = _incident(
+        incident_id="inc-001",
+        identity_keys=("CVE-2026-0001",),
+        current_facts=(),
+    )
+    # Dedup enabled but material_fact_types is empty tuple ()
+    resolver = IncidentResolver(
+        _policy(),
+        {"default": DedupPolicy(True, "unlimited", ("identifiers",), (), ())},
+    )
+    plan = resolver.resolve(features, (candidate,), OBSERVED_AT)
+    assert plan.decision.kind == "duplicate_observation"
+    assert plan.decision.incident_id == "inc-001"
+
+
+def test_combine_rule_plans_prioritizes_material_update_over_new_incident() -> None:
+    fact = _exfiltration_fact()
+    candidate = _incident("inc-001")
+    features = _features(50, identifiers=("CVE-2026-0001",), facts=(fact,))
+    resolver = _resolver()
+    update_plan = resolver.resolve(features, (candidate,), OBSERVED_AT)
+    new_plan = resolver.resolve(features, (), OBSERVED_AT)
+    assert update_plan.decision.kind == "material_update"
+    assert new_plan.decision.kind == "new_incident"
+
+    combined = RunDigest._combine_rule_plans((update_plan, new_plan))
+    assert combined.decision.kind == "material_update"
+    assert combined.decision.incident_id == "inc-001"
+
+
+def test_resolve_with_empty_matched_rule_ids_creates_new_incident() -> None:
+    features = replace(
+        _features(51, malware=("MovieReaper",)),
+        matched_rule_ids=(),
+        identity_by_rule={},
+    )
+    resolver = _resolver()
+    plan = resolver.resolve(features, (), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+    assert plan.decision.incident_id == "inc-000051"
+
+
+def test_pre_cve_vulnerability_falls_back_to_vendors_products() -> None:
+    features = replace(
+        _features(52, vendors_products=("Next.js", "ImageResponse")),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identifiers=(),
+        identity_by_rule={},
+    )
+    resolver = IncidentResolver(
+        _policy(),
+        {"rce-lpe-vulnerability": DedupPolicy(True, 72, ("identifiers",), (), ())},
+        "rules",
+    )
+    plan = resolver.resolve(features, (), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+    assert plan.decision.incident_id == "inc-000052"
+    assert "Next.js" in plan.incident.identity_keys
+
+

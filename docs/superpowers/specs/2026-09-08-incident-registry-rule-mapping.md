@@ -1,5 +1,7 @@
 # Rule-owned deduplication mapping
 
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+
 This is the migration review artifact for the current profiles. Every rule has
 an explicit `dedup` block in its profile ruleset. Rules without a reviewed
 `identity_by_rule` contract remain disabled; this table is not a production

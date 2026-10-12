@@ -459,14 +459,29 @@ class ProfileConfigTransaction:
             # Update runtime.toml with sensible isolated defaults
             runtime_path = staged_profile / "runtime.toml"
             if runtime_path.exists():
+                local = self._environment.get("MBI_LOCAL_WINDOWS") == "1"
+                data_root = Path(self._environment.get("MBI_LOCAL_ROOT", str(self._root))) / "data" / norm_id
+                base = data_root.as_posix() if local else f"/var/lib/mbi/{norm_id}"
+                database = "state.sqlite" if local else f"{norm_id}-state.sqlite"
                 runtime_content = (
                     f"[runtime]\n"
-                    f'database = "/var/lib/mbi/{norm_id}/{norm_id}-state.sqlite"\n'
-                    f'work_directory = "/var/lib/mbi/{norm_id}/work"\n'
-                    f'report_directory = "/var/lib/mbi/{norm_id}/reports"\n'
-                    f'lock_directory = "/var/lib/mbi/{norm_id}/locks"\n'
+                    f'database = {_toml_string(base + "/" + database)}\n'
+                    f'work_directory = {_toml_string(base + "/work")}\n'
+                    f'report_directory = {_toml_string(base + "/reports")}\n'
+                    f'lock_directory = {_toml_string(base + "/locks")}\n'
                 )
                 runtime_path.write_text(runtime_content, encoding="utf-8")
+
+                if local:
+                    provider_path = staged_profile / "providers.toml"
+                    if provider_path.is_file():
+                        provider_content = provider_path.read_text(encoding="utf-8")
+                        provider_root = data_root.parent / "providers" / "codex"
+                        provider_content = provider_content.replace(
+                            'runtime_directory = "/var/lib/mbi/providers/codex"',
+                            f"runtime_directory = {_toml_string(provider_root.as_posix())}",
+                        ).replace("${EXAMPLE_", "${" + norm_id.upper().replace("-", "_") + "_")
+                        provider_path.write_text(provider_content, encoding="utf-8")
 
             # Apply custom files if provided
             if custom_files:

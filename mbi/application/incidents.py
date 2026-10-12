@@ -288,14 +288,37 @@ class IncidentResolver:
             content_hash=_content_hash(features),
             features=features,
         )
-        rule_policy = self._rule_policies.get(
-            features.matched_rule_ids[0], next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
-        )
+        first_rule = features.matched_rule_ids[0] if features.matched_rule_ids else None
+        rule_policy = (
+            self._rule_policies.get(first_rule)
+            if first_rule is not None
+            else None
+        ) or next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
         if rule_policy.enabled and features.matched_rule_ids:
-            mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {})
+            rule_id = features.matched_rule_ids[0]
+            mapped = dict(features.identity_by_rule.get(rule_id, {}))
+            for field in rule_policy.identity_fields:
+                if not str(mapped.get(field, "")).strip():
+                    if field == "identifiers" and features.identifiers:
+                        mapped[field] = features.identifiers[0]
+                    elif field == "malware" and features.malware:
+                        mapped[field] = features.malware[0]
+                    elif field == "actors" and features.actors:
+                        mapped[field] = features.actors[0]
+                    elif field == "vendors_products" and features.vendors_products:
+                        mapped[field] = features.vendors_products[0]
+            if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
+                if features.vendors_products:
+                    mapped["identifiers"] = features.vendors_products[0]
             missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
             if missing:
                 return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)
+            if mapped != features.identity_by_rule.get(rule_id, {}):
+                features = replace(
+                    features,
+                    identity_by_rule={**features.identity_by_rule, rule_id: mapped},
+                )
+                observation = replace(observation, features=features)
         if not ordered:
             incident = self._new_incident(features, observed_at)
             decision = IncidentDecision(
@@ -356,10 +379,15 @@ class IncidentResolver:
                 observation=observation, decision=decision, incident=incident, revision=None
             )
         if len(eligible) > 1:
-            best = max(conf for _, conf in eligible)
-            return self._uncertain(observation, candidate_ids, ("multiple_candidates",), best)
+            eligible.sort(key=lambda item: (item[1], item[0].last_seen_at), reverse=True)
+            if eligible[0][1] > eligible[1][1]:
+                item, confidence = eligible[0]
+            else:
+                best = eligible[0][1]
+                return self._uncertain(observation, candidate_ids, ("multiple_candidates",), best)
+        else:
+            item, confidence = eligible[0]
 
-        item, confidence = eligible[0]
         return self._decide_single(
             observation, features, item, confidence, candidate_ids, observed_at, rule_policy
         )
@@ -379,13 +407,17 @@ class IncidentResolver:
         allowlist = {entry.strip().lower() for entry in rule_policy.material_fact_types}
         existing = {_fact_key(fact) for fact in item.current_facts}
         new_facts = [fact for fact in features.facts if _fact_key(fact) not in existing]
-        unknown = [fact for fact in new_facts if fact.type.strip().lower() not in allowlist]
-        if unknown:
+        if not allowlist:
+            unknown = []
+            material = []
+        else:
+            unknown = [fact for fact in new_facts if fact.type.strip().lower() not in allowlist]
+            material = sorted(
+                (fact for fact in new_facts if fact.type.strip().lower() in allowlist),
+                key=_fact_key,
+            )
+        if unknown and not material:
             return self._uncertain(observation, candidate_ids, ("unknown_fact_type",), confidence)
-        material = sorted(
-            (fact for fact in new_facts if fact.type.strip().lower() in allowlist),
-            key=_fact_key,
-        )
         if material:
             merged = sorted(
                 {_fact_key(fact): fact for fact in (*item.current_facts, *material)}.values(),
@@ -484,7 +516,7 @@ class IncidentResolver:
         keys = sorted(
             {
                 value.strip()
-                for value in (*features.identifiers, *features.actors, *features.malware)
+                for value in (*features.identifiers, *features.actors, *features.malware, *features.vendors_products)
                 if value.strip()
             }
         )

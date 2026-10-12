@@ -49,7 +49,7 @@ class ChannelProfile:
             source_channel=data.get("source_channel", ""),
             destination_chat=data.get("destination_chat", ""),
             analyzer_vendor=data.get("analyzer_vendor", "codex"),
-            analyzer_model=data.get("analyzer_model", "gpt-5.6-luna"),
+            analyzer_model=data.get("analyzer_model", "gpt-6-luna"),
             extract_prompt=data.get("extract_prompt", ""),
             synthesize_prompt=data.get("synthesize_prompt", ""),
             ruleset_file=data.get("ruleset_file", ""),
@@ -74,7 +74,7 @@ DEFAULT_PROFILES = [
         source_channel="${MTI_SOURCE_CHANNEL}",
         destination_chat="${MTI_DESTINATION_CHAT}",
         analyzer_vendor="codex",
-        analyzer_model="gpt-5.6-luna",
+        analyzer_model="gpt-6-luna",
         extract_prompt="config/profiles/mti/prompts/extract.md",
         synthesize_prompt="config/profiles/mti/prompts/synthesize.md",
         ruleset_file="profiles/mti/rules.toml",
@@ -92,7 +92,7 @@ DEFAULT_PROFILES = [
         source_channel="${SNI_SOURCE_CHANNEL}",
         destination_chat="${SNI_DESTINATION_CHAT}",
         analyzer_vendor="codex",
-        analyzer_model="gpt-5.6-luna",
+        analyzer_model="gpt-6-luna",
         extract_prompt="config/profiles/sni/prompts/extract.md",
         synthesize_prompt="config/profiles/sni/prompts/synthesize.md",
         ruleset_file="profiles/sni/rules.toml",
@@ -207,6 +207,31 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
             result = []
             for m in metas:
                 prefix = m.id.upper()
+                analyzer_vendor = "codex"
+                analyzer_model = "gpt-6-luna"
+                p_dir = profiles_dir / m.id
+                if (p_dir / "components.toml").is_file():
+                    try:
+                        import tomllib
+
+                        c_data = tomllib.loads(
+                            (p_dir / "components.toml").read_text(encoding="utf-8")
+                        )
+                        analyzer_vendor = c_data.get("components", {}).get(
+                            "analyzer", analyzer_vendor
+                        )
+                        if (p_dir / "providers.toml").is_file():
+                            pr_data = tomllib.loads(
+                                (p_dir / "providers.toml").read_text(encoding="utf-8")
+                            )
+                            providers_tbl = pr_data.get("providers", {})
+                            analyzer_model = (
+                                providers_tbl.get(analyzer_vendor, {}).get("model")
+                                or providers_tbl.get("codex", {}).get("model")
+                                or providers_tbl.get("agy", {}).get("model", analyzer_model)
+                            )
+                    except Exception:
+                        pass
                 result.append(
                     ChannelProfile(
                         id=m.id,
@@ -217,8 +242,8 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
                         source_type="telegram",
                         source_channel=f"${{{prefix}_SOURCE_CHANNEL}}",
                         destination_chat=f"${{{prefix}_DESTINATION_CHAT}}",
-                        analyzer_vendor="codex",
-                        analyzer_model="gpt-5.6-luna",
+                        analyzer_vendor=analyzer_vendor,
+                        analyzer_model=analyzer_model,
                         extract_prompt=f"config/profiles/{m.id}/prompts/extract.md",
                         synthesize_prompt=f"config/profiles/{m.id}/prompts/synthesize.md",
                         ruleset_file=f"profiles/{m.id}/rules.toml",
