@@ -46,3 +46,6 @@ dispatch_policy = "micro_batch"
 
 # @doc: Khoảng thời gian gom cụm tin realtime (ví dụ: 15 phút/mẻ).
 micro_batch_interval_minutes = 15
+
+# @doc: Số tin tối đa xử lý trong một lần flush micro-batch; phần dư được giữ lại cho mẻ kế tiếp để tránh payload quá lớn (mặc định: 0 = không giới hạn).
+micro_batch_max_messages = 200
