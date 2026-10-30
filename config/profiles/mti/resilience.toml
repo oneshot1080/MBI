@@ -15,3 +15,6 @@ delivery_max_attempts = 3
 
 # @doc: Thời gian chờ (giây) giữa các lần thử lại gửi tin nhắn qua Telegram (mặc định: 2.0 giây).
 delivery_retry_delay_seconds = 2.0
+
+# @doc: Số tin nhắn tối đa xử lý trong một trang khi chạy bắt kịp (catch-up) realtime; checkpoint được ghi sau mỗi trang để tránh phân tích lại toàn bộ tồn đọng (mặc định: 100).
+catch_up_page_messages = 100
