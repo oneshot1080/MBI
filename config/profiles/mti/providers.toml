@@ -41,3 +41,17 @@ model = "gemini-3.8-flash-high"
 
 # @doc: Mức reasoning effort của model ('low', 'medium', 'high', 'max'); bỏ trống để dùng mặc định của Agy.
 reasoning_effort = "high"
+
+[providers.fallback]
+# @doc: Chi?n l??c xoay tua: 'priority' (th? theo th? t? ?u ti?n v? gi? provider l?nh l?n) ho?c 'round_robin' (lu?n phi?n)
+strategy = "priority"
+
+# @doc: Danh s?ch th? t? ?u ti?n c?c AI runner khi ph?n t?ch tin t?c
+chain = ["agy", "codex", "opencode"]
+
+[providers.opencode]
+# @doc: ???ng d?n t?i file th?c thi nh? ph?n OpenCode CLI
+binary = "opencode"
+
+# @doc: T?n m? h?nh AI ???c ch? ??nh s? d?ng cho OpenCode
+model = "opencode/mimo-v2.5-free"
