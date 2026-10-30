@@ -37,7 +37,7 @@ from mbi.domain.incidents import (
     ObservationFeatures,
     RuleIncidentDecision,
 )
-from mbi.domain.models import Checkpoint, RunManifest
+from mbi.domain.models import Checkpoint, RunManifest, RunTelemetry
 from mbi.errors import CheckpointNotInitialized, StateError
 
 _PENDING_STATUS = "pending"
@@ -187,6 +187,27 @@ class SQLiteCheckpointRepository:
             raise _raise_state_error("checkpoint write", error) from error
 
 
+def _telemetry_from_payload(payload: Mapping[str, Any]) -> RunTelemetry:
+    raw = payload.get("telemetry")
+    if not isinstance(raw, Mapping):
+        return RunTelemetry()
+
+    def count(key: str) -> int:
+        value = raw.get(key, 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    return RunTelemetry(
+        codex_invocations=count("codex_invocations"),
+        analysis_attempts=count("analysis_attempts"),
+        prompt_bytes=count("prompt_bytes"),
+        input_bytes=count("input_bytes"),
+        rules_bytes=count("rules_bytes"),
+        schema_bytes=count("schema_bytes"),
+        bytes_out=count("bytes_out"),
+        duration_ms=count("duration_ms"),
+    )
+
+
 class SQLiteRunRepository:
     def __init__(self, session: ConnectionSession) -> None:
         self._session = session
@@ -208,6 +229,16 @@ class SQLiteRunRepository:
             "document_message_id": manifest.document_message_id,
             "error_category": manifest.error_category,
             "error_detail": manifest.error_detail,
+            "telemetry": {
+                "codex_invocations": manifest.telemetry.codex_invocations,
+                "analysis_attempts": manifest.telemetry.analysis_attempts,
+                "prompt_bytes": manifest.telemetry.prompt_bytes,
+                "input_bytes": manifest.telemetry.input_bytes,
+                "rules_bytes": manifest.telemetry.rules_bytes,
+                "schema_bytes": manifest.telemetry.schema_bytes,
+                "bytes_out": manifest.telemetry.bytes_out,
+                "duration_ms": manifest.telemetry.duration_ms,
+            },
         }
         try:
             with self._session() as connection:
@@ -259,6 +290,7 @@ class SQLiteRunRepository:
             document_message_id=payload.get("document_message_id"),
             error_category=payload.get("error_category"),
             error_detail=payload.get("error_detail"),
+            telemetry=_telemetry_from_payload(payload),
         )
 
 

@@ -20,6 +20,8 @@ from mbi.errors import SourceError
 
 ClientFactory = Callable[[TelegramProviderConfig], Any]
 
+_POLL_CATCH_UP_LIMIT = 200
+
 
 @dataclass(slots=True)
 class TelegramMessageSource:
@@ -38,9 +40,15 @@ class TelegramMessageSource:
         if self.client_factory is None:
             self.client_factory = _new_client
 
-    async def fetch_after(self, checkpoint: Checkpoint) -> tuple[Message, ...]:
-        """Fetch all messages strictly after ``checkpoint``."""
-        return await self._fetch(min_id=checkpoint.last_processed_message_id, reverse=True)
+    async def fetch_after(
+        self, checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> tuple[Message, ...]:
+        """Fetch messages strictly after ``checkpoint``, bounded by ``limit`` when set."""
+        if limit is not None and limit < 1:
+            raise ValueError("message limit must be positive")
+        return await self._fetch(
+            min_id=checkpoint.last_processed_message_id, limit=limit or 0, reverse=True
+        )
 
     async def fetch_recent(self, limit: int) -> tuple[Message, ...]:
         """Fetch at most ``limit`` newest messages without acknowledging them."""
@@ -100,7 +108,13 @@ class TelegramMessageSource:
                             except asyncio.TimeoutError:
                                 if hasattr(client, "is_connected") and not client.is_connected():
                                     raise ConnectionError("Telegram client is no longer connected")
-                                for missed in await self._collect(client, entity, min_id=last_id, reverse=True):
+                                for missed in await self._collect(
+                                    client,
+                                    entity,
+                                    min_id=last_id,
+                                    limit=_POLL_CATCH_UP_LIMIT,
+                                    reverse=True,
+                                ):
                                     if missed.id > last_id:
                                         last_id = missed.id
                                         yield missed

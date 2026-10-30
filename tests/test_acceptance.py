@@ -61,8 +61,10 @@ class Source:
     def __init__(self, messages: tuple[Message, ...]) -> None:
         self.messages = messages
 
-    async def fetch_after(self, _checkpoint: Checkpoint) -> tuple[Message, ...]:
-        return self.messages
+    async def fetch_after(
+        self, _checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> tuple[Message, ...]:
+        return self.messages if limit is None else self.messages[:limit]
 
     async def latest_message_id(self) -> int:
         return self.messages[-1].id

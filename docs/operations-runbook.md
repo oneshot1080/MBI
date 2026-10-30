@@ -37,6 +37,10 @@ Invoke-RestMethod http://127.0.0.1:8501/api/profiles
 
 Health chỉ chứng minh API. Manager active không chứng minh worker healthy; xem status/error từng profile. Profile disabled được skip. Nhãn manual-only của profile status là trạng thái systemd control, không là chứng nhận session realtime đã tắt.
 
+Worker `reason` thường gặp: `listening` (khỏe), `analysis_failed` (degraded, thử lại 300→3600 giây), `catch_up_throttled` (đang xử lý tồn đọng theo đợt `max_catch_up_messages`, nghỉ 30 giây giữa đợt), `retrying` (lỗi nguồn 5–60 giây). `catch_up_throttled` không bỏ tin: checkpoint dừng trước phần chưa xử lý.
+
+Telemetry một lượt chạy nằm trong `runs.payload_json` (khóa `telemetry`) và `/api/telemetry` (`last_run`), gồm `codex_invocations`, `analysis_attempts`, `prompt_bytes`, `input_bytes`, `rules_bytes`, `schema_bytes`, `bytes_out`, `duration_ms`.
+
 Đọc DB/checkpoint không cần provider:
 
 ```powershell

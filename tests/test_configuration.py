@@ -315,6 +315,47 @@ def test_rejects_invalid_component_and_interval_with_field_paths(tmp_path, envir
         load_production_config(_write_config(tmp_path, *includes), environment)
 
 
+def test_resilience_catch_up_page_defaults_and_overrides(tmp_path, environment):
+    includes = list(_valid_includes())
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+    assert config.resilience.catch_up_page_messages == 100
+
+    includes[6] = (
+        includes[6][0],
+        includes[6][1].replace(
+            "delivery_retry_delay_seconds = 2.0",
+            "delivery_retry_delay_seconds = 2.0\ncatch_up_page_messages = 250",
+        ),
+    )
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+    assert config.resilience.catch_up_page_messages == 250
+
+
+def test_catch_up_guardrail_and_micro_batch_cap_defaults_and_overrides(tmp_path, environment):
+    includes = list(_valid_includes())
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+    assert config.resilience.max_catch_up_messages == 0
+    assert config.service.realtime.micro_batch_max_messages == 0
+
+    includes[0] = (
+        includes[0][0],
+        includes[0][1].replace(
+            "micro_batch_interval_minutes = 10",
+            "micro_batch_interval_minutes = 10\nmicro_batch_max_messages = 200",
+        ),
+    )
+    includes[6] = (
+        includes[6][0],
+        includes[6][1].replace(
+            "delivery_retry_delay_seconds = 2.0",
+            "delivery_retry_delay_seconds = 2.0\nmax_catch_up_messages = 2000",
+        ),
+    )
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+    assert config.resilience.max_catch_up_messages == 2000
+    assert config.service.realtime.micro_batch_max_messages == 200
+
+
 def test_rejects_overlapping_trigger_schedule(tmp_path, environment):
     includes = list(_valid_includes())
     includes[0] = (

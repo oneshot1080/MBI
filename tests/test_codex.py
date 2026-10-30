@@ -151,6 +151,29 @@ async def test_retry_backoff_between_attempts(
     assert sleeps == [2.0]
 
 
+@pytest.mark.asyncio
+async def test_retry_policy_does_not_retry_non_retryable_error(tmp_path: Path) -> None:
+    class InvalidOutputTransport:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def extract(self, call: ExtractionCall, artifacts: Path) -> dict[str, object]:
+            self.calls += 1
+            raise AnalysisError("invalid Codex result file", retryable=False)
+
+        async def synthesize(self, call, artifacts: Path) -> dict[str, object]:
+            return {}
+
+    transport = InvalidOutputTransport()
+    backend = RetryingAnalysisBackend(transport, attempts=3)
+
+    with pytest.raises(AnalysisError, match="invalid Codex result file"):
+        await backend.extract(
+            ExtractionCall(MessageChunk(()), AnalysisPolicy("hash")), tmp_path
+        )
+    assert transport.calls == 1
+
+
 def test_schema_uses_profile_directory_when_configured() -> None:
     analyzer = CodexCliAnalyzer(
         {"binary": "codex", "model": "gpt-5"},
@@ -191,6 +214,31 @@ class _TimedOutCodexProcess(_FakeCodexProcess):
         if self.calls == 1:
             raise TimeoutError
         return b"", b""
+
+
+def test_analyzer_telemetry_accumulates_launches_and_output_bytes(tmp_path: Path) -> None:
+    analyzer = _codex_analyzer({"binary": "codex", "model": "gpt-5"})
+    input_path = tmp_path / "input.json"
+    rules_path = tmp_path / "rules.json"
+    schema_path = tmp_path / "schema.json"
+    result_path = tmp_path / "result.json"
+    input_path.write_text("x" * 10, encoding="utf-8")
+    rules_path.write_text("y" * 20, encoding="utf-8")
+    schema_path.write_text("z" * 30, encoding="utf-8")
+    result_path.write_text("{}", encoding="utf-8")
+
+    analyzer._record_launch(input_path, rules_path, schema_path, 40)
+    analyzer._record_launch(input_path, rules_path, schema_path, 40)
+    analyzer._record_success(result_path)
+
+    counters = analyzer.telemetry()
+    assert counters["analysis_attempts"] == 2
+    assert counters["prompt_bytes"] == 80
+    assert counters["input_bytes"] == 20
+    assert counters["rules_bytes"] == 40
+    assert counters["schema_bytes"] == 60
+    assert counters["codex_invocations"] == 1
+    assert counters["bytes_out"] == 2
 
 
 def _codex_analyzer(settings: dict) -> CodexCliAnalyzer:

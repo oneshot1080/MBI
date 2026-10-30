@@ -233,7 +233,7 @@ class OpencodeCliAnalyzer:
         return _extract_json(_collect_text(stdout.decode(errors="replace")))
 
     def _prompt(self, stage: str, policy: Mapping[str, object]) -> str:
-        return load_and_render_prompt(stage, self._prompts, policy)
+        return load_and_render_prompt(stage, self._prompts, policy, compact_rules=True)
 
     def _child_environment(self) -> dict[str, str]:
         return {name: os.environ[name] for name in _ENV_ALLOWLIST if os.environ.get(name)}

@@ -200,6 +200,20 @@ class RenderedReport:
 
 
 @dataclass(frozen=True, slots=True)
+class RunTelemetry:
+    """Codex byte/attempt accounting for one analysis phase."""
+
+    codex_invocations: int = 0
+    analysis_attempts: int = 0
+    prompt_bytes: int = 0
+    input_bytes: int = 0
+    rules_bytes: int = 0
+    schema_bytes: int = 0
+    bytes_out: int = 0
+    duration_ms: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class RunManifest:
     """Durable audit record for a digest lifecycle."""
 
@@ -218,6 +232,7 @@ class RunManifest:
     document_message_id: int | None = None
     error_category: str | None = None
     error_detail: str | None = None
+    telemetry: RunTelemetry = RunTelemetry()
 
 
 @dataclass(frozen=True, slots=True)

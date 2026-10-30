@@ -37,6 +37,7 @@ class RealtimeSchedule:
     dispatch_policy: DispatchPolicy
     micro_batch_interval_minutes: int
     continuous: bool = False
+    micro_batch_max_messages: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +148,9 @@ class ResilienceConfig:
     codex_max_attempts: int
     delivery_max_attempts: int
     delivery_retry_delay_seconds: float
+    catch_up_page_messages: int = 100
+    analysis_max_parallel_chunks: int = 2
+    max_catch_up_messages: int = 0
 
 
 @dataclass(frozen=True, slots=True)

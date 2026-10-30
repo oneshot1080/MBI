@@ -8,6 +8,7 @@ import pytest
 
 from mbi.application.run_digest import RunDigestRequest
 from mbi.domain.models import AnalysisPolicy, BatchWindow, Checkpoint, Message, RunOutcome
+from mbi.errors import AnalysisError
 from mbi.runtime.dispatch import (
     ImmediateDispatchPolicy,
     MicroBatchDispatchPolicy,
@@ -51,6 +52,122 @@ async def test_realtime_opens_listener_at_committed_catch_up_checkpoint() -> Non
     await runtime.start()
     assert events == ["run", "listen:100"]
     source.listen.assert_called_once_with(Checkpoint(100))
+
+
+@pytest.mark.asyncio
+async def test_catch_up_pages_until_drained_and_listens_from_committed_checkpoint() -> None:
+    source, operation = Mock(), Mock()
+    source.listen.return_value = _empty_listener()
+    operation.execute = AsyncMock(
+        side_effect=[
+            _outcome(150),
+            RunOutcome("no_new_messages", "test-run", checkpoint=150),
+        ]
+    )
+    runtime = RealtimeRuntime(
+        source,
+        operation,
+        _request(),
+        Mock(),
+        ImmediateDispatchPolicy(),
+        catch_up_page_messages=100,
+    )
+
+    await runtime.start()
+
+    assert operation.execute.await_count == 2
+    first_request = operation.execute.await_args_list[0].args[0]
+    assert first_request.fetch_limit == 100
+    source.listen.assert_called_once_with(Checkpoint(150))
+
+
+@pytest.mark.asyncio
+async def test_catch_up_throttles_large_backlog_without_skipping_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("mbi.runtime.realtime._CATCH_UP_THROTTLE_SECONDS", 0.01)
+    source, operation = Mock(), Mock()
+    source.listen.return_value = _empty_listener()
+    operation.execute = AsyncMock(
+        side_effect=[
+            _outcome(100),
+            _outcome(200),
+            _outcome(300),
+            RunOutcome("no_new_messages", "test-run", checkpoint=300),
+        ]
+    )
+    statuses: list[tuple[str, str | None]] = []
+    runtime = RealtimeRuntime(
+        source,
+        operation,
+        _request(),
+        Mock(),
+        ImmediateDispatchPolicy(),
+        catch_up_page_messages=100,
+        max_catch_up_messages=200,
+        status_callback=lambda reason, message: statuses.append((reason, message)),
+    )
+
+    await runtime.start()
+
+    assert operation.execute.await_count == 4
+    assert [reason for reason, _ in statuses].count("catch_up_throttled") >= 1
+    assert statuses[-1][0] == "listening"
+    source.listen.assert_called_once_with(Checkpoint(300))
+
+
+@pytest.mark.asyncio
+async def test_flush_failure_keeps_uncommitted_messages_buffered() -> None:
+    source, operation = Mock(), Mock()
+    policy = MicroBatchDispatchPolicy(timedelta(minutes=1))
+    runtime = RealtimeRuntime(source, operation, _request(), Mock(), policy)
+    runtime.state_machine.state = RuntimeState.MONITORING
+    await runtime.receive(_message(11))
+    operation.execute = AsyncMock(side_effect=AnalysisError("codex failed"))
+
+    with pytest.raises(AnalysisError, match="codex failed"):
+        await runtime.flush()
+
+    assert runtime.state_machine.state is RuntimeState.MONITORING
+    assert [item.id for item in await policy.flush()] == [11]
+
+
+@pytest.mark.asyncio
+async def test_periodic_flush_retries_after_analysis_error_without_dying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("mbi.runtime.realtime._ANALYSIS_BACKOFF_START_SECONDS", 0.01)
+    monkeypatch.setattr("mbi.runtime.realtime._ANALYSIS_BACKOFF_MAX_SECONDS", 0.02)
+    source, operation = Mock(), Mock()
+    policy = MicroBatchDispatchPolicy(timedelta(minutes=1))
+    runtime = RealtimeRuntime(source, operation, _request(), Mock(), policy)
+    runtime.state_machine.state = RuntimeState.MONITORING
+    await runtime.receive(_message(11))
+    attempts = 0
+
+    async def execute(*_args: object) -> RunOutcome:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise AnalysisError("codex failed")
+        return _outcome(11)
+
+    operation.execute = AsyncMock(side_effect=execute)
+
+    task = asyncio.create_task(runtime._flush_periodically(0.01))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if operation.execute.await_count >= 2:
+            break
+    await asyncio.sleep(0.05)
+
+    assert operation.execute.await_count >= 2
+    assert not task.done()
+    assert runtime.state_machine.state is RuntimeState.MONITORING
+    assert await policy.flush() == ()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 @pytest.mark.asyncio

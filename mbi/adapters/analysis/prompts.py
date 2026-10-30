@@ -123,8 +123,15 @@ def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> s
 def format_dynamic_rules(
     rules: Iterable[Any],
     catalogs: Mapping[str, Any] | None = None,
+    *,
+    compact: bool = False,
 ) -> str:
-    """Build the complete active rules section dynamically from policy rules."""
+    """Build the active rules section dynamically from policy rules.
+
+    ``compact`` keeps only the valid rule IDs and the mandatory matching
+    principles; full rule descriptions stay in ``rules.json`` to keep the
+    per-chunk prompt small.
+    """
     rule_list = list(rules)
     active_ids = [
         rule_id
@@ -138,6 +145,16 @@ def format_dynamic_rules(
         )
 
     ids_csv = ", ".join(f"`{rid}`" for rid in active_ids)
+    if compact:
+        return (
+            "### QUY TẮC ĐANG KÍCH HOẠT (ACTIVE RULES)\n"
+            f"Danh sách các mã quy tắc (Rule IDs) hợp lệ đang kích hoạt:\n[{ids_csv}]\n\n"
+            "Chi tiết mô tả, tiêu chí và điều kiện admission của từng quy tắc nằm trong tệp "
+            "`rules.json` (trường `rules`); hãy đọc tệp đó trước khi phân loại.\n"
+            "1. CHỈ ĐƯỢC PHÉP gán các Rule ID nằm trong danh sách kích hoạt ở trên vào `matched_rule_ids`.\n"
+            "2. Nếu tin nhắn không khớp bất kỳ quy tắc nào trong danh sách trên, BẮT BUỘC phân loại tin là `excluded` và để `matched_rule_ids: []`.\n"
+            "3. Đối với mỗi tin `matched`, chỉ gán Rule ID khi nội dung tin nhắn thỏa mãn đầy đủ mô tả, tiêu chí và điều kiện admission của quy tắc đó."
+        )
     formatted_entries = [
         format_rule_entry(r, catalogs)
         for r in rule_list
@@ -185,6 +202,8 @@ def render_stage_prompt(
     stage: str,
     prompt_template: str,
     policy: Mapping[str, object] | None = None,
+    *,
+    compact_rules: bool = False,
 ) -> str:
     """Render the stage prompt, injecting dynamic rules for the extraction stage."""
     text = prompt_template.strip()
@@ -196,7 +215,7 @@ def render_stage_prompt(
         rules = ()
     catalogs = policy.get("catalogs") if isinstance(policy, Mapping) else getattr(policy, "catalogs", None)
 
-    dynamic_section = format_dynamic_rules(rules, catalogs)
+    dynamic_section = format_dynamic_rules(rules, catalogs, compact=compact_rules)
 
     placeholders = (
         "{{ dynamic_rules }}",
@@ -216,8 +235,10 @@ def load_and_render_prompt(
     stage: str,
     default_prompts_dir: Path,
     policy: Mapping[str, object] | None = None,
+    *,
+    compact_rules: bool = False,
 ) -> str:
     """Resolve, read, and dynamically render the prompt for an analysis stage."""
     prompt_file = resolve_prompt_file(stage, default_prompts_dir, policy)
     prompt_text = prompt_file.read_text(encoding="utf-8").strip()
-    return render_stage_prompt(stage, prompt_text, policy)
+    return render_stage_prompt(stage, prompt_text, policy, compact_rules=compact_rules)

@@ -17,7 +17,7 @@ async def test_state_failure_never_bootstraps(monkeypatch, failure):
     app = Mock()
     app.current_checkpoint.side_effect = StateError(failure)
     app.bootstrap = AsyncMock()
-    async def end_listener():
+    async def end_listener(**_kwargs):
         manager._running = False
 
     app.realtime = AsyncMock(side_effect=end_listener)
@@ -30,6 +30,66 @@ async def test_state_failure_never_bootstraps(monkeypatch, failure):
     await manager._run_worker("mti")
     app.bootstrap.assert_not_awaited()
     app.realtime.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_analysis_failure_degrades_with_long_delay_instead_of_hot_restart(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from mbi.errors import AnalysisError
+    manager = SessionRealtimeManager(["mti"], {})
+    manager._running = True
+    app = Mock()
+    app.realtime = AsyncMock(side_effect=AnalysisError("codex exited with status 1"))
+    monkeypatch.setattr(
+        "mbi.runtime.session_realtime.build_profile_application", lambda *a, **kw: app
+    )
+    delays: list[float] = []
+    captured: dict[str, str] = {}
+
+    async def stop_retry(delay):
+        worker = manager.workers["mti"]
+        captured["status"] = worker.status
+        captured["reason"] = worker.reason
+        delays.append(delay)
+        manager._running = False
+
+    monkeypatch.setattr("mbi.runtime.session_realtime.asyncio.sleep", stop_retry)
+    await manager._run_worker("mti")
+    assert delays and delays[0] >= 300
+    assert captured == {"status": "degraded", "reason": "analysis_failed"}
+
+
+@pytest.mark.asyncio
+async def test_status_callback_surfaces_throttled_catch_up_reason(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    manager = SessionRealtimeManager(["mti"], {})
+    manager._running = True
+    app = Mock()
+    captured: dict[str, str | None] = {}
+
+    async def fake_realtime(*, status_callback=None):
+        assert status_callback is not None
+        status_callback("catch_up_throttled", "Đã xử lý 2000 tin trong một đợt catch-up")
+        worker = manager.workers["mti"]
+        captured.update(
+            status=worker.status, reason=worker.reason, error=worker.error_message
+        )
+        manager._running = False
+
+    app.realtime = AsyncMock(side_effect=fake_realtime)
+    monkeypatch.setattr(
+        "mbi.runtime.session_realtime.build_profile_application", lambda *a, **kw: app
+    )
+
+    await manager._run_worker("mti")
+
+    assert captured == {
+        "status": "running",
+        "reason": "catch_up_throttled",
+        "error": "Đã xử lý 2000 tin trong một đợt catch-up",
+    }
 
 
 def test_missing_checkpoint_has_specific_error(tmp_path):
@@ -57,7 +117,7 @@ async def test_checkpoint_bootstrap_only_when_missing(monkeypatch, missing):
         app.current_checkpoint.side_effect = CheckpointNotInitialized("missing")
     app.bootstrap = AsyncMock()
 
-    async def end_listener():
+    async def end_listener(**_kwargs):
         manager._running = False
 
     app.realtime = AsyncMock(side_effect=end_listener)
@@ -99,3 +159,14 @@ async def test_session_realtime_manager_stop_is_idempotent() -> None:
     await manager.stop()
     await manager.stop()
     assert not manager._running
+
+
+@pytest.mark.asyncio
+async def test_session_realtime_manager_restart_profile() -> None:
+    manager = SessionRealtimeManager(profile_ids=["nonexistent_profile"], environ={})
+    await manager.start()
+    await manager.restart_profile("nonexistent_profile")
+    assert manager.workers["nonexistent_profile"].status == "error"
+    assert "Profile config not ready" in (manager.workers["nonexistent_profile"].error_message or "")
+    await manager.stop()
+

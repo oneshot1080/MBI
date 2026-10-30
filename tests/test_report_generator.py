@@ -10,6 +10,7 @@ import docx
 import pytest
 from docx.oxml.ns import qn
 
+from ui._lib.report_generator import web_scraper
 from ui._lib.report_generator.ai_adapters import CodexCliDraftingAdapter, LocalRuleDraftingAdapter
 from ui._lib.report_generator.contracts import (
     CveItem,
@@ -147,6 +148,32 @@ def test_scrape_article_uses_readable_content_not_first_unrelated_article() -> N
     assert "crafted request" in article.raw_text
     assert "vendor advisory" in article.raw_text
     assert article.raw_text != ""
+
+
+def test_image_download_rejects_oversized_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class OversizedImageResponse:
+        status_code = 200
+        headers: dict[str, str] = {}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int = 65536):
+            yield b"x" * 3_000_000
+            yield b"x" * 3_000_000
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", lambda *args, **kwargs: OversizedImageResponse())
+
+    result = web_scraper._download_and_validate_image("https://example.com/photo.png", tmp_path)
+
+    assert result is None
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_scrape_article_rejects_private_url_before_fetching() -> None:

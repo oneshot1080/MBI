@@ -16,6 +16,8 @@ class DispatchPolicy(Protocol):
 
     async def flush(self) -> tuple[Message, ...]: ...
 
+    async def restore(self, messages: tuple[Message, ...]) -> None: ...
+
     async def discard_through(self, message_id: int) -> None: ...
 
 
@@ -30,6 +32,9 @@ class ImmediateDispatchPolicy:
     async def flush(self) -> tuple[Message, ...]:
         return ()
 
+    async def restore(self, messages: tuple[Message, ...]) -> None:
+        return None
+
     async def discard_through(self, message_id: int) -> None:
         return None
 
@@ -37,10 +42,11 @@ class ImmediateDispatchPolicy:
 class MicroBatchDispatchPolicy:
     """Accumulate unique messages; callers decide when interval deadlines are due."""
 
-    def __init__(self, interval: timedelta) -> None:
+    def __init__(self, interval: timedelta, *, max_messages: int = 0) -> None:
         if interval <= timedelta():
             raise ValueError("micro-batch interval must be positive")
         self.interval = interval
+        self.max_messages = max(0, max_messages)
         self._messages: dict[int, Message] = {}
 
     @property
@@ -52,9 +58,15 @@ class MicroBatchDispatchPolicy:
         return ()
 
     async def flush(self) -> tuple[Message, ...]:
-        messages = tuple(self._messages[key] for key in sorted(self._messages))
-        self._messages.clear()
+        keys = sorted(self._messages)
+        if self.max_messages > 0:
+            keys = keys[: self.max_messages]
+        messages = tuple(self._messages.pop(key) for key in keys)
         return messages
+
+    async def restore(self, messages: tuple[Message, ...]) -> None:
+        for message in messages:
+            self._messages.setdefault(message.id, message)
 
     async def discard_through(self, message_id: int) -> None:
         self._messages = {

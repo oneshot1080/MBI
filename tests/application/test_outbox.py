@@ -67,9 +67,11 @@ class EventSource:
         self._events = events
         self._messages = messages
 
-    async def fetch_after(self, _checkpoint: Checkpoint) -> tuple[Message, ...]:
+    async def fetch_after(
+        self, _checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> tuple[Message, ...]:
         self._events.append("fetch")
-        return self._messages
+        return self._messages if limit is None else self._messages[:limit]
 
     async def latest_message_id(self) -> int:
         return self._messages[-1].id if self._messages else 0

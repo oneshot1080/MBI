@@ -33,7 +33,7 @@ class FakeClient:
     def __init__(self, pages: list[list[SimpleNamespace]], entity: object | None = None) -> None:
         self.messages = [item for page in pages for item in page]
         self.entity = entity or SimpleNamespace(username="mti", id=-1001234567890)
-        self.iter_requests: list[tuple[int, bool]] = []
+        self.iter_requests: list[tuple[int, int, bool]] = []
 
     async def __aenter__(self) -> FakeClient:
         return self
@@ -48,7 +48,7 @@ class FakeClient:
     async def iter_messages(
         self, _entity: object, *, min_id: int = 0, limit: int = 0, reverse: bool = False
     ) -> AsyncIterator[SimpleNamespace]:
-        self.iter_requests.append((min_id or limit, reverse))
+        self.iter_requests.append((min_id, limit, reverse))
         items = self.messages[:limit] if limit else self.messages
         for item in items:
             if item.id > min_id:
@@ -67,7 +67,19 @@ async def test_fetch_after_paginates_sorts_and_deduplicates() -> None:
     )
 
     assert [item.id for item in result] == [203, 204, 205]
-    assert client.iter_requests == [(202, True)]
+    assert client.iter_requests == [(202, 0, True)]
+
+
+@pytest.mark.asyncio
+async def test_fetch_after_honours_a_bounded_limit() -> None:
+    client = FakeClient([[msg(205), msg(204), msg(203)]])
+
+    result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_after(
+        Checkpoint(202), limit=2
+    )
+
+    assert [item.id for item in result] == [204, 205]
+    assert client.iter_requests == [(202, 2, True)]
 
 
 @pytest.mark.asyncio
@@ -77,7 +89,7 @@ async def test_fetch_recent_is_bounded_and_does_not_acknowledge() -> None:
     result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_recent(3)
 
     assert [item.id for item in result] == [7, 8, 9]
-    assert client.iter_requests == [(3, False)]
+    assert client.iter_requests == [(0, 3, False)]
 
 
 @pytest.mark.asyncio
@@ -87,7 +99,7 @@ async def test_fetch_unread_uses_dialog_checkpoint_without_marking_read() -> Non
     result = await TelegramMessageSource(config(), client_factory=lambda _: client).fetch_unread()
 
     assert [item.id for item in result] == [5, 6, 7]
-    assert client.iter_requests == [(4, True)]
+    assert client.iter_requests == [(4, 0, True)]
 
 
 @pytest.mark.asyncio

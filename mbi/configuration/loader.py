@@ -346,6 +346,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
             "morning_report_at",
             "dispatch_policy",
             "micro_batch_interval_minutes",
+            "micro_batch_max_messages",
         },
     )
     policy = _string(raw, "dispatch_policy", "service.realtime.dispatch_policy")
@@ -361,6 +362,13 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
             raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
         ),
         _bool(raw, "continuous", "service.realtime.continuous") if "continuous" in raw else False,
+        (
+            _positive_int(
+                raw, "micro_batch_max_messages", "service.realtime.micro_batch_max_messages"
+            )
+            if "micro_batch_max_messages" in raw
+            else 0
+        ),
     )
 
 
@@ -585,14 +593,44 @@ def _resilience(raw: Mapping[str, Any]) -> ResilienceConfig:
             "codex_max_attempts",
             "delivery_max_attempts",
             "delivery_retry_delay_seconds",
+            "catch_up_page_messages",
+            "analysis_max_parallel_chunks",
+            "max_catch_up_messages",
         },
     )
     return ResilienceConfig(
-        _positive_int(raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds"),
-        _positive_int(raw, "codex_max_attempts", "resilience.codex_max_attempts"),
-        _positive_int(raw, "delivery_max_attempts", "resilience.delivery_max_attempts"),
-        _positive_float(
+        codex_timeout_seconds=_positive_int(
+            raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds"
+        ),
+        codex_max_attempts=_positive_int(
+            raw, "codex_max_attempts", "resilience.codex_max_attempts"
+        ),
+        delivery_max_attempts=_positive_int(
+            raw, "delivery_max_attempts", "resilience.delivery_max_attempts"
+        ),
+        delivery_retry_delay_seconds=_positive_float(
             raw, "delivery_retry_delay_seconds", "resilience.delivery_retry_delay_seconds"
+        ),
+        catch_up_page_messages=(
+            _positive_int(
+                raw, "catch_up_page_messages", "resilience.catch_up_page_messages"
+            )
+            if "catch_up_page_messages" in raw
+            else 100
+        ),
+        analysis_max_parallel_chunks=(
+            _positive_int(
+                raw, "analysis_max_parallel_chunks", "resilience.analysis_max_parallel_chunks"
+            )
+            if "analysis_max_parallel_chunks" in raw
+            else 2
+        ),
+        max_catch_up_messages=(
+            _positive_int(
+                raw, "max_catch_up_messages", "resilience.max_catch_up_messages"
+            )
+            if "max_catch_up_messages" in raw
+            else 0
         ),
     )
 

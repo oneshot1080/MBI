@@ -98,7 +98,12 @@ class Application:
             request, dependencies = self._run_configuration(http, dry_run, report_dir)
             return await RunDigest().execute(request, dependencies)
 
-    async def realtime(self, *, report_dir: Path | None = None) -> None:
+    async def realtime(
+        self,
+        *,
+        report_dir: Path | None = None,
+        status_callback: Callable[[str, str | None], None] | None = None,
+    ) -> None:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             request, dependencies = self._run_configuration(http, False, report_dir)
             await RealtimeRuntime(
@@ -107,6 +112,9 @@ class Application:
                 request,
                 dependencies,
                 self._dispatch_policy_builder(self.config.service),
+                catch_up_page_messages=self.config.resilience.catch_up_page_messages,
+                max_catch_up_messages=self.config.resilience.max_catch_up_messages,
+                status_callback=status_callback,
             ).run()
 
     async def probe(self) -> None:
@@ -225,6 +233,7 @@ class Application:
             emit_batch_report=self.config.pipeline.emit_batch_report,
             incident_mode=self.config.incidents.mode,
             policy_loader=self._policy_loader,
+            analysis_max_parallel_chunks=self.config.resilience.analysis_max_parallel_chunks,
         )
         operational_store = self._operational_store
         dependencies = RunDigestDependencies(

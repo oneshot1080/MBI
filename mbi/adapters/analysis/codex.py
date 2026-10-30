@@ -99,6 +99,19 @@ class CodexCliAnalyzer:
         self._timeout_seconds = resilience.codex_timeout_seconds
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
+        self._telemetry = {
+            "codex_invocations": 0,
+            "analysis_attempts": 0,
+            "prompt_bytes": 0,
+            "input_bytes": 0,
+            "rules_bytes": 0,
+            "schema_bytes": 0,
+            "bytes_out": 0,
+        }
+
+    def telemetry(self) -> dict[str, int]:
+        """Return cumulative invocation/byte counters for manifest telemetry."""
+        return dict(self._telemetry)
 
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
         payload = await self._run(
@@ -138,7 +151,9 @@ class CodexCliAnalyzer:
     ) -> JsonObject:
         is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
         if self._platform == "nt" and not is_local_windows:
-            raise AnalysisError("Codex runner requires POSIX permission enforcement")
+            raise AnalysisError(
+                "Codex runner requires POSIX permission enforcement", retryable=False
+            )
         artifacts.mkdir(parents=True, exist_ok=True)
         if not is_local_windows:
             self._restrict(artifacts, directory=True)
@@ -153,12 +168,15 @@ class CodexCliAnalyzer:
         try:
             self._write_json(schema_path, self._schema(stage, expected_ids, policy.get("schema_directory")))
         except (KeyError, OSError, json.JSONDecodeError) as error:
-            raise AnalysisError(f"unable to prepare Codex {stage} schema") from error
-        prompt = load_and_render_prompt(stage, self._prompts, policy)
+            raise AnalysisError(
+                f"unable to prepare Codex {stage} schema", retryable=False
+            ) from error
+        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=True)
         prompt_text = (
             f"{prompt}\n\nĐọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. "
             "(Read input JSON from input.json and rules from rules.json.)"
         )
+        prompt_payload = prompt_text.encode("utf-8")
         executable = (shutil.which(str(self._binary)) or self._binary.as_posix()) if self._platform == "nt" else self._binary.as_posix()
         command = (
             executable,
@@ -192,11 +210,11 @@ class CodexCliAnalyzer:
                     start_new_session=True,
                 ),
             )
+            self._record_launch(input_path, rules_path, schema_path, len(prompt_payload))
             try:
                 async with asyncio.timeout(self._timeout_seconds):
-                    prompt_bytes = prompt_text.encode("utf-8")
                     try:
-                        _, stderr = await process.communicate(input=prompt_bytes)
+                        _, stderr = await process.communicate(input=prompt_payload)
                     except TypeError:
                         _, stderr = await process.communicate()
             except TimeoutError as error:
@@ -221,10 +239,27 @@ class CodexCliAnalyzer:
         try:
             value = json.loads(result_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            raise AnalysisError("invalid Codex result file") from error
+            raise AnalysisError("invalid Codex result file", retryable=False) from error
         if not isinstance(value, dict):
-            raise AnalysisError("invalid Codex result file")
+            raise AnalysisError("invalid Codex result file", retryable=False)
+        self._record_success(result_path)
         return cast(JsonObject, value)
+
+    def _record_launch(
+        self, input_path: Path, rules_path: Path, schema_path: Path, prompt_bytes: int
+    ) -> None:
+        self._telemetry["analysis_attempts"] += 1
+        self._telemetry["prompt_bytes"] += prompt_bytes
+        self._telemetry["input_bytes"] += input_path.stat().st_size
+        self._telemetry["rules_bytes"] += rules_path.stat().st_size
+        self._telemetry["schema_bytes"] += schema_path.stat().st_size
+
+    def _record_success(self, result_path: Path) -> None:
+        self._telemetry["codex_invocations"] += 1
+        try:
+            self._telemetry["bytes_out"] += result_path.stat().st_size
+        except OSError:
+            pass
 
     def _schema(self, stage: str, expected_ids: set[int], schema_directory: object = None) -> JsonObject:
         schema_name = {"extract": "extraction", "synthesize": "synthesis"}[stage]
@@ -354,7 +389,9 @@ class CodexCliAnalyzer:
         try:
             os.chmod(path, 0o770 if directory else 0o660)
         except OSError as error:
-            raise AnalysisError(f"unable to restrict permissions on {path}") from error
+            raise AnalysisError(
+                f"unable to restrict permissions on {path}", retryable=False
+            ) from error
 
     def _redact(self, value: str) -> str:
         return _SECRET_NAME.sub("[REDACTED]", value)
@@ -380,6 +417,8 @@ class RetryingAnalysisBackend:
             try:
                 return await operation()
             except AnalysisError as error:
+                if not getattr(error, "retryable", True):
+                    raise
                 failure = error
                 if attempt + 1 < self._attempts:
                     await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
@@ -398,11 +437,13 @@ class CodexAnalysisAdapter:
         resilience: ResilienceSettings,
         _work_directory: Path,
     ) -> None:
+        self._analyzer = CodexCliAnalyzer(settings, resilience)
         self._pipeline = AnalysisPipeline(
-            RetryingAnalysisBackend(
-                CodexCliAnalyzer(settings, resilience), resilience.codex_max_attempts
-            )
+            RetryingAnalysisBackend(self._analyzer, resilience.codex_max_attempts)
         )
+
+    def telemetry(self) -> dict[str, int]:
+        return self._analyzer.telemetry()
 
     async def extract(
         self, chunk: "MessageChunk", policy: AnalysisPolicy, run_dir: Path
@@ -499,5 +540,7 @@ def _account_map(
 def _integer(value: JsonObject, key: str) -> int:
     candidate = value[key]
     if isinstance(candidate, bool) or not isinstance(candidate, int):
-        raise AnalysisError(f"invalid Codex result: {key} must be an integer")
+        raise AnalysisError(
+            f"invalid Codex result: {key} must be an integer", retryable=False
+        )
     return candidate

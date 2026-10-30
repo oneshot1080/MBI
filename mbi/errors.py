@@ -16,6 +16,10 @@ class SourceError(DigestError):
 class AnalysisError(DigestError):
     """Raised when Codex analysis cannot complete."""
 
+    def __init__(self, message: str = "", *, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class ValidationError(DigestError):
     """Raised when generated analysis fails validation."""

@@ -13,7 +13,7 @@ from mbi.adapters.state import (
     FilesystemRunManifestRepository,
     StateDurabilityError,
 )
-from mbi.domain.models import Checkpoint, RunManifest
+from mbi.domain.models import Checkpoint, RunManifest, RunTelemetry
 from mbi.errors import StateError
 
 
@@ -88,6 +88,16 @@ def test_manifest_repository_round_trips_existing_production_format(tmp_path):
         summary_message_id=101,
         document_message_id=102,
         error_category="state",
+        telemetry=RunTelemetry(
+            codex_invocations=2,
+            analysis_attempts=3,
+            prompt_bytes=1200,
+            input_bytes=3400,
+            rules_bytes=5600,
+            schema_bytes=7800,
+            bytes_out=900,
+            duration_ms=4500,
+        ),
     )
 
     repository.write_manifest(manifest)

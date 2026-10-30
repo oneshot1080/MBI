@@ -227,7 +227,8 @@ def _filesystem_report_store(report_dir: Path, retention_days: int) -> ReportSto
 
 def _micro_batch_policy(service: ServiceSettings) -> MicroBatchDispatchPolicy:
     return MicroBatchDispatchPolicy(
-        timedelta(minutes=service.realtime.micro_batch_interval_minutes)
+        timedelta(minutes=service.realtime.micro_batch_interval_minutes),
+        max_messages=service.realtime.micro_batch_max_messages,
     )
 
 

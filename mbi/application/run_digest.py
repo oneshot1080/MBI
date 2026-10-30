@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -50,6 +51,7 @@ from mbi.domain.models import (
     ReportContext,
     RunManifest,
     RunOutcome,
+    RunTelemetry,
 )
 from mbi.errors import (
     AnalysisError,
@@ -141,6 +143,8 @@ class RunDigestRequest:
     pipeline_version: str = "0.1.0"
     incident_mode: str = "shadow"
     policy_loader: Callable[[int], AnalysisPolicy] | None = None
+    fetch_limit: int | None = None
+    analysis_max_parallel_chunks: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +188,11 @@ class RunDigest:
                 messages = (
                     _ordered(request.messages)
                     if request.messages is not None
-                    else _ordered(await dependencies.source.fetch_after(checkpoint))
+                    else _ordered(
+                        await dependencies.source.fetch_after(
+                            checkpoint, limit=request.fetch_limit
+                        )
+                    )
                 )
                 if not messages:
                     finished = replace(
@@ -202,9 +210,21 @@ class RunDigest:
                 run_id = _run_id(messages, request.policy)
                 manifest = _manifest(run_id, started_at, request.policy, messages)
                 dependencies.manifests.write_manifest(manifest)
-                analysis, chunk_count, observations, policies_by_message = await self._analyze(
-                    messages, run_id, request, dependencies
-                )
+                telemetry_before = _telemetry_snapshot(dependencies.analyzer)
+                analysis_started = time.monotonic()
+                try:
+                    analysis, chunk_count, observations, policies_by_message = await self._analyze(
+                        messages, run_id, request, dependencies
+                    )
+                finally:
+                    manifest = replace(
+                        manifest,
+                        telemetry=_telemetry_delta(
+                            telemetry_before,
+                            _telemetry_snapshot(dependencies.analyzer),
+                            int((time.monotonic() - analysis_started) * 1000),
+                        ),
+                    )
                 plans, orphan_decisions = self._resolve_incident_plans(
                     observations, messages, started_at, dependencies, policies_by_message
                 )
@@ -340,6 +360,8 @@ class RunDigest:
             messages, request.batch.messages_per_batch, request.batch.max_characters
         )
         run_dir = request.report_dir / ".runs" / run_id
+        parallel_limit = request.analysis_max_parallel_chunks
+        semaphore = asyncio.Semaphore(parallel_limit) if parallel_limit > 0 else None
         extracted: list[tuple[object, AnalysisPolicy]] = []
         observations: list[ObservationFeatures] = []
         policies_by_message: dict[int, AnalysisPolicy] = {}
@@ -352,9 +374,11 @@ class RunDigest:
                 json.dumps(_json_projection(policy.projection()), sort_keys=True),
                 encoding="utf-8",
             )
-            result = await dependencies.analyzer.extract(
-                chunk, policy, batch_dir
-            )
+            if semaphore is None:
+                result = await dependencies.analyzer.extract(chunk, policy, batch_dir)
+                return result, policy
+            async with semaphore:
+                result = await dependencies.analyzer.extract(chunk, policy, batch_dir)
             return result, policy
 
         extracted.extend(await asyncio.gather(*(extract_chunk(index, chunk) for index, chunk in enumerate(chunks))))
@@ -783,6 +807,41 @@ def _record_safely(store: RunManifestStore, manifest: RunManifest) -> None:
         store.write_manifest(manifest)
     except Exception:
         pass
+
+
+def _telemetry_snapshot(analyzer: object) -> Mapping[str, int]:
+    probe = getattr(analyzer, "telemetry", None)
+    if not callable(probe):
+        return {}
+    try:
+        value = probe()
+    except Exception:
+        return {}
+    if not isinstance(value, Mapping):
+        return {}
+    return {
+        key: counter
+        for key, counter in value.items()
+        if isinstance(counter, int) and not isinstance(counter, bool)
+    }
+
+
+def _telemetry_delta(
+    before: Mapping[str, int], after: Mapping[str, int], duration_ms: int
+) -> RunTelemetry:
+    def total(key: str) -> int:
+        return max(0, after.get(key, 0) - before.get(key, 0))
+
+    return RunTelemetry(
+        codex_invocations=total("codex_invocations"),
+        analysis_attempts=total("analysis_attempts"),
+        prompt_bytes=total("prompt_bytes"),
+        input_bytes=total("input_bytes"),
+        rules_bytes=total("rules_bytes"),
+        schema_bytes=total("schema_bytes"),
+        bytes_out=total("bytes_out"),
+        duration_ms=max(0, duration_ms),
+    )
 
 
 def _run_id(messages: Sequence[Message], policy: AnalysisPolicy) -> str:

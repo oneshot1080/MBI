@@ -7,7 +7,9 @@ from mbi.domain.models import Checkpoint, Message
 
 
 class FakeBatchSource:
-    async def fetch_after(self, checkpoint: Checkpoint) -> Sequence[Message]:
+    async def fetch_after(
+        self, checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> Sequence[Message]:
         return ()
 
     async def latest_message_id(self) -> int:

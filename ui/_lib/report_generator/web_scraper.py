@@ -31,6 +31,7 @@ _EXCLUDED_IMG_PATTERNS = re.compile(
 )
 _ALLOWED_CONTENT_TYPES = {"text/html", "application/xhtml+xml"}
 _MAX_RESPONSE_BYTES = 2_000_000
+_MAX_IMAGE_BYTES = 5_000_000
 _MAX_REDIRECTS = 5
 _MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
 _LOGGER = logging.getLogger(__name__)
@@ -123,6 +124,28 @@ def _extract_paragraphs(container: Tag | BeautifulSoup) -> list[str]:
     return paragraphs
 
 
+def _read_capped_response(response: requests.Response, max_bytes: int) -> bytes | None:
+    """Read a streamed response, returning None as soon as it exceeds the cap."""
+    declared = response.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > max_bytes:
+                return None
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            _LOGGER.info("Bỏ qua ảnh vượt quá giới hạn %d byte", max_bytes)
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _download_and_validate_image(
     full_img_url: str,
     cache_dir: Path,
@@ -145,9 +168,15 @@ def _download_and_validate_image(
 
     try:
         if not local_img_path.exists():
-            img_resp = requests.get(full_img_url, headers=_HEADERS, timeout=15)
-            img_resp.raise_for_status()
-            local_img_path.write_bytes(img_resp.content)
+            img_resp = requests.get(full_img_url, headers=_HEADERS, timeout=15, stream=True)
+            try:
+                img_resp.raise_for_status()
+                content = _read_capped_response(img_resp, _MAX_IMAGE_BYTES)
+            finally:
+                img_resp.close()
+            if content is None:
+                return None
+            local_img_path.write_bytes(content)
 
         with PillowImage.open(local_img_path) as im:
             w, h = im.size

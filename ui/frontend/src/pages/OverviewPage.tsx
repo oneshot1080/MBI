@@ -24,6 +24,25 @@ interface OverviewPageProps {
   onTriggerQuickOp: (key: string) => void;
 }
 
+const REASON_LABELS: Record<string, string> = {
+  listening: 'Đang lắng nghe',
+  connecting: 'Đang kết nối',
+  analysis_failed: 'Phân tích lỗi — đang thử lại có giới hạn',
+  catch_up_throttled: 'Đang xử lý tồn đọng theo đợt (throttled)',
+  retrying: 'Lỗi nguồn — đang kết nối lại',
+  profile_disabled: 'Profile đang tắt',
+  invalid_config: 'Cấu hình không hợp lệ',
+  session_stopped: 'Phiên đã dừng',
+  not_started: 'Chưa khởi động',
+};
+
+const formatBytes = (value?: number): string => {
+  if (!value || value <= 0) return '0 B';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(2)} MB`;
+};
+
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   telemetry,
   profile,
@@ -56,11 +75,35 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         {connectionError ? <p role="alert">Mất kết nối API; trạng thái worker chưa xác định.</p> :
           !realtime ? <p>Đang kiểm tra…</p> : !realtime.active ? <p>API đang hoạt động · Realtime tắt</p> :
           Object.entries(realtime.workers).map(([id, worker]) => <div key={id}>
-            <span className="font-mono">{id}</span>: {worker.status} · {worker.reason}
+            <span className="font-mono">{id}</span>: {worker.status} · {REASON_LABELS[worker.reason] ?? worker.reason}
             {worker.retry_at && <span> · Thử lại: {new Date(worker.retry_at).toLocaleString()}</span>}
             {worker.error && <p className="text-amber-300 break-words">{worker.error}</p>}
           </div>)}
       </section>
+      {telemetry?.last_run && (
+        <section aria-label="Telemetry lần chạy gần nhất" className="rounded-xl border border-slate-700 p-4 text-sm text-slate-200 space-y-2">
+          <h2 className="font-semibold">Lần chạy gần nhất</h2>
+          <p className="font-mono text-xs text-slate-400">
+            {telemetry.last_run.run_id} · {telemetry.last_run.status} · {telemetry.last_run.started_at}
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono text-slate-300">
+            <div>
+              Codex: {telemetry.last_run.telemetry?.codex_invocations ?? 0} lần
+              {' / '}{telemetry.last_run.telemetry?.analysis_attempts ?? 0} attempt
+            </div>
+            <div>Prompt: {formatBytes(telemetry.last_run.telemetry?.prompt_bytes)}</div>
+            <div>
+              Input: {formatBytes(telemetry.last_run.telemetry?.input_bytes)}{' · '}
+              Rules: {formatBytes(telemetry.last_run.telemetry?.rules_bytes)}{' · '}
+              Schema: {formatBytes(telemetry.last_run.telemetry?.schema_bytes)}
+            </div>
+            <div>
+              Output: {formatBytes(telemetry.last_run.telemetry?.bytes_out)}{' · '}
+              {((telemetry.last_run.telemetry?.duration_ms ?? 0) / 1000).toFixed(1)}s
+            </div>
+          </div>
+        </section>
+      )}
       {/* Top Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 rounded-xl p-6 shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">

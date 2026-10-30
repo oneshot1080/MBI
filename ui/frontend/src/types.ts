@@ -159,6 +159,26 @@ export interface ProfileMetrics {
   effective_destination_chat?: string;
 }
 
+export interface RunTelemetry {
+  codex_invocations: number;
+  analysis_attempts: number;
+  prompt_bytes: number;
+  input_bytes: number;
+  rules_bytes: number;
+  schema_bytes: number;
+  bytes_out: number;
+  duration_ms: number;
+}
+
+export interface LastRunSummary {
+  run_id: string;
+  status: string;
+  started_at: string;
+  completed_at: string;
+  chunk_count: number;
+  telemetry?: Partial<RunTelemetry>;
+}
+
 export interface TelemetryData {
   active_profile: string;
   profile_metrics: ProfileMetrics;
@@ -166,6 +186,7 @@ export interface TelemetryData {
   vendor_status: string;
   database_status: string;
   total_incidents: number;
+  last_run?: LastRunSummary | null;
   profiles_summary: {
     id: string;
     name: string;

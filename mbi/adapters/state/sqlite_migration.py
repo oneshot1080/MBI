@@ -263,6 +263,16 @@ def _manifest_payload(manifest: RunManifest) -> dict[str, Any]:
         "document_message_id": manifest.document_message_id,
         "error_category": manifest.error_category,
         "error_detail": manifest.error_detail,
+        "telemetry": {
+            "codex_invocations": manifest.telemetry.codex_invocations,
+            "analysis_attempts": manifest.telemetry.analysis_attempts,
+            "prompt_bytes": manifest.telemetry.prompt_bytes,
+            "input_bytes": manifest.telemetry.input_bytes,
+            "rules_bytes": manifest.telemetry.rules_bytes,
+            "schema_bytes": manifest.telemetry.schema_bytes,
+            "bytes_out": manifest.telemetry.bytes_out,
+            "duration_ms": manifest.telemetry.duration_ms,
+        },
     }
 
 

@@ -23,7 +23,9 @@ from mbi.domain.models import (
 
 @runtime_checkable
 class MessageSource(Protocol):
-    async def fetch_after(self, checkpoint: Checkpoint) -> Sequence[Message]: ...
+    async def fetch_after(
+        self, checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> Sequence[Message]: ...
 
     async def latest_message_id(self) -> int: ...
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import UTC, datetime
+import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -27,8 +28,12 @@ from mbi.domain.models import (
 class Source:
     def __init__(self, messages: tuple[Message, ...]) -> None:
         self.messages = messages
+        self.last_limit: object = "unset"
 
-    async def fetch_after(self, _checkpoint: Checkpoint) -> tuple[Message, ...]:
+    async def fetch_after(
+        self, _checkpoint: Checkpoint, *, limit: int | None = None
+    ) -> tuple[Message, ...]:
+        self.last_limit = limit
         return self.messages
 
     async def latest_message_id(self) -> int:
@@ -149,6 +154,17 @@ async def test_delivery_is_manifested_before_checkpoint_commit(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
+async def test_request_fetch_limit_is_forwarded_to_source(tmp_path: Path) -> None:
+    messages = (Message(11, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None),)
+    source = Source(messages)
+    dependencies = replace(_deps(tmp_path, State(), messages), source=source)
+
+    await RunDigest().execute(replace(_request(tmp_path), fetch_limit=25), dependencies)
+
+    assert source.last_limit == 25
+
+
+@pytest.mark.asyncio
 async def test_each_batch_keeps_full_policy_snapshot_for_replay(tmp_path: Path) -> None:
     request = _request(tmp_path)
     outcome = await RunDigest().execute(
@@ -202,6 +218,102 @@ async def test_policy_loader_reloads_snapshot_for_each_batch(tmp_path: Path) -> 
     assert [json.loads(path.read_text(encoding="utf-8"))["rules_hash"] for path in snapshots] == [
         "policy-a", "policy-b"
     ]
+
+
+@pytest.mark.asyncio
+async def test_analysis_concurrency_is_bounded_by_parallel_chunks(tmp_path: Path) -> None:
+    class ConcurrencyAnalyzer(Analyzer):
+        def __init__(self) -> None:
+            self.active = 0
+            self.peak = 0
+
+        async def extract(self, chunk, policy, run_dir):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                await asyncio.sleep(0.01)
+                return await super().extract(chunk, policy, run_dir)
+            finally:
+                self.active -= 1
+
+    analyzer = ConcurrencyAnalyzer()
+    messages = tuple(
+        Message(message_id, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None)
+        for message_id in (11, 12, 13, 14)
+    )
+    request = replace(
+        _request(tmp_path),
+        batch=BatchWindow(1, 1000),
+        analysis_max_parallel_chunks=2,
+    )
+    dependencies = replace(_deps(tmp_path, State(), messages), analyzer=analyzer)
+
+    outcome = await RunDigest().execute(request, dependencies)
+
+    assert outcome.status == "delivered"
+    assert analyzer.peak == 2
+
+
+@pytest.mark.asyncio
+async def test_run_manifest_records_analyzer_telemetry_delta(tmp_path: Path) -> None:
+    class TelemetryAnalyzer(Analyzer):
+        def __init__(self) -> None:
+            self.counts = {
+                "codex_invocations": 7,
+                "analysis_attempts": 9,
+                "prompt_bytes": 1000,
+                "input_bytes": 2000,
+                "rules_bytes": 3000,
+                "schema_bytes": 4000,
+                "bytes_out": 500,
+            }
+
+        def telemetry(self) -> dict[str, int]:
+            return dict(self.counts)
+
+        async def extract(self, chunk, policy, run_dir):
+            self.counts["codex_invocations"] += 1
+            self.counts["analysis_attempts"] += 1
+            self.counts["prompt_bytes"] += 100
+            self.counts["input_bytes"] += 200
+            self.counts["rules_bytes"] += 300
+            self.counts["schema_bytes"] += 400
+            self.counts["bytes_out"] += 50
+            return await super().extract(chunk, policy, run_dir)
+
+    analyzer = TelemetryAnalyzer()
+    state = State()
+    messages = (
+        Message(11, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None),
+        Message(12, datetime(2026, 7, 20, tzinfo=UTC), "y", None, None, None, None),
+    )
+    request = replace(_request(tmp_path), batch=BatchWindow(1, 1000))
+    dependencies = replace(_deps(tmp_path, state, messages), analyzer=analyzer)
+
+    await RunDigest().execute(request, dependencies)
+
+    telemetry = state.manifests[-1].telemetry
+    assert telemetry.codex_invocations == 2
+    assert telemetry.analysis_attempts == 2
+    assert telemetry.prompt_bytes == 200
+    assert telemetry.input_bytes == 400
+    assert telemetry.rules_bytes == 600
+    assert telemetry.schema_bytes == 800
+    assert telemetry.bytes_out == 100
+    assert telemetry.duration_ms >= 0
+
+
+@pytest.mark.asyncio
+async def test_run_manifest_telemetry_is_zero_without_analyzer_support(tmp_path: Path) -> None:
+    state = State()
+    messages = (Message(11, datetime(2026, 7, 20, tzinfo=UTC), "x", None, None, None, None),)
+
+    await RunDigest().execute(_request(tmp_path), _deps(tmp_path, state, messages))
+
+    telemetry = state.manifests[-1].telemetry
+    assert telemetry.codex_invocations == 0
+    assert telemetry.analysis_attempts == 0
+    assert telemetry.bytes_out == 0
 
 
 @pytest.mark.asyncio

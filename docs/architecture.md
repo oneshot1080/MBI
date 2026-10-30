@@ -50,6 +50,8 @@ Modular monolith theo Ports and Adapters. Domain/application sở hữu models, 
 
 `start.py` luôn đặt `MBI_SESSION_REALTIME=1`, bind `127.0.0.1:8501`; `MBI_REALTIME_PROFILES` mặc định `mti`. Lifespan trong `mbi_api/app.py` tạo `SessionRealtimeManager`. Manager skip disabled profile, dựng tasks cho profile hợp lệ, thử bootstrap nếu không đọc được checkpoint, rồi gọi `app.realtime()`. Worker retry 5–60 giây và stop/cancel khi shutdown.
 
+Lỗi phân tích (`AnalysisError`/`ValidationError`) đưa worker về `status=degraded`, `reason=analysis_failed` và thử lại 300 giây rồi nhân đôi tới 3600 giây thay vì hot-loop. Catch-up rất lớn bị chặn theo `resilience.max_catch_up_messages` rồi nghỉ 30 giây giữa các đợt; worker báo `reason=catch_up_throttled` và checkpoint không vượt qua tin chưa xử lý. `/api/realtime/status` phơi cả `status`, `reason`, `retry_at`.
+
 `/health` chỉ phản ánh API. `/api/realtime/status` trả workers; `active=true` chỉ nói có manager, không chứng minh tất cả worker running.
 
 ## 5. Domain và profile isolation
@@ -72,6 +74,8 @@ Operations -> persistent local job -> CLI run --profile -> RunDigest
 ```
 
 Triggered là capability CLI, không phải lịch systemd đang active trên Windows. Realtime tồn tại khi Python process chạy. Browser reload không hủy jobs; kết thúc backend không bảo đảm job tiếp tục.
+
+Mỗi lượt RunDigest ghi `telemetry` vào manifest/`runs` payload: `codex_invocations`, `analysis_attempts`, `prompt_bytes`, `input_bytes`, `rules_bytes`, `schema_bytes`, `bytes_out`, `duration_ms`. `/api/telemetry` trả `last_run` để Console hiển thị chi phí lần chạy gần nhất. Prompt extract dùng chế độ compact (chi tiết rule nằm trong `rules.json`) để giảm byte gửi Codex.
 
 ## 9. Pipeline phân tích
 

@@ -30,7 +30,7 @@ from mbi.domain.incidents import (
     ObservationFact,
     ObservationFeatures,
 )
-from mbi.domain.models import Checkpoint, RunManifest
+from mbi.domain.models import Checkpoint, RunManifest, RunTelemetry
 from mbi.errors import StateError
 from ui._lib.incident_feed import _query_observation_features
 
@@ -46,6 +46,16 @@ def _manifest(run_id: str) -> RunManifest:
         completed_at=None,
         rules_hash="rules-hash",
         message_count=3,
+        telemetry=RunTelemetry(
+            codex_invocations=1,
+            analysis_attempts=2,
+            prompt_bytes=100,
+            input_bytes=200,
+            rules_bytes=300,
+            schema_bytes=400,
+            bytes_out=50,
+            duration_ms=600,
+        ),
     )
 
 

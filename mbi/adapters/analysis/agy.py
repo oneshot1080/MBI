@@ -213,7 +213,7 @@ class AgyCliAnalyzer:
         except (KeyError, OSError, json.JSONDecodeError) as error:
             raise AnalysisError(f"unable to prepare Agy {stage} schema") from error
 
-        prompt = load_and_render_prompt(stage, self._prompts, policy)
+        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=True)
         prompt_text = (
             f"{prompt}\n\n"
             "Đọc dữ liệu đầu vào từ input.json và quy tắc từ rules.json. "

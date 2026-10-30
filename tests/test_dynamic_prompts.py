@@ -134,6 +134,36 @@ def test_render_stage_prompt_leaves_synthesize_intact() -> None:
     assert rendered == "Synthesize template content"
 
 
+def test_format_dynamic_rules_compact_keeps_ids_but_drops_details() -> None:
+    rules = [
+        {"id": "rule-a", "priority": "high", "description": "Rule A desc"},
+        {"id": "rule-b", "priority": "medium", "description": "Rule B desc"},
+    ]
+    compact = format_dynamic_rules(rules, compact=True)
+    assert "`rule-a`, `rule-b`" in compact
+    assert "rules.json" in compact
+    assert "Rule A desc" not in compact
+    assert "Rule B desc" not in compact
+
+    detailed = format_dynamic_rules(rules)
+    assert "Rule A desc" in detailed
+    assert "Rule B desc" in detailed
+
+
+def test_render_stage_prompt_compact_rules_omits_descriptions() -> None:
+    template = "Header\n\n{{ dynamic_rules }}\n\nFooter"
+    policy = {
+        "rules": [
+            {"id": "test-vuln", "priority": "critical", "description": "Verbose rule description"},
+        ]
+    }
+    rendered = render_stage_prompt("extract", template, policy, compact_rules=True)
+    assert "{{ dynamic_rules }}" not in rendered
+    assert "test-vuln" in rendered
+    assert "rules.json" in rendered
+    assert "Verbose rule description" not in rendered
+
+
 def test_load_and_render_prompt_with_mti_profile() -> None:
     default_prompts = Path("mbi/prompts")
     policy = {

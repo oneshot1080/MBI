@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mbi.adapters.state._atomic import atomic_json_write
-from mbi.domain.models import RunManifest
+from mbi.domain.models import RunManifest, RunTelemetry
 from mbi.errors import StateError
 
 
@@ -51,6 +51,16 @@ class FilesystemRunManifestRepository:
                 "document_message_id": manifest.document_message_id,
                 "error_category": manifest.error_category,
                 "error_detail": manifest.error_detail,
+                "telemetry": {
+                    "codex_invocations": manifest.telemetry.codex_invocations,
+                    "analysis_attempts": manifest.telemetry.analysis_attempts,
+                    "prompt_bytes": manifest.telemetry.prompt_bytes,
+                    "input_bytes": manifest.telemetry.input_bytes,
+                    "rules_bytes": manifest.telemetry.rules_bytes,
+                    "schema_bytes": manifest.telemetry.schema_bytes,
+                    "bytes_out": manifest.telemetry.bytes_out,
+                    "duration_ms": manifest.telemetry.duration_ms,
+                },
             },
             "atomic manifest write failed",
         )
@@ -79,6 +89,27 @@ class FilesystemRunManifestRepository:
                 document_message_id=payload.get("document_message_id"),
                 error_category=payload.get("error_category"),
                 error_detail=payload.get("error_detail"),
+                telemetry=_telemetry_from_payload(payload.get("telemetry")),
             )
         except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError) as error:
             raise StateError("invalid manifest") from error
+
+
+def _telemetry_from_payload(raw: object) -> RunTelemetry:
+    if not isinstance(raw, dict):
+        return RunTelemetry()
+
+    def count(key: str) -> int:
+        value = raw.get(key, 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    return RunTelemetry(
+        codex_invocations=count("codex_invocations"),
+        analysis_attempts=count("analysis_attempts"),
+        prompt_bytes=count("prompt_bytes"),
+        input_bytes=count("input_bytes"),
+        rules_bytes=count("rules_bytes"),
+        schema_bytes=count("schema_bytes"),
+        bytes_out=count("bytes_out"),
+        duration_ms=count("duration_ms"),
+    )
