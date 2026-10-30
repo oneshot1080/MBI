@@ -18,3 +18,6 @@ delivery_retry_delay_seconds = 2.0
 
 # @doc: Số tin nhắn tối đa xử lý trong một trang khi chạy bắt kịp (catch-up) realtime; checkpoint được ghi sau mỗi trang để tránh phân tích lại toàn bộ tồn đọng (mặc định: 100).
 catch_up_page_messages = 100
+
+# @doc: Số chunk phân tích chạy song song tối đa trên một lần gọi AI CLI; giới hạn để tránh bùng nổ process và rate-limit (mặc định: 2).
+analysis_max_parallel_chunks = 2

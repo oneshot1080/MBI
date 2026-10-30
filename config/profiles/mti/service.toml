@@ -44,5 +44,5 @@ morning_report_at = "08:00"
 # @doc: Chính sách phân phối thông báo realtime ('micro_batch': gom nhóm tin theo cụm ngắn trước khi gửi để tránh spam).
 dispatch_policy = "micro_batch"
 
-# @doc: Khoảng thời gian gom cụm tin realtime (ví dụ: 10 phút/mẻ).
-micro_batch_interval_minutes = 10
+# @doc: Khoảng thời gian gom cụm tin realtime (ví dụ: 15 phút/mẻ).
+micro_batch_interval_minutes = 15
