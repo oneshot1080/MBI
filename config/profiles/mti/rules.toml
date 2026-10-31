@@ -34,7 +34,7 @@ priority = "critical"
 description = "High-sensitivity alert for explicitly reported remote code execution, arbitrary code execution, local privilege escalation, root access, privilege escalation, or authentication bypass. A numeric CVSS, public exploit, or active exploitation is not required when the source explicitly states one of these impacts."
 
 [rules.entries.criteria]
-impact_terms = [ "remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access",]
+impact_terms = [ "remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access", "path traversal", "directory traversal", "arbitrary file read", "arbitrary file write", "token leak", "credential leak", "SSRF", "server-side request forgery", "command injection", "SQL injection", "deserialization",]
 severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
@@ -95,6 +95,21 @@ authoritative_sources = [ "microsoft.com", "cisa.gov",]
 [rules.entries.criteria]
 vendor = "Microsoft"
 release_terms = [ "Patch Tuesday", "Security Update Guide",]
+[[rules.entries]]
+id = "software-supply-chain"
+enabled = true
+priority = "high"
+description = "Security vulnerabilities, security advisories, or malicious packages affecting open-source software, package managers (Composer, npm, PyPI, Cargo, Maven, Gradle), developer ecosystems, container registries, or CI/CD pipelines."
+
+[rules.entries.criteria]
+security_event_terms = [ "vulnerability", "CVE", "GHSA", "security flaw", "patch", "advisory", "exploit", "path traversal", "token leak", "supply chain", "malicious package", "dependency",]
+requires_explicit_source_evidence = true
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 72
+identity_fields = [ "identifiers", "vendors_products",]
+material_fact_types = []
+authoritative_sources = []
 [[rules.entries]]
 id = "vendor-security-advisory"
 enabled = true
@@ -179,8 +194,8 @@ malware_novelty = "require-source-and-behavior"
 cvss_min = [ 0.0, 10.0,]
 
 [rules.catalogs]
-popular_products = [ "Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Keycloak", "CyberArk", "Citrix",]
+popular_products = [ "Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Keycloak", "CyberArk", "Citrix", "Composer", "npm", "PyPI", "Cargo", "Maven", "Gradle", "FastAPI", "Prometheus", "Grafana", "Traefik", "Kong", "Harbor", "SonarQube",]
 enterprise_platforms = [ "Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Windows Server", "Active Directory", "Microsoft Entra ID", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "OpenSSL", "OpenSSH", "Apache HTTP Server", "Apache Tomcat", "nginx", "Microsoft IIS", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Ping Identity", "Keycloak", "CyberArk", "Citrix", "F5 BIG-IP", "Cloudflare",]
-technology_vendors = [ "Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm",]
+technology_vendors = [ "Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm", "Docker", "Apache", "Linux Foundation",]
 banking_technology = [ "SWIFT", "ISO 20022", "Temenos Transact", "Temenos", "Oracle FLEXCUBE", "Finacle", "FIS", "Fiserv", "Jack Henry", "Mambu", "Thought Machine", "T24", "IBM MQ", "Apache Kafka", "MuleSoft", "Kong", "Apigee", "Thales HSM", "Utimaco HSM", "Entrust", "nCipher", "PCI DSS", "EMV", "3-D Secure", "Visa", "Mastercard", "ATM", "POS", "payment gateway", "payment switch", "card management", "core banking", "digital banking", "mobile banking", "open banking", "banking API", "fraud detection",]
 asia_sea_countries = [ "Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste",]
