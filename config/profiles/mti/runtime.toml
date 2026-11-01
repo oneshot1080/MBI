@@ -4,11 +4,11 @@
 # ==============================================================================
 
 [runtime]
-database = "D:/MTI_LOCAL/data/mti/mti-state.sqlite"
+database = "data/mti/state.sqlite"
 
 # @doc: Thư mục lưu các file xử lý trung gian, file nháp tạm thời trong quá trình pipeline thực thi.
-work_directory = "D:/MTI_LOCAL/data/mti/work"
+work_directory = "data/mti/work"
 
 # @doc: Thư mục lưu trữ các bản báo cáo markdown đã kết xuất và manifest kiểm toán sau mỗi đợt chạy.
-report_directory = "D:/MTI_LOCAL/data/mti/reports"
-lock_directory = "D:/MTI_LOCAL/data/mti/locks"
+report_directory = "data/mti/reports"
+lock_directory = "data/mti/locks"
