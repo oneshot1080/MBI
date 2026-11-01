@@ -42,12 +42,16 @@ model = "gemini-3.8-flash-high"
 # @doc: Mức reasoning effort của model ('low', 'medium', 'high', 'max'); bỏ trống để dùng mặc định của Agy.
 reasoning_effort = "high"
 
+[providers.commandcode]
+# @doc: Đường dẫn file cấu hình danh mục mô hình và chuỗi fallback của Command Code Provider API.
+models_file = "config/profiles/mti/models.toml"
+
 [providers.fallback]
 # @doc: Chiến lược xoay tua: 'priority' (thử theo thứ tự ưu tiên và giữ provider lành lặn) hoặc 'round_robin' (luân phiên).
 strategy = "priority"
 
 # @doc: Danh sách thứ tự ưu tiên các AI runner khi phân tích tin tức.
-chain = ["agy", "codex", "opencode"]
+chain = ["commandcode", "agy", "codex", "opencode"]
 
 [providers.opencode]
 # @doc: Đường dẫn tới file thực thi nhị phân của OpenCode CLI.

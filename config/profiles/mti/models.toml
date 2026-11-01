@@ -1,0 +1,52 @@
+# ==============================================================================
+# @title: Cấu hình Danh mục Model & Chuỗi Fallback cho Command Code Provider API
+# @description: Quản lý danh sách mô hình, endpoint, tham số suy luận và chính sách xoay tua khi gặp lỗi/hạn mức.
+# ==============================================================================
+
+[provider]
+name = "commandcode"
+base_url = "https://api.commandcode.ai/provider/v1"
+api_key_env = "COMMANDCODE_API_KEY"       # Tự động đọc từ biến môi trường (fallback CMD_API_KEY)
+timeout_seconds = 60.0
+max_retries_per_model = 2                 # Số lần retry ngắn cho 1 model trước khi chuyển model tiếp theo
+cooldown_seconds = 300.0                  # Thời gian đưa model vào cooldown (giây) khi gặp 429 hoặc quota limit
+
+[strategy]
+mode = "priority"                         # "priority" (ưu tiên model lành lặn cao nhất) hoặc "round_robin"
+sticky = true                             # true: duy trì model vừa thành công; false: mỗi batch luôn thử từ đầu chain
+
+# ==============================================================================
+# DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (FALLBACK CHAIN)
+# ==============================================================================
+
+[[models]]
+id = "deepseek-v4.1-flash"
+name = "DeepSeek V4.1 Flash"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+[[models]]
+id = "qwen/qwen-2.5-coder-32b"
+name = "Qwen 2.5 Coder 32B"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+[[models]]
+id = "openai/gpt-4o-mini"
+name = "GPT-4o Mini"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+[[models]]
+id = "claude-sonnet-4-6"
+name = "Claude Sonnet"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
