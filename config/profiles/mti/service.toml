@@ -1,6 +1,6 @@
 # ==============================================================================
 # @title: Cấu hình Lập lịch & Chế độ Dịch vụ (Service Scheduling & Modes)
-# @description: Quản lý chế độ kích hoạt tổng thể của dịch vụ, múi giờ hoạt động, các ngày trong tuần được phép chạy, chu kỳ quét tin định kỳ (Triggered) và các thông số cho chế độ bắt tin thời gian thực (Realtime micro-batching).
+# @description: Quản lý chế độ kích hoạt tổng thể của dịch vụ, múi giờ hoạt động, các ngày trong tuần được phép chạy, chu kỳ quét tin định kỳ (Triggered) và các thông số cho chế độ bắt tin thời gian thực (Realtime adaptive-debounce).
 # ==============================================================================
 
 [service]
@@ -41,11 +41,17 @@ overnight_report_at = "07:00"
 # @doc: Thời điểm tổng hợp và gửi báo cáo tổng quan đầu giờ sáng (ví dụ: '08:00').
 morning_report_at = "08:00"
 
-# @doc: Chính sách phân phối thông báo realtime ('micro_batch': gom nhóm tin theo cụm ngắn trước khi gửi để tránh spam).
-dispatch_policy = "micro_batch"
+# @doc: Chính sách phân phối thông báo realtime ('adaptive_debounce': gom tin thông minh theo độ trễ yên lặng).
+dispatch_policy = "adaptive_debounce"
 
-# @doc: Khoảng thời gian gom cụm tin realtime (ví dụ: 15 phút/mẻ).
+# @doc: Khoảng thời gian yên lặng cần chờ sau tin mới nhất trước khi xả mẻ (mặc định: 20 giây).
+debounce_seconds = 20.0
+
+# @doc: Thời gian chờ tối đa từ khi nhận tin đầu tiên nếu tin tiếp tục dồn về liên tục (mặc định: 60 giây).
+max_debounce_seconds = 60.0
+
+# @doc: Khoảng thời gian gom cụm tin realtime (dùng làm fallback chu kỳ định kỳ, ví dụ: 15 phút).
 micro_batch_interval_minutes = 15
 
-# @doc: Số tin tối đa xử lý trong một lần flush micro-batch; phần dư được giữ lại cho mẻ kế tiếp để tránh payload quá lớn (mặc định: 0 = không giới hạn).
-micro_batch_max_messages = 200
+# @doc: Số tin tối đa gom vào 1 mẻ; đạt tới số này sẽ xả mẻ ngay lập tức (mặc định: 30 tin/mẻ cho context 1M).
+micro_batch_max_messages = 30

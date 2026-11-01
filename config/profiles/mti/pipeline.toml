@@ -4,9 +4,9 @@
 # ==============================================================================
 
 [pipeline]
-# @doc: Số lượng tin nhắn tối đa được gom vào một mẻ (batch) để gửi vào prompt trích xuất của AI trong một lần gọi (mặc định: 8 tin/lô).
-messages_per_batch = 8
+# @doc: Số lượng tin nhắn tối đa được gom vào một mẻ (batch) để gửi vào prompt trích xuất của AI trong một lần gọi (tối ưu cho 1M context: 30 tin/lô).
+messages_per_batch = 30
 
 # @doc: Giới hạn tối đa tổng số ký tự văn bản gửi sang mô hình AI trong một request, tránh tràn context window hoặc vượt hạn mức API.
-max_characters = 80000
+max_characters = 250000
 emit_batch_report = false
