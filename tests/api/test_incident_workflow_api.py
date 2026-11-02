@@ -90,3 +90,20 @@ async def test_backup_includes_jobs_as_a_separate_verified_snapshot(tmp_path, mo
     assert result["restore_verified"]
     assert result["jobs"]["restore_verified"]
     assert Path(result["jobs"]["path"]).is_file()
+
+
+@pytest.mark.asyncio
+async def test_auto_promote_and_dismiss_legacy_api(tmp_path, monkeypatch):
+    db = tmp_path / "state.sqlite"
+    seed(db)
+    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    client = AsgiClient(app)
+
+    res_promote = await client.request("POST", "/api/profiles/mti/incidents/auto-promote", json_data={"hours": 72})
+    assert res_promote.status_code == 200
+    assert "promoted_count" in res_promote.json()
+
+    res_dismiss = await client.request("POST", "/api/profiles/mti/incidents/dismiss-legacy", json_data={"older_than_hours": 72})
+    assert res_dismiss.status_code == 200
+    assert "dismissed_count" in res_dismiss.json()
+

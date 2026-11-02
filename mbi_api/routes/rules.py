@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -92,16 +93,21 @@ def _mutation_response(
     commit_hash: str,
     bundle_hash: str,
     *,
+    request: Request | None = None,
     status_code: int = 200,
     **extra: Any,
 ) -> JSONResponse:
+    if request is not None:
+        realtime_manager = getattr(request.app.state, "realtime_manager", None)
+        if realtime_manager is not None:
+            asyncio.create_task(realtime_manager.restart_profile(profile_id))
     return JSONResponse(
         {
             "profile_id": profile_id,
             "message": message,
             "commit": commit_hash,
             "bundle_hash": bundle_hash,
-            "deployment_state": "pending",
+            "deployment_state": "applied_locally",
             **extra,
         },
         status_code=status_code,
@@ -175,7 +181,7 @@ async def save_raw_rules(request: Request) -> JSONResponse:
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, {"rules.toml": raw_content}, actor=actor)
         return _mutation_response(
-            profile_id, "Rules updated successfully", commit_hash, bundle_hash
+            profile_id, "Rules updated successfully", commit_hash, bundle_hash, request=request
         )
     except ConfigTransactionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -222,6 +228,7 @@ async def add_rule_entry(request: Request) -> JSONResponse:
             "Rule added successfully",
             commit_hash,
             bundle_hash,
+            request=request,
             status_code=201,
             rule_id=body.get("id"),
         )
@@ -265,6 +272,7 @@ async def update_rule_entry(request: Request) -> JSONResponse:
             f"Rule '{rule_id}' updated successfully",
             commit_hash,
             bundle_hash,
+            request=request,
         )
     except RuleValidationError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -295,6 +303,7 @@ async def delete_rule_entry(request: Request) -> JSONResponse:
             f"Rule '{rule_id}' deleted successfully",
             commit_hash,
             bundle_hash,
+            request=request,
         )
     except RuleValidationError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -336,6 +345,7 @@ async def toggle_rule_entry(request: Request) -> JSONResponse:
             f"Rule '{rule_id}' toggled to {'enabled' if enabled else 'disabled'}",
             commit_hash,
             bundle_hash,
+            request=request,
         )
     except RuleValidationError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -377,6 +387,7 @@ async def add_catalog_entry(request: Request) -> JSONResponse:
             f"Catalog '{clean_name}' created successfully",
             commit_hash,
             bundle_hash,
+            request=request,
             status_code=201,
             catalog_name=clean_name,
         )
@@ -422,6 +433,7 @@ async def update_catalog_entry(request: Request) -> JSONResponse:
             f"Catalog '{effective_name}' updated successfully",
             commit_hash,
             bundle_hash,
+            request=request,
             catalog_name=effective_name,
         )
     except RuleValidationError as exc:
@@ -464,6 +476,7 @@ async def delete_catalog_entry(request: Request) -> JSONResponse:
             f"Catalog '{clean_name}' deleted successfully",
             commit_hash,
             bundle_hash,
+            request=request,
             catalog_name=clean_name,
         )
     except RuleValidationError as exc:

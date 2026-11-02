@@ -106,12 +106,17 @@ class Application:
     ) -> None:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             request, dependencies = self._run_configuration(http, False, report_dir)
+            dispatch = self._dispatch_policy_builder(self.config.service)
+            if hasattr(dispatch, "on_idle_wake") and hasattr(self._analyzer, "warm"):
+                policy = _analysis_policy(self.config, self.profile)
+                dispatch.on_idle_wake = lambda: self._analyzer.warm(policy)
+                asyncio.create_task(self._analyzer.warm(policy))
             await RealtimeRuntime(
                 self._source,
                 RunDigest(),
                 request,
                 dependencies,
-                self._dispatch_policy_builder(self.config.service),
+                dispatch,
                 catch_up_page_messages=self.config.resilience.catch_up_page_messages,
                 max_catch_up_messages=self.config.resilience.max_catch_up_messages,
                 status_callback=status_callback,
@@ -376,8 +381,19 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
 
 
 def _provider_settings(config: ProfileConfig, name: str) -> Mapping[str, JsonValue]:
+    if name in {"fallback", "composite"} and name not in config.providers:
+        return MappingProxyType({
+            "chain": ("agy", "codex", "opencode"),
+            "strategy": "priority",
+            "_all_providers": config.providers,
+        })
     try:
-        return config.providers[name]
+        raw_settings = config.providers[name]
+        if name in {"fallback", "composite"}:
+            settings = dict(raw_settings)
+            settings["_all_providers"] = config.providers
+            return MappingProxyType(settings)
+        return raw_settings
     except KeyError as error:
         raise ConfigError(f"missing provider settings: {name}") from error
 

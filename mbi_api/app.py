@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -75,11 +76,50 @@ _FRONTEND_DIST = _PROJECT_ROOT / "ui" / "frontend" / "dist"
 
 
 async def get_realtime_status(request: Request) -> JSONResponse:
-    """Status of in-process session realtime monitoring."""
+    """Status of in-process session realtime monitoring and periodic uncertain radar."""
     manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
     if manager is None:
-        return JSONResponse({"active": False, "workers": {}})
-    return JSONResponse({"active": True, "workers": manager.status_summary()})
+        return JSONResponse({"active": False, "workers": {}, "uncertain_radar": {}})
+    return JSONResponse({
+        "active": True,
+        "workers": manager.status_summary(),
+        "uncertain_radar": manager.uncertain_radar,
+    })
+
+
+async def get_uncertain_radar(request: Request) -> JSONResponse:
+    """Get latest findings from the uncertain observation radar."""
+    manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
+    if manager is None:
+        return JSONResponse({"active": False, "mode": "manual", "radar": {}})
+    if request.query_params.get("scan") == "1" or request.query_params.get("refresh") == "1" or not manager.uncertain_radar:
+        pid = request.query_params.get("profile_id")
+        manager.refresh_uncertain_radar(pid)
+    auto_interval = float(manager._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "0"))
+    return JSONResponse({
+        "active": True,
+        "mode": "periodic" if auto_interval > 0 else "manual",
+        "radar": manager.uncertain_radar,
+    })
+
+
+async def trigger_uncertain_radar_scan(request: Request) -> JSONResponse:
+    """Trigger manual on-demand scan of uncertain observations for a profile."""
+    manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
+    if manager is None:
+        return JSONResponse({"error": "Realtime manager is not active"}, status_code=503)
+    try:
+        body = await request.json() if request.method == "POST" else {}
+    except Exception:
+        body = {}
+    pid = body.get("profile_id") or request.query_params.get("profile_id")
+    manager.refresh_uncertain_radar(pid)
+    return JSONResponse({
+        "status": "success",
+        "mode": "manual",
+        "profile_id": pid or "all",
+        "radar": manager.uncertain_radar,
+    })
 
 
 @asynccontextmanager
@@ -88,11 +128,19 @@ async def lifespan(app: Starlette):
     app.state.realtime_manager = None
     console_lock = None
     if os.environ.get("MBI_LOCAL_WINDOWS") == "1":
-        from filelock import FileLock
+        from filelock import FileLock, Timeout
+
         lock_path = Path(os.environ.get("MBI_LOCAL_ROOT", str(_PROJECT_ROOT))) / "data/admin/.console.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         console_lock = FileLock(lock_path, timeout=0)
-        console_lock.acquire()
+        try:
+            console_lock.acquire()
+        except Timeout:
+            print(
+                f"\n[ERROR] An active MBI Console instance is already running (locked: {lock_path}).\n",
+                file=sys.stderr,
+            )
+            raise RuntimeError(f"MBI Console is already running (locked by {lock_path})") from None
     try:
         if os.environ.get("MBI_SESSION_REALTIME") == "1":
             profiles_str = os.environ.get("MBI_REALTIME_PROFILES", "mti")
@@ -143,6 +191,8 @@ routes: list[BaseRoute] = [
     # Health check
     Route("/health", health_check, methods=["GET"]),
     Route("/api/realtime/status", get_realtime_status, methods=["GET"]),
+    Route("/api/realtime/uncertain-radar", get_uncertain_radar, methods=["GET"]),
+    Route("/api/realtime/uncertain-radar/scan", trigger_uncertain_radar_scan, methods=["POST"]),
     # Platform Overview / Telemetry
     Route("/api/telemetry", get_telemetry, methods=["GET"]),
     # Profiles Management
@@ -174,6 +224,9 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/incidents/review/{message_id}", incident_workflow, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/merge/preview", incident_workflow, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/split/preview", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/promote", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/auto-promote", incident_workflow, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/incidents/dismiss-legacy", incident_workflow, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/operations", incident_workflow, methods=["GET"]),
     Route("/api/profiles/{profile_id}/incidents/operations/{operation_id}/undo", incident_workflow, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/backup", incident_workflow, methods=["POST"]),

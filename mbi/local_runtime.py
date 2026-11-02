@@ -23,12 +23,18 @@ class LocalLayout:
         return cls(root=root, data_root=root / "data")
 
     def profile_state_path(self, profile_id: str) -> Path:
-        filenames = {
+        standard = self.data_root / profile_id / "state.sqlite"
+        if standard.is_file():
+            return standard
+        legacy_names = {
             "mti": "mti-state.sqlite",
             "sni": "sni-state.sqlite",
             "x-mti-news": "state.sqlite",
         }
-        return self.data_root / profile_id / filenames.get(profile_id, "state.sqlite")
+        legacy = self.data_root / profile_id / legacy_names.get(profile_id, "state.sqlite")
+        if legacy.is_file():
+            return legacy
+        return standard
 
     def profile_session_path(self, profile_id: str) -> Path:
         return self.data_root / profile_id / "telegram.session"
@@ -48,7 +54,7 @@ def load_dotenv(path: Path, environ: MutableMapping[str, str]) -> None:
 def prepare_local_environment(root: Path, environ: MutableMapping[str, str]) -> LocalLayout:
     root = root.resolve()
     profiles = root / "config" / "profiles"
-    if root.name != "MTI_LOCAL" or not (root / "start.py").is_file() or not profiles.is_dir():
+    if not (root / "start.py").is_file() or not profiles.is_dir():
         raise RuntimeError(f"not an MBI_local bundle: {root}")
     load_dotenv(root / ".env", environ)
     layout = LocalLayout.from_root(root)

@@ -36,6 +36,12 @@ def seed_snapshot(
         state = layout.profile_state_path(profile_id)
         session = layout.profile_session_path(profile_id)
         source_state = snapshot_root / profile_id / state.name
+        if not source_state.is_file():
+            alt = snapshot_root / profile_id / f"{profile_id}-state.sqlite"
+            if alt.is_file():
+                source_state = alt
+            elif (snapshot_root / profile_id / "state.sqlite").is_file():
+                source_state = snapshot_root / profile_id / "state.sqlite"
         source_session = shared_session or snapshot_root / profile_id / session.name
         _validate_sqlite(source_state)
         if not source_session.is_file():

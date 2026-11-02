@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 
@@ -94,6 +95,27 @@ def execute_operation(
     except Exception:
         pass
 
+    # Cross-platform execution resolution for legacy privileged actions
+    exec_argv = list(argv)
+    if tuple(exec_argv[: len(_PRIVILEGED_PREFIX)]) == _PRIVILEGED_PREFIX:
+        action = exec_argv[-1]
+        if action == "sync":
+            exec_argv = [
+                sys.executable,
+                str(_PROJECT_ROOT / "scripts" / "apply_deployment.py"),
+                "--profile",
+                profile_id,
+            ]
+        elif action == "reset-checkpoint":
+            exec_argv = [
+                sys.executable,
+                str(_PROJECT_ROOT / "scripts" / "reset_checkpoint_to_latest.py"),
+                "--profile",
+                profile_id,
+                "--env-file",
+                str(_PROJECT_ROOT / ".env"),
+            ]
+
     exit_code = 1
     log_output = ""
 
@@ -113,7 +135,7 @@ def execute_operation(
             )
         else:
             completed = subprocess.run(
-                argv,
+                exec_argv,
                 cwd=_PROJECT_ROOT,
                 env=environ,
                 shell=False,
@@ -129,7 +151,7 @@ def execute_operation(
             log_output = (
                 "\n".join(parts)
                 if parts
-                else f"Script '{' '.join(argv)}' completed with code {exit_code}."
+                else f"Script '{' '.join(exec_argv)}' completed with code {exit_code}."
             )
     except subprocess.TimeoutExpired:
         exit_code = 1

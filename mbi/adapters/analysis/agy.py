@@ -156,6 +156,35 @@ class AgyCliAnalyzer:
         self._timeout_seconds = resilience.codex_timeout_seconds
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
+        self._telemetry = {
+            "codex_invocations": 0,
+            "analysis_attempts": 0,
+            "prompt_bytes": 0,
+            "input_bytes": 0,
+            "rules_bytes": 0,
+            "schema_bytes": 0,
+            "bytes_out": 0,
+        }
+
+    def telemetry(self) -> dict[str, int]:
+        """Return cumulative invocation/byte counters for manifest telemetry."""
+        return dict(self._telemetry)
+
+    def _record_launch(
+        self, input_path: Path, rules_path: Path, schema_path: Path, prompt_bytes: int
+    ) -> None:
+        self._telemetry["analysis_attempts"] += 1
+        self._telemetry["prompt_bytes"] += prompt_bytes
+        self._telemetry["input_bytes"] += input_path.stat().st_size
+        self._telemetry["rules_bytes"] += rules_path.stat().st_size
+        self._telemetry["schema_bytes"] += schema_path.stat().st_size
+
+    def _record_success(self, result_path: Path) -> None:
+        self._telemetry["codex_invocations"] += 1
+        try:
+            self._telemetry["bytes_out"] += result_path.stat().st_size
+        except OSError:
+            pass
 
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
         payload = await self._run(
@@ -193,6 +222,7 @@ class AgyCliAnalyzer:
         artifacts: Path,
         expected_ids: set[int],
     ) -> JsonObject:
+        artifacts = artifacts.resolve()
         is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
         if self._platform == "nt" and not is_local_windows:
             raise AnalysisError("Agy runner requires POSIX permission enforcement")
@@ -226,27 +256,31 @@ class AgyCliAnalyzer:
             if self._platform == "nt"
             else self._binary.as_posix()
         )
+        prompt_payload = prompt_text.encode("utf-8")
         command = (
             executable,
+            "-p",
+            prompt_text,
             "--output-format",
             "json",
             "--json-schema",
-            str(schema_path),
+            str(schema_path.resolve()),
             "--model",
             self._model,
             "--disable-slash-commands",
             "--dangerously-skip-permissions",
             *self._reasoning_args(),
         )
+        self._record_launch(input_path, rules_path, schema_path, len(prompt_payload))
 
         try:
             process = cast(
                 _Process,
                 await asyncio.create_subprocess_exec(
                     *command,
-                    cwd=str(artifacts),
+                    cwd=str(artifacts.resolve()),
                     env=self._child_environment(),
-                    stdin=asyncio.subprocess.PIPE,
+                    stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     start_new_session=True,
@@ -254,11 +288,7 @@ class AgyCliAnalyzer:
             )
             try:
                 async with asyncio.timeout(self._timeout_seconds):
-                    prompt_bytes = prompt_text.encode("utf-8")
-                    try:
-                        stdout, stderr = await process.communicate(input=prompt_bytes)
-                    except TypeError:
-                        stdout, stderr = await process.communicate()
+                    stdout, stderr = await process.communicate()
             except TimeoutError as error:
                 _kill_process_group(process)
                 try:
@@ -274,14 +304,21 @@ class AgyCliAnalyzer:
             raise AnalysisError(f"unable to invoke Agy: {error}") from error
 
         if process.returncode != 0:
+            error_message = self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]
+            is_quota_exhausted = any(
+                indicator in error_message.lower()
+                for indicator in ("429 too many requests", "resource_exhausted", "quota", "usage limit")
+            )
             raise AnalysisError(
-                f"Agy exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]}"
+                f"Agy exited with status {process.returncode}: {error_message}",
+                retryable=not is_quota_exhausted,
             )
 
         value = _parse_agy_output(stdout.decode(encoding="utf-8", errors="replace"))
         self._write_json(result_path, value)
         if not is_local_windows:
             self._restrict(result_path)
+        self._record_success(result_path)
         return value
 
     def _schema(self, stage: str, expected_ids: set[int], schema_directory: object = None) -> JsonObject:
@@ -424,13 +461,17 @@ class AgyAnalysisAdapter:
         resilience: ResilienceSettings,
         _work_directory: Path,
     ) -> None:
+        self._analyzer = AgyCliAnalyzer(settings, resilience)
         self._pipeline = AnalysisPipeline(
             RetryingAnalysisBackend(
-                AgyCliAnalyzer(settings, resilience),
+                self._analyzer,
                 resilience.codex_max_attempts,
                 label="Agy",
             )
         )
+
+    def telemetry(self) -> dict[str, int]:
+        return self._analyzer.telemetry()
 
     async def extract(
         self, chunk: MessageChunk, policy: AnalysisPolicy, run_dir: Path

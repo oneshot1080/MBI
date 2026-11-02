@@ -37,11 +37,11 @@ def _paths(args: argparse.Namespace) -> tuple[Path, Path, int]:
     pipeline_values = pipeline.get("pipeline", {})
     database = Path(
         args.state_db
-        or runtime_values.get("database", f"/var/lib/{args.profile}/{args.profile}-state.sqlite")
+        or runtime_values.get("database", f"data/{args.profile}/state.sqlite")
     )
     reports = Path(
         args.report_dir
-        or runtime_values.get("report_directory", f"/var/lib/{args.profile}/reports")
+        or runtime_values.get("report_directory", f"data/{args.profile}/reports")
     )
     batch_size = int(args.batch_size or pipeline_values.get("messages_per_batch", 1))
     if batch_size < 1:
@@ -50,7 +50,8 @@ def _paths(args: argparse.Namespace) -> tuple[Path, Path, int]:
 
 
 def _service_state(profile: str, skip_systemd: bool) -> str:
-    if skip_systemd:
+    import shutil
+    if skip_systemd or shutil.which("systemctl") is None:
         return "skipped"
     try:
         completed = subprocess.run(

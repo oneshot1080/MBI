@@ -1,58 +1,98 @@
-# Python
+# ==============================================================================
+# Build Artifacts & Packaging
+# ==============================================================================
+
+# Python Packaging & Distribution
+build/
+/dist/
+*.egg-info/
+.eggs/
+*.egg
+*.so
+.uv-cache/
+.uv-cache*/
+
+# Python Bytecode & Runtime Cache
 __pycache__/
 *.py[cod]
 *$py.class
 
+# Virtual Environment
+.venv/
+.python-version
 
-# Project Specific
-models/
-logs/*.jsonl
-*.session
-*.session-journal
-data/audit_labels.csv
-.env
-.env.local
-*.session
-*.session-journal
-auth.json
-state/
-!mbi/adapters/state/
-!mbi/adapters/state/**
-reports/
-!templates/reports/
-!templates/reports/**
-runs/
-*.jsonl
-app.log
-# Ollama & LLM
-Modelfile
+# Frontend Dependencies & Build Caches (Keep built UI in ui/frontend/dist/)
+ui/frontend/node_modules/
+ui/frontend/.vite/
+ui/frontend/.turbo/
+ui/frontend/*.log
+ui/frontend/npm-debug.log*
+ui/frontend/yarn-debug.log*
+ui/frontend/yarn-error.log*
 
-# IDE
-.vscode/
-.claude/
+# Explicitly track and preserve compiled frontend UI bundle
+!ui/frontend/dist/
+!ui/frontend/dist/**
+
+# Linters, Typecheckers & Test Caches
+.mypy_cache/
+.ruff_cache/
 .pytest_cache/
 .pytest-tmp/
 .pytest_tmp/
 .pytest-tmp-current/
+.pytest_tmp*/
 .test-tmp/
 _review_basetemp_*/
 _verification_rule_dedup/
-.uv-cache/
-.uv-cache-docs/
+.coverage
+htmlcov/
+
+# ==============================================================================
+# IDEs & Editor Configurations
+# ==============================================================================
+.vscode/
+.claude/
+.qoder/
 .superpowers/
-.python-version
 CLAUDE.md
 
-# Logs/Data
-*.jsonl
-
-# Worktrees
-worktrees/
-
-# State and Jobs local cache
-.state/
+# ==============================================================================
+# Project State, Local Secrets & Databases
+# ==============================================================================
+# Never commit credentials, runtime DBs, or active session keys
+.env
+.env.local
+auth.json
+*.session
+*.session-journal
 *.sqlite
 *.sqlite-journal
+.state/
+state/
+!mbi/adapters/state/
+!mbi/adapters/state/**
+# Re-exclude bytecode inside adapters/state after un-ignoring the folder
+mbi/adapters/state/**/__pycache__/
+
+# Logs & Audit
+*.jsonl
+app.log
+logs/*.jsonl
+data/audit_labels.csv
+
+# Reports & Model files
+reports/
+!templates/reports/
+!templates/reports/**
+runs/
+models/
+Modelfile
+
+# Worktrees & Profile Backups
+worktrees/
+.profile-backups/
+config/profiles/.staging/
 
 # Windows MBI_local runtime state (never synchronize or commit)
 data/**
@@ -60,11 +100,8 @@ data/**
 secrets/**
 !secrets/.gitkeep
 
-# Frontend
-ui/frontend/node_modules/
-
-# Re-excluded build artifacts re-included by adapter negations above
-mbi/adapters/state/**/__pycache__/
-# Profile backups & transactions staging
-.profile-backups/
-config/profiles/.staging/
+# Scratch and temporary debug artifacts
+.runs/
+scratch/
+scratchpad/
+rules_dump.txt

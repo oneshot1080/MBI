@@ -1,14 +1,5 @@
-# ==============================================================================
-# @title: Cấu hình Thư mục Môi trường Thực thi (Runtime Directories)
-# @description: Khai báo các đường dẫn thư mục lưu trữ trạng thái hoạt động, dữ liệu làm việc tạm thời, checkpoint và thư mục lưu trữ các báo cáo / manifest đã xuất bản.
-# ==============================================================================
-
 [runtime]
-database = "D:/MTI_LOCAL/data/x-mti-news/state.sqlite"
-
-# @doc: Thư mục lưu các file xử lý trung gian, file nháp tạm thời trong quá trình pipeline thực thi.
-work_directory = "D:/MTI_LOCAL/data/x-mti-news/work"
-
-# @doc: Thư mục lưu trữ các bản báo cáo markdown đã kết xuất và manifest kiểm toán sau mỗi đợt chạy.
-report_directory = "D:/MTI_LOCAL/data/x-mti-news/reports"
-lock_directory = "D:/MTI_LOCAL/data/x-mti-news/locks"
+database = "data/x-mti-news/state.sqlite"
+work_directory = "data/x-mti-news/work"
+report_directory = "data/x-mti-news/reports"
+lock_directory = "data/x-mti-news/locks"

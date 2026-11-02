@@ -25,10 +25,10 @@ interface OperationsPageProps {
   isRunningAny: boolean;
 }
 
-function getSpecSystemdUnit(key: string, profileId: string): string {
-  if (key === 'realtime') return `mbi-${profileId}-realtime.service`;
-  if (key.includes('run') || key === 'status') return `mbi-${profileId}.service`;
-  return `mbi-${profileId}.service`;
+function getSpecExecutionTarget(key: string, profileId: string): string {
+  if (key === 'realtime') return `mbi-${profileId}-realtime`;
+  if (key.includes('run') || key === 'status') return `mbi-${profileId}`;
+  return `${key} (${profileId})`;
 }
 
 function getSpecSideEffects(spec: OperationSpec, profileId: string): string[] {
@@ -336,7 +336,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
         title={`Xác nhận kích hoạt: ${pendingConfirmSpec?.label}`}
         message={`Thao tác này có mức độ rủi ro '${pendingConfirmSpec?.risk}'. ${pendingConfirmSpec?.impact}`}
         profileId={activeProfile}
-        systemdUnit={pendingConfirmSpec ? getSpecSystemdUnit(pendingConfirmSpec.key, activeProfile) : undefined}
+        systemdUnit={pendingConfirmSpec ? getSpecExecutionTarget(pendingConfirmSpec.key, activeProfile) : undefined}
         sideEffects={pendingConfirmSpec ? getSpecSideEffects(pendingConfirmSpec, activeProfile) : []}
         confirmText="Đồng ý thực thi"
         confirmVariant={pendingConfirmSpec?.risk === 'checkpoint-change' ? 'warning' : 'primary'}

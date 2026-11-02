@@ -5,7 +5,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from mbi.adapters.state.incident_management import merge_incidents, split_incident
@@ -114,7 +114,81 @@ def _review_version(c, row):
     return _digest([list(row), last, _snapshot(c, ids) if ids else {}])
 
 
-def list_review_queue(db, *, limit=25, after=0, reason=None):
+def extract_observation_summary(features: dict, audit: dict) -> str:
+    """Extract or synthesize a concise informative Vietnamese summary from observation features."""
+    if features.get("summary"):
+        return str(features["summary"])
+    if audit.get("canonical_summary"):
+        return str(audit["canonical_summary"])
+
+    facts = features.get("facts", [])
+    if isinstance(facts, list) and facts:
+        # Priority 1: A fact that explicitly discusses vulnerabilities, malware, exploitation, or campaign
+        for fact in facts:
+            if isinstance(fact, dict):
+                ftype = str(fact.get("type", "")).lower()
+                val = str(fact.get("value", "")).strip()
+                evidence_list = fact.get("evidence", [])
+                ev = str(evidence_list[0]).strip().strip('“”"\'') if (isinstance(evidence_list, list) and evidence_list and evidence_list[0]) else ""
+                target_text = ev if len(ev) > 15 else val
+                if any(k in ftype for k in ("vulnerability", "exploitation", "malware", "incident", "campaign")) or any(k in target_text.lower() for k in ("cve-", "lỗ hổng", "khai thác", "phát hiện", "chiến dịch")):
+                    if len(target_text) > 15:
+                        return target_text
+
+        # Priority 2: Any fact with substantial evidence or value
+        for fact in facts:
+            if isinstance(fact, dict):
+                evidence_list = fact.get("evidence", [])
+                if isinstance(evidence_list, list) and evidence_list and evidence_list[0]:
+                    text = str(evidence_list[0]).strip().strip('“”"\'')
+                    if len(text) > 15:
+                        return text
+                val = str(fact.get("value", "")).strip()
+                if len(val) > 15:
+                    return val
+        first = facts[0]
+        if isinstance(first, dict):
+            val = first.get("value") or (first.get("evidence", [""])[0] if first.get("evidence") else "")
+            if val:
+                return str(val).strip().strip('“”"\'')
+
+    # Fallback to key structured attributes
+    impact = features.get("impact", [])
+    exploitation = features.get("exploitation", [])
+    products = features.get("vendors_products", [])
+    identifiers = features.get("identifiers", [])
+    malware = features.get("malware", [])
+    actors = features.get("actors", [])
+
+    parts = []
+    if identifiers:
+        parts.append(f"Mã lỗi: {', '.join(identifiers)}")
+    if malware:
+        parts.append(f"Mã độc: {', '.join(malware)}")
+    if actors:
+        parts.append(f"Tác nhân: {', '.join(actors)}")
+    if products:
+        parts.append(f"Sản phẩm: {', '.join(products)}")
+    if impact:
+        parts.append(f"Tác động: {impact[0] if isinstance(impact, list) else impact}")
+    elif exploitation:
+        parts.append(f"Khai thác: {exploitation[0] if isinstance(exploitation, list) else exploitation}")
+
+    if parts:
+        return " · ".join(parts)
+    return ""
+
+
+def list_review_queue(
+    db,
+    *,
+    limit=25,
+    after=0,
+    reason=None,
+    order="desc",
+    tier=None,
+    hours=None,
+):
     limit = max(1, min(100, int(limit)))
     with closing(_open(db, readonly=True)) as c:
         c.execute("BEGIN")
@@ -128,8 +202,9 @@ def list_review_queue(db, *, limit=25, after=0, reason=None):
           (decision='uncertain' OR incident_id IS NULL) uncertain,
           (COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
           (COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
-          (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact
-          FROM pending) SELECT message_id,incident_id,features_json,decision,audit_json FROM flagged
+          (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact,
+          (COALESCE(json_array_length(f,'$.identifiers'),0)>0 OR COALESCE(json_array_length(f,'$.matched_rule_ids'),0)>0) is_high_tier
+          FROM pending) SELECT message_id,incident_id,features_json,decision,audit_json,is_high_tier FROM flagged
           WHERE (uncertain OR multiple_candidates OR missing_identity OR unknown_fact OR invalid_audit)"""
         allowed = {
             "uncertain",
@@ -138,14 +213,41 @@ def list_review_queue(db, *, limit=25, after=0, reason=None):
             "unknown_fact",
             "invalid_audit",
         }
+        params = []
         if reason:
             if reason not in allowed:
                 raise ValueError("invalid review reason")
             query += f" AND {reason}"
-        total = c.execute("SELECT COUNT(*) FROM (" + query + ")").fetchone()[0]
-        rows = c.execute(
-            query + " AND message_id>? ORDER BY message_id LIMIT ?", (after, limit + 1)
-        ).fetchall()
+        if tier == "HIGH":
+            query += " AND is_high_tier = 1"
+        elif tier == "MEDIUM":
+            query += " AND is_high_tier = 0"
+        if hours is not None and int(hours) > 0:
+            cutoff = (datetime.now(UTC) - timedelta(hours=int(hours))).isoformat().replace("+00:00", "Z")
+            query += " AND (json_extract(audit_json, '$.published_at') >= ? OR json_extract(audit_json, '$.published_at') IS NULL)"
+            params.append(cutoff)
+
+        total = c.execute("SELECT COUNT(*) FROM (" + query + ")", params).fetchone()[0]
+        high_tier_total = c.execute("SELECT COUNT(*) FROM (" + query + ") WHERE is_high_tier = 1", params).fetchone()[0]
+
+        is_asc = str(order).lower() == "asc"
+        after_val = int(after) if after else 0
+        if is_asc:
+            if after_val > 0:
+                rows_query = query + " AND message_id > ? ORDER BY message_id ASC LIMIT ?"
+                rows_params = params + [after_val, limit + 1]
+            else:
+                rows_query = query + " ORDER BY message_id ASC LIMIT ?"
+                rows_params = params + [limit + 1]
+        else:
+            if after_val > 0:
+                rows_query = query + " AND message_id < ? ORDER BY message_id DESC LIMIT ?"
+                rows_params = params + [after_val, limit + 1]
+            else:
+                rows_query = query + " ORDER BY message_id DESC LIMIT ?"
+                rows_params = params + [limit + 1]
+
+        rows = c.execute(rows_query, rows_params).fetchall()
         items = []
         for row in rows:
             try:
@@ -165,11 +267,14 @@ def list_review_queue(db, *, limit=25, after=0, reason=None):
                     for f in features.get("facts", [])
                 ):
                     reasons.append("unknown_fact")
-                version = _review_version(c, row)
+                version = _review_version(c, row[:5])
             except (ValueError, TypeError, AttributeError):
                 features, audit, reasons = {}, {}, ["invalid_audit"]
-                version = _digest(list(row))
+                version = _digest(list(row[:5]))
             if reasons and (not reason or reason in reasons):
+                item_tier = "HIGH" if bool(row[5]) else "MEDIUM"
+                summary = extract_observation_summary(features, audit)
+                published_at = audit.get("published_at") if isinstance(audit, dict) else None
                 items.append(
                     {
                         "message_id": row[0],
@@ -179,12 +284,16 @@ def list_review_queue(db, *, limit=25, after=0, reason=None):
                         "audit": audit,
                         "features": features,
                         "version": version,
+                        "tier": item_tier,
+                        "summary": summary,
+                        "published_at": published_at,
                     }
                 )
         page = items[:limit]
         return {
             "items": page,
             "total": total,
+            "high_tier_total": high_tier_total,
             "next_cursor": page[-1]["message_id"] if page and len(rows) > limit else None,
         }
 

@@ -38,6 +38,8 @@ class RealtimeSchedule:
     micro_batch_interval_minutes: int
     continuous: bool = False
     micro_batch_max_messages: int = 0
+    debounce_seconds: float = 20.0
+    max_debounce_seconds: float = 60.0
 
 
 @dataclass(frozen=True, slots=True)

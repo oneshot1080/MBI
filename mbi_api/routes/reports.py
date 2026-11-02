@@ -11,7 +11,10 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 
-from ui._lib.report_generator.ai_adapters import get_available_drafting_adapter
+from ui._lib.report_generator.ai_adapters import (
+    get_available_drafting_adapter,
+    resolve_drafting_adapter,
+)
 from ui._lib.report_generator.contracts import (
     CveItem,
     MalwareReportData,
@@ -91,6 +94,201 @@ async def scrape_content(request: Request) -> JSONResponse:
     )
 
 
+
+async def _draft_vulnerability_report(
+    adapter: Any,
+    article: ScrapedArticle,
+    *,
+    severity: Severity,
+    qualifier_sentence: str,
+    date_str: str,
+    report_prefix: str,
+    profile_id: str,
+) -> Any:
+    try:
+        return await adapter.draft_vulnerability(
+            article,
+            severity=severity,
+            qualifier_sentence=qualifier_sentence,
+            date_str=date_str,
+            report_prefix=report_prefix,
+            profile_id=profile_id,
+        )
+    except TypeError as te:
+        if "profile_id" in str(te):
+            return await adapter.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        raise
+
+
+async def _draft_malware_report(
+    adapter: Any,
+    article: ScrapedArticle,
+    *,
+    severity: Severity,
+    qualifier_sentence: str,
+    date_str: str,
+    report_prefix: str,
+    profile_id: str,
+) -> Any:
+    try:
+        return await adapter.draft_malware(
+            article,
+            severity=severity,
+            date_str=date_str,
+            report_prefix=report_prefix,
+            profile_id=profile_id,
+        )
+    except TypeError as te:
+        if "profile_id" in str(te):
+            return await adapter.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+            )
+        raise
+
+
+DRAFT_DISPATCH: dict[str, Any] = {
+    "vulnerability": _draft_vulnerability_report,
+    "malware": _draft_malware_report,
+}
+
+
+def register_draft_handler(report_type: str, handler: Any) -> None:
+    """Allow registering new report drafting handlers dynamically."""
+    DRAFT_DISPATCH[report_type.lower()] = handler
+
+
+def _render_vulnerability_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Vulnerability template not found"}, status_code=500)
+
+    sev_str = data_dict.get("severity", Severity.CRITICAL.value)
+    try:
+        sev = Severity(sev_str)
+    except ValueError:
+        sev = Severity.CRITICAL
+
+    cve_items = [
+        CveItem(
+            cve_id=c.get("cve_id", ""),
+            name=c.get("name", ""),
+            product=c.get("product", ""),
+            cvss=c.get("cvss", ""),
+            detail_paragraphs=c.get("detail_paragraphs", []),
+            attack_scenarios=c.get("attack_scenarios", []),
+        )
+        for c in data_dict.get("cve_list", [])
+        if isinstance(c, dict)
+    ]
+
+    vuln_data = VulnerabilityReportData(
+        report_id=data_dict.get("report_id", ""),
+        date_str=data_dict.get("date_str", ""),
+        title=data_dict.get("title", "Cảnh báo lỗ hổng bảo mật"),
+        severity=sev,
+        products=data_dict.get("products", ""),
+        summary=data_dict.get("summary", ""),
+        qualifier_sentence=data_dict.get("qualifier_sentence", ""),
+        cve_list=cve_items,
+        conditions_list=data_dict.get("conditions_list", []),
+        affected_versions=[
+            VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
+            for group in data_dict.get("affected_versions", [])
+            if isinstance(group, dict)
+        ],
+        fixed_versions=[
+            VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
+            for group in data_dict.get("fixed_versions", [])
+            if isinstance(group, dict)
+        ],
+        versions_list=data_dict.get("versions_list", []),
+        recommendations_list=data_dict.get("recommendations_list", []),
+        reference_urls=data_dict.get("reference_urls", []),
+    )
+
+    filename = sanitize_filename(
+        f"{vuln_data.report_id}_{vuln_data.title}".strip("_") or "vulnerability_report"
+    )
+    out_file = temp_dir / f"{filename}.docx"
+    render_vulnerability_report(vuln_data, template_path, out_file)
+    return out_file, filename, None
+
+
+def _render_malware_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "malware_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Malware template not found"}, status_code=500)
+
+    sev_str = data_dict.get("severity", Severity.CRITICAL.value)
+    try:
+        sev = Severity(sev_str)
+    except ValueError:
+        sev = Severity.CRITICAL
+
+    raw_assignments = data_dict.get("image_assignments", {})
+    assignments: dict[int, str] = {}
+    if isinstance(raw_assignments, dict):
+        for k, v in raw_assignments.items():
+            try:
+                assignments[int(k)] = str(v)
+            except (ValueError, TypeError):
+                pass
+
+    malware_data = MalwareReportData(
+        report_id=data_dict.get("report_id", ""),
+        date_str=data_dict.get("date_str", ""),
+        name=data_dict.get("name", "Mã độc mới"),
+        severity=sev,
+        summary=data_dict.get("summary", ""),
+        default_malware_sentence=data_dict.get(
+            "default_malware_sentence",
+            "Sau khi xâm nhập vào hệ thống nạn nhân, mã độc thu thập thông tin nhạy cảm và thực hiện nhiều hành động độc hại khác.",
+        ),
+        region=data_dict.get("region", "Toàn cầu"),
+        analysis_paragraphs=data_dict.get("analysis_paragraphs", []),
+        md5_list=data_dict.get("md5_list", []),
+        sha1_list=data_dict.get("sha1_list", []),
+        sha256_list=data_dict.get("sha256_list", []),
+        domains_list=data_dict.get("domains_list", []),
+        ips_list=data_dict.get("ips_list", []),
+        recommendations=data_dict.get("recommendations", ""),
+        image_assignments=assignments,
+    )
+
+    filename = sanitize_filename(
+        f"{malware_data.report_id}_{malware_data.name}".strip("_") or "malware_report"
+    )
+    out_file = temp_dir / f"{filename}.docx"
+    render_malware_report(malware_data, template_path, out_file)
+    return out_file, filename, None
+
+
+RENDER_DISPATCH: dict[str, Any] = {
+    "vulnerability": _render_vulnerability_report_file,
+    "malware": _render_malware_report_file,
+}
+
+
+def register_render_handler(report_type: str, handler: Any) -> None:
+    """Allow registering new report rendering handlers dynamically."""
+    RENDER_DISPATCH[report_type.lower()] = handler
+
+
 async def draft_report(request: Request) -> JSONResponse:
     """Use configured LLM adapter to draft structured report data."""
     try:
@@ -148,29 +346,30 @@ async def draft_report(request: Request) -> JSONResponse:
     if qualifier_sentence not in QUALIFIER_SENTENCES:
         qualifier_sentence = ""
 
-    adapter = get_available_drafting_adapter()
+    adapter_pref = _text_value(body.get("adapter")) or None
+    adapter = get_available_drafting_adapter(profile_id=profile_id, adapter_name=adapter_pref)
+
+    draft_handler = DRAFT_DISPATCH.get(report_type)
+    if not draft_handler:
+        supported = ", ".join(sorted(DRAFT_DISPATCH.keys()))
+        return JSONResponse(
+            {"error": f"Unsupported report type: {report_type!r}. Supported types: [{supported}]"},
+            status_code=400,
+        )
 
     try:
-        result: Any
-        if report_type == "malware":
-            result = await adapter.draft_malware(
-                article,
-                severity=sev_enum,
-                date_str=report_date_code,
-                report_prefix=report_prefix,
-            )
-        else:
-            result = await adapter.draft_vulnerability(
-                article,
-                severity=sev_enum,
-                qualifier_sentence=qualifier_sentence,
-                date_str=report_date_code,
-                report_prefix=report_prefix,
-            )
-
+        result = await draft_handler(
+            adapter,
+            article,
+            severity=sev_enum,
+            qualifier_sentence=qualifier_sentence,
+            date_str=report_date_code,
+            report_prefix=report_prefix,
+            profile_id=profile_id,
+        )
         result.report_id = report_id
         result.date_str = date_str
-        if report_type != "malware" and source_urls:
+        if hasattr(result, "reference_urls") and source_urls:
             result.reference_urls = list(dict.fromkeys((*source_urls, *result.reference_urls)))
 
         # Convert dataclass to dict
@@ -198,106 +397,17 @@ async def render_report(request: Request) -> Any:
 
     temp_dir = Path(tempfile.mkdtemp(prefix="mbi-render-"))
 
-    if report_type == "malware":
-        template_path = _TEMPLATES_DIR / "malware_template.docx"
-        if not template_path.exists():
-            return JSONResponse({"error": "Malware template not found"}, status_code=500)
-
-        sev_str = data_dict.get("severity", Severity.CRITICAL.value)
-        try:
-            sev = Severity(sev_str)
-        except ValueError:
-            sev = Severity.CRITICAL
-
-        raw_assignments = data_dict.get("image_assignments", {})
-        assignments = {}
-        for k, v in raw_assignments.items():
-            try:
-                assignments[int(k)] = str(v)
-            except (ValueError, TypeError):
-                pass
-
-        malware_data = MalwareReportData(
-            report_id=data_dict.get("report_id", ""),
-            date_str=data_dict.get("date_str", ""),
-            name=data_dict.get("name", "Mã độc mới"),
-            severity=sev,
-            summary=data_dict.get("summary", ""),
-            default_malware_sentence=data_dict.get(
-                "default_malware_sentence",
-                "Sau khi xâm nhập vào hệ thống nạn nhân, mã độc thu thập thông tin nhạy cảm và thực hiện nhiều hành động độc hại khác.",
-            ),
-            region=data_dict.get("region", "Toàn cầu"),
-            analysis_paragraphs=data_dict.get("analysis_paragraphs", []),
-            md5_list=data_dict.get("md5_list", []),
-            sha1_list=data_dict.get("sha1_list", []),
-            sha256_list=data_dict.get("sha256_list", []),
-            domains_list=data_dict.get("domains_list", []),
-            ips_list=data_dict.get("ips_list", []),
-            recommendations=data_dict.get("recommendations", ""),
-            image_assignments=assignments,
+    render_handler = RENDER_DISPATCH.get(report_type)
+    if not render_handler:
+        supported = ", ".join(sorted(RENDER_DISPATCH.keys()))
+        return JSONResponse(
+            {"error": f"Unsupported report type: {report_type!r}. Supported types: [{supported}]"},
+            status_code=400,
         )
 
-        filename = sanitize_filename(
-            f"{malware_data.report_id}_{malware_data.name}".strip("_") or "malware_report"
-        )
-        out_file = temp_dir / f"{filename}.docx"
-        render_malware_report(malware_data, template_path, out_file)
-
-    else:
-        template_path = _TEMPLATES_DIR / "flaw_template.docx"
-        if not template_path.exists():
-            return JSONResponse({"error": "Vulnerability template not found"}, status_code=500)
-
-        sev_str = data_dict.get("severity", Severity.CRITICAL.value)
-        try:
-            sev = Severity(sev_str)
-        except ValueError:
-            sev = Severity.CRITICAL
-
-        cve_items = []
-        for c in data_dict.get("cve_list", []):
-            cve_items.append(
-                CveItem(
-                    cve_id=c.get("cve_id", ""),
-                    name=c.get("name", ""),
-                    product=c.get("product", ""),
-                    cvss=c.get("cvss", ""),
-                    detail_paragraphs=c.get("detail_paragraphs", []),
-                    attack_scenarios=c.get("attack_scenarios", []),
-                )
-            )
-
-        vuln_data = VulnerabilityReportData(
-            report_id=data_dict.get("report_id", ""),
-            date_str=data_dict.get("date_str", ""),
-            title=data_dict.get("title", "Cảnh báo lỗ hổng bảo mật"),
-            severity=sev,
-            products=data_dict.get("products", ""),
-            summary=data_dict.get("summary", ""),
-            qualifier_sentence=data_dict.get("qualifier_sentence", ""),
-            cve_list=cve_items,
-            conditions_list=data_dict.get("conditions_list", []),
-            affected_versions=[
-                VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
-                for group in data_dict.get("affected_versions", [])
-                if isinstance(group, dict)
-            ],
-            fixed_versions=[
-                VersionGroup(str(group.get("product", "")), list(group.get("versions", [])))
-                for group in data_dict.get("fixed_versions", [])
-                if isinstance(group, dict)
-            ],
-            versions_list=data_dict.get("versions_list", []),
-            recommendations_list=data_dict.get("recommendations_list", []),
-            reference_urls=data_dict.get("reference_urls", []),
-        )
-
-        filename = sanitize_filename(
-            f"{vuln_data.report_id}_{vuln_data.title}".strip("_") or "vulnerability_report"
-        )
-        out_file = temp_dir / f"{filename}.docx"
-        render_vulnerability_report(vuln_data, template_path, out_file)
+    out_file, filename, error_resp = render_handler(data_dict, temp_dir)
+    if error_resp is not None:
+        return error_resp
 
     return FileResponse(
         str(out_file),

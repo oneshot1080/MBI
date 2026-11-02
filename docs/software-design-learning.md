@@ -1,659 +1,393 @@
-# Học tập và mở rộng hệ thống
+# Học tập và mở rộng hệ thống (Software Design & System Extension Guide)
+
+Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `D:/MTI_LOCAL`), using local SQLite databases and in-session realtime workers. Server deployment is containerized via Docker and Docker Compose (`Dockerfile` and `docker-compose.yml`).
+
+This document serves both as an onboarding guide for new developers and as a tactical playbook for extending the codebase. The objective is not merely to memorize pattern names, but to understand **how to introduce changes into the correct architectural boundary, protect critical invariants, and run targeted tests proportional to risk**.
+
+---
 
-Phạm vi: máy dev Windows `D:/MTI_LOCAL`, session realtime và database local. Mục systemd chỉ giải thích capability Linux kế thừa.
+## 1. Learning Objectives (Kết quả học tập)
 
-Tài liệu này vừa là giáo trình nhập môn cho người mới, vừa là playbook thay đổi codebase. Mục tiêu không phải học thuộc tên pattern mà là biết **đặt thay đổi vào đúng boundary, bảo vệ đúng invariant và chỉ chạy lượng test tương xứng với rủi ro**.
+Upon completing this guide, a developer should be able to:
+1. Explain why domain and application layers never directly import external libraries like Telegram or HTTP clients.
+2. Trace an incoming message from external ingestion to the atomic SQLite checkpoint commit.
+3. Distinguish between configurable deployment policies and immutable business invariants.
+4. Add a new port implementation without modifying consuming services.
+5. Identify and rectify violations of SRP, ISP, DIP, and LSP in real code.
+6. Select appropriate design patterns (Strategy, Adapter, Repository, Factory/Registry, Decorator, State Machine) for new features.
+7. Safely modify rules, configurations, and LLM contracts in the proper sequence.
+8. Determine the minimal test suite needed to verify a given change.
 
-## 1. Kết quả học tập
+---
 
-Sau khi hoàn thành lộ trình, một developer phải có thể:
+## 2. Lộ trình đọc code cho người mới (Code Reading Roadmap for New Developers)
 
-- giải thích vì sao domain/application không import Telegram hoặc Codex;
-- lần theo một message từ source tới checkpoint;
-- phân biệt config policy với business invariant;
-- thêm một implementation mà không sửa consumer;
-- nhận ra vi phạm SRP, ISP, DIP và LSP trong code thực;
-- chọn Strategy, Adapter, Repository, Factory/Registry, Decorator hoặc State Machine đúng lúc;
-- thay rule/config/LLM contract theo đúng thứ tự;
-- xác định test tối thiểu cần chạy và bằng chứng runtime local cần thu.
+Do not navigate the codebase alphabetically. Follow this top-down path from high-level abstractions to concrete implementations:
+
+### Session 1: Business Ubiquitous Language & Execution Flow
+1. [README.md](../README.md): Understand the Windows operational environment and profile layout.
+2. `mbi/domain/models.py`: Read pure domain models (`Message`, `ObservationFeatures`, `Incident`, `IncidentRevision`).
+3. `mbi/application/ports.py`: Inspect the abstract Protocol definitions representing ports.
+4. `mbi/application/run_digest.py`: Trace `RunDigest.execute()` to understand the end-to-end batch transaction lifecycle.
+5. `tests/application/test_run_digest.py`: Review how unit tests verify atomic transactional boundaries.
 
-## 2. Lộ trình đọc code cho người mới
+*Self-Check Questions*:
+- What does a `Checkpoint` represent?
+- Why does the SQLite operational store commit outbox intents and the checkpoint before draining messages?
+- What state is recorded when no new messages arrive in a batch?
+
+### Session 2: LLM Contracts & Validation Pipelines
+1. `mbi/application/stages.py`: Understand pipeline stages (sanitize, chunk, extract, validate, resolve, synthesize).
+2. `mbi/application/analysis_pipeline.py`: Trace how messages flow through parsing stages.
+3. `config/profiles/<id>/schemas/`: Review `extraction.schema.json` and `synthesis.schema.json`.
+4. `config/profiles/<id>/prompts/`: Review prompt templates (`extract.md`, `synthesize.md`).
+5. `mbi/adapters/analysis/commandcode.py` & `codex.py`: Study how raw LLM responses are parsed and normalized.
+6. `tests/contracts/test_analyzer_contract.py`: Review the substitutability contract enforced across all analyzer implementations.
+
+*Self-Check Questions*:
+- How are expected message IDs injected into the JSON extraction schema?
+- What is the difference between payload normalization and business accounting validation?
+- Why is valid JSON syntax alone insufficient to consider an analysis successful?
+
+### Session 3: Composition, Configuration & DI
+1. `config/platform.toml` & `config/profiles/<id>/`: Understand profile configuration bundles.
+2. `mbi/configuration/models.py` & `loader.py`: Study how configurations are parsed into typed dataclasses.
+3. `mbi/composition/registry.py` & `builtins.py`: Inspect how component builders are registered.
+4. `mbi/composition/application.py`: Trace `build_profile_application()` as the Composition Root.
 
-Không đọc repository theo thứ tự alphabet. Đọc từ abstraction cao xuống implementation:
+*Self-Check Questions*:
+- Which configuration keys become part of the public contract?
+- Which environment variable secrets are allowlisted for interpolation?
+- Where are concrete adapter instances created and wired together?
 
-### Buổi 1: hiểu ngôn ngữ và use case
+### Session 4: Runtime, API & Operational Control
+1. `start.py`, `Start-MBI.ps1`, and `mbi/local_runtime.py`: Trace Windows environment initialization.
+2. `mbi_api/app.py` and `mbi/runtime/session_realtime.py`: Understand how `SessionRealtimeManager` manages background workers.
+3. `mbi/runtime/realtime.py` & `triggered.py`: Compare realtime dispatch policies with batch runs.
+4. `mbi_api/`: Inspect Starlette route handlers and the background job runner (`data/admin/jobs.sqlite`).
+5. `docs/control-and-activation.md` and [Windows Operations Runbook](operations-runbook.md).
 
-1. `README.md`.
-2. `mbi/domain/models.py`.
-3. `mbi/application/ports.py`.
-4. `mbi/application/run_digest.py`.
-5. `tests/application/test_run_digest.py`.
+*Self-Check Questions*:
+- Where are session workers started, retried, and cancelled?
+- Why does setting `MBI_LOCAL_MANUAL_ONLY=1` not disable the in-session realtime listener?
+- When do configuration updates take effect?
 
-Câu hỏi tự kiểm tra:
+---
 
-- Checkpoint biểu diễn gì?
-- Vì sao SQLite commit outbox intent/checkpoint trước drain, và vì sao checkpoint không chứng minh delivery?
-- Khi không có message, trạng thái nào được tạo?
-- Dry-run khác run thật ở bước nào?
+## 3. Using GitNexus for Code Intelligence (Cách dùng GitNexus khi học hoặc sửa)
 
-### Buổi 2: hiểu analysis contract
+Before undertaking non-trivial code modifications:
+1. Verify index freshness: `node .gitnexus/run.cjs status`
+2. If index is stale: `node .gitnexus/run.cjs analyze --index-only`
+3. Query concepts: `query({search_query: "concept"})`
+4. Inspect context of symbol owner: `context({name: "symbolName"})`
+5. Analyze blast radius: `impact({target: "symbolName", direction: "upstream"})`
+6. Post-modification: verify graph consistency with `detect_changes({scope: "all"})`
 
-1. `application/stages.py`.
-2. `application/analysis_pipeline.py`.
-3. `schemas/extraction.schema.json`, `schemas/synthesis.schema.json`.
-4. `prompts/extract.md`, `prompts/synthesize.md`.
-5. `adapters/analysis/codex.py`.
-6. test pipeline/analyzer contract.
+---
 
-Câu hỏi:
+## 4. Clean Code Principles in Practice (Học Clean Code qua MTI)
 
-- Expected message IDs được đưa vào schema ở đâu?
-- Normalizer làm gì và validator làm gì?
-- Vì sao không tin JSON đúng schema là đã đúng nghiệp vụ?
+- **Intent-Revealing Names**: `last_processed_message_id` is preferred over `offset`; `delivered_uncommitted` is preferred over `partial`; `RunDigestDependencies` is preferred over `services`.
+- **Single Level of Abstraction**: Functions orchestrate steps at a uniform abstraction level without mixing low-level JSON parsing with high-level transaction commits.
+- **Fail Fast, Fail Open Where Safe**: Validation failures during configuration loading abort immediately. Conversely, ambiguity in incident candidate matching fails open (`uncertain`) to ensure potential threats are never silently suppressed.
 
-### Buổi 3: hiểu composition và config
+---
 
-1. `config/platform.toml` và bundle `config/profiles/<id>/`.
-2. `configuration/models.py`.
-3. `configuration/loader.py`.
-4. `composition/registry.py`.
-5. `composition/builtins.py`.
-6. `composition/application.py`.
+## 5. SOLID Scenarios in MTI (Học SOLID qua tình huống)
 
-Câu hỏi:
+- **SRP**: `RunDigest` orchestrates the batch sequence; it does not format Telegram Markdown messages or query SQLite tables.
+- **OCP**: Introducing a new LLM analyzer (such as `CommandCodeAnalysisBackend`) requires registering an adapter without modifying `RunDigest` or `AnalysisPipeline`.
+- **LSP**: Every `AnalysisBackend` must return valid observations for all expected message IDs or raise a standardized `AnalysisError`.
+- **ISP**: Separate `MessageSource` from `RealtimeMessageSource` so batch runners do not depend on streaming event loops.
+- **DIP**: `AnalysisPipeline` depends on the `AnalysisBackend` protocol, never on concrete HTTP or CLI implementations.
 
-- Config key nào trở thành public contract?
-- Secret nào được phép interpolate và ở path nào?
-- Concrete adapter được tạo ở đâu?
+---
 
-### Buổi 4: hiểu vận hành
+## 6. Design Pattern Selection Guide (Chọn design pattern đúng lúc)
 
-1. `start.py`, `Start-MBI.ps1` và `mbi/local_runtime.py`.
-2. `mbi_api/app.py` và `mbi/runtime/session_realtime.py`.
-3. `runtime/realtime.py`, `runtime/triggered.py` và `cli.py`.
-4. Job store/executor và profile runtime config.
-5. `docs/control-and-activation.md` và runbook Windows.
+- **Strategy**: When an algorithm or runtime behavior needs to vary independently (e.g., dispatch policies, multi-model fallback strategies).
+- **Adapter**: When converting third-party APIs or formats into internal domain protocols (e.g., Command Code REST API, Telegram).
+- **Repository**: When abstracting atomic persistence operations from underlying SQL or filesystem mechanics.
+- **Factory + Registry**: When object graphs are resolved dynamically based on validated configuration strings.
+- **Decorator**: When adding cross-cutting concerns (retry, logging, caching) without altering core contracts.
+- **State Machine**: When managing multi-stage lifecycles with strict invalid transition safeguards.
 
-Câu hỏi:
+---
 
-- Session workers bắt đầu/dừng ở đâu?
-- Vì sao manual-only không chứng minh realtime đã tắt?
-- Config mới có hiệu lực khi nào?
+## 7. Standard Modification Workflow (Quy trình thay đổi chuẩn)
 
-## 3. Cách dùng GitNexus khi học hoặc sửa
+1. Identify the owning subsystem and target layer.
+2. Run GitNexus impact analysis to evaluate upstream callers.
+3. Write or update contract tests first.
+4. Implement the modification within the adapter or domain layer.
+5. Update configuration schemas if new keys are introduced.
+6. Verify locally with focused test suites.
 
-Trước thay đổi không hiển nhiên:
+---
 
-1. kiểm tra index: `node .gitnexus/run.cjs status`;
-2. nếu stale: `node .gitnexus/run.cjs analyze`;
-3. query concept/flow thay vì chỉ tìm filename;
-4. xem context của symbol owner;
-5. chạy impact upstream để thấy caller trực tiếp và gián tiếp;
-6. sau sửa, xem diff/affected flow rồi chọn focused test.
+## 8. Recipe: thêm hoặc sửa rule (Add or Modify a Threat Rule)
 
-Không dùng GitNexus thay việc đọc source. Graph trả lời “liên quan ở đâu”; source/test trả lời semantic chính xác.
+Threat rules in `config/profiles/<id>/rules.toml` govern detection logic and deduplication correlation:
+1. Open `config/profiles/<id>/rules.toml`.
+2. To add a rule, create a new `[[rules]]` block with:
+   - `id`: Unique string identifier (e.g., `rule-cve-critical`).
+   - `name`: Descriptive rule name.
+   - `catalogs`: Associated threat catalogs (e.g., `["vulnerability", "malware"]`).
+   - `severity`: Default severity level (`low`, `medium`, `high`, `critical`).
+   - `ttl_hours`: Time correlation window for deduplicating observations into the same incident.
+   - `identity_fields`: Key fields used for candidate matching (e.g., `["cve_ids", "affected_vendors"]`).
+   - `material_fact_types`: Allowlisted fact types that trigger a new revision when updated.
+   - `authoritative_sources`: Domain names whose confirmations elevate incident confidence.
+3. Verify rule syntax using `uv run python -m mbi validate --profile <id>`.
+4. Run regression tests: `pytest tests/contracts/test_rule_contract.py`.
 
-## 4. Học Clean Code qua MTI
+---
 
-### Tên biểu diễn ý định
+## 9. Recipe: thêm catalog hoặc priority (Add a Catalog or Priority Level)
 
-`last_processed_message_id` rõ hơn `offset`; `delivered_uncommitted` rõ hơn `partial`; `RunDigestDependencies` rõ hơn `services`.
+1. Update `rules.toml` under `[catalogs]` or `[priorities]`.
+2. If new priority levels are added, verify mapping in `mbi/domain/models.py`.
+3. Validate bundle configuration: `uv run python -m mbi validate --profile <id>`.
 
-Khi đặt tên, ưu tiên thuật ngữ xuất hiện trong invariant và runbook. Không dùng tên provider cho domain concept: domain dùng `Message`, không dùng `TelegramPost`.
+---
 
-### Function và side effect
+## 10. Recipe: đổi model LLM / Analyzer (Switch LLM / Analyzer Model)
 
-Một function thuần như `chunk_messages()` dễ kiểm tra bằng input/output. Một operation side effect như `RunDigest.execute()` cần giữ thứ tự ở một nơi dễ đọc. Không chia nhỏ máy móc nếu việc tách che mất transaction order.
+1. For the zero-binary Command Code REST API / Fallback Analyzer, configure model tiers in `config/models.toml` or `config/profiles/<id>/providers.toml` (e.g., `primary = "command-r-plus"`, `secondary = "command-r"`).
+2. Set or update the provider API key in your `.env` file (e.g., `COMMANDCODE_API_KEY`).
+3. If prompt parameters or output extraction schemas require adjustment, review `prompts/extract.md` and `prompts/synthesize.md`.
+4. Verify analyzer execution: `pytest tests/test_commandcode_analyzer.py tests/test_fallback_analysis.py`.
 
-### Comment
+---
 
-Comment tốt:
+## 11. Recipe: thêm một LLM/analyzer provider (Add an LLM / Analyzer Provider)
 
-```python
-# Persist the delivery intent with checkpoint before draining the committed outbox.
-```
-
-Comment kém:
-
-```python
-# Commit the checkpoint.
-```
-
-Comment đầu giải thích quyết định và trade-off; comment sau lặp lại code.
-
-### Error message
-
-Error gửi cho operator phải nói boundary và điều kiện, không chứa secret/message. Exception cause giữ chi tiết cho debug nhưng CLI `_safe_error()` giới hạn output.
-
-## 5. Học SOLID qua tình huống
-
-### SRP: thêm format report
-
-Sai: sửa `RunDigest` để nối Markdown. Đúng: thêm `ReportRenderer` adapter; `RunDigest` chỉ gọi `render()`.
-
-### OCP: thêm analyzer
-
-Sai: `if config.model_provider == ...` trong pipeline. Đúng: implementation `Analyzer` + registry key + config selector.
-
-### LSP: thay publisher
-
-Publisher mới phải chỉ trả success khi summary và document theo contract đã hoàn tất. Nếu nó bỏ attachment nhưng vẫn trả receipt, implementation không thay thế được Telegram publisher.
-
-### ISP: tool export unread
-
-Tool chỉ cần `UnreadMessageSource`; không nên phụ thuộc publisher/analyzer. Capability nhỏ làm test và quyền truy cập nhỏ hơn.
-
-### DIP: test RunDigest
-
-Test cung cấp fake port và clock, không patch sâu Telethon/Codex. Core phụ thuộc interface do core sở hữu.
-
-## 6. Chọn design pattern đúng lúc
-
-| Tình huống | Pattern nên cân nhắc | Không nên dùng khi |
-| --- | --- | --- |
-| thay provider/API | Adapter | chỉ là helper nội bộ |
-| nhiều thuật toán cùng contract | Strategy | mới có một behavior không có nhu cầu thay |
-| chọn implementation từ config | Registry + Factory | dynamic discovery không được kiểm soát |
-| persistence có semantic riêng | Repository | chỉ bọc một biến local |
-| retry/log/metrics cắt ngang | Decorator | decorator thay đổi business result |
-| lifecycle có transition | State Machine | control flow one-shot đã rõ |
-| dữ liệu có invariant | Value/Policy Object | object chỉ gom field vô nghĩa |
-| dựng toàn object graph | Composition Root | construction bị rải ở caller |
-
-Nguyên tắc YAGNI: đừng tạo framework plugin tổng quát. Hãy tạo extension point ở boundary đã có nhu cầu thay đổi thật.
-
-## 7. Quy trình thay đổi chuẩn
-
-### Bước 1: phân loại thay đổi
-
-Xác định thay đổi thuộc một hoặc nhiều loại:
-
-- data/config;
-- domain contract;
-- application behavior;
-- adapter/provider;
-- composition;
-- runtime/deployment;
-- state migration;
-- operation/runbook.
-
-### Bước 2: xác định owner và invariant
-
-Viết một câu: “Owner là X; invariant không được phá là Y”. Nếu không viết được, chưa nên sửa.
-
-### Bước 3: impact analysis
-
-Tìm caller/config/test/docs phụ thuộc. Với public symbol hoặc thay đổi layer, dùng GitNexus upstream impact. Với config string/schema, dùng `rg` bổ sung vì reference động có thể không nằm trong graph.
-
-### Bước 4: focused test
-
-Viết hoặc chọn test tái hiện đúng behavior. Không cần chạy toàn suite trước khi có focused signal.
-
-### Bước 5: sửa theo thứ tự dependency
-
-Thông thường:
-
-```text
-domain/port contract
-  → implementation
-  → registry/composition
-  → config/validation
-  → caller/runtime/deployment
-  → docs/runbook
-```
-
-Với config-only: config → validation/compile test → docs.
-
-### Bước 6: verify theo rủi ro
-
-- data/rule nhỏ: config + rule/pipeline focused test;
-- adapter: contract test + focused integration;
-- application invariant: application + acceptance;
-- runtime/deployment/state: focused tests + architecture/operations gates;
-- trước merge lớn: full `pytest` và quality gate.
-
-### Bước 7: activation plan
-
-Ghi rõ: restart/apply config lúc nào, batch nào dùng behavior mới, probe/dry-run có cần không, checkpoint có thể đổi không, rollback bằng commit hay state backup.
-
-## 8. Recipe: thêm hoặc sửa rule
-
-### Mục tiêu
-
-Thay policy mà không sửa orchestration hay provider code.
-
-### File theo thứ tự
-
-1. `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`): thêm/sửa `[[rules.entries]]`, catalog hoặc priority.
-2. `tests/test_configuration.py`: type, unique ID, priority/catalog reference, numeric range.
-3. test analyzer/pipeline/acceptance có fixture đại diện nếu semantic mới dễ bị LLM bỏ sót.
-4. `docs/software-design-learning.md` nếu quy trình/loại criteria mới thay đổi cách mở rộng.
-
-### Kiểm tra
-
-- ID duy nhất, ổn định và không chứa ý nghĩa version tạm;
-- `enabled` rõ ràng;
-- priority tồn tại trong `rules.priorities`;
-- criteria chỉ reference catalog tồn tại;
-- description đủ cụ thể để prompt áp dụng nhưng không invent evidence;
-- source evidence policy không bị hạ thấp.
-
-### Test tối thiểu
-
-```bash
-uv run pytest tests/test_configuration.py tests/application/test_analysis_pipeline.py -q
-```
-
-### Activation
-
-Lưu rule trong bundle local; áp dụng khi policy được nạp lại hoặc restart phiên. Không cần reset checkpoint trừ khi có quyết định replay tin cũ.
-
-## 9. Recipe: thêm catalog hoặc priority
-
-1. Sửa `[rules.catalogs]` hoặc `[rules.priorities]`.
-2. Cập nhật rule reference.
-3. Kiểm tra loader freeze JSON-compatible data và priority rank.
-4. Chạy configuration + renderer tests vì priority ảnh hưởng thứ tự report.
-
-```bash
-uv run pytest tests/test_configuration.py tests/contracts/test_report_renderer_contract.py tests/test_report.py -q
-```
-
-Không đưa danh sách catalog vào prompt hard-code; policy projection phải là nguồn duy nhất.
-
-## 10. Recipe: đổi model Codex
-
-Nếu chỉ đổi model cùng Codex CLI:
-
-1. sửa `config/profiles/<id>/providers.toml` tại `providers.codex.model`;
-2. chạy config test;
-3. validate readiness bằng Windows user/context local;
-4. chạy recent sample hoặc dry-run có expected accounting;
-5. restart phiên ở thời điểm không có writer đang xử lý.
-
-Không cần tạo analyzer mới chỉ vì đổi model string. Cần analyzer mới khi invocation/auth/protocol/output mapping khác Codex CLI contract.
-
-## 11. Recipe: thêm một LLM/analyzer provider
-
-Hệ thống MBI sử dụng AI ở 2 vị trí độc lập:
-- **Lõi phân tích ingestion theo lô/realtime** (`Analyzer` port trong Application Core).
-- **Trợ lý biên tập báo cáo thủ công** (`ReportDraftingPort` trong UI).
-
-### A. Thêm vào Pipeline phân tích tự động (Ingestion & Analysis Pipeline)
-
-#### Contract phải giữ
-Implementation phải đáp ứng `Analyzer.extract()` và `Analyzer.synthesize()`, trả domain `ChunkResult`/`AnalysisResult` đã qua accounting validation.
-
-#### Thứ tự thực hiện (Ví dụ: tích hợp OpenCode / Local LLM)
-1. **Adapter**: Nếu provider có transport JSON khác (ví dụ: OpenCode CLI / API), tạo `adapters/analysis/opencode.py` implement `AnalysisBackend` và tái dùng `AnalysisPipeline` (hoặc implement trực tiếp `Analyzer` nếu giao thức đặc thù).
-2. **Typed Config**: Thêm dataclass cấu hình vào `configuration/models.py`:
+Adding a new LLM provider (such as the zero-binary Command Code REST API adapter):
+1. **Define Adapter**: Create an adapter in `mbi/adapters/analysis/` implementing `AnalysisBackend` protocol (`extract()`, `synthesize()`, `name`).
+2. **Handle Fencing & Decoders**: Parse responses using non-greedy markdown fence strippers and `json.JSONDecoder().raw_decode()`.
+3. **Normalize Payloads**: Convert both dictionary and array responses into standard `ObservationFeatures` models.
+4. **Resilience & Cooldown**: Implement circuit breakers that enter cooldown upon HTTP 429 rate limits or transient errors.
+5. **Configuration**: Register allowed configuration keys in `mbi/configuration/loader.py` and declare provider parameters in `providers.toml`.
+6. **Registration**: Bind the builder in `mbi/composition/builtins.py`:
    ```python
-   @dataclass(frozen=True, slots=True)
-   class OpencodeConfig:
-       binary: str
-       model: str
-       timeout_seconds: int = 120
+   registry.analyzers.register("my-llm", build_my_llm_analyzer)
    ```
-   Thêm field `opencode: OpencodeConfig | None = None` vào `ProvidersConfig`.
-3. **Loader & Env allowlist**: Cập nhật `configuration/loader.py`, thêm biến môi trường allowlist (ví dụ: `OPENCODE_BIN`, `MBI_OPENCODE_BIN`), nạp bảng `[providers.opencode]`.
-4. **Registry**: Đăng ký builder trong `composition/builtins.py`:
-   ```python
-   registry.analyzers.register("opencode", lambda config: OpencodeAnalyzer(config.providers.opencode))
-   ```
-5. **Kích hoạt Config**: Chọn `analyzer = "opencode"` trong `components.toml` và khai báo thông số trong `providers.toml` (hoặc cấu hình riêng của từng profile).
-6. **Contract tests**: Thêm test kiểm thử mapping exact IDs, unknown rule, malformed output, timeout, redaction, retry.
+7. **Verification**: Verify substitutability using `tests/contracts/test_analyzer_contract.py` and dedicated unit tests.
 
-### B. Thêm vào Trợ lý Soạn thảo Báo cáo (Report Generator UI)
-1. Mở `ui/_lib/report_generator/ai_adapters.py`: Tạo `OpencodeDraftingAdapter` hiện thực `ReportDraftingPort` (`draft_vulnerability`, `draft_malware`).
-2. Mở `ui/app_pages/generate_report.py`: Bổ sung lựa chọn engine vào dropdown `st.selectbox("AI Drafting Engine", [...])` và ánh xạ qua `_get_drafting_adapter`.
-
-### Không được làm
-- đọc API key trực tiếp trong `RunDigest`;
-- bỏ dynamic exact-ID schema/validation;
-- để provider tự chọn rule;
-- truyền toàn environment cho subprocess;
-- catch output lỗi rồi biến thành empty finding thành công.
+---
 
-### Test tối thiểu
-```bash
-uv run pytest tests/contracts/test_analyzer_contract.py tests/application/test_analysis_pipeline.py tests/composition -q
-```
+## 12. Recipe: thay đổi JSON contract LLM (Modify LLM JSON Contracts)
 
-## 12. Recipe: thay đổi JSON contract LLM
-
-Đây là thay đổi cross-boundary; phải cập nhật atomically:
+1. Update `schemas/extraction.schema.json` or `schemas/synthesis.schema.json`.
+2. Update corresponding prompt templates in `prompts/`.
+3. Update `ObservationFeatures` or stage normalizers in `mbi/application/stages.py`.
+4. Run accounting and pipeline tests: `pytest tests/application/test_analysis_pipeline.py`.
 
-1. base schema trong `mbi/schemas/`;
-2. prompt tương ứng trong `mbi/prompts/`;
-3. dynamic schema builder trong `CodexCliAnalyzer._schema()`;
-4. normalizer `_normalize_extraction()`/`_normalize_synthesis()`;
-5. parser/validator trong `application/stages.py`;
-6. domain model nếu output đã validate có field mới;
-7. renderer nếu field được hiển thị;
-8. contract, pipeline, report và acceptance tests.
-
-Kiểm tra ba lớp:
+---
 
-- schema-level: model buộc tạo shape đúng;
-- normalization-level: shape transport chuyển đúng;
-- semantic-level: exact IDs, known rules, evidence/count/source links.
+## 13. Recipe: thêm source provider (Add a Message Source Provider)
 
-```bash
-uv run pytest tests/contracts/test_analyzer_contract.py tests/application/test_analysis_pipeline.py tests/test_codex.py tests/test_report.py -q
-```
+1. Implement `MessageSource` (and optionally `RealtimeMessageSource`) in `mbi/adapters/sources/`.
+2. Ensure messages are returned in ascending ID order without omitting IDs.
+3. Register builder in `mbi/composition/builtins.py`.
+4. Add component configuration in `config/profiles/<id>/components.toml`.
+5. Verify behavior with `tests/contracts/test_source_contract.py`.
 
-## 13. Recipe: thêm source provider
+---
 
-1. Xác định capability cần: batch, realtime, recent, unread.
-2. Implement interface nhỏ nhất trong `adapters/source/<provider>.py`.
-3. Map dữ liệu provider thành domain `Message`; normalize timezone/ID/URL.
-4. Chuyển exception thành `SourceError` và redact dữ liệu nhạy cảm.
-5. Thêm typed config + allowlisted secret nếu cần.
-6. Đăng ký builder trong registry.
-7. Chọn `components.source`.
-8. Viết contract test cho `fetch_after`, ordering, duplicate ID, latest ID và read-only behavior.
+## 14. Recipe: thêm publisher (Add a Report Publisher)
 
-Không làm thay đổi read/unread/source state như side effect của fetch. Nếu provider không có ID monotonic, phải thiết kế checkpoint semantic mới trước; không giả lập bằng timestamp tuỳ tiện.
+1. Implement `ReportPublisher` protocol in `mbi/adapters/publishers/`.
+2. Ensure `publish()` returns a `DeliveryReceipt` upon successful delivery.
+3. Register in `mbi/composition/builtins.py`.
+4. Verify using publisher contract tests.
 
-## 14. Recipe: thêm publisher
+---
 
-1. Implement `ReportPublisher.publish(report, report_path) -> DeliveryReceipt`.
-2. Xác định success chỉ khi tất cả payload bắt buộc đã được external system xác nhận.
-3. Chuẩn hoá retryable/non-retryable error thành `DeliveryError`.
-4. Redact credential và giới hạn response body trong error.
-5. Thêm provider config/secret allowlist.
-6. Register builder và chọn `components.publisher`.
-7. Thêm contract test cho partial delivery, timeout, rate limit, receipt.
-8. Thêm operation probe tương thích hoặc cập nhật `Application.probe()` nếu transport yêu cầu artifact khác.
+## 15. Recipe: thêm renderer hoặc report format (Add a Renderer or Report Format)
 
-Checkpoint ordering không đổi khi publisher đổi.
+1. Implement `ReportRenderer` in `mbi/adapters/renderers/`.
+2. Register the format in `mbi/composition/builtins.py`.
 
-## 15. Recipe: thêm renderer hoặc report format
+---
 
-1. Implement `ReportRenderer` trong `adapters/report/`.
-2. Chỉ dùng `AnalysisResult` và `ReportContext`; không fetch source hoặc đọc secret.
-3. Bảo toàn source references, rules hash, run ID và processed/excluded counts.
-4. Register renderer key.
-5. Nếu extension/transport khác, cập nhật publisher contract và probe expectation.
-6. Test deterministic ordering, escaping, truncation và filename.
+## 16. Recipe: thêm report store (Add a Report Store)
 
-Renderer là pure boundary càng nhiều càng tốt; persistence thuộc `ReportStore`.
+1. Implement `ReportStore` protocol in `mbi/adapters/reports/`.
+2. Verify atomic file writes and retention pruning.
 
-## 16. Recipe: thêm report store
+---
 
-1. Implement `ReportStore.write()` trả path artifact đã bền vững.
-2. Xác định retention/atomicity/permission.
-3. Register `report_stores` builder.
-4. Chọn `components.report_store`.
-5. Contract test write failure và path trả về.
+## 17. Recipe: thêm state store (Add a State Store)
 
-Không ghép upload/publish vào store; publisher là boundary riêng.
+1. Implement `OperationalStateStore` and transaction context manager protocols.
+2. Ensure checkpoint updates and incident mutations commit in a single atomic transaction.
+3. Validate with `tests/contracts/test_state_store_contract.py`.
 
-## 17. Recipe: thêm state store
+---
 
-Adapter thay thế SQLite operational cần giữ ports/repository và Unit of Work cho checkpoint, run, incident, policy snapshot và outbox; không chỉ checkpoint/manifest kiểu filesystem cũ. Giữ monotonic commit, explicit rebase, lock và atomic transaction. Register builder, chọn components.state_store, chạy operational-store contract/rollback/receipt tests và thiết kế migration/backup trước khi chuyển local data.
+## 18. Recipe: thêm pipeline stage (Add a Pipeline Stage)
 
-Transaction nội bộ không bảo đảm exactly-once qua Telegram. Delivery drain chỉ xử lý intent đã commit; receipts lưu riêng.
+1. Define stage input and output dataclasses.
+2. Implement stage execution in `mbi/application/stages.py`.
+3. Integrate into `AnalysisPipeline.execute()`.
+4. Update unit tests in `tests/application/test_analysis_pipeline.py`.
 
-## 18. Recipe: thêm pipeline stage
+---
 
-Pipeline stage là thay đổi contract, không phải chỉ thêm tên vào config.
+## 19. Recipe: thêm config field hoặc responsibility include (Add a Configuration Field)
 
-1. Viết input/output type và responsibility của stage.
-2. Đặt pure logic trong `application/stages.py` hoặc class stage trong application.
-3. Chèn vào `PipelineConfiguration.stage_order` ở vị trí có lý do.
-4. Dùng `ArtifactNamespaces.stage()` để tránh ghi đè artifact.
-5. Cập nhật `AnalysisPipeline` wiring.
-6. Cập nhật schema/prompt nếu stage đổi payload LLM.
-7. Test output, failure, ordering và accounting invariant.
-8. Cập nhật sơ đồ pipeline trong architecture.
+1. Add the typed field to the appropriate model in `mbi/configuration/models.py`.
+2. Add validation rules in `mbi/configuration/loader.py`.
+3. If editable via Web UI, add field metadata in `ui/_lib/config_bundle.py`.
 
-Không cho phép config tuỳ ý sắp xếp stage nếu các stage có precondition cứng. Hiện pipeline cố định có chủ ý và constructor reject order khác.
+---
 
-## 19. Recipe: thêm config field hoặc responsibility include
+## 20. Recipe: đổi lịch hoặc interval (Modify Batch Schedule or Interval)
 
-### Thêm field vào responsibility có sẵn
+1. Edit `[service]` parameters in `config/profiles/<id>/service.toml`.
+2. Update `batch_window_seconds` or trigger limits.
 
-1. thêm field typed vào frozen dataclass;
-2. thêm key vào `_unknown()` allowset đúng table;
-3. parse bằng helper strict và validate range/cross-field;
-4. thêm field vào TOML owner;
-5. truyền field tới consumer qua config object;
-6. test missing/wrong type/boundary/unknown key;
-7. cập nhật control/architecture/runbook nếu operator thấy field.
+---
 
-### Thêm responsibility mới
+## 21. Recipe: thêm dispatch policy (Add a Dispatch Policy)
 
-1. thêm table/file TOML có đúng một top-level table;
-2. thêm responsibility vào loader allowset và `ProductionConfig`;
-3. thêm responsibility vào bundle/profile manifest và loader tương ứng;
-4. cập nhật hash/config tests;
-5. cập nhật tree và source-of-truth table trong docs.
+1. Implement `DispatchPolicy` protocol in `mbi/application/dispatch_policies.py`.
+2. Register in `mbi/composition/builtins.py`.
 
-Không dùng fallback im lặng cho field runtime bắt buộc. Migration có thể có default tạm nhưng phải có removal plan rõ.
+---
 
-## 20. Recipe: đổi lịch hoặc interval
+## 22. Recipe: thêm runtime mode (Add a Runtime Mode)
 
-Sửa `config/profiles/<id>/service.toml`, validate interval/timezone/active days và chạy config/runtime/dispatch tests. Session Windows dùng dispatch policy bên trong Python, không cài timer từ service.trigger. Restart phiên để áp dụng runtime/provider config chắc chắn; các analysis policies có thể load theo chunk. Cập nhật README/control khi thay đổi mặc định local. Không dùng compile/systemctl làm bằng chứng listener Windows khỏe.
+1. Implement runtime strategy protocol in `mbi/runtime/`.
+2. Wire strategy resolution in `mbi/composition/application.py`.
 
-## 21. Recipe: thêm dispatch policy
+---
 
-Chỉ dùng cho realtime capability.
+## 23. Recipe: thêm CLI command (Add a CLI Command)
 
-1. implement `DispatchPolicy` với `flush_interval`, `accept`, `flush`, `discard_through`;
-2. định nghĩa ordering, dedup và shutdown flush semantic;
-3. register key trong `dispatch_policies`;
-4. mở rộng config literal/validation;
-5. test concurrency, flush rỗng, duplicate và discard-through;
-6. test runtime shutdown/reconnect;
-7. cập nhật control doc nếu policy được phép chọn trong runtime local.
+1. Add subcommand parser and handler in `mbi/cli.py`.
+2. Map exit codes according to the error taxonomy.
+3. Verify with `tests/test_cli.py`.
 
-Policy không tự publish hoặc commit checkpoint; nó chỉ quyết định message nào được release cho `RunDigest`.
+---
 
-## 22. Recipe: thêm runtime mode
+## 24. Recipe: thay đổi cấu hình Docker / Container Deployment (Container Deployment Configuration)
 
-Định nghĩa lifecycle/state transitions; implement RuntimeStrategy và tái dùng RunDigest. Mở rộng typed config/validation, CLI và session-manager wiring nếu cần. Test catch-up, retry, cancellation, shutdown và checkpoint/outbox consistency. Cập nhật Windows startup/control/runbook. Compiler Linux chỉ cần đổi nếu chủ động mở rộng capability Linux; không phải prerequisite cho phiên dev.
+1. Production deployments utilize multi-stage Docker containerization (`Dockerfile` and `docker-compose.yml`).
+2. Update dependencies, build stages, environment variables (`COMMANDCODE_API_KEY`, Telegram tokens), or volume mounts in `docker-compose.yml`.
+3. To rebuild and launch the containerized service: `docker compose up -d --build`.
+4. Run container configuration checks: `pytest tests/test_operations.py`.
+5. For unit compiler testing of legacy unit specifications, see `mbi/deployment/systemd_compiler.py` and `tests/deployment/test_systemd_compiler.py`.
 
-## 23. Recipe: thêm CLI command
+---
 
-1. xác định operation có nghĩa ở `Application` hoặc maintenance service; CLI không chứa business logic;
-2. thêm method vào `ApplicationOperations` Protocol nếu cần injection test;
-3. thêm subparser/argument;
-4. route command tới operation;
-5. map exception vào taxonomy/exit code hiện có hoặc thiết kế category mới;
-6. test parse, success output, safe error và side effect;
-7. cập nhật command matrix trong control doc và runbook nếu operator dùng.
+## 25. Recipe: thêm retry, logging hoặc metrics (Add Retry, Logging, or Metrics)
 
-Output mặc định ngắn, không in secret/message. Machine-readable output chỉ thêm khi có consumer thật.
+1. Implement decorator class wrapping target port protocol.
+2. Apply decorator in `mbi/composition/builtins.py`.
 
-## 24. Recipe: thay đổi systemd/deployment
+---
 
-Đây là capability Linux kế thừa, ngoài runtime Windows. Nếu cần duy trì compatibility, sửa compiler/DeploymentPaths và test deterministic unit/rollback behavior; verification systemd chỉ có ý nghĩa trên Linux. Không cài/chạy deploy.sh để xác minh local. Đối với Windows startup, sửa đúng launcher/local_runtime/session manager và tests liên quan sau impact.
+## 26. Recipe: thay đổi state schema (Modify the State Schema)
 
-## 25. Recipe: thêm retry, logging hoặc metrics
+1. Create migration script in `mbi/adapters/state/migrations/`.
+2. Update schema definition in `mbi/adapters/state/sqlite_schema.py`.
+3. Add migration tests verifying data preservation: `tests/adapters/test_schema_migration.py`.
 
-Ưu tiên Decorator quanh port/backend:
+---
 
-1. xác định operation nào retryable và idempotency ra sao;
-2. decorator giữ nguyên input/output/exception contract;
-3. retry có max attempts/backoff rõ;
-4. log/metric không chứa secret/message;
-5. register/wrap tại composition boundary;
-6. test số lần gọi, terminal error và cancellation.
+## 27. Recipe: thêm provider secret (Add a Provider Secret)
 
-Không retry toàn `RunDigest` bên trong process sau partial delivery. Retry transport phải biết receipt/partial state; manual retry hoặc listener reconnect cần đối chiếu receipts/outbox.
+1. Add environment variable key to allowlist in `mbi/configuration/loader.py`.
+2. Add key documentation to `.env.example`.
+3. Set secret value in local `.env`.
 
-## 26. Recipe: thay đổi state schema
+---
 
-1. mô tả old/new schema và invariant;
-2. viết reader tương thích hoặc migration command idempotent;
-3. tạo backup trước migration;
-4. dùng same-directory atomic replace/transaction;
-5. validate migrated state trước activation;
-6. có rollback về archive cụ thể;
-7. test crash ở từng boundary quan trọng;
-8. cập nhật status/runbook.
+## 28. Recipe: đổi retention (Modify Retention Policies)
 
-Không migration ngầm trong getter nếu nó có thể thay đổi state mà operator không biết.
+1. Update `config/profiles/<id>/retention.toml`.
+2. Adjust maximum age or count limits.
 
-## 27. Recipe: thêm provider secret
+---
 
-Thêm placeholder đúng provider table và exact allowlist mapping; typed validation/redaction không log value. Cập nhật `.env.example` với giá trị rỗng nếu phù hợp; điền `.env` trên máy, không commit. Restart process để dotenv/provider mới có hiệu lực. Kiểm tra bằng profile local và không truyền toàn environment cho subprocess ngoài allowlist.
+## 29. Recipe: đổi Telegram destination (Modify Telegram Destination)
 
-## 28. Recipe: đổi retention
+1. Update `chat_id` or `topic_id` in `config/profiles/<id>/providers.toml`.
+2. Test delivery using `uv run python -m mbi probe-delivery --profile <id>`.
 
-1. sửa `config/profiles/<id>/retention.toml`;
-2. kiểm tra positive days;
-3. test prune chỉ xóa report thuộc phạm vi adapter, không xóa `.runs`, state hoặc file ngoài directory;
-4. xem dung lượng hiện tại;
-5. áp dụng ở lượt config load thích hợp hoặc restart.
+---
 
-Retention là policy artifact, không áp dụng cho checkpoint/manifest nếu chưa có thiết kế audit retention riêng.
+## 30. Recipe: thêm artifact stage (Add an Artifact Stage)
 
-## 29. Recipe: đổi Telegram destination
+1. Implement artifact writer in `mbi/adapters/reports/`.
+2. Connect stage to `RunDigest` execution flow.
 
-Cập nhật biến destination của đúng profile trong `.env`, giữ giá trị ngoài Git. Đối chiếu type/quyền bot, restart process nếu cần, rồi chỉ chạy probe-delivery khi đã chủ động muốn gửi kiểm tra. Xác nhận receipt/checkpoint; không dùng run thật làm probe đầu tiên. Không có timer server cần bật lại trên Windows.
+---
 
-## 30. Recipe: thêm artifact stage
+## 30b. Recipe: thêm một kênh giám sát mới (Multi-Channel Profile Abstraction)
 
-1. đặt artifact dưới `reports/.runs/<run_id>/<stage>/<item>` qua `ArtifactNamespaces`;
-2. không ghi đè input/rules/schema/result của stage khác;
-3. permission 0700 directory/0600 file nếu chứa evidence;
-4. không đưa secret vào artifact;
-5. xác định retention/diagnostic owner;
-6. test path traversal và deterministic naming.
+1. Copy template bundle from `config/templates/profile/` to `config/profiles/<new-id>/`.
+2. Configure `profile.toml`, `service.toml`, `runtime.toml`, `components.toml`, `providers.toml`, and `rules.toml`.
+3. Ensure runtime paths point to local directory structure (`data/<new-id>/...`).
+4. Initialize Telegram credentials and run `uv run python -m mbi validate --profile <new-id>`.
 
-## 30b. Recipe: thêm một kênh giám sát mới (Profile Abstraction & Multi-Channel)
-
-Bundle discovery hỗ trợ thêm profile bằng cấu hình. Windows local setup/readiness hiện chỉ biết ba profile mặc định; tạo profile mới cần kiểm tra paths/session/provider riêng.
-
-### Cách 1: Thao tác tự động qua Admin Console (Khuyến nghị)
-1. Truy cập trang **Overview** hoặc **Config** trên MBI Admin Console.
-2. Tạo Profile mới: Khai báo `Profile ID` (ví dụ `mti-x`), `Profile Name`, `Domain`, Telegram source channel & destination chat.
-3. Hệ thống tự động sao chép template từ `config/templates/profile/`, cấu hình bundle độc lập và tự động được khám phá bởi loader.
-
-### Cách 2: Khai báo qua GitOps (Configuration-driven)
-1. **Tạo thư mục cấu hình**: Sao chép skeleton từ `config/templates/profile/` thành `config/profiles/<new_id>/`.
-2. **Cấu hình độc lập**:
-   - `profile.toml`: Khai báo metadata nhận diện `id = "<new_id>"`, `name`, `domain`, `enabled = true`.
-   - `runtime.toml`: Khai báo database/work/report directory riêng:
-     ```toml
-     [runtime]
-     database = "D:/MTI_LOCAL/data/<new_id>/<new_id>-state.sqlite"
-     work_directory = "D:/MTI_LOCAL/data/<new_id>/work"
-     report_directory = "D:/MTI_LOCAL/data/<new_id>/reports"
-     lock_directory = "D:/MTI_LOCAL/data/<new_id>/locks"
-     ```
-   - `providers.toml`: Khai báo nguồn đọc Telegram, nhóm chat đích và LLM model/binary cho kênh.
-   - `rules.toml`: Định nghĩa danh mục quy tắc, trọng số ưu tiên và từ khóa domain riêng.
-   - `prompts/extract.md` & `prompts/synthesize.md`: System prompts chuyên biệt.
-3. **Tự động khám phá**: Discovery module tự động quét thư mục `config/profiles/` và phát hiện profile mới mà không cần file danh mục trung gian.
-
-### Vận hành và kiểm tra kênh mới
-1. Validate cấu hình: `python -m mbi validate --profile <new_id>`
-2. Khởi tạo checkpoint ban đầu: `python -m mbi bootstrap --profile <new_id>`
-3. Chạy thử dry-run: `python -m mbi run --profile <new_id> --dry-run`
-4. Quản trị qua UI: Admin Console tự động hiển thị kênh mới trong Profile Selector.
-5. Kiểm tra runtime paths Windows (CRUD còn defaults Linux), chuẩn bị session và enable metadata; chọn profile trong MBI_REALTIME_PROFILES rồi restart phiên. Local setup/readiness tự động chỉ biết ba profile mặc định.
+---
 
 ## 30c. Recipe: Kiến trúc Fullstack Decoupled (Starlette ASGI API + React SPA)
 
-Starlette/uvicorn API chạy loopback 8501 và phục vụ React/TypeScript/Vite dist. APIs gồm profiles/config/rules/incidents/operations/jobs/telemetry/docs/reports. Job store tại `data/admin/jobs.sqlite`; reload browser không hủy job, nhưng tắt Python backend có thể ngắt việc đang chạy.
+The Admin Console decouples the Starlette backend from the React SPA:
+1. API endpoints live under `mbi_api/`.
+2. Frontend source lives under `ui/frontend/`.
+3. `start.py` serves compiled assets from `ui/frontend/dist` on port 8501.
+4. When editing React code, run `npm run dev` in `ui/frontend` (port 5173 proxies to 8501).
+5. Build production bundle with `npm run build` before deployment.
 
-Operations specs thuộc `ui/_lib/operations.py`; executor/routes chọn vector cố định theo profile. Không thêm command template tùy ý từ frontend. Session worker lifecycle thuộc API lifespan và SessionRealtimeManager, tách khỏi job store.
+---
 
-Chạy backend bằng Windows entrypoint hoặc Console-only trong runbook; dùng `npm run dev` trong ui/frontend cho HMR port 5173. Build bằng `npm run build`; start.py phục vụ dist, không chạy Vite. Bind 127.0.0.1 và không khởi listener chỉ để test UI/docs.
+## 31. Ma trận test vừa đủ (Targeted Testing Matrix)
 
-## 31. Ma trận test vừa đủ
+Execute tests proportional to the scope of your changes:
 
-| Loại thay đổi | Focused test bắt buộc | Gate bổ sung khi rủi ro cao |
-| --- | --- | --- |
-| rule/catalog/config value | configuration + affected pipeline/report | dry-run/sample |
-| domain type/invariant | domain + application | acceptance + mypy |
-| port | public contract + all implementations | architecture |
-| adapter | adapter contract + error cases | focused integration |
-| composition/registry | composition tests | config validate |
-| LLM schema/prompt | analyzer contract + pipeline | sample/dry-run |
-| runtime/dispatch | runtime tests | deployment/acceptance |
-| compiler/systemd | deployment + operations | systemd-analyze verify |
-| state | repository contract + crash/lock cases | backup/restore rehearsal |
-| docs only | docs traceability + link/stale scan | không cần full suite nếu không chạm code |
-
-Full gate trước merge thay đổi kiến trúc hoặc state/delivery-critical:
-
-```bash
-uv run pytest -q
-uv run python scripts/validate_quality.py
-git diff --check
-```
-
-Tests không chứng minh provider thực tế sẵn sàng; kiểm tra workers, job logs, run/outbox receipts khi boundary bên ngoài đổi. Probe chỉ dùng khi chủ động gửi thử.
-
-## 32. Checklist Definition of Done
-
-- [ ] Owner/layer đúng và dependency không import ngược.
-- [ ] Invariant liên quan được nêu và có test bảo vệ.
-- [ ] Config strict, không key/secret fallback mơ hồ.
-- [ ] Implementation mới qua port/registry nếu là boundary thay thế được.
-- [ ] Error map đúng category và không lộ secret.
-- [ ] State/delivery ordering không đổi ngoài ý muốn.
-- [ ] Focused test pass; full gate chạy theo mức rủi ro.
-- [ ] Deployment plan/activation timing rõ.
-- [ ] Handbook owner được cập nhật, không tạo tài liệu trùng.
-- [ ] Rollback có commit hoặc backup cụ thể.
-
-## 33. Bài tập cho intern
-
-### Bài 1: trace một batch
-
-Từ CLI `run`, ghi lại symbol/path tới transaction operational và outbox drain. Xác định nơi có thể phát sinh từng exit category.
-
-### Bài 2: thêm rule tắt mặc định
-
-Thêm rule test-only vào fixture config, chứng minh loader nhận rule, analyzer projection chỉ gồm rule enabled và profile config thật không đổi.
-
-### Bài 3: fake publisher
-
-Viết fake publisher trả receipt và fake publisher lỗi sau summary. Dùng tests SQLite operational chứng minh mutations/checkpoint/outbox intent atomic và delivery retry giữ receipts; phân biệt legacy branch.
-
-### Bài 4: component mới
-
-Tạo renderer đơn giản trong test, đăng ký vào registry cục bộ, build application và chứng minh không sửa global registry.
-
-### Bài 5: schedule
-
-Compile một config triggered 30 phút trong khung nhỏ, đếm calendar và giải thích vì sao end được tính. Không deploy.
-
-Hoàn thành năm bài và giải thích được trade-off quan trọng hơn việc chỉ làm test pass.
-
-## 35. Bài học incident shadow/enforce ở mức tài liệu
-
-Incident registry là ví dụ rollout state rồi mới đổi projection: Task 3 kích hoạt SQLite,
-Task 4 cố định transaction ordering (render/store report trước, rồi một transaction stage
-run state, incident mutations, outbox item và checkpoint, delivery chỉ qua drain outbox),
-Task 7 giữ shadow projection byte-equivalent, Task 9 đặt enforce sau `incidents.mode`.
-
-Trust boundary cần nhớ: Codex chỉ trích xuất `ObservationFeatures` có evidence, không cấp
-`incident_id` và không quyết định suppression; `IncidentResolver` của application là nơi
-duy nhất quyết định identity/material delta; mọi uncertainty hoặc resolver failure phải
-fail-open để không mất message. Khi review thay đổi incident, kiểm tra đúng ba nơi này
-trước khi nhìn report Markdown: domain policy typed, resolver thuần và adapter SQLite.
-
-## 34. Từ điển thuật ngữ
-
-| Thuật ngữ | Nghĩa trong MTI |
+| Modification Scope | Targeted Test Suites |
 | --- | --- |
-| Account | phân loại mỗi input message đúng một lần |
-| Adapter | implementation chuyển external API/format thành port |
-| Batch | tập message được xử lý trong một `RunDigest` |
-| Bundle hash | hash nội dung config/rule không chứa secret |
-| Checkpoint | source position đã commit cùng mutations/outbox intent |
-| Composition root | nơi duy nhất dựng concrete object graph |
-| Contract | semantic mà implementation thay thế phải giữ |
-| Dispatch policy | cách release message realtime thành batch |
-| Manifest | audit record có cấu trúc của một run |
-| Port | interface capability do application sở hữu |
-| Probe | kiểm tra delivery không đọc source/commit state |
-| Rebase | di chuyển checkpoint có chủ đích, có thể replay |
-| Runtime mode | lifecycle triggered hoặc realtime |
-| Strategy | implementation thuật toán/lifecycle có thể chọn |
+| Detection rules (`rules.toml`) | `pytest tests/contracts/test_rule_contract.py` |
+| LLM prompts / schemas | `pytest tests/application/test_analysis_pipeline.py` |
+| Analyzer adapter (`commandcode.py`) | `pytest tests/test_commandcode_analyzer.py tests/test_fallback_analysis.py` |
+| Telegram source / publisher | `pytest tests/contracts/test_source_contract.py tests/contracts/test_publisher_contract.py` |
+| Transaction logic (`RunDigest`) | `pytest tests/application/test_run_digest.py` |
+| State store / Schema migrations | `pytest tests/contracts/test_state_store_contract.py` |
+| Windows runtime & workers | `pytest tests/test_local_runtime.py tests/test_session_realtime.py` |
+| Documentation & Traceability | `pytest tests/docs/test_traceability.py tests/ui/test_docs.py` |
+
+---
+
+## 32. Definition of Done Checklist (Checklist Definition of Done)
+
+- [ ] Code follows Hexagonal Ports and Adapters boundaries.
+- [ ] No direct imports of adapters from domain or application layers.
+- [ ] Contract tests pass for all modified or new port implementations.
+- [ ] Targeted test suite executed and passing.
+- [ ] GitNexus change detection returns clean status (`node .gitnexus/run.cjs detect-changes --scope all`).
+- [ ] Documentation updated to reflect changes without exposing secrets or hardcoded paths.
+
+---
+
+## 33. Exercises for Developers (Bài tập cho intern)
+
+1. Trace `SessionRealtimeManager` in `mbi/runtime/session_realtime.py` and explain how worker cancellation is orchestrated during process shutdown.
+2. Implement a mock `AnalysisBackend` that triggers a circuit breaker cooldown and verify that `FallbackAnalysisBackend` gracefully cascades to the secondary model.
+3. Use `scripts/agent_ops.py` with `--dry-run` to preview merging two test incidents.
+
+---
+
+## 34. Glossary of Ubiquitous Language (Từ điển thuật ngữ)
+
+- **Checkpoint**: Durably committed source position in the channel message stream.
+- **RunDigest**: Core application use case orchestrating the atomic batch ingestion, analysis, resolution, and commit sequence.
+- **Incident**: Cross-batch security occurrence tracking entities, malware, and CVEs.
+- **Revision**: Recorded modification or material update to an existing incident.
+- **Outbox**: Transactional buffer holding outbound messages awaiting delivery to external publishers.
+- **Receipt**: Permanent cryptographic or transport confirmation of successful message transmission.

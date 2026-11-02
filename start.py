@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -11,6 +12,14 @@ from mbi.local_runtime import (
 )
 
 
+class _AccessEndpointFilter(logging.Filter):
+    """Filter out high-frequency polling and healthcheck requests from console logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        return "/health" not in msg and "/api/realtime/status" not in msg
+
+
 def server_options() -> dict[str, object]:
     try:
         port = int(os.environ.get("MBI_PORT", "8501"))
@@ -18,7 +27,8 @@ def server_options() -> dict[str, object]:
         raise ValueError("MBI_PORT must be an integer between 1 and 65535") from error
     if not 1 <= port <= 65535:
         raise ValueError("MBI_PORT must be an integer between 1 and 65535")
-    return {"host": "127.0.0.1", "port": port}
+    host = os.environ.get("MBI_HOST", "127.0.0.1")
+    return {"host": host, "port": port}
 
 
 def main() -> int:
@@ -52,11 +62,25 @@ def main() -> int:
     if fatal_errors:
         print("MBI_local is not ready:\n- " + "\n- ".join(errors), file=sys.stderr)
         return 2
+    if os.environ.get("MBI_LOCAL_WINDOWS") == "1":
+        from filelock import FileLock, Timeout
+
+        lock_path = layout.data_root / "admin" / ".console.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with FileLock(lock_path, timeout=0):
+                pass
+        except Timeout:
+            print(
+                f"MBI_local is not ready:\n- active MBI Console already running (locked: {lock_path})",
+                file=sys.stderr,
+            )
+            return 2
     if errors:
         print("MBI_local readiness warnings:\n- " + "\n- ".join(errors), file=sys.stderr)
 
     print("\n=======================================================")
-    print(f"  MBI Windows Console: http://127.0.0.1:{options['port']}")
+    print(f"  MBI Windows Console: http://{options['host']}:{options['port']}")
     print(
         f"  Session Realtime Engine: {'Active for [' + active_profiles + ']' if os.environ['MBI_SESSION_REALTIME'] == '1' else 'OFF'}"
     )
@@ -65,6 +89,7 @@ def main() -> int:
 
     import uvicorn
 
+    logging.getLogger("uvicorn.access").addFilter(_AccessEndpointFilter())
     uvicorn.run("mbi_api.app:app", **options)
     return 0
 

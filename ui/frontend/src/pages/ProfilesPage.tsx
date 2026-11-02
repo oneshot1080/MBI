@@ -5,7 +5,6 @@ import {
   ExternalLink,
   Pencil,
   Plus,
-  Rocket,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
@@ -16,7 +15,6 @@ interface ProfilesPageProps {
   activeProfile: string;
   onSelectProfile: (id: string) => void;
   onProfilesChanged: () => Promise<void>;
-  onApplyDeployment: () => Promise<void>;
   onNavigate: (tab: 'operations' | 'incidents' | 'rules' | 'config') => void;
 }
 
@@ -41,7 +39,6 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   activeProfile,
   onSelectProfile,
   onProfilesChanged,
-  onApplyDeployment,
   onNavigate,
 }) => {
   const [form, setForm] = useState<ProfileForm>(emptyForm);
@@ -129,7 +126,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
         <div>
           <h2 className="text-xl font-bold tracking-wide text-white">Quản lý Profiles</h2>
           <p className="mt-1 text-xs text-slate-400">
-            Quản lý metadata, trạng thái hoạt động và deployment của mọi profile.
+            Quản lý metadata, trạng thái hoạt động và cấu hình của các profile.
           </p>
         </div>
         <div className="flex gap-2">
@@ -138,13 +135,6 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
             className="flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500"
           >
             <Plus className="h-4 w-4" /> Thêm profile
-          </button>
-          <button
-            onClick={() => void onApplyDeployment()}
-            disabled={isBusy}
-            className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
-          >
-            <Rocket className="h-4 w-4" /> Áp dụng deployment
           </button>
         </div>
       </div>

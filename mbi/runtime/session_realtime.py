@@ -13,6 +13,7 @@ from pathlib import Path
 from mbi.composition.application import build_profile_application
 from mbi.configuration.loader import load_profile_config
 from mbi.errors import AnalysisError, CheckpointNotInitialized, ConfigError, ValidationError
+from mbi.adapters.state.incident_management import scan_uncertain_observations
 from ui._lib.redaction import redact_text
 
 logger = logging.getLogger("mbi.session_realtime")
@@ -49,10 +50,27 @@ class SessionRealtimeManager:
             pid: ProfileWorkerState(profile_id=pid) for pid in self._profile_ids
         }
         self._running = False
+        self._uncertain_radar: dict[str, dict[str, Any]] = {}
+        self._uncertain_radar_task: asyncio.Task[None] | None = None
 
     @property
     def workers(self) -> Mapping[str, ProfileWorkerState]:
         return self._workers
+
+    @property
+    def uncertain_radar(self) -> Mapping[str, Any]:
+        return self._uncertain_radar
+
+    def _resolve_db_path(self, profile_id: str) -> Path:
+        config_dir = (self._config_root or Path("config/profiles")) / profile_id
+        try:
+            cfg = load_profile_config(config_dir, self._environ)
+            p = Path(cfg.runtime.database)
+            if p.is_absolute():
+                return p
+            return Path.cwd() / p
+        except Exception:
+            return Path.cwd() / f"data/{profile_id}/{profile_id}-state.sqlite"
 
     def status_summary(self) -> dict[str, dict[str, str | None]]:
         return {
@@ -105,6 +123,10 @@ class SessionRealtimeManager:
             state.status = "starting"
             state.reason = "connecting"
             state.task = asyncio.create_task(self._run_worker(pid))
+
+        auto_interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "0"))
+        if auto_interval > 0 and self._profile_ids and self._uncertain_radar_task is None:
+            self._uncertain_radar_task = asyncio.create_task(self._run_uncertain_review_loop())
 
     async def _run_worker(self, profile_id: str) -> None:
         state = self._workers[profile_id]
@@ -213,6 +235,9 @@ class SessionRealtimeManager:
         """Gracefully stop all running profile listeners."""
         self._running = False
         active_tasks = []
+        if self._uncertain_radar_task and not self._uncertain_radar_task.done():
+            self._uncertain_radar_task.cancel()
+            active_tasks.append(self._uncertain_radar_task)
         for state in self._workers.values():
             if state.task and not state.task.done():
                 state.status = "stopping"
@@ -224,6 +249,81 @@ class SessionRealtimeManager:
             if state.status == "stopping":
                 state.status = "stopped"
             state.task = None
+        self._uncertain_radar_task = None
+
+    async def _run_uncertain_review_loop(self) -> None:
+        """Periodically review uncertain observations across active profiles every 30 minutes."""
+        init_delay = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INITIAL_DELAY", "5.0"))
+        try:
+            await asyncio.sleep(init_delay)
+        except asyncio.CancelledError:
+            return
+
+        interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "1800"))
+        while self._running:
+            for pid in self._profile_ids:
+                radar = self.refresh_uncertain_radar(pid)
+                if radar:
+                    high_tier = [c for c in radar.get("candidates", []) if c.get("tier") == "HIGH"]
+                    if high_tier:
+                        top_items = "; ".join(
+                            f"#{c['message_id']} ({', '.join(c['identifiers'] or c['products'][:1])})"
+                            for c in high_tier[:3]
+                        )
+                        logger.warning(
+                            "[%s] [UncertainRadar] Found %d HIGH-tier uncertain observations: %s",
+                            pid,
+                            len(high_tier),
+                            top_items,
+                        )
+                    else:
+                        logger.info(
+                            "[%s] [UncertainRadar] Periodic review completed (%d candidates).",
+                            pid,
+                            radar.get("candidates_count", 0),
+                        )
+
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                break
+
+    def refresh_uncertain_radar(self, profile_id: str | None = None) -> dict[str, Any] | None:
+        """Immediately re-scan uncertain observations and update the in-memory radar cache."""
+        target_pids = [profile_id] if profile_id else list(self._profile_ids)
+        interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "0"))
+        last_result = None
+        for pid in target_pids:
+            try:
+                db_path = self._resolve_db_path(pid)
+                candidates = scan_uncertain_observations(db_path, hours=72, limit=20)
+                now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                next_iso = (datetime.now(UTC) + timedelta(seconds=interval)).isoformat().replace("+00:00", "Z") if interval > 0 else None
+                high_tier = [c for c in candidates if c.get("tier") == "HIGH"]
+
+                radar_data = {
+                    "profile_id": pid,
+                    "last_run_at": now_iso,
+                    "next_run_at": next_iso,
+                    "interval_seconds": interval,
+                    "mode": "periodic" if interval > 0 else "manual",
+                    "candidates_count": len(candidates),
+                    "high_tier_count": len(high_tier),
+                    "candidates": candidates,
+                }
+                self._uncertain_radar[pid] = radar_data
+                last_result = radar_data
+            except Exception as exc:
+                logger.warning("[%s] [UncertainRadar] Review failed: %s", pid, exc)
+        return last_result
+
+    def remove_candidate_from_radar(self, profile_id: str, message_id: int) -> None:
+        """Immediately remove a promoted or dismissed observation from in-memory radar cache."""
+        if profile_id in self._uncertain_radar:
+            radar = self._uncertain_radar[profile_id]
+            radar["candidates"] = [c for c in radar.get("candidates", []) if c.get("message_id") != message_id]
+            radar["candidates_count"] = len(radar["candidates"])
+            radar["high_tier_count"] = len([c for c in radar["candidates"] if c.get("tier") == "HIGH"])
 
     async def restart_profile(self, profile_id: str) -> None:
         """Hot-reload a single profile listener with updated configuration and rules."""

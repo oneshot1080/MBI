@@ -67,6 +67,7 @@ _ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
     "providers.telegram.destination_chat": ("MTI_DESTINATION_CHAT", "SNI_DESTINATION_CHAT"),
     "providers.codex.binary": ("MTI_CODEX_BIN",),
     "providers.opencode.binary": ("MTI_OPENCODE_BIN",),
+    "providers.commandcode.api_key": ("COMMANDCODE_API_KEY", "CMD_API_KEY"),
 }
 _DAYS = {
     name: index
@@ -347,11 +348,13 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
             "dispatch_policy",
             "micro_batch_interval_minutes",
             "micro_batch_max_messages",
+            "debounce_seconds",
+            "max_debounce_seconds",
         },
     )
     policy = _string(raw, "dispatch_policy", "service.realtime.dispatch_policy")
-    if policy not in {"immediate", "micro_batch"}:
-        raise ConfigValueError("service.realtime.dispatch_policy must be immediate or micro_batch")
+    if policy not in {"immediate", "micro_batch", "adaptive_debounce"}:
+        raise ConfigValueError("service.realtime.dispatch_policy must be immediate, micro_batch, or adaptive_debounce")
     return RealtimeSchedule(
         _time(raw, "active_start", "service.realtime.active_start"),
         _time(raw, "active_end", "service.realtime.active_end"),
@@ -369,6 +372,8 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
             if "micro_batch_max_messages" in raw
             else 0
         ),
+        float(raw.get("debounce_seconds", 20.0)),
+        float(raw.get("max_debounce_seconds", 60.0)),
     )
 
 
@@ -430,6 +435,32 @@ def _profile_runtime(raw: Mapping[str, Any]) -> RuntimeSettings:
     )
 
 
+SUPPORTED_COMPONENTS: dict[str, set[str]] = {
+    "source": {"telegram"},
+    "analyzer": {"codex", "opencode", "agy", "commandcode", "fallback", "composite"},
+    "renderer": {"markdown"},
+    "publisher": {"telegram"},
+    "state_store": {"filesystem", "sqlite"},
+    "report_store": {"filesystem"},
+}
+
+SUPPORTED_PROVIDERS: set[str] = {
+    "telegram", "codex", "agy", "opencode", "commandcode", "fallback", "composite"
+}
+
+
+def register_supported_component(kind: str, name: str) -> None:
+    """Allow plug-and-play extension components to be recognized as valid config values."""
+    if kind not in SUPPORTED_COMPONENTS:
+        SUPPORTED_COMPONENTS[kind] = set()
+    SUPPORTED_COMPONENTS[kind].add(name.lower())
+
+
+def register_supported_provider(name: str) -> None:
+    """Allow plug-and-play provider tables to be recognized in providers.toml."""
+    SUPPORTED_PROVIDERS.add(name.lower())
+
+
 def _components(raw: Mapping[str, Any]) -> ComponentConfig:
     _unknown(
         "components",
@@ -440,16 +471,8 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
         name: _string(raw, name, f"components.{name}")
         for name in ("source", "analyzer", "renderer", "publisher", "state_store", "report_store")
     }
-    allowed = {
-        "source": {"telegram"},
-        "analyzer": {"codex", "opencode", "agy"},
-        "renderer": {"markdown"},
-        "publisher": {"telegram"},
-        "state_store": {"filesystem", "sqlite"},
-        "report_store": {"filesystem"},
-    }
     for name, value in values.items():
-        if name in allowed and value not in allowed[name]:
+        if name in SUPPORTED_COMPONENTS and value not in SUPPORTED_COMPONENTS[name]:
             raise ConfigValueError(f"components.{name} has unsupported component {value!r}")
     return ComponentConfig(**values)
 
@@ -464,18 +487,46 @@ def _pipeline(raw: Mapping[str, Any]) -> PipelineConfig:
 
 
 def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
-    _unknown("providers", raw, {"telegram", "codex", "agy", "opencode"})
+    _unknown("providers", raw, SUPPORTED_PROVIDERS)
     telegram = _table(raw, "telegram", "providers.telegram")
-    codex = _table(raw, "codex", "providers.codex")
     _unknown(
         "providers.telegram",
         telegram,
         {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
     )
-    _unknown("providers.codex", codex, {"binary", "model", "reasoning_effort"})
+    if "codex" in raw:
+        codex = _table(raw, "codex", "providers.codex")
+        _unknown("providers.codex", codex, {"binary", "model", "reasoning_effort"})
+        codex_config = CodexProviderConfig(
+            Path(_string(codex, "binary", "providers.codex.binary")),
+            _string(codex, "model", "providers.codex.model"),
+            _optional_string(codex, "reasoning_effort", "providers.codex.reasoning_effort"),
+        )
+    else:
+        codex_config = CodexProviderConfig(
+            Path("codex"),
+            "default",
+            None,
+        )
     if "agy" in raw:
         agy = _table(raw, "agy", "providers.agy")
         _unknown("providers.agy", agy, {"binary", "model", "reasoning_effort"})
+    if "opencode" in raw:
+        opencode = _table(raw, "opencode", "providers.opencode")
+        _unknown("providers.opencode", opencode, {"binary", "model"})
+    if "commandcode" in raw:
+        commandcode = _table(raw, "commandcode", "providers.commandcode")
+        _unknown(
+            "providers.commandcode",
+            commandcode,
+            {"models_file", "base_url", "api_key", "timeout_seconds", "cooldown_seconds"},
+        )
+    if "fallback" in raw:
+        fallback = _table(raw, "fallback", "providers.fallback")
+        _unknown("providers.fallback", fallback, {"chain", "strategy"})
+    if "composite" in raw:
+        composite = _table(raw, "composite", "providers.composite")
+        _unknown("providers.composite", composite, {"chain", "strategy"})
     return ProvidersConfig(
         TelegramProviderConfig(
             _positive_int(telegram, "api_id", "providers.telegram.api_id"),
@@ -485,11 +536,7 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
             _string(telegram, "bot_token", "providers.telegram.bot_token"),
             _integer(telegram, "destination_chat", "providers.telegram.destination_chat"),
         ),
-        CodexProviderConfig(
-            Path(_string(codex, "binary", "providers.codex.binary")),
-            _string(codex, "model", "providers.codex.model"),
-            _optional_string(codex, "reasoning_effort", "providers.codex.reasoning_effort"),
-        ),
+        codex_config,
     )
 
 

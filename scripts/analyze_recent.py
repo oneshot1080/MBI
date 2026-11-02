@@ -13,6 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from mbi.local_runtime import prepare_local_environment  # noqa: E402
 from scripts.export_unread import load_environment  # noqa: E402, I001
 from scripts.production_client import load_profile_application  # noqa: E402, I001
 
@@ -25,11 +26,13 @@ async def analyze(
     dotenv_path: Path,
 ) -> int:
     env = load_environment(dotenv_path, environ)
+    prepare_local_environment(PROJECT_ROOT, environ=env)
     application = load_profile_application(profile_id, env)
     return await application.analyze_recent(limit, output_path)
 
 
 def main(argv: list[str] | None = None) -> int:
+    prepare_local_environment(PROJECT_ROOT, environ=os.environ)
     parser = argparse.ArgumentParser(description="Analyze a recent sample without delivery")
     parser.add_argument(
         "--profile",

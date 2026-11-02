@@ -884,12 +884,13 @@ def load_incident_cards(
             state_dir = resolve_state_dir("", os.environ)
             if profile_id != "mti":
                 candidate_dbs = [
-                    state_dir / profile_id / "mti-state.sqlite",
+                    state_dir / profile_id / "state.sqlite",
+                    state_dir / profile_id / f"{profile_id}-state.sqlite",
                     state_dir / f"{profile_id}-state.sqlite",
                 ]
                 database_path = next(
                     (p for p in candidate_dbs if p.exists()),
-                    state_dir / profile_id / "mti-state.sqlite",
+                    state_dir / profile_id / "state.sqlite",
                 )
             else:
                 database_path = state_dir / "mti-state.sqlite"
@@ -1205,24 +1206,29 @@ def get_source_and_vendor_status(
             raw_channel = tg.get("source_channel", "")
             result["source_channel"] = resolve_channel_value(raw_channel, profile_id)
 
-            codex = providers.get("codex", {})
-            result["analyzer_model"] = codex.get("model", "gpt-6-luna")
-            result["analyzer_binary"] = codex.get("binary", "")
+            from mbi.composition.builtins import resolve_analyzer_metadata
+
+            meta = resolve_analyzer_metadata(result.get("analyzer_vendor", ""), providers)
+            result["analyzer_model"] = meta["model"]
+            result["analyzer_binary"] = meta["binary"]
 
         target_db = resolve_profile_database(profile_id)
         if target_db is None or not target_db.exists():
             state_dir = resolve_state_dir("", os.environ)
-            if profile_id != "mti":
-                candidate_dbs = [
-                    state_dir / profile_id / "mti-state.sqlite",
-                    state_dir / f"{profile_id}-state.sqlite",
-                ]
-                target_db = next(
-                    (p for p in candidate_dbs if p.exists()),
-                    state_dir / profile_id / "mti-state.sqlite",
-                )
-            else:
-                target_db = state_dir / "mti-state.sqlite"
+            candidate_dbs = [
+                state_dir / profile_id / "state.sqlite",
+                state_dir / profile_id / f"{profile_id}-state.sqlite",
+                state_dir / f"{profile_id}-state.sqlite",
+            ]
+            if profile_id == "mti":
+                candidate_dbs.extend([
+                    state_dir / "mti" / "state.sqlite",
+                    state_dir / "mti-state.sqlite",
+                ])
+            target_db = next(
+                (p for p in candidate_dbs if p.exists()),
+                state_dir / profile_id / "state.sqlite",
+            )
 
         chk, chk_time, total_inc, total_obs = _inspect_db_metrics(target_db)
         result["source_checkpoint"] = chk

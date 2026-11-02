@@ -7,6 +7,7 @@ only immutable domain messages and checkpoints at this boundary.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,10 +102,11 @@ class TelegramMessageSource:
                         chats=_source_channel_ref(self.config.source_channel)
                     )
                     client.add_event_handler(receive, event_filter)
+                    poll_timeout = float(os.environ.get("MBI_TELEGRAM_POLL_TIMEOUT", "300.0"))
                     try:
                         while True:
                             try:
-                                item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                                item = await asyncio.wait_for(queue.get(), timeout=poll_timeout)
                             except asyncio.TimeoutError:
                                 if hasattr(client, "is_connected") and not client.is_connected():
                                     raise ConnectionError("Telegram client is no longer connected")

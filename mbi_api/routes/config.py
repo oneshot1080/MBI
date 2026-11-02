@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import tomllib
@@ -17,7 +18,12 @@ from mbi_api.profile_transactions import (
     ConfigTransactionError,
     create_profile_config_transaction,
 )
-from ui._lib.config_bundle import parse_toml_doc, serialize_toml_doc, update_toml_parameters
+from ui._lib.config_bundle import (
+    BUNDLE_DOCS,
+    parse_toml_doc,
+    serialize_toml_doc,
+    update_toml_parameters,
+)
 
 _PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve().parents[2]))
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
@@ -107,9 +113,14 @@ def _validate_parameter_updates(filename: str, content: str, parameters: dict[st
         if control_type == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise ValueError(f"{key} must be numeric")
         if control_type == "string_list" and (
-            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+            not isinstance(value, list) or not all(isinstance(item, (str, int, float)) for item in value)
         ):
             raise ValueError(f"{key} must be a list of strings")
+        if control_type == "number_list" and (
+            not isinstance(value, list)
+            or not all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value)
+        ):
+            raise ValueError(f"{key} must be a list of numbers")
         if control_type in {"string", "time"} and not isinstance(value, str):
             raise ValueError(f"{key} must be a string")
     updated = update_toml_parameters(content, parameters)
@@ -133,9 +144,10 @@ def _read_env_files() -> dict[str, str]:
     """Read configured environment variables from system fallback files if available."""
     env_vars = dict(os.environ)
     for env_path in (
-        Path("/etc/mbi/mbi.env"),
-        Path("/etc/mti-digest/mti-digest.env"),
-        Path("/etc/mbi-admin/mbi-admin.env"),
+        _PROJECT_ROOT / ".env",
+        _PROJECT_ROOT / ".env.local",
+        Path(".env"),
+        Path(".env.local"),
     ):
         if env_path.is_file():
             try:
@@ -177,20 +189,30 @@ async def get_profile_config(request: Request) -> JSONResponse:
 
     for file_path in sorted(profile_dir.rglob("*")):
         if file_path.is_file() and not file_path.name.startswith("."):
-            rel_name = str(file_path.relative_to(profile_dir))
+            rel_name = str(file_path.relative_to(profile_dir)).replace("\\", "/")
             try:
                 content = file_path.read_text(encoding="utf-8")
                 # Scan placeholders
                 for var in _SECRET_PLACEHOLDER_REGEX.findall(content):
                     referenced_secrets.add(var)
-                metadata = _toml_metadata(content) if file_path.suffix == ".toml" else {}
-                item = {
-                        "name": rel_name,
-                        "path": str(file_path.relative_to(_PROJECT_ROOT)),
-                        "size": file_path.stat().st_size,
-                        "content": content,
-                        "metadata": metadata,
+                if file_path.suffix == ".toml":
+                    metadata = _toml_metadata(content)
+                elif file_path.suffix == ".md":
+                    doc_meta = BUNDLE_DOCS.get(rel_name) or BUNDLE_DOCS.get(file_path.name) or {}
+                    metadata = {
+                        "title": doc_meta.get("title", file_path.name),
+                        "description": doc_meta.get("summary", ""),
+                        "docs": {},
                     }
+                else:
+                    metadata = {}
+                item = {
+                    "name": rel_name,
+                    "path": str(file_path.relative_to(_PROJECT_ROOT)).replace("\\", "/"),
+                    "size": file_path.stat().st_size,
+                    "content": content,
+                    "metadata": metadata,
+                }
                 if file_path.suffix == ".toml":
                     item["form_schema"] = _form_schema(rel_name, content)
                 if rel_name == "components.toml":
@@ -277,13 +299,16 @@ async def update_profile_config(request: Request) -> JSONResponse:
     tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
+        realtime_manager = getattr(request.app.state, "realtime_manager", None)
+        if realtime_manager is not None:
+            asyncio.create_task(realtime_manager.restart_profile(profile_id))
         return JSONResponse(
             {
                 "profile_id": profile_id,
                 "commit": commit_hash,
                 "bundle_hash": bundle_hash,
-                "deployment_state": "pending",
-                "message": "Configuration updated and validated successfully",
+                "deployment_state": "applied_locally",
+                "message": "Configuration updated and reloaded successfully",
             }
         )
     except ConfigTransactionError as exc:
@@ -331,13 +356,16 @@ async def update_profile_prompts(request: Request) -> JSONResponse:
     tx = create_profile_config_transaction(_PROJECT_ROOT)
     try:
         commit_hash, bundle_hash = tx.commit(profile_id, changes, actor=actor)
+        realtime_manager = getattr(request.app.state, "realtime_manager", None)
+        if realtime_manager is not None:
+            asyncio.create_task(realtime_manager.restart_profile(profile_id))
         return JSONResponse(
             {
                 "profile_id": profile_id,
                 "commit": commit_hash,
                 "bundle_hash": bundle_hash,
-                "deployment_state": "pending",
-                "message": "Prompts updated successfully",
+                "deployment_state": "applied_locally",
+                "message": "Prompts updated and reloaded successfully",
             }
         )
     except ConfigTransactionError as exc:

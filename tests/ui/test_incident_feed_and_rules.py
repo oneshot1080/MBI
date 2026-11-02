@@ -862,7 +862,7 @@ def test_profiles_and_reports_isolation(tmp_path: Path) -> None:
     # SNI should NOT resolve to mti-state.sqlite
     sni_db = _resolve_database_path(profile_id="sni")
     # Even if default fallback path is returned when nonexistent, candidate check doesn't choose mti-state.sqlite
-    assert sni_db.name == "sni-state.sqlite"
+    assert sni_db.name in ("state.sqlite", "sni-state.sqlite")
     assert "sni" in str(sni_db)
 
     # Checkpoint inspection for SNI when SNI db doesn't exist should return Chưa có

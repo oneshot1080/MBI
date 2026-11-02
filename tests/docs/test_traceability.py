@@ -55,8 +55,8 @@ def test_active_production_mode_and_schedule_are_consistent() -> None:
         assert f"`{str(metadata['enabled']).lower()}`" in row
         assert f"`{component['analyzer']}`" in row
         assert f"`{service['mode']}`" in row
-        assert runtime["database"].replace("D:/MTI_LOCAL/", "") in row
-        assert runtime["database"].startswith("D:/MTI_LOCAL/data/")
+        assert runtime["database"] in row
+        assert runtime["database"] == f"data/{profile_id}/state.sqlite"
 
 
 def test_design_document_maps_solid_and_required_patterns() -> None:
@@ -74,7 +74,7 @@ def test_learning_document_covers_common_extension_scenarios() -> None:
 
 def test_runbook_contains_production_paths_controls_and_failure_categories() -> None:
     runbook = _text("docs/operations-runbook.md")
-    for term in ("D:/MTI_LOCAL/data/mti/mti-state.sqlite", "D:/MTI_LOCAL/data/sni/sni-state.sqlite", "D:/MTI_LOCAL/data/x-mti-news/state.sqlite", "mode=ro", "backup", "WAL", "receipt", "missing message ids"):
+    for term in ("data/mti/state.sqlite", "data/sni/state.sqlite", "data/x-mti-news/state.sqlite", "mode=ro", "backup", "WAL", "receipt", "missing message ids"):
         assert term in runbook
     for code in (10, 20, 30, 40, 50, 60, 75):
         assert f"| {code} |" in runbook
@@ -110,7 +110,7 @@ def test_admin_ui_and_rollout_traceability() -> None:
 
 def test_handbook_enforces_current_terms_and_forbids_stale_terms() -> None:
     combined = "\n".join(_text(p) for p in DOCUMENTS)
-    for term in ("Windows", "MTI_LOCAL", "SessionRealtimeManager", "data/mti/mti-state.sqlite", "data/sni/sni-state.sqlite", "data/x-mti-news/state.sqlite", "outbox", "Telegram"):
+    for term in ("Windows", "MTI_LOCAL", "SessionRealtimeManager", "data/mti/state.sqlite", "data/sni/state.sqlite", "data/x-mti-news/state.sqlite", "outbox", "Telegram"):
         assert term in combined
     instructions = _text("AGENTS.md")
     assert "không phải production Linux" in instructions

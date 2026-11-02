@@ -394,17 +394,16 @@ def _inspect_checkpoint_metrics(profile_id: str, state_dir: Path) -> tuple[str, 
         if res is not None:
             return res
 
-    candidate_dbs = []
-    if profile_id != "mti":
-        candidate_dbs.append(state_dir / profile_id / "mti-state.sqlite")
-        candidate_dbs.append(state_dir / f"{profile_id}-state.sqlite")
-        candidate_dbs.append(state_dir / profile_id / f"{profile_id}-state.sqlite")
-        candidate_dbs.append(Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"))
-        candidate_dbs.append(Path(f"/var/lib/{profile_id}-state.sqlite"))
-    else:
-        candidate_dbs.append(state_dir / "mti-state.sqlite")
-        candidate_dbs.append(Path("/var/lib/mti-state.sqlite"))
-        candidate_dbs.append(Path("/var/lib/mti/mti-state.sqlite"))
+    candidate_dbs = [
+        state_dir / profile_id / "state.sqlite",
+        state_dir / profile_id / f"{profile_id}-state.sqlite",
+        state_dir / f"{profile_id}-state.sqlite",
+    ]
+    if profile_id == "mti":
+        candidate_dbs.extend([
+            state_dir / "mti" / "state.sqlite",
+            state_dir / "mti-state.sqlite",
+        ])
 
     for db_file in candidate_dbs:
         res = _query_sqlite_checkpoint(db_file)

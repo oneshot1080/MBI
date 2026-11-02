@@ -4,7 +4,7 @@
 - Dữ liệu hiện hành: `data/<profile>/`; job history: `data/admin/jobs.sqlite`. Tra cứu hệ thống này dùng DB local, không SSH tới host cũ.
 - Entry points: `start.py` hoặc `Start-MBI.ps1`; Console loopback `127.0.0.1:8501`, realtime theo phiên mặc định cho `mti`.
 - Local/offline không đồng nghĩa không mạng hoặc không side effects: Telegram/analyzer/web vẫn dùng providers; không khởi runtime để kiểm tra docs.
-- `deploy.sh`, `systemd/`, production-named types/helpers và plan/spec cũ là capability/tài liệu kế thừa. Handbook active trong README.md và docs/ là hướng dẫn Windows.
+- Deployment chuẩn hoá bằng Docker/Compose; production-named types/helpers và plan/spec cũ là capability/tài liệu kế thừa. Handbook active trong README.md và docs/ là hướng dẫn Windows.
 - Giữ nguyên các thay đổi chưa commit của người dùng; không đồng bộ source/state hoặc sửa runtime chỉ để cập nhật docs.
 
 <!-- gitnexus:start -->

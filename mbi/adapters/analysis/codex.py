@@ -149,6 +149,7 @@ class CodexCliAnalyzer:
         artifacts: Path,
         expected_ids: set[int],
     ) -> JsonObject:
+        artifacts = artifacts.resolve()
         is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
         if self._platform == "nt" and not is_local_windows:
             raise AnalysisError(
@@ -190,11 +191,11 @@ class CodexCliAnalyzer:
             "--model",
             self._model,
             "--output-schema",
-            str(schema_path),
+            str(schema_path.resolve()),
             "--output-last-message",
-            str(result_path),
+            str(result_path.resolve()),
             "--cd",
-            str(artifacts),
+            str(artifacts.resolve()),
             *self._reasoning_args(),
             "-",
         )
@@ -231,8 +232,14 @@ class CodexCliAnalyzer:
         except OSError as error:
             raise AnalysisError(f"unable to invoke Codex: {error}") from error
         if process.returncode != 0:
+            error_message = self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]
+            is_quota_exhausted = any(
+                indicator in error_message.lower()
+                for indicator in ("429 too many requests", "usage limit", "exceeded retry limit")
+            )
             raise AnalysisError(
-                f"Codex exited with status {process.returncode}: {self._redact(stderr.decode(errors='replace'))[-_STDERR_LIMIT:]}"
+                f"Codex exited with status {process.returncode}: {error_message}",
+                retryable=not is_quota_exhausted,
             )
         if not is_local_windows:
             self._restrict(result_path)
@@ -410,6 +417,10 @@ class RetryingAnalysisBackend:
 
     async def synthesize(self, call: SynthesisCall, artifacts: Path) -> JsonObject:
         return await self._retry(lambda: self._backend.synthesize(call, artifacts))
+
+    def telemetry(self) -> dict[str, int]:
+        probe = getattr(self._backend, "telemetry", None)
+        return probe() if callable(probe) else {}
 
     async def _retry(self, operation: Callable[[], Awaitable[JsonObject]]) -> JsonObject:
         failure: AnalysisError | None = None

@@ -140,6 +140,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX idx_incident_identities_key ON incident_identities(identity_key)",
     "CREATE INDEX idx_incident_identities_rule ON incident_identities(rule_id, identity_key)",
     "CREATE INDEX idx_incident_identities_incident ON incident_identities(incident_id)",
+    "CREATE INDEX IF NOT EXISTS idx_observations_decision_inc ON observations(decision, incident_id, message_id)",
 )
 
 SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS

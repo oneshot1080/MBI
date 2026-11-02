@@ -1,46 +1,59 @@
-# Bản đồ handbook MBI
+# Bản đồ handbook MBI (MBI Handbook Map)
 
-Bộ tài liệu active mô tả **MTI_LOCAL trên máy dev Windows** tại `D:/MTI_LOCAL`. Database hiện hành thuộc `data/`, không cần SSH tới server khác. Mã Linux kế thừa còn tồn tại nhưng không phải topology của checkout này.
+This active documentation set authoritative describes **MTI_LOCAL on a Windows development workstation** at repository root `<repo-root>` (e.g., `D:/MTI_LOCAL`) and containerized deployments via Docker. All operational state and job logs reside locally under `data/`, with zero requirement to connect via SSH to external remote hosts. Server environments use `Dockerfile` and `docker-compose.yml`, while development runs natively on Windows.
 
-## Bộ tài liệu chuẩn
+---
 
-| Tài liệu | Nội dung |
+## Bộ tài liệu chuẩn (Standard Documentation Catalog)
+
+| Document | Content & Primary Focus |
 | --- | --- |
-| [README](../README.md) | Windows, profiles, startup |
-| [Thiết lập local](../README_LOCAL.md) | Dependency, snapshot/session, copy source |
-| [Kiến trúc](architecture.md) | Entry point, layers, API/UI, persistence |
-| [Nguyên lý thiết kế](design-principles.md) | SOLID, ports, transaction, boundaries |
-| [Kiểm soát và kích hoạt](control-and-activation.md) | Session realtime, jobs, config lifecycle |
-| [Runbook Windows](operations-runbook.md) | Startup, DB, backup/restore, diagnostics |
-| [Học tập và mở rộng](software-design-learning.md) | Code reading, recipes, checks |
-| [Incident Registry](incident-registry-spec.md) | Identity, delta, SQLite, merge/split |
+| [README](../README.md) | Windows runtime overview, profiles, quickstart |
+| [Local Environment Setup](../README_LOCAL.md) | Setup, Python dependencies, snapshot/session seeding, manual source sync |
+| [System Architecture](architecture.md) | Hexagonal architecture, entry points, layers, API/UI, state persistence, Fallback analyzer |
+| [Design Principles & Patterns](design-principles.md) | Clean code, SOLID in practice, Ports and Adapters, transactional boundaries, anti-patterns |
+| [Control and Activation](control-and-activation.md) | Session realtime lifecycle, background job management, configuration lifecycle |
+| [Windows Operations Runbook](operations-runbook.md) | Daily health checks, database maintenance, backup/restore, troubleshooting matrix |
+| [Software Design & Extension Guide](software-design-learning.md) | Developer onboarding guide, extension recipes, testing matrix |
+| [Incident Registry Specification](incident-registry-spec.md) | Entity identity, deduplication logic, SQLite schema 7, merge/split operations |
 
-## Lộ trình cho từng vai trò
+---
 
-Operator đọc README, control và runbook. Developer đọc `start.py`, `mbi/local_runtime.py`, `mbi_api/app.py`, `mbi/runtime/session_realtime.py` trước composition/RunDigest. Reviewer đối chiếu invariant, snapshots, tests và GitNexus impact.
+## Role-based Navigation Paths (Lộ trình cho từng vai trò)
 
-`superpowers/` chứa hồ sơ lịch sử/đề xuất; banner đầu file chỉ phạm vi. Không lấy lịch Linux, rollout claims hoặc deploy commands ở đó làm runbook Windows.
+- **Operators & SREs**: Start with [README](../README.md), [Control and Activation](control-and-activation.md), and the [Windows Operations Runbook](operations-runbook.md).
+- **New Developers**: Read [Software Design & Extension Guide](software-design-learning.md), then trace code execution starting from `start.py` -> `mbi/local_runtime.py` -> `mbi_api/app.py` -> `mbi/runtime/session_realtime.py` before inspecting the domain models and `RunDigest`.
+- **Reviewers & Maintainers**: Review system invariants, SQLite schema contracts, test suites, and run impact analysis via GitNexus (`node .gitnexus/run.cjs impact <symbol>`).
 
-## Nguồn chân lý theo loại thông tin
+> [!NOTE]
+> The `superpowers/` directory contains historical design proposals and specifications. Never treat archived plans or legacy Linux instructions in `superpowers/` as current Windows operations runbooks.
 
-| Thông tin | Nguồn chân lý |
+---
+
+## Nguồn chân lý theo loại thông tin (Source of Truth by Information Domain)
+
+| Domain | Authoritative Source of Truth |
 | --- | --- |
-| Startup và bind/port | `start.py`, `Start-MBI.ps1` |
-| Local environment/readiness | `mbi/local_runtime.py` |
-| Workers | Session manager và API lifespan |
-| Enabled/analyzer/mode | `profile.toml`, `components.toml`, `service.toml` của profile |
-| Database/artifact/lock paths | `runtime.toml` của profile |
-| Rules/TTL/material facts | `rules.toml` và snapshot đã lưu |
-| Provider values | `providers.toml` và `.env` local |
-| Job history | `data/admin/jobs.sqlite` |
-| Checkpoint/incidents/outbox | SQLite của profile |
-| Delivery thành công | Receipt/outbox, không chỉ checkpoint |
-| LLM contract | Profile schemas/prompts và validator |
+| Startup parameters, port bindings | `start.py`, `Start-MBI.ps1` |
+| Local workstation environment readiness | `mbi/local_runtime.py` |
+| Realtime worker lifecycle | `SessionRealtimeManager` (`mbi/runtime/session_realtime.py`) and API lifespan |
+| Profile enablement, analyzer selection, mode | `profile.toml`, `components.toml`, `service.toml` within profile directory |
+| Database, artifact, and lock storage paths | `runtime.toml` within each profile directory |
+| Detection rules, deduplication TTLs, catalogs | `rules.toml` and committed database policy snapshots |
+| Provider secrets & API tokens | `providers.toml` and local `.env` file |
+| Administrative job history | SQLite database at `data/admin/jobs.sqlite` |
+| Incident curation & Chat-Ops | `scripts/agent_ops.py` (Agent Ops & Curator) |
+| Checkpoint, incident registry, outbox intent | Profile SQLite database (e.g., `data/mti/state.sqlite`) |
+| Successful report delivery | Delivery receipts in outbox, not checkpoint advancement alone |
+| LLM parsing contracts | JSON schemas (`schemas/`), prompt templates (`prompts/`), and validators |
 
-`ProductionConfig`, `load_production_config`, deploy.sh/systemd compiler là tên hoặc capability tương thích lịch sử, không chứng minh server Linux đang chạy.
+Terms such as `ProductionConfig` or `load_production_config` are preserved for backward compatibility and do not imply an active Linux server.
 
-## Bảo trì
+---
 
-Giải thích bằng tiếng Việt; giữ nguyên key/symbol/path. Không lưu secrets, chat IDs thật, session hay nội dung nguồn vào handbook. Cập nhật đúng owner docs và contextual help khi runtime/public contract đổi; chạy `tests/docs` và `tests/ui/test_docs.py`.
+## Documentation Maintenance Rules (Bảo trì)
 
-Khi docs khác code, đối chiếu checkout/config/API local, ghi rõ giới hạn hiện hữu. Không ghi số lượng incident động thành trạng thái cố định hoặc dùng plan/spec để chứng nhận triển khai.
+- Write documentation in clear, professional English while preserving established bilingual headings and code symbols.
+- Never write secrets, real Telegram API credentials, production auth tokens, or raw source message content into the handbook.
+- Keep owner documentation updated when public runtime contracts change; verify with `pytest tests/docs/` and `pytest tests/ui/test_docs.py`.
+- If documentation diverges from code, verify against the local checkout, configurations, and API behavior, documenting actual capabilities accurately.

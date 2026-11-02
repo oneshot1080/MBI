@@ -114,11 +114,16 @@ export const App: React.FC = () => {
     setJobs(updated);
   };
 
+  const [isIncidentsLoading, setIsIncidentsLoading] = useState(false);
+
   const handleLoadIncidents = async (query: IncidentQuery) => {
+    setIsIncidentsLoading(true);
     try {
       setIncidentPage(await api.getIncidents(activeProfile, query));
     } catch (err) {
       console.error('Failed to search incidents:', err);
+    } finally {
+      setIsIncidentsLoading(false);
     }
   };
 
@@ -187,6 +192,7 @@ export const App: React.FC = () => {
               activeProfile={activeProfile}
               timezone={currentProfileObj?.timezone}
               onLoad={handleLoadIncidents}
+              isLoading={isIncidentsLoading}
             />
           )}
 
@@ -210,7 +216,6 @@ export const App: React.FC = () => {
               activeProfile={activeProfile}
               onSelectProfile={setActiveProfile}
               onProfilesChanged={loadInitialData}
-              onApplyDeployment={() => handleRunOperation('sync', true)}
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}

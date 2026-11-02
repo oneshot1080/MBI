@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mbi.configuration.discovery import discover_profiles, load_profile
-from ui._lib.config_bundle import resolve_state_dir
+from ui._lib.config_bundle import resolve_profile_database, resolve_state_dir
 from ui._lib.incident_feed import get_source_and_vendor_status
 from ui._lib.profiles_manager import get_profile_metrics
 from ui._lib.reports_manager import load_run_records
@@ -95,6 +95,29 @@ async def get_telemetry(request: Request) -> JSONResponse:
                 }
             )
 
+    # Real inspection of SQLite DB, Source channel, and Analyzer status
+    target_db = resolve_profile_database(active_id)
+    if target_db and target_db.is_file():
+        try:
+            import sqlite3
+            with sqlite3.connect(f"file:{target_db.as_posix()}?mode=ro", uri=True) as conn:
+                conn.execute("SELECT 1").fetchone()
+            database_status = "Sẵn sàng"
+        except Exception:
+            database_status = "Lỗi kết nối"
+    else:
+        database_status = "Chưa kết nối"
+
+    source_chan = source_vendor.get("source_channel", "")
+    if source_chan and source_chan != "Not configured":
+        source_status = "OK"
+    else:
+        source_status = "Chưa cấu hình"
+
+    analyzer_vendor = source_vendor.get("analyzer_vendor", "codex")
+    analyzer_model = source_vendor.get("analyzer_model", "")
+    vendor_status = f"{analyzer_vendor} ({analyzer_model})" if analyzer_model else analyzer_vendor
+
     return JSONResponse(
         {
             "active_profile": active_id,
@@ -102,6 +125,9 @@ async def get_telemetry(request: Request) -> JSONResponse:
             "profiles_summary": all_profiles_summary,
             "source_and_vendor": source_vendor,
             "total_incidents": source_vendor["total_incidents"],
+            "database_status": database_status,
+            "source_status": source_status,
+            "vendor_status": vendor_status,
             "last_run": last_run,
         }
     )

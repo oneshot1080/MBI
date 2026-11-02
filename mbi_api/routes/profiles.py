@@ -31,6 +31,13 @@ def _profile_runtime_state(profile_id: str) -> str:
         return "manual-only"
     systemctl = shutil.which("systemctl")
     if not systemctl:
+        if os.environ.get("MBI_SESSION_REALTIME") == "1":
+            realtime_profiles = [
+                p.strip()
+                for p in os.environ.get("MBI_REALTIME_PROFILES", "mti").split(",")
+                if p.strip()
+            ]
+            return "active" if profile_id in realtime_profiles else "inactive"
         return "unknown"
     for unit in profile_unit_names(profile_id):
         try:
@@ -78,12 +85,11 @@ def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:
     components = _read_toml(profile_dir / "components.toml").get("components", {})
     providers = _read_toml(profile_dir / "providers.toml").get("providers", {})
     telegram = providers.get("telegram", {})
-    analyzer_vendor = components.get("analyzer", "unknown")
-    analyzer_model = (
-        providers.get(analyzer_vendor, {}).get("model")
-        or providers.get("codex", {}).get("model")
-        or providers.get("agy", {}).get("model", "unknown")
-    )
+    from mbi.composition.builtins import resolve_analyzer_metadata
+
+    meta = resolve_analyzer_metadata(components.get("analyzer", "unknown"), providers)
+    analyzer_vendor = meta["vendor"]
+    analyzer_model = meta["model"]
     runtime = _read_toml(profile_dir / "runtime.toml").get("runtime", {})
     trigger = service.get("trigger", {})
     realtime = service.get("realtime", {})

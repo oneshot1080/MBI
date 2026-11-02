@@ -11,7 +11,14 @@ import pytest
 from docx.oxml.ns import qn
 
 from ui._lib.report_generator import web_scraper
-from ui._lib.report_generator.ai_adapters import CodexCliDraftingAdapter, LocalRuleDraftingAdapter
+from ui._lib.report_generator.ai_adapters import (
+    CommandCodeCliDraftingAdapter,
+    CodexCliDraftingAdapter,
+    DraftingAdapterRegistry,
+    LocalRuleDraftingAdapter,
+    get_drafting_registry,
+    resolve_drafting_adapter,
+)
 from ui._lib.report_generator.contracts import (
     CveItem,
     MalwareReportData,
@@ -531,3 +538,110 @@ def test_render_malware_report() -> None:
         assert "45[.]131[.]66[.]106" in full_text
         assert "{{" not in full_text
         assert "{%" not in full_text
+
+
+
+def test_drafting_adapter_registry() -> None:
+    reg = DraftingAdapterRegistry()
+    fake_adapter = LocalRuleDraftingAdapter()
+    reg.register("custom", lambda: fake_adapter)
+
+    assert "custom" in reg.available_names()
+    assert reg.resolve("custom") is fake_adapter
+
+    with pytest.raises(KeyError):
+        reg.resolve("non_existent")
+
+
+def test_resolve_drafting_adapter() -> None:
+    # 1. Explicit adapter resolution
+    local = resolve_drafting_adapter(profile_id="mti", adapter_name="local_rules")
+    assert isinstance(local, LocalRuleDraftingAdapter)
+
+    # 2. Configured resolution for mti profile (configured analyzer is commandcode)
+    mti_adapter = resolve_drafting_adapter(profile_id="mti")
+    assert isinstance(mti_adapter, CommandCodeCliDraftingAdapter)
+
+
+@pytest.mark.asyncio
+async def test_commandcode_adapter_drafts_vulnerability() -> None:
+    adapter = CommandCodeCliDraftingAdapter(binary_path="cmdc")
+    article = ScrapedArticle(
+        url="https://example.com/cve-2026-33017",
+        title="Flaw in Widget",
+        raw_text="Tin tặc khai thác CVE-2026-33017 để thực thi mã từ xa. CVSS: 9.8.",
+    )
+    mock_payload = {
+        "title": "lỗ hổng thực thi mã từ xa trên Widget",
+        "products": "Widget Core",
+        "summary": "Khai thác lỗ hổng thành công, tin tặc có thể thực thi mã tùy ý trên hệ thống nạn nhân.",
+        "cve_list": [
+            {
+                "cve_id": "CVE-2026-33017",
+                "name": "thực thi mã từ xa",
+                "product": "Widget Core",
+                "cvss": "9.8",
+                "detail_paragraphs": ["Nguyên nhân gốc rễ là lỗi tràn bộ đệm heap."],
+                "attack_scenarios": ["Bước 1: Gửi gói tin giả mạo đến cổng 8080."],
+            }
+        ],
+        "conditions_list": ["Dịch vụ web đang mở."],
+        "affected_versions": [{"product": "Widget Core", "versions": ["1.0", "1.1"]}],
+        "fixed_versions": [{"product": "Widget Core", "versions": ["1.2"]}],
+        "versions_list": [],
+        "recommendations_list": ["Nâng cấp lên phiên bản 1.2."],
+        "reference_urls": ["https://example.com/cve-2026-33017"],
+    }
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_cmdc", new=AsyncMock(return_value=mock_payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0211202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert result.report_id == "MTI-0211202601"
+    assert result.title == "lỗ hổng thực thi mã từ xa trên Widget"
+    assert len(result.cve_list) == 1
+    assert result.cve_list[0].cve_id == "CVE-2026-33017"
+    assert result.cve_list[0].cvss == "9.8"
+    assert "thực thi mã" in result.summary
+
+
+@pytest.mark.asyncio
+async def test_commandcode_adapter_drafts_malware() -> None:
+    adapter = CommandCodeCliDraftingAdapter(binary_path="cmdc")
+    article = ScrapedArticle(
+        url="https://example.com/malware-analysis",
+        title="New Malware RedHook",
+        raw_text="Phân tích mã độc RedHook liên quan đến C2 198.51.100.1 và MD5 44d88612fea8a8f36de82e1278abb02f.",
+    )
+    mock_payload = {
+        "name": "chiến dịch mã độc RedHook",
+        "summary": "Mã độc nhắm mục tiêu vào các tổ chức tài chính.",
+        "region": "Việt Nam",
+        "analysis_paragraphs": ["Mã độc lây nhiễm thông qua email lừa đảo chứa tệp đính kèm độc hại."],
+        "recommendations": "Chặn IP C2 và cập nhật chữ ký EDR.",
+    }
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_run_cmdc", new=AsyncMock(return_value=mock_payload)),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.HIGH,
+            date_str="0211202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert result.name == "chiến dịch mã độc RedHook"
+    assert result.region == "Việt Nam"
+    assert "44d88612fea8a8f36de82e1278abb02f" in result.md5_list

@@ -56,6 +56,24 @@ export const api = {
   async getRealtimeStatus(): Promise<import('./types').RealtimeStatus> {
     return fetchJson<import('./types').RealtimeStatus>(`${API_BASE}/realtime/status`);
   },
+  async promoteObservation(profileId: string, messageId: number, customIncidentId?: string): Promise<{ status: string; incident_id: string; message_id: number }> {
+    return this.incidentWorkflow(profileId, 'promote', { message_id: messageId, incident_id: customIncidentId });
+  },
+  async autoPromoteHighTier(profileId: string, hours = 72): Promise<{ status: string; total_high_tier_scanned: number; promoted_count: number; promoted: any[]; errors: any[] }> {
+    return this.incidentWorkflow(profileId, 'auto-promote', { hours });
+  },
+  async dismissLegacyReviews(profileId: string, olderThanHours = 72, reason = 'Archived backlog > 72h'): Promise<{ status: string; dismissed_count: number; cutoff: string }> {
+    return this.incidentWorkflow(profileId, 'dismiss-legacy', { older_than_hours: olderThanHours, reason });
+  },
+  async getUncertainRadar(): Promise<{ active: boolean; radar: Record<string, import('./types').UncertainRadarInfo> }> {
+    return fetchJson(`${API_BASE}/realtime/uncertain-radar`);
+  },
+  async triggerUncertainRadarScan(profileId?: string): Promise<{ status: string; mode: string; profile_id: string; radar: Record<string, import('./types').UncertainRadarInfo> }> {
+    return fetchJson(`${API_BASE}/realtime/uncertain-radar/scan`, {
+      method: 'POST',
+      body: JSON.stringify({ profile_id: profileId }),
+    });
+  },
   // Profiles
   async getProfiles(): Promise<Profile[]> {
     const data = await fetchJson<{ profiles: Profile[] }>(`${API_BASE}/profiles`);

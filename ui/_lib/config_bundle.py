@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -27,6 +28,26 @@ BUNDLE_FILES: tuple[str, ...] = (
 )
 
 BUNDLE_DOCS: dict[str, dict[str, Any]] = {
+    "vulnerability_report.md": {
+        "title": "Prompt Báo cáo Lỗ hổng Bảo mật (Vulnerability Alert Prompt)",
+        "summary": "Quy định vai trò, văn phong, quy tắc biên tập và schema cấu trúc JSON khi AI tạo dự thảo báo cáo Lỗ hổng bảo mật.",
+        "parameters": [],
+    },
+    "prompts/vulnerability_report.md": {
+        "title": "Prompt Báo cáo Lỗ hổng Bảo mật (Vulnerability Alert Prompt)",
+        "summary": "Quy định vai trò, văn phong, quy tắc biên tập và schema cấu trúc JSON khi AI tạo dự thảo báo cáo Lỗ hổng bảo mật.",
+        "parameters": [],
+    },
+    "malware_report.md": {
+        "title": "Prompt Báo cáo Mã độc & Chiến dịch tấn công (Malware Alert Prompt)",
+        "summary": "Quy định vai trò, văn phong, cấu trúc phân tích chuỗi tấn công và schema cấu trúc JSON khi AI tạo dự thảo báo cáo Mã độc.",
+        "parameters": [],
+    },
+    "prompts/malware_report.md": {
+        "title": "Prompt Báo cáo Mã độc & Chiến dịch tấn công (Malware Alert Prompt)",
+        "summary": "Quy định vai trò, văn phong, cấu trúc phân tích chuỗi tấn công và schema cấu trúc JSON khi AI tạo dự thảo báo cáo Mã độc.",
+        "parameters": [],
+    },
     "rules.toml": {
         "title": "Bộ quy tắc nghiệp vụ & Phát hiện (Operational Rules & Detection)",
         "summary": "Quy tắc nghiệp vụ, danh mục thực thể theo dõi, chính sách điểm CVSS, trọng số mức ưu tiên và tiêu chí phát hiện theo từng kênh.",
@@ -193,6 +214,42 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
                 "providers.codex.model",
                 "Tên mô hình AI được chỉ định sử dụng để phân tích tin tức (ví dụ: 'gpt-5.6-luna').",
             ),
+            (
+                "providers.codex.reasoning_effort",
+                "Mức reasoning effort của Codex ('low', 'medium', 'high'); bỏ trống để dùng mặc định của Codex.",
+            ),
+            (
+                "providers.agy.binary",
+                "Đường dẫn thực thi nhị phân của Agy CLI runner (mặc định 'agy' hoặc đường dẫn cụ thể).",
+            ),
+            (
+                "providers.agy.model",
+                "Tên mô hình AI được chỉ định sử dụng cho Agy runner (ví dụ: 'gemini-3.8-flash-high', 'claude-sonnet-4-6').",
+            ),
+            (
+                "providers.agy.reasoning_effort",
+                "Mức reasoning effort của Agy ('low', 'medium', 'high', 'max'); bỏ trống để dùng mặc định của Agy.",
+            ),
+            (
+                "providers.fallback.strategy",
+                "Chiến lược xoay tua fallback: 'priority' (thử theo thứ tự ưu tiên) hoặc 'round_robin' (luân phiên).",
+            ),
+            (
+                "providers.fallback.chain",
+                "Danh sách thứ tự ưu tiên các AI runner khi phân tích (ví dụ: ['agy', 'codex', 'opencode']).",
+            ),
+            (
+                "providers.opencode.binary",
+                "Đường dẫn tới file thực thi nhị phân OpenCode CLI runner.",
+            ),
+            (
+                "providers.opencode.model",
+                "Tên mô hình AI được chỉ định sử dụng cho OpenCode (ví dụ: 'opencode/mimo-v2.5-free').",
+            ),
+            (
+                "providers.opencode.reasoning_effort",
+                "Mức reasoning effort của OpenCode ('low', 'medium', 'high'); bỏ trống để dùng mặc định.",
+            ),
         ],
     },
     "profiles/mti/rules.toml": {
@@ -304,6 +361,18 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
                 "resilience.delivery_retry_delay_seconds",
                 "Thời gian chờ (giây) giữa các lần thử lại gửi tin nhắn qua Telegram (mặc định: 2.0 giây).",
             ),
+            (
+                "resilience.catch_up_page_messages",
+                "Số lượng tin tối đa trong một trang batch khi chạy xử lý tin tồn đọng (mặc định: 100 tin).",
+            ),
+            (
+                "resilience.analysis_max_parallel_chunks",
+                "Số lượng chunk tin nhắn được phân tích song song đồng thời qua AI (mặc định: 2 luồng).",
+            ),
+            (
+                "resilience.max_catch_up_messages",
+                "Giới hạn tối đa tổng số tin tồn đọng được phép bắt kịp trong một lần chạy (mặc định: 2000 tin).",
+            ),
         ],
     },
     "retention.toml": {
@@ -363,6 +432,31 @@ CONFIG_FIELD_SCHEMA: dict[str, dict[str, Any]] = {
     "components.report_store": {"control_type": "select", "options": [], "required": True, "label": "Kho báo cáo"},
     "pipeline.messages_per_batch": {"control_type": "integer", "required": True, "label": "Số tin mỗi batch"},
     "pipeline.max_characters": {"control_type": "integer", "required": True, "label": "Số ký tự tối đa"},
+    "pipeline.emit_batch_report": {"control_type": "boolean", "required": False, "label": "Xuất báo cáo theo từng batch"},
+    "providers.codex.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high"], "required": False, "label": "Mức suy luận Codex"},
+    "providers.agy.binary": {"control_type": "string", "required": False, "label": "Đường dẫn Agy CLI"},
+    "providers.agy.model": {"control_type": "string", "required": False, "label": "Mô hình Agy"},
+    "providers.agy.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high", "max"], "required": False, "label": "Mức suy luận Agy"},
+    "providers.fallback.strategy": {"control_type": "select", "options": ["priority", "round_robin"], "required": True, "label": "Chiến lược xoay tua"},
+    "providers.fallback.chain": {"control_type": "string_list", "required": True, "label": "Chuỗi xoay tua (Fallback Chain)"},
+    "providers.opencode.binary": {"control_type": "string", "required": False, "label": "Đường dẫn OpenCode CLI"},
+    "providers.opencode.model": {"control_type": "string", "required": False, "label": "Mô hình OpenCode"},
+    "providers.opencode.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high"], "required": False, "label": "Mức suy luận OpenCode"},
+    "resilience.codex_timeout_seconds": {"control_type": "integer", "required": True, "label": "Thời gian chờ AI (giây)"},
+    "resilience.codex_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử lại AI tối đa"},
+    "resilience.delivery_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử gửi tối đa"},
+    "resilience.delivery_retry_delay_seconds": {"control_type": "number", "required": True, "label": "Độ trễ thử lại gửi (giây)"},
+    "resilience.catch_up_page_messages": {"control_type": "integer", "required": True, "label": "Số tin mỗi trang catch-up"},
+    "resilience.analysis_max_parallel_chunks": {"control_type": "integer", "required": True, "label": "Số luồng phân tích song song"},
+    "resilience.max_catch_up_messages": {"control_type": "integer", "required": True, "label": "Giới hạn tối đa tin catch-up"},
+    "incidents.mode": {"control_type": "select", "options": ["enforce", "shadow", "disabled"], "required": True, "label": "Chế độ quản lý sự cố"},
+    "incidents.identity_threshold": {"control_type": "number", "required": True, "label": "Ngưỡng định danh sự cố"},
+    "incidents.duplicate_threshold": {"control_type": "number", "required": True, "label": "Ngưỡng tin trùng lặp"},
+    "incidents.summary.enabled": {"control_type": "boolean", "required": False, "label": "Bật tổng hợp sự cố"},
+    "incidents.summary.daily_at": {"control_type": "time", "required": False, "label": "Giờ tổng hợp sự cố"},
+    "incidents.summary.destination": {"control_type": "select", "options": ["admin_console", "destination_chat"], "required": False, "label": "Kênh nhận tổng hợp"},
+    "retention.report_days": {"control_type": "integer", "required": True, "label": "Số ngày lưu trữ báo cáo"},
+    "rules.numeric_ranges.cvss_min": {"control_type": "number_list", "required": False, "label": "Khoảng điểm CVSS"},
 }
 
 
@@ -472,6 +566,8 @@ def _inferred_control(value: Any, value_type: str) -> str:
     if value_type == "float":
         return "number"
     if value_type == "list":
+        if isinstance(value, list) and value and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value):
+            return "number_list"
         return "string_list"
     return "string"
 
@@ -758,7 +854,7 @@ def declared_members(config_path: Path) -> tuple[str, ...]:
     approved: list[str] = []
     for item in includes:
         base_name = Path(item).name
-        if item in BUNDLE_FILES or base_name in BUNDLE_FILES:
+        if item in BUNDLE_FILES or base_name in BUNDLE_FILES or item.startswith("profiles/"):
             approved.append(item)
     return tuple(approved)
 
@@ -819,6 +915,7 @@ def resolve_profile_database(
     sdir_override = state_dir or (Path(raw_sdir.strip()) if raw_sdir and raw_sdir.strip() else None)
     if sdir_override is not None:
         local_candidates = [
+            sdir_override / profile_id / "state.sqlite",
             sdir_override / profile_id / f"{profile_id}-state.sqlite",
             sdir_override / f"{profile_id}-state.sqlite",
             sdir_override / profile_id / "mti-state.sqlite",
@@ -839,28 +936,26 @@ def resolve_profile_database(
             try:
                 data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
                 db_val = data.get("runtime", {}).get("database")
-                if db_val and Path(db_val).is_file():
-                    return Path(db_val)
+                if db_val:
+                    candidate_p = Path(db_val) if Path(db_val).is_absolute() else (Path.cwd() / db_val).resolve()
+                    if candidate_p.is_file():
+                        return candidate_p
             except Exception:
                 pass
 
     # 2. Check candidate paths on disk
     sdir = state_dir or resolve_state_dir("", env)
     candidates = [
-        Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/{profile_id}/mti-state.sqlite"),
-        Path("/var/lib/mti-state.sqlite") if profile_id == "mti" else None,
-        Path("/var/lib/mti/mti-state.sqlite") if profile_id == "mti" else None,
-        Path(f"/var/lib/mbi/{profile_id}/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/mbi/{profile_id}-state.sqlite"),
-        Path("/var/lib/mbi/mti-state.sqlite") if profile_id == "mti" else None,
+        sdir / profile_id / "state.sqlite",
         sdir / profile_id / f"{profile_id}-state.sqlite",
         sdir / f"{profile_id}-state.sqlite",
         sdir / profile_id / "mti-state.sqlite",
         sdir / "mti-state.sqlite" if profile_id == "mti" else None,
+        Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"),
+        Path(f"/var/lib/{profile_id}-state.sqlite"),
+        Path(f"/var/lib/mbi/{profile_id}/{profile_id}-state.sqlite"),
+        Path(f"/var/lib/mbi/{profile_id}-state.sqlite"),
         Path(f"/var/lib/mti-digest/{profile_id}/mti-state.sqlite"),
-        Path("/var/lib/mti-digest/mti-state.sqlite") if profile_id == "mti" else None,
     ]
     for c in candidates:
         if c and c.is_file():
@@ -882,6 +977,7 @@ def resolve_profile_reports_dir(
     sdir_override = state_dir or (Path(env["MBI_STATE_DIR"]) if env.get("MBI_STATE_DIR") else None)
     if sdir_override is not None:
         local_candidates = [
+            sdir_override / profile_id / "state.sqlite",
             sdir_override / profile_id / f"{profile_id}-state.sqlite",
             sdir_override / f"{profile_id}-state.sqlite",
             sdir_override / profile_id / "mti-state.sqlite",
@@ -924,7 +1020,11 @@ def resolve_profile_reports_dir(
 
 
 def summarize_config(config_path: Path, environ: Mapping[str, str]) -> dict[str, str]:
-    """Load the typed production config and return display-safe summary."""
+    """Load the typed production config and return display-safe summary.
+
+    .. deprecated::
+        Legacy helper for single-profile config bundles. Use profile-based runtime loaders instead.
+    """
     from mbi.configuration.loader import load_production_config
 
     config = load_production_config(config_path, environ)

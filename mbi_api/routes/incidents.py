@@ -76,7 +76,7 @@ def _resolve_profile_database(profile_id: str) -> Path | None:
             parsed = tomllib.loads(runtime_toml.read_text(encoding="utf-8"))
             db_val = parsed.get("runtime", {}).get("database")
             if db_val:
-                db_path = Path(db_val)
+                db_path = Path(db_val) if Path(db_val).is_absolute() else (Path.cwd() / db_val).resolve()
                 if db_path.is_file():
                     return db_path
                 return None
@@ -86,6 +86,7 @@ def _resolve_profile_database(profile_id: str) -> Path | None:
     # Fallback to local and system state directories
     state_dir = resolve_state_dir("", os.environ)
     candidates = [
+        state_dir / profile_id / "state.sqlite",
         state_dir / profile_id / f"{profile_id}-state.sqlite",
         state_dir / f"{profile_id}-state.sqlite",
         Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"),
@@ -103,7 +104,7 @@ def _resolve_profile_database(profile_id: str) -> Path | None:
 
 
 def _sql_incident_page(
-    db_path, profile_id, sort, after, severity_filter, from_time, to_time, unread
+    db_path, profile_id, sort, after, severity_filter, from_time, to_time, unread, search_query=None
 ):
     from mbi.adapters.state.incident_query import select_incident_page
     from ui._lib.incident_feed import _current_rule_metadata
@@ -119,6 +120,7 @@ def _sql_incident_page(
             from_time=from_time.isoformat() if from_time else None,
             to_time=to_time.isoformat() if to_time else None,
             current_priorities=_current_rule_metadata(profile_id),
+            search=search_query or None,
         )
         cards = load_incident_cards(
             database_path=db_path,
@@ -285,7 +287,7 @@ async def list_incidents(request: Request) -> JSONResponse:
 
     db_path = _resolve_profile_database(profile_id)
 
-    if db_path and not search_query:
+    if db_path:
         return _sql_incident_page(
             db_path,
             profile_id,
@@ -295,6 +297,7 @@ async def list_incidents(request: Request) -> JSONResponse:
             from_time,
             to_time,
             request.query_params.get("unread") in {"true", "1"},
+            search_query=search_query,
         )
 
     return _legacy_incident_page(
@@ -445,23 +448,63 @@ async def incident_workflow(request: Request) -> JSONResponse:
             raise ValueError("JSON body must be an object")
         path = request.url.path
         if path.endswith("/review"):
+            hours_param = request.query_params.get("hours")
+            hours_val = int(hours_param) if hours_param and hours_param.isdigit() else None
             result = await run_in_threadpool(
                 workflow.list_review_queue,
                 db,
                 limit=int(request.query_params.get("limit", 25)),
                 after=int(request.query_params.get("cursor", 0)),
                 reason=request.query_params.get("reason"),
+                order=request.query_params.get("order", "desc"),
+                tier=request.query_params.get("tier"),
+                hours=hours_val,
             )
         elif "/review/" in path:
+            mid_val = int(request.path_params["message_id"])
             result = await run_in_threadpool(
                 workflow.review_observation,
                 db,
-                int(request.path_params["message_id"]),
+                mid_val,
                 action=payload.get("action"),
                 reason=payload.get("reason"),
                 version=payload.get("version"),
                 incident_id=payload.get("incident_id"),
             )
+            pid = request.path_params.get("profile_id", "mti")
+            manager = getattr(request.app.state, "realtime_manager", None)
+            if manager is not None:
+                manager.remove_candidate_from_radar(pid, mid_val)
+                manager.refresh_uncertain_radar(pid)
+        elif path.endswith("/auto-promote"):
+            from mbi.adapters.state.incident_management import auto_promote_high_tier_observations
+            hours_val = int(payload.get("hours", 72)) if payload else 72
+            result = await run_in_threadpool(auto_promote_high_tier_observations, db, hours=hours_val)
+            pid = request.path_params.get("profile_id", "mti")
+            manager = getattr(request.app.state, "realtime_manager", None)
+            if manager is not None:
+                manager.refresh_uncertain_radar(pid)
+        elif path.endswith("/dismiss-legacy"):
+            from mbi.adapters.state.incident_management import dismiss_legacy_observations
+            older_hours = int(payload.get("older_than_hours", 72)) if payload else 72
+            dismiss_reason = str(payload.get("reason", "Archived backlog > 72h")) if payload else "Archived backlog > 72h"
+            result = await run_in_threadpool(dismiss_legacy_observations, db, older_than_hours=older_hours, reason=dismiss_reason)
+            pid = request.path_params.get("profile_id", "mti")
+            manager = getattr(request.app.state, "realtime_manager", None)
+            if manager is not None:
+                manager.refresh_uncertain_radar(pid)
+        elif path.endswith("/promote"):
+            from mbi.adapters.state.incident_management import promote_observation
+            if "message_id" not in payload:
+                return JSONResponse({"error": "message_id is required"}, status_code=400)
+            mid = int(payload["message_id"])
+            inc_id = payload.get("incident_id")
+            result = await run_in_threadpool(promote_observation, db, mid, custom_incident_id=inc_id)
+            pid = request.path_params.get("profile_id", "mti")
+            manager = getattr(request.app.state, "realtime_manager", None)
+            if manager is not None:
+                manager.remove_candidate_from_radar(pid, mid)
+                manager.refresh_uncertain_radar(pid)
         elif path.endswith("/preview"):
             kind = "merge" if "/merge/" in path else "split"
             result = await run_in_threadpool(workflow.preview_operation, db, kind, payload)

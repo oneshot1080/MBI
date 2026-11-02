@@ -72,7 +72,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             )}
             {systemdUnit && (
               <div className="flex justify-between">
-                <span className="text-slate-400">Systemd Unit:</span>
+                <span className="text-slate-400">Tiến trình / Dịch vụ:</span>
                 <span className="text-amber-400">{systemdUnit}</span>
               </div>
             )}

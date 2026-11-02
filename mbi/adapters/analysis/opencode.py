@@ -145,6 +145,7 @@ class OpencodeCliAnalyzer:
         artifacts: Path,
         expected_ids: set[int],
     ) -> JsonObject:
+        artifacts = artifacts.resolve()
         is_local_windows = is_windows_local_artifact(artifacts, os.environ, self._platform)
         if self._platform == "nt" and not is_local_windows:
             raise AnalysisError("OpenCode runner requires POSIX permission enforcement")
@@ -175,13 +176,13 @@ class OpencodeCliAnalyzer:
             "-m",
             self._model,
             "--dir",
-            str(artifacts),
+            str(artifacts.resolve()),
             "-f",
-            str(input_path),
+            str(input_path.resolve()),
             "-f",
-            str(rules_path),
+            str(rules_path.resolve()),
             "-f",
-            str(schema_path),
+            str(schema_path.resolve()),
             f"{prompt}\n\nRead input data from input.json, rules from rules.json and the required output shape from output.schema.json. The same files are attached to this message. Output ONLY the raw JSON object, no markdown fences, no commentary.",
         )
         try:

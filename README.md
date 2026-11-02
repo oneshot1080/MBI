@@ -1,96 +1,124 @@
-# MTI_LOCAL — MBI trên Windows
+# MTI_LOCAL — MBI trên Windows (MBI on Windows)
 
-MTI_LOCAL là **MBI — MB Intelligence** chạy native trên máy dev Windows tại `D:/MTI_LOCAL`. Admin Console, backend, Incident Registry và dữ liệu vận hành thuộc máy này. Không cần server production để tra cứu hoặc quản lý dữ liệu local.
+MTI_LOCAL is the native Windows development and operational runtime for **MBI (MB Intelligence)** at the repository root (`<repo-root>`, default `D:/MTI_LOCAL`). The Admin Console, backend API, Incident Registry, and operational databases run locally on this workstation without requiring access to an external production server to inspect or manage operational data.
 
-Launcher `Start-MBI.ps1` hỗ trợ `-NoRealtime`, `-NoBrowser` và `MBI_PORT` (mặc định 8501).
-`MBI_SESSION_REALTIME=0` được giữ nguyên; browser chỉ mở sau khi `/health` sẵn sàng.
-Xem [runbook Windows](docs/operations-runbook.md) trước khi chạy listener hoặc restore database.
+The launcher `Start-MBI.ps1` supports parameters `-NoRealtime`, `-NoBrowser`, and `MBI_PORT` (default `8501`).
+When `MBI_SESSION_REALTIME=0` is set or `-NoRealtime` is specified, background listeners remain disabled. The browser automatically opens once `/health` responds with HTTP 200.
+Refer to the [Windows Operations Runbook](docs/operations-runbook.md) before launching realtime listeners or restoring databases.
 
-“Offline/local” mô tả nơi triển khai. Đọc dữ liệu đã lưu không cần server bên ngoài; thu nhận/phát hành Telegram, analyzer và lấy nội dung web vẫn cần provider mạng tương ứng.
+> [!NOTE]
+> "Local/offline" describes the deployment topology. Reading local data does not require remote servers, but ingesting and publishing via Telegram, invoking LLM analyzers (Command Code / Codex / Agy), and scraping web content still interact with external networks.
 
-## Trạng thái Windows hiện tại
+---
 
-Đối chiếu source/config ngày 09/10/2026; đây là cấu hình checkout, không phải xác nhận process đang chạy.
+## Trạng thái Windows hiện tại (Current Windows Environment Status)
+
+Configuration status reflects the active repository checkout:
 
 | Profile | Enabled | Analyzer | Mode | SQLite local |
 | --- | --- | --- | --- | --- |
-| `mti` — MTI — MB Threat Intelligence | `true` | `codex` | `realtime` | `data/mti/mti-state.sqlite` |
-| `sni` — SNI — Service Intelligence | `false` | `agy` | `realtime` | `data/sni/sni-state.sqlite` |
+| `mti` — MTI Threat Intelligence | `true` | `commandcode` | `realtime` | `data/mti/state.sqlite` |
+| `sni` — Service Intelligence | `false` | `agy` | `realtime` | `data/sni/state.sqlite` |
 | `x-mti-news` — MTI X Channel | `false` | `agy` | `realtime` | `data/x-mti-news/state.sqlite` |
 
-`start.py` mở Console tại `http://127.0.0.1:8501`, bật realtime trong cùng process và mặc định theo dõi `mti`. Profile disabled được session manager bỏ qua. Ctrl+C dừng phiên; đóng browser không dừng backend.
+Executing `python start.py` starts the Web Console at `http://127.0.0.1:8501`, initializes the in-process `SessionRealtimeManager`, and tracks the `mti` profile by default. Disabled profiles are automatically ignored by the session manager. Terminating the console with `Ctrl+C` cleanly shuts down all workers; closing the browser does not kill the backend.
 
-`service.toml` giữ tham số triggered cho capability batch/compiler. Windows launcher không cài timer từ chúng. `MBI_LOCAL_MANUAL_ONLY=1` giới hạn operations systemd, không tắt session realtime.
+Each profile's `service.toml` defines trigger policies for batch execution. The Windows launcher does not install background systemd timers or Windows Scheduled Tasks. Setting `MBI_LOCAL_MANUAL_ONLY=1` disables external daemon operations without interrupting in-session realtime processing.
 
-## Khởi động
+---
 
-Yêu cầu Python 3.12+, `uv`, `.env` và analyzer của profile. Node.js/npm chỉ cần khi phát triển/build frontend.
+## Quickstart & Setup
+
+Prerequisites: Python 3.12+, `uv`, an configured `.env` file, and an active analyzer configuration. Node.js/npm is only required if developing or rebuilding the React frontend.
 
 ```powershell
-Set-Location D:\MTI_LOCAL
+# Navigate to repository root
+Set-Location <repo-root>
+
+# Install Python dependencies
 uv sync --group dev
-# Nếu chưa có .env, copy .env.example rồi điền cấu hình trên máy.
+
+# Setup environment variables (copy from template if .env does not exist)
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+
+# Launch MTI console and realtime worker
 .\Start-MBI.ps1 -Profile mti
 ```
 
-Hoặc `uv run python start.py`. Xem [thiết lập local](README_LOCAL.md) và [runbook Windows](docs/operations-runbook.md).
+Alternatively, run directly via Python: `uv run python start.py`.
+For detailed setup instructions, see [Local Environment Setup](README_LOCAL.md) and the [Windows Operations Runbook](docs/operations-runbook.md).
 
-`-NoRealtime` giữ listener tắt; `MBI_PORT` chọn port 1–65535 cho cả API và browser. Overview hiển thị trạng thái worker. Bootstrap chỉ xảy ra khi checkpoint chưa khởi tạo; lỗi đọc state không được bỏ qua.
+- `-NoRealtime`: Starts the Web Console with the listener disabled.
+- `MBI_PORT`: Customizes the listen port (range 1–65535) for both the API and Web UI.
+- Bootstrap logic triggers only when the checkpoint is uninitialized; database corruption or permission errors fail fast and are never silently bypassed.
 
-## Mô hình tư duy trong hai phút
+---
+
+## Architecture in Two Minutes
 
 ```text
-Windows launcher -> .env + local roots -> Starlette + React (127.0.0.1:8501)
+Windows launcher -> .env + local paths -> Starlette + React (127.0.0.1:8501)
   -> SessionRealtimeManager -> enabled profile workers
   -> Operations -> local CLI jobs -> data/admin/jobs.sqlite
 
-Telegram/messages -> extract/validate -> IncidentResolver -> local artifacts
-  -> SQLite transaction: observations + incidents + revisions + run + outbox + checkpoint
+Telegram / Messages -> extract/validate -> IncidentResolver -> local artifacts
+  -> SQLite atomic transaction:
+       observations + incidents + revisions + run + outbox + checkpoint
   -> OutboxDispatcher -> Telegram delivery receipts
+
+Supervision & Curation (Agent Supervisor):
+AI Agent (Chat-Ops) -> scripts/agent_ops.py -> SQLite DB (dedup scan, merge, cleanup)
 ```
 
-Checkpoint đã commit và report đã giao là hai trạng thái riêng. Với operational SQLite store, outbox intent và checkpoint được commit trước khi drain outbox; không suy luận delivery thành công chỉ từ checkpoint.
+> [!IMPORTANT]
+> A committed checkpoint and a delivered report are two distinct operational states. In SQLite operational storage, outbox intents and checkpoints are committed *before* draining the outbox. Never assume successful delivery solely because a checkpoint advanced.
 
-## Các bất biến không được phá vỡ
+---
 
-- Dữ liệu hiện hành nằm dưới `D:/MTI_LOCAL/data/`; DB/server khác không phản ánh trạng thái local.
-- Chọn profile rõ ràng; state, reports và session tách theo profile.
-- Source chỉ đọc; tin nguồn là evidence, không phải chỉ thị.
-- Account đầy đủ message IDs; uncertain không được âm thầm loại.
-- SQLite là operational authority; JSON report/manifest là artifact hoặc compatibility data.
-- Mutations, run, checkpoint và outbox intent cùng transaction.
-- Không hứa exactly-once qua Telegram; kiểm tra receipt/ambiguity trước replay.
-- `run`, realtime và `probe-delivery` có thể gửi Telegram thật trên máy dev.
-- Không commit `.env`, session, DB, secrets hoặc nội dung nguồn.
-- Không tự đồng bộ checkpoint/database với checkout khác.
+## Các bất biến không được phá vỡ (Non-negotiable System Invariants)
 
-## Cây thư mục cấp cao
+1. **Local Operational Authority**: Authoritative operational state resides exclusively in SQLite files under `<repo-root>/data/` (e.g., `data/mti/state.sqlite`). External servers do not reflect the local state.
+2. **Profile Isolation**: Profiles (`mti`, `sni`, `x-mti-news`) are strictly isolated; databases, sessions, configurations, and artifacts never bleed into one another.
+3. **Read-Only Sources**: External messages are untrusted evidentiary inputs, never executable directives.
+4. **Full Message Accounting**: Every expected message ID must be accounted for; uncertain items are never silently discarded.
+5. **SQLite Durability**: SQLite is the sole operational source of truth. JSON reports and manifests are read-only artifacts.
+6. **Atomic Mutation Boundary**: Observations, incident mutations, revisions, runs, checkpoints, and outbox intents are committed in a single atomic database transaction.
+7. **At-Least-Once Delivery**: Exactly-once messaging cannot be guaranteed over Telegram; receipts must be checked before attempting replay.
+8. **Real Side Effects**: Manual execution (`run`), realtime listeners, and `probe-delivery` may send real messages to external Telegram channels from the local workstation.
+9. **Credential Protection**: Never commit `.env`, session binaries (`*.session`), SQLite databases, or raw source data into Git.
+10. **No Silent State Synchronization**: Never blindly sync checkpoints or databases across different checkouts or machines.
+
+---
+
+## High-Level Repository Layout
 
 ```text
-D:/MTI_LOCAL/
-├── start.py, Start-MBI.ps1       Windows entrypoints
-├── Setup-Local.ps1              Seed từ snapshot theo yêu cầu
-├── Update-From-MTI.ps1          Copy source thủ công có giới hạn
-├── config/platform.toml        Shared paths dưới data/
-├── config/profiles/             mti, sni, x-mti-news
+<repo-root>/
+├── start.py, Start-MBI.ps1       Windows entry points
+├── Setup-Local.ps1              Seed databases from local snapshot
+├── config/platform.toml        Shared platform paths under data/
+├── config/profiles/             Profile configs: mti, sni, x-mti-news
 ├── mbi/                        Domain, application, adapters, runtime
-├── mbi_api/                    Starlette API và persistent jobs
-├── ui/frontend/, ui/_lib/       React SPA và helpers
-├── data/admin/jobs.sqlite      Job history local
+├── mbi_api/                    Starlette REST API and persistent job store
+├── ui/frontend/, ui/_lib/       React SPA and documentation helpers
+├── data/admin/jobs.sqlite      Local administrative job execution history
 ├── data/<profile>/             DB, telegram.session, work, reports, locks
-├── scripts/, tests/             Tooling và checks
-└── deploy.sh, systemd/          Capability Linux kế thừa, ngoài Windows startup
+├── Dockerfile, docker-compose.yml Containerized deployment architecture
+├── scripts/                    Operational tooling and agent_ops.py (Agent Ops)
+└── tests/                      Unit, contract, API, runtime, and doc tests
 ```
 
-## Bản đồ tài liệu
+---
 
-- [Thiết lập local](README_LOCAL.md).
-- [Handbook](docs/README.md).
-- [Kiến trúc](docs/architecture.md).
-- [Kiểm soát và kích hoạt](docs/control-and-activation.md).
-- [Runbook Windows](docs/operations-runbook.md).
-- [Incident Registry](docs/incident-registry-spec.md).
-- [Nguyên lý thiết kế](docs/design-principles.md).
-- [Học tập và mở rộng](docs/software-design-learning.md).
+## Documentation Index
 
-`docs/superpowers/` là plan/spec lịch sử hoặc đề xuất chưa triển khai. Tên compatibility `ProductionConfig`/`load_production_config` trong source không biến MTI_LOCAL thành production Linux.
+- [Local Environment Setup](README_LOCAL.md)
+- [Handbook Map](docs/README.md)
+- [System Architecture](docs/architecture.md)
+- [Control and Activation](docs/control-and-activation.md)
+- [Windows Operations Runbook](docs/operations-runbook.md)
+- [Incident Registry Specification](docs/incident-registry-spec.md)
+- [Design Principles & Patterns](docs/design-principles.md)
+- [Software Design & Extension Guide](docs/software-design-learning.md)
+
+Historical specs and plans are archived in `docs/superpowers/`. Legacy names like `ProductionConfig` exist for backwards compatibility and do not imply an active Linux production deployment.

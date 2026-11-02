@@ -1,0 +1,43 @@
+services:
+  mti-platform:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mti-platform
+    restart: unless-stopped
+    ports:
+      - "${MBI_PORT:-8501}:8501"
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
+      - MBI_HOST=0.0.0.0
+      - MBI_PORT=8501
+      - MBI_SESSION_REALTIME=1
+      - MBI_REALTIME_PROFILES=mti
+      - MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS=${MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS:-1800}
+      - MTI_CODEX_BIN=${MTI_CODEX_BIN:-codex}
+      - MTI_AGY_BIN=${MTI_AGY_BIN:-agy}
+      - MTI_OPENCODE_BIN=${MTI_OPENCODE_BIN:-opencode}
+      - MTI_SOURCE_SESSION=/app/data/mti/telegram.session
+      # Command Code REST API / LLM Keys
+      - COMMAND_CODE_API_KEY=${COMMAND_CODE_API_KEY:-${COMMANDCODE_API_KEY:-}}
+      - COMMANDCODE_API_KEY=${COMMANDCODE_API_KEY:-${COMMAND_CODE_API_KEY:-}}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # Telegram Provider Credentials
+      - MTI_API_ID=${MTI_API_ID:-}
+      - MTI_API_HASH=${MTI_API_HASH:-}
+      - MTI_SOURCE_CHANNEL=${MTI_SOURCE_CHANNEL:-}
+      - MTI_BOT_TOKEN=${MTI_BOT_TOKEN:-}
+      - MTI_DESTINATION_CHAT=${MTI_DESTINATION_CHAT:-}
+    volumes:
+      # Persistent host mounts for operational databases, sessions, and configuration bundles
+      - ./.env:/app/.env:ro
+      - ./data:/app/data
+      - ./secrets:/app/secrets
+      - ./config/profiles:/app/config/profiles
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

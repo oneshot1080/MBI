@@ -11,6 +11,7 @@ import {
   ArrowRight,
   ShieldCheck,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { Profile, RealtimeStatus, TelemetryData } from '../types';
 import { ActiveTab } from '../components/Sidebar';
@@ -54,6 +55,69 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const metrics = telemetry?.profile_metrics || {};
   const [realtime, setRealtime] = useState<RealtimeStatus | null>(null);
   const [connectionError, setConnectionError] = useState(false);
+  const [promotingId, setPromotingId] = useState<number | null>(null);
+  const [promoteMessage, setPromoteMessage] = useState<string | null>(null);
+  const [scanningRadar, setScanningRadar] = useState(false);
+
+  const handleManualRadarScan = async () => {
+    if (!profile || scanningRadar) return;
+    setScanningRadar(true);
+    setPromoteMessage(null);
+    try {
+      const res = await api.triggerUncertainRadarScan(profile.id);
+      if (res.radar) {
+        setRealtime(prev => prev ? {
+          ...prev,
+          uncertain_radar: {
+            ...prev.uncertain_radar,
+            ...res.radar,
+          }
+        } : prev);
+      }
+    } catch (err: any) {
+      alert(`Lỗi khi quét radar: ${err?.message || err}`);
+    } finally {
+      setScanningRadar(false);
+    }
+  };
+
+  const handlePromoteCandidate = async (messageId: number) => {
+    if (!profile) return;
+    const confirmPromote = window.confirm(`Xác nhận chuyển Observation #${messageId} thành Sự cố (Incident) chính thức?`);
+    if (!confirmPromote) return;
+    setPromotingId(messageId);
+    setPromoteMessage(null);
+    try {
+      const res = await api.promoteObservation(profile.id, messageId);
+      setPromoteMessage(`Đã chuyển #${messageId} thành sự cố ${res.incident_id} thành công!`);
+      // Optimistically remove from radar state immediately
+      setRealtime(prev => {
+        if (!prev || !prev.uncertain_radar || !profile) return prev;
+        const profileRadar = prev.uncertain_radar[profile.id];
+        if (!profileRadar) return prev;
+        const remaining = profileRadar.candidates.filter(c => c.message_id !== messageId);
+        const highCount = remaining.filter(c => c.tier === 'HIGH').length;
+        return {
+          ...prev,
+          uncertain_radar: {
+            ...prev.uncertain_radar,
+            [profile.id]: {
+              ...profileRadar,
+              candidates_count: remaining.length,
+              high_tier_count: highCount,
+              candidates: remaining,
+            }
+          }
+        };
+      });
+      const status = await api.getRealtimeStatus();
+      setRealtime(status);
+    } catch (err: any) {
+      alert(`Lỗi chuyển sự cố: ${err?.message || err}`);
+    } finally {
+      setPromotingId(null);
+    }
+  };
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -70,16 +134,125 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <section aria-label="Trạng thái realtime" aria-live="polite" className="rounded-xl border border-slate-700 p-4 text-sm text-slate-200 space-y-2">
-        <h2 className="font-semibold">Realtime trong phiên Windows</h2>
-        {connectionError ? <p role="alert">Mất kết nối API; trạng thái worker chưa xác định.</p> :
-          !realtime ? <p>Đang kiểm tra…</p> : !realtime.active ? <p>API đang hoạt động · Realtime tắt</p> :
-          Object.entries(realtime.workers).map(([id, worker]) => <div key={id}>
-            <span className="font-mono">{id}</span>: {worker.status} · {REASON_LABELS[worker.reason] ?? worker.reason}
-            {worker.retry_at && <span> · Thử lại: {new Date(worker.retry_at).toLocaleString()}</span>}
-            {worker.error && <p className="text-amber-300 break-words">{worker.error}</p>}
-          </div>)}
-      </section>
+      {/* Realtime Listener & Uncertain Radar Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section aria-label="Trạng thái realtime" aria-live="polite" className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 text-sm text-slate-200 space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold flex items-center gap-2">
+              <Radio className="w-4 h-4 text-sky-400 animate-pulse" />
+              Realtime trong phiên Windows
+            </h2>
+            <span className="text-xs font-mono text-slate-400">Daemon Active</span>
+          </div>
+          {connectionError ? <p role="alert" className="text-amber-400">Mất kết nối API; trạng thái worker chưa xác định.</p> :
+            !realtime ? <p className="text-slate-400">Đang kiểm tra…</p> : !realtime.active ? <p className="text-slate-400">API đang hoạt động · Realtime tắt</p> :
+            Object.entries(realtime.workers).map(([id, worker]) => (
+              <div key={id} className="bg-slate-800/60 rounded-lg p-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono font-medium text-sky-300">{id}</span>
+                  <span className={`text-xs px-2 py-0.5 rounded-full ${worker.status === 'running' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-amber-950 text-amber-400 border border-amber-800'}`}>
+                    {worker.status} · {REASON_LABELS[worker.reason] ?? worker.reason}
+                  </span>
+                </div>
+                {worker.retry_at && <span className="text-xs text-slate-400">Thử lại: {new Date(worker.retry_at).toLocaleString()}</span>}
+                {worker.error && <p className="text-amber-300 text-xs break-words">{worker.error}</p>}
+              </div>
+            ))}
+        </section>
+
+        {/* Uncertain Radar Card */}
+        {(() => {
+          const activeRadar = profile && realtime?.uncertain_radar ? realtime.uncertain_radar[profile.id] : null;
+          const isPeriodic = Boolean(activeRadar?.next_run_at);
+          return (
+            <section aria-label="Radar rà soát tin nghi ngờ" className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 text-sm text-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-amber-400" />
+                  Uncertain Radar {isPeriodic ? '(Tự động định kỳ)' : '— Thủ công (On-Demand)'}
+                </h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleManualRadarScan}
+                    disabled={scanningRadar}
+                    title="Quét ngay các tin nghi ngờ (Uncertain) từ CSDL local (0% tốn mạng)"
+                    className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-600 rounded text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${scanningRadar ? 'animate-spin' : ''}`} />
+                    {scanningRadar ? 'Đang quét…' : 'Quét thủ công'}
+                  </button>
+                  {activeRadar && (
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-mono ${
+                      activeRadar.high_tier_count > 0
+                        ? 'bg-red-950 text-red-300 border border-red-700 animate-pulse'
+                        : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                    }`}>
+                      {activeRadar.high_tier_count > 0 ? `${activeRadar.high_tier_count} tin HIGH cần duyệt` : 'Không có tin sót'}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {!activeRadar ? (
+                <div className="py-2 text-xs text-slate-400">
+                  Chế độ thủ công đang bật (0% dung lượng mạng). Bấm &quot;Quét thủ công&quot; ở trên để rà soát tin nghi ngờ từ CSDL local.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>Quét gần nhất: {activeRadar.last_run_at ? new Date(activeRadar.last_run_at).toLocaleTimeString() : 'N/A'}</span>
+                    <span>
+                      {isPeriodic
+                        ? `Lần tới: ${new Date(activeRadar.next_run_at!).toLocaleTimeString()}`
+                        : 'Chế độ: Thủ công (0% mạng)'}
+                    </span>
+                  </div>
+                  {promoteMessage && (
+                    <div className="p-2 bg-emerald-950/80 border border-emerald-700 rounded text-xs text-emerald-300">
+                      {promoteMessage}
+                    </div>
+                  )}
+                  {activeRadar.candidates.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">Không phát hiện tin nghi ngờ chứa định danh an ninh nào trong 72 giờ qua.</p>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {activeRadar.candidates.slice(0, 3).map((c) => (
+                        <div key={c.message_id} className="p-2 bg-slate-800/80 border border-slate-700 rounded text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 font-mono">
+                              <span className="text-sky-300 font-semibold">#{c.message_id}</span>
+                              <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                c.tier === 'HIGH' ? 'bg-red-900/80 text-red-200 border border-red-600' : 'bg-sky-900/80 text-sky-200'
+                              }`}>
+                                {c.tier}
+                              </span>
+                            </div>
+                            <button
+                              disabled={promotingId === c.message_id}
+                              onClick={() => handlePromoteCandidate(c.message_id)}
+                              className="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white rounded text-[11px] font-medium transition-colors cursor-pointer"
+                            >
+                              {promotingId === c.message_id ? 'Đang duyệt…' : 'Duyệt thành Incident'}
+                            </button>
+                          </div>
+                          <p className="text-slate-300 line-clamp-2">{c.summary}</p>
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span>{c.identifiers.length > 0 ? c.identifiers.join(', ') : c.products.join(', ')}</span>
+                            {c.canonical_url && (
+                              <a href={c.canonical_url} target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:underline flex items-center gap-1">
+                                Xem nguồn <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
+      </div>
       {telemetry?.last_run && (
         <section aria-label="Telemetry lần chạy gần nhất" className="rounded-xl border border-slate-700 p-4 text-sm text-slate-200 space-y-2">
           <h2 className="font-semibold">Lần chạy gần nhất</h2>
@@ -88,7 +261,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono text-slate-300">
             <div>
-              Codex: {telemetry.last_run.telemetry?.codex_invocations ?? 0} lần
+              Lượt gọi AI: {telemetry.last_run.telemetry?.codex_invocations ?? 0} lần
               {' / '}{telemetry.last_run.telemetry?.analysis_attempts ?? 0} attempt
             </div>
             <div>Prompt: {formatBytes(telemetry.last_run.telemetry?.prompt_bytes)}</div>

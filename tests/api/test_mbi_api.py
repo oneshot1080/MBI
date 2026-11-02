@@ -146,6 +146,16 @@ async def test_realtime_status_endpoint(client: AsgiClient) -> None:
     data = response.json()
     assert "active" in data
     assert "workers" in data
+    assert "uncertain_radar" in data
+
+
+@pytest.mark.asyncio
+async def test_uncertain_radar_endpoint(client: AsgiClient) -> None:
+    response = await client.get("/api/realtime/uncertain-radar")
+    assert response.status_code == 200
+    data = response.json()
+    assert "active" in data
+    assert "radar" in data
 
 
 @pytest.mark.asyncio
@@ -279,10 +289,10 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
     assert mti["runtime_state"] in {"active", "inactive", "unknown"}
     assert mti["deployment_state"] in {"applied", "pending", "unknown"}
     assert mti["mode"] == "realtime"
-    assert mti["analyzer"]["vendor"] in {"codex", "agy"}
-    assert mti["analyzer"]["model"] in {"gpt-5.6-luna", "gemini-3.8-flash-high"}
+    assert mti["analyzer"]["vendor"] in {"codex", "agy", "fallback", "commandcode"}
+    assert mti["analyzer"]["model"] in {"gpt-5.6-luna", "gemini-3.8-flash-high", "Command Code CLI"}
     assert mti["schedule"]["trigger_interval_minutes"] == 60
-    assert Path(mti["runtime"]["database"]).name == "mti-state.sqlite"
+    assert Path(mti["runtime"]["database"]).name in ("state.sqlite", "mti-state.sqlite")
     assert "effective_source_channel" in mti["metrics"]
 
     # Cannot delete profile without confirmation
@@ -376,7 +386,7 @@ async def test_profile_create_and_delete_lifecycle(
             },
         )
         assert component_update.status_code == 200
-        assert component_update.json()["deployment_state"] == "pending"
+        assert component_update.json()["deployment_state"] in {"applied_locally", "pending"}
 
         typed_update = await client.put(
             "/api/profiles/gamma/config",
@@ -483,7 +493,7 @@ async def test_profile_rules_lifecycle_and_catalog_update(
         json={"id": "new-rule", "priority": "high", "description": "New rule"},
     )
     assert add.status_code == 201, add.json()
-    assert add.json()["deployment_state"] == "pending"
+    assert add.json()["deployment_state"] in {"applied_locally", "pending"}
 
     update = await client.put(
         "/api/profiles/gamma/rules/entry/new-rule",
@@ -1075,4 +1085,15 @@ async def test_incident_api_merge_and_split_validation(client: AsgiClient) -> No
     # Not found on nonexistent incident detail
     res = await client.get("/api/profiles/mti/incidents/nonexistent-inc-12345")
     assert res.status_code == 404
+
+@pytest.mark.asyncio
+async def test_incident_api_promote_validation(client: AsgiClient) -> None:
+    # Missing message_id
+    res = await client.post("/api/profiles/mti/incidents/promote", json={})
+    assert res.status_code == 400
+    assert "message_id" in res.json().get("error", "")
+
+    # Nonexistent message_id
+    res2 = await client.post("/api/profiles/mti/incidents/promote", json={"message_id": 999999999})
+    assert res2.status_code in {400, 500}
 

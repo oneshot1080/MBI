@@ -1,9 +1,35 @@
+export interface UncertainCandidate {
+  message_id: number;
+  tier: 'HIGH' | 'MEDIUM';
+  confidence: number;
+  identifiers: string[];
+  products: string[];
+  malware: string[];
+  reasons: string[];
+  published_at: string;
+  summary: string;
+  canonical_url?: string | null;
+  promote_command?: string;
+}
+
+export interface UncertainRadarInfo {
+  profile_id: string;
+  last_run_at: string;
+  next_run_at?: string | null;
+  interval_seconds?: number;
+  mode?: string;
+  candidates_count: number;
+  high_tier_count: number;
+  candidates: UncertainCandidate[];
+}
+
 export interface RealtimeStatus {
   active: boolean;
   workers: Record<string, {
     status: string; error: string | null; reason: string;
     last_error_at: string | null; retry_at: string | null;
   }>;
+  uncertain_radar?: Record<string, UncertainRadarInfo>;
 }
 
 export interface IncidentFact { type: string; value: string; claim_status?: string; evidence?: string[]; fact_id?: string; supersedes?: string; retracts?: string; status?: string }
@@ -29,9 +55,22 @@ export interface IncidentOperationPreview {
   counts: Record<string, number>; incident_ids: string[]; observations: number[]; warning: string;
 }
 export interface IncidentReviewItem {
-  message_id: number; incident_id: string | null; decision: string; reasons: string[];
-  audit: { candidate_ids?: string[]; canonical_url?: string; canonical_summary?: string };
-  features: Record<string, unknown>; version: string;
+  message_id: number;
+  incident_id: string | null;
+  decision: string;
+  reasons: string[];
+  audit: {
+    candidate_ids?: string[];
+    canonical_url?: string;
+    canonical_summary?: string;
+    published_at?: string;
+    extracted_cves?: string[];
+  };
+  features: Record<string, unknown>;
+  version: string;
+  tier?: 'HIGH' | 'MEDIUM';
+  summary?: string;
+  published_at?: string | null;
 }
 
 export interface ProfileRuntimeStatus {
@@ -231,7 +270,7 @@ export interface ConfigParameter {
   label: string;
   description: string;
   value: unknown;
-  control_type: 'select' | 'boolean' | 'integer' | 'number' | 'time' | 'string_list' | 'string';
+  control_type: 'select' | 'boolean' | 'integer' | 'number' | 'time' | 'string_list' | 'number_list' | 'string';
   required: boolean;
   options: string[];
 }

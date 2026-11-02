@@ -59,8 +59,8 @@ def test_layout_uses_only_root_data_paths(tmp_path: Path) -> None:
     layout = LocalLayout.from_root(tmp_path)
 
     assert layout.data_root == tmp_path / "data"
-    assert layout.profile_state_path("mti") == tmp_path / "data" / "mti" / "mti-state.sqlite"
-    assert layout.profile_state_path("sni") == tmp_path / "data" / "sni" / "sni-state.sqlite"
+    assert layout.profile_state_path("mti") == tmp_path / "data" / "mti" / "state.sqlite"
+    assert layout.profile_state_path("sni") == tmp_path / "data" / "sni" / "state.sqlite"
     assert (
         layout.profile_state_path("x-mti-news") == tmp_path / "data" / "x-mti-news" / "state.sqlite"
     )
@@ -95,7 +95,7 @@ def test_readiness_names_every_missing_profile_artifact(tmp_path: Path) -> None:
 
     errors = check_local_readiness(layout, {"MTI_CODEX_BIN": "codex"})
 
-    assert any("mti" in error and "mti-state.sqlite" in error for error in errors)
+    assert any("mti" in error and "state.sqlite" in error for error in errors)
     assert any("sni" in error and "telegram.session" in error for error in errors)
     assert any("x-mti-news" in error and "state.sqlite" in error for error in errors)
 

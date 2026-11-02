@@ -8,8 +8,10 @@ import logging
 import os
 import re
 import shutil
+import signal
+import sys
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol, cast
 
 from jsonschema import ValidationError, validate
 
@@ -148,6 +150,57 @@ _LOGGER = logging.getLogger(__name__)
 _SUMMARY_PREFIX = "Khai thác lỗ hổng thành công"
 
 
+def load_prompt_file(filename: str, default: str, profile_id: str = "mti") -> str:
+    """Load a markdown prompt file from the profile bundle or project fallback."""
+    project_root = Path(__file__).resolve().parents[3]
+    candidate = project_root / "config" / "profiles" / profile_id / "prompts" / filename
+    if candidate.is_file():
+        try:
+            content = candidate.read_text(encoding="utf-8").strip()
+            if content:
+                return content
+        except Exception:
+            pass
+    if profile_id != "mti":
+        mti_candidate = project_root / "config" / "profiles" / "mti" / "prompts" / filename
+        if mti_candidate.is_file():
+            try:
+                content = mti_candidate.read_text(encoding="utf-8").strip()
+                if content:
+                    return content
+            except Exception:
+                pass
+    return default
+
+
+def _kill_process_group(process: Any) -> None:
+    """Kill the process and its subprocess tree cleanly on timeout."""
+    if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+    if sys.platform == "win32":
+        try:
+            import subprocess
+
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return
+        except Exception:
+            pass
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+
+
+
 def _standard_vulnerability_summary(value: str) -> str:
     text = value.strip().rstrip(".")
     text = re.sub(rf"^{re.escape(_SUMMARY_PREFIX)}[,:]?\s*(?:cho phép\s+)?tin tặc\s*", "", text, flags=re.IGNORECASE)
@@ -196,6 +249,7 @@ class ReportDraftingPort(Protocol):
         qualifier_sentence: str,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> VulnerabilityReportData: ...
 
     async def draft_malware(
@@ -205,11 +259,16 @@ class ReportDraftingPort(Protocol):
         severity: Severity,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> MalwareReportData: ...
 
 
 class LocalRuleDraftingAdapter:
     """Heuristic regex-based drafting adapter used as a reliable baseline or fallback."""
+
+    def is_available(self) -> bool:
+        """Heuristic rules are always available in-process."""
+        return True
 
     async def draft_vulnerability(
         self,
@@ -219,6 +278,7 @@ class LocalRuleDraftingAdapter:
         qualifier_sentence: str,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> VulnerabilityReportData:
         text = article.raw_text
         cve_matches = list(dict.fromkeys(re.findall(r"\bCVE-\d{4}-\d{4,}\b", text, re.IGNORECASE)))
@@ -295,6 +355,7 @@ class LocalRuleDraftingAdapter:
         severity: Severity,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> MalwareReportData:
         text = article.raw_text
         iocs = extract_iocs(text)
@@ -329,7 +390,7 @@ class LocalRuleDraftingAdapter:
 class CodexCliDraftingAdapter:
     """Invokes the system Codex CLI runner with structured output JSON schemas."""
 
-    def __init__(self, binary_path: Path | str | None = None, model: str = "gpt-6-luna") -> None:
+    def __init__(self, binary_path: Path | str | None = None, model: str = "gpt-5.6-luna") -> None:
         self._binary = str(
             binary_path
             or os.environ.get("MBI_CODEX_BIN")
@@ -351,6 +412,7 @@ class CodexCliDraftingAdapter:
         qualifier_sentence: str,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> VulnerabilityReportData:
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
@@ -362,9 +424,11 @@ class CodexCliDraftingAdapter:
                 qualifier_sentence=qualifier_sentence,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
 
-        prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        vuln_prompt = load_prompt_file("vulnerability_report.md", _VULN_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{vuln_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
         raw_result = await self._run_codex(prompt_input)
         if raw_result is None:
             _LOGGER.warning("Codex CLI returned no result; falling back to local rule drafting")
@@ -374,6 +438,7 @@ class CodexCliDraftingAdapter:
                 qualifier_sentence=qualifier_sentence,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
         parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
@@ -430,6 +495,7 @@ class CodexCliDraftingAdapter:
         severity: Severity,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> MalwareReportData:
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
@@ -440,9 +506,11 @@ class CodexCliDraftingAdapter:
                 severity=severity,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
 
-        prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
         raw_result = await self._run_codex(prompt_input)
         if raw_result is None:
             _LOGGER.warning("Codex CLI returned no result; falling back to local rule drafting")
@@ -451,6 +519,7 @@ class CodexCliDraftingAdapter:
                 severity=severity,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
         parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
@@ -493,22 +562,23 @@ class CodexCliDraftingAdapter:
             "read-only",
             "--model",
             self._model,
-            prompt,
+            "-",
         ]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+                stdout, stderr = await asyncio.wait_for(
+                    proc.communicate(input=prompt.encode("utf-8")),
+                    timeout=180.0,
+                )
             except TimeoutError:
-                _LOGGER.warning("Codex CLI timed out after 30 seconds")
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+                _LOGGER.warning("Codex CLI timed out after 180 seconds")
+                _kill_process_group(proc)
                 return None
 
             if proc.returncode != 0:
@@ -540,16 +610,32 @@ class AgyCliDraftingAdapter:
     def __init__(
         self,
         binary_path: Path | str | None = None,
-        model: str = "gemini-3.8-flash-high",
+        model: str | None = None,
     ) -> None:
+        configured_bin = binary_path
+        configured_model = model
+        if not configured_model or not configured_bin:
+            try:
+                import tomllib
+                providers_file = Path(__file__).resolve().parents[3] / "config" / "profiles" / "mti" / "providers.toml"
+                if providers_file.is_file():
+                    cfg = tomllib.loads(providers_file.read_text(encoding="utf-8"))
+                    prov_agy = cfg.get("providers", {}).get("agy", {})
+                    if not configured_bin and "binary" in prov_agy:
+                        configured_bin = prov_agy["binary"]
+                    if not configured_model and "model" in prov_agy:
+                        configured_model = prov_agy["model"]
+            except Exception:
+                pass
+
         self._binary = str(
-            binary_path
+            configured_bin
             or os.environ.get("MTI_AGY_BIN")
             or os.environ.get("AGY_BIN")
             or shutil.which("agy")
             or "agy"
         )
-        self._model = model
+        self._model = str(configured_model or "gemini-3.8-flash-high")
         self._fallback = LocalRuleDraftingAdapter()
 
     def is_available(self) -> bool:
@@ -563,6 +649,7 @@ class AgyCliDraftingAdapter:
         qualifier_sentence: str,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> VulnerabilityReportData:
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
@@ -574,9 +661,12 @@ class AgyCliDraftingAdapter:
                 qualifier_sentence=qualifier_sentence,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
 
-        prompt_input = f"{_VULN_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        safe_raw_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
+        vuln_prompt = load_prompt_file("vulnerability_report.md", _VULN_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{vuln_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_raw_text}"
         raw_result = await self._run_agy(prompt_input)
         if raw_result is None:
             _LOGGER.warning("Agy CLI returned no result; falling back to local rule drafting")
@@ -586,6 +676,7 @@ class AgyCliDraftingAdapter:
                 qualifier_sentence=qualifier_sentence,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
         parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
@@ -642,6 +733,7 @@ class AgyCliDraftingAdapter:
         severity: Severity,
         date_str: str,
         report_prefix: str = "MBI",
+        profile_id: str = "mti",
     ) -> MalwareReportData:
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
@@ -652,9 +744,12 @@ class AgyCliDraftingAdapter:
                 severity=severity,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
 
-        prompt_input = f"{_MALWARE_SYSTEM_PROMPT}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        safe_raw_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
+        malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_raw_text}"
         raw_result = await self._run_agy(prompt_input)
         if raw_result is None:
             _LOGGER.warning("Agy CLI returned no result; falling back to local rule drafting")
@@ -663,6 +758,7 @@ class AgyCliDraftingAdapter:
                 severity=severity,
                 date_str=date_str,
                 report_prefix=report_prefix,
+                profile_id=profile_id,
             )
         parsed_json = canonicalize_security_terms(raw_result)
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
@@ -694,8 +790,11 @@ class AgyCliDraftingAdapter:
 
     async def _run_agy(self, prompt: str) -> dict[str, Any] | None:
         resolved_bin = shutil.which(self._binary) or self._binary
+        safe_prompt = prompt if len(prompt) <= 6500 else prompt[:6500]
         cmd = [
             resolved_bin,
+            "-p",
+            safe_prompt,
             "--dangerously-skip-permissions",
             "--disable-slash-commands",
             "--output-format",
@@ -706,21 +805,18 @@ class AgyCliDraftingAdapter:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdin=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
                 stdout, stderr = await asyncio.wait_for(
-                    proc.communicate(input=prompt.encode("utf-8")),
-                    timeout=60.0,
+                    proc.communicate(),
+                    timeout=180.0,
                 )
             except TimeoutError:
-                _LOGGER.warning("Agy CLI timed out after 60 seconds")
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+                _LOGGER.warning("Agy CLI timed out after 180 seconds")
+                _kill_process_group(proc)
                 return None
 
             if proc.returncode != 0:
@@ -769,12 +865,391 @@ class AgyCliDraftingAdapter:
         return None
 
 
-def get_available_drafting_adapter() -> ReportDraftingPort:
-    """Return the preferred available drafting adapter."""
-    agy_adapter = AgyCliDraftingAdapter()
-    if agy_adapter.is_available():
-        return agy_adapter
-    codex_adapter = CodexCliDraftingAdapter()
-    if codex_adapter.is_available():
-        return codex_adapter
-    return LocalRuleDraftingAdapter()
+class CommandCodeCliDraftingAdapter:
+    """Invokes Command Code CLI (cmdc) with structured output JSON parsing."""
+
+    def __init__(
+        self,
+        binary_path: Path | str | None = None,
+        model: str | None = None,
+        timeout_seconds: float = 180.0,
+    ) -> None:
+        self._binary = str(
+            binary_path
+            or os.environ.get("MBI_COMMANDCODE_BIN")
+            or os.environ.get("MTI_COMMANDCODE_BIN")
+            or shutil.which("cmdc")
+            or shutil.which("command-code")
+            or "cmdc"
+        )
+        self._model = model
+        self._timeout_seconds = timeout_seconds
+        self._fallback = LocalRuleDraftingAdapter()
+
+    def is_available(self) -> bool:
+        return bool(shutil.which(self._binary) or os.path.isfile(self._binary))
+
+    async def draft_vulnerability(
+        self,
+        article: ScrapedArticle,
+        *,
+        severity: Severity,
+        qualifier_sentence: str,
+        date_str: str,
+        report_prefix: str = "MBI",
+        profile_id: str = "mti",
+    ) -> VulnerabilityReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
+        if not self.is_available():
+            _LOGGER.warning("Command Code binary is unavailable; using local vulnerability fallback")
+            return await self._fallback.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+                profile_id=profile_id,
+            )
+
+        vuln_prompt = load_prompt_file("vulnerability_report.md", _VULN_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{vuln_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{article.raw_text}"
+        raw_result = await self._run_cmdc(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("Command Code CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_vulnerability(
+                article,
+                severity=severity,
+                qualifier_sentence=qualifier_sentence,
+                date_str=date_str,
+                report_prefix=report_prefix,
+                profile_id=profile_id,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
+            raise RuntimeError("Command Code trả về dữ liệu báo cáo lỗ hổng không đúng schema")
+
+        cve_items: list[CveItem] = []
+        for c in parsed_json.get("cve_list", []):
+            if isinstance(c, dict):
+                cve_items.append(
+                    CveItem(
+                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
+                        name=str(c.get("name", "")),
+                        product=str(c.get("product", "")),
+                        cvss=str(c.get("cvss", "")),
+                        detail_paragraphs=[
+                            str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()
+                        ],
+                        attack_scenarios=[
+                            str(s) for s in c.get("attack_scenarios", []) if str(s).strip()
+                        ],
+                    )
+                )
+
+        ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
+        if article.url and article.url not in ref_urls:
+            ref_urls.insert(0, article.url)
+
+        return VulnerabilityReportData(
+            report_id=f"{report_prefix}-{date_str}",
+            date_str=date_str,
+            title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
+            severity=severity,
+            products=str(parsed_json.get("products", article.title[:40])),
+            summary=_standard_vulnerability_summary(str(parsed_json.get("summary", ""))),
+            qualifier_sentence=qualifier_sentence,
+            cve_list=cve_items
+            or [CveItem(cve_id="CVE-2026-XXXX", name="lỗ hổng bảo mật", cvss="9.0")],
+            conditions_list=[
+                str(x) for x in parsed_json.get("conditions_list", []) if str(x).strip()
+            ],
+            affected_versions=_parse_version_groups(parsed_json.get("affected_versions")),
+            fixed_versions=_parse_version_groups(parsed_json.get("fixed_versions")),
+            versions_list=[str(x) for x in parsed_json.get("versions_list", []) if str(x).strip()],
+            recommendations_list=[
+                str(x) for x in parsed_json.get("recommendations_list", []) if str(x).strip()
+            ],
+            reference_urls=ref_urls,
+        )
+
+    async def draft_malware(
+        self,
+        article: ScrapedArticle,
+        *,
+        severity: Severity,
+        date_str: str,
+        report_prefix: str = "MBI",
+        profile_id: str = "mti",
+    ) -> MalwareReportData:
+        if not article.raw_text.strip():
+            raise ValueError("Không có nội dung nguồn để phân tích")
+        if not self.is_available():
+            _LOGGER.warning("Command Code binary is unavailable; using local malware fallback")
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+                profile_id=profile_id,
+            )
+
+        safe_raw_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
+        malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
+        prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_raw_text}"
+        raw_result = await self._run_cmdc(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("Command Code CLI returned no result; falling back to local rule drafting")
+            return await self._fallback.draft_malware(
+                article,
+                severity=severity,
+                date_str=date_str,
+                report_prefix=report_prefix,
+                profile_id=profile_id,
+            )
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
+            raise RuntimeError("Command Code trả về dữ liệu báo cáo mã độc không đúng schema")
+
+        iocs = extract_iocs(article.raw_text)
+        analysis_paragraphs = [
+            str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
+        ]
+
+        return MalwareReportData(
+            report_id=f"{report_prefix}-{date_str}",
+            date_str=date_str,
+            name=str(parsed_json.get("name", article.title[:50])),
+            severity=severity,
+            summary=str(parsed_json.get("summary", "")),
+            region=str(parsed_json.get("region", "Toàn cầu")),
+            analysis_paragraphs=analysis_paragraphs or [article.raw_text[:300]],
+            md5_list=iocs["md5"],
+            sha1_list=iocs["sha1"],
+            sha256_list=iocs["sha256"],
+            domains_list=iocs["domains"],
+            ips_list=iocs["ips"],
+            recommendations=str(
+                parsed_json.get("recommendations", "Cập nhật giải pháp an ninh ATTT.")
+            ),
+            image_assignments={},
+        )
+
+    async def _run_cmdc(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        from mbi.adapters.analysis.commandcode import _clean_json_text, load_commandcode_config
+
+        resolved_bin = shutil.which(self._binary) or self._binary
+        cfg = load_commandcode_config(settings={"profile_id": profile_id})
+
+        if self._model:
+            candidate_models = [self._model]
+        else:
+            candidate_models = [m.id for m in cfg.models if m.enabled][:3]
+        if not candidate_models:
+            candidate_models = ["reflection/beam:free"]
+
+        sub_env = dict(os.environ)
+        if cfg.api_key:
+            sub_env["COMMAND_CODE_API_KEY"] = cfg.api_key
+            sub_env["COMMANDCODE_API_KEY"] = cfg.api_key
+
+        for model_id in candidate_models:
+            cmd = [
+                resolved_bin,
+                "-p",
+                "-m",
+                model_id,
+                "--output-format",
+                "text",
+                "--skip-onboarding",
+                "--no-session",
+            ]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=sub_env,
+                )
+                try:
+                    stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                        proc.communicate(input=prompt.encode("utf-8")),
+                        timeout=self._timeout_seconds,
+                    )
+                except TimeoutError:
+                    _LOGGER.warning("Command Code CLI timed out with model %s after %ss", model_id, self._timeout_seconds)
+                    _kill_process_group(proc)
+                    continue
+
+                if proc.returncode != 0:
+                    err_msg = stderr_bytes.decode("utf-8", errors="replace")[-500:]
+                    _LOGGER.warning("Command Code CLI exited with code %s on model %s: %s", proc.returncode, model_id, err_msg)
+                    continue
+
+                stdout_text = stdout_bytes.decode("utf-8", errors="replace")
+                try:
+                    extracted = _clean_json_text(stdout_text)
+                    if isinstance(extracted, dict):
+                        return extracted
+                except Exception as parse_err:
+                    _LOGGER.warning("Command Code JSON parse error on model %s: %s", model_id, parse_err)
+                    continue
+            except Exception as error:
+                _LOGGER.warning("Command Code invocation failed on model %s: %s", model_id, error)
+                continue
+
+        return None
+
+
+DraftingAdapterFactory = Callable[[], ReportDraftingPort]
+
+
+class DraftingAdapterRegistry:
+    """Registry for AI report drafting adapters conforming to ReportDraftingPort."""
+
+    def __init__(self) -> None:
+        self._factories: dict[str, DraftingAdapterFactory] = {}
+
+    def register(self, name: str, factory: DraftingAdapterFactory) -> None:
+        self._factories[name.lower()] = factory
+
+    def get(self, name: str) -> DraftingAdapterFactory | None:
+        return self._factories.get(name.lower())
+
+    def resolve(self, name: str) -> ReportDraftingPort:
+        factory = self.get(name)
+        if factory is None:
+            raise KeyError(f"Unknown drafting adapter: {name!r}. Registered: {self.available_names()}")
+        return factory()
+
+    def available_names(self) -> list[str]:
+        return sorted(self._factories.keys())
+
+
+def create_default_drafting_registry() -> DraftingAdapterRegistry:
+    registry = DraftingAdapterRegistry()
+    registry.register("commandcode", lambda: CommandCodeCliDraftingAdapter())
+    registry.register("cmdc", lambda: CommandCodeCliDraftingAdapter())
+    registry.register("codex", lambda: CodexCliDraftingAdapter())
+    registry.register("agy", lambda: AgyCliDraftingAdapter())
+    registry.register("local_rules", lambda: LocalRuleDraftingAdapter())
+    registry.register("fallback", lambda: LocalRuleDraftingAdapter())
+    return registry
+
+
+_GLOBAL_DRAFTING_REGISTRY = create_default_drafting_registry()
+
+
+def get_drafting_registry() -> DraftingAdapterRegistry:
+    """Return the global default drafting adapter registry."""
+    return _GLOBAL_DRAFTING_REGISTRY
+
+
+def get_configured_analyzer_for_profile(profile_id: str = "mti") -> str:
+    """Read components.toml for the profile to resolve the configured analyzer component."""
+    repo_root = Path(__file__).resolve().parents[3]
+    candidate = repo_root / "config" / "profiles" / profile_id / "components.toml"
+    if candidate.is_file():
+        try:
+            import tomllib
+            with candidate.open("rb") as f:
+                data = tomllib.load(f)
+                comp = data.get("components", {})
+                if "analyzer" in comp:
+                    return str(comp["analyzer"]).strip().lower()
+        except Exception:
+            pass
+    candidate_global = repo_root / "config" / "components.toml"
+    if candidate_global.is_file():
+        try:
+            import tomllib
+            with candidate_global.open("rb") as f:
+                data = tomllib.load(f)
+                comp = data.get("components", {})
+                if "analyzer" in comp:
+                    return str(comp["analyzer"]).strip().lower()
+        except Exception:
+            pass
+    return "commandcode"
+
+
+def _is_adapter_available(adapter: Any) -> bool:
+    """Safely check if an adapter is available without assuming is_available method exists."""
+    check = getattr(adapter, "is_available", None)
+    if callable(check):
+        return bool(check())
+    return True
+
+
+def resolve_drafting_adapter(
+    profile_id: str = "mti",
+    adapter_name: str | None = None,
+    registry: DraftingAdapterRegistry | None = None,
+) -> ReportDraftingPort:
+    """Resolve a ReportDraftingPort adapter based on request preference, profile configuration, and availability."""
+    reg = registry or get_drafting_registry()
+
+    # 1. If explicit adapter name was specified
+    if adapter_name:
+        try:
+            adapter = reg.resolve(adapter_name)
+            if _is_adapter_available(adapter):
+                return adapter
+            _LOGGER.warning(
+                "Explicitly requested drafting adapter %r is unavailable on this system",
+                adapter_name,
+            )
+        except KeyError:
+            _LOGGER.warning("Unknown drafting adapter %r requested", adapter_name)
+
+    # 2. Resolve from profile's configured analyzer in components.toml
+    configured_analyzer = get_configured_analyzer_for_profile(profile_id)
+    if configured_analyzer:
+        try:
+            adapter = reg.resolve(configured_analyzer)
+            if _is_adapter_available(adapter):
+                return adapter
+            _LOGGER.warning(
+                "Profile %r configured analyzer %r is unavailable on this host/container",
+                profile_id,
+                configured_analyzer,
+            )
+        except KeyError:
+            _LOGGER.warning(
+                "Profile %r configured analyzer %r not found in drafting registry",
+                profile_id,
+                configured_analyzer,
+            )
+
+    # 3. Dynamic fallback resolution across registered AI drafting adapters
+    registered_names = [name for name in reg.available_names() if name not in {"local_rules", "fallback", "cmdc"}]
+    # Prioritize commandcode first if available, followed by remaining registered adapters
+    ordered_candidates = (
+        ["commandcode"] + [n for n in registered_names if n != "commandcode"]
+        if "commandcode" in registered_names
+        else registered_names
+    )
+    for fallback_name in ordered_candidates:
+        try:
+            cand = reg.resolve(fallback_name)
+            if _is_adapter_available(cand):
+                _LOGGER.info("Falling back to available drafting adapter: %s", fallback_name)
+                return cand
+        except KeyError:
+            continue
+
+    # 4. Ultimate fallback to local heuristic rule drafting
+    _LOGGER.warning("No AI drafting adapters available; falling back to local rule drafting")
+    return reg.resolve("local_rules")
+
+
+def get_available_drafting_adapter(
+    profile_id: str = "mti",
+    adapter_name: str | None = None,
+) -> ReportDraftingPort:
+    """Return the preferred available drafting adapter conforming to ReportDraftingPort.
+
+    Maintains backward compatibility by delegating to resolve_drafting_adapter.
+    """
+    return resolve_drafting_adapter(profile_id=profile_id, adapter_name=adapter_name)

@@ -1,121 +1,147 @@
-# Đặc tả Incident Registry và loại trùng xuyên batch
+# Đặc tả Incident Registry và loại trùng xuyên batch (Incident Registry and Cross-Batch Deduplication Specification)
 
-## 1. Phạm vi Windows
+## 1. Local Windows Execution Scope (Phạm vi Windows)
 
-Registry authoritative thuộc SQLite local tại `D:/MTI_LOCAL/data/<profile>/`, DB riêng cho mti/sni/x-mti-news. Metadata hiện chỉ enable mti. Incident mode không chứng minh listener đang chạy hoặc rollout đã được xác nhận.
+The authoritative Incident Registry resides in local SQLite operational databases located at `<repo-root>/data/<profile>/` (default repository root `<repo-root>`, e.g., `D:/MTI_LOCAL`), with independent database files for `mti`, `sni`, and `x-mti-news`. In active checkout, only `mti` is enabled. The configured incident mode does not imply a running listener; process health must be checked via the runtime status API.
 
-Message là tin nguồn; Observation là features/tuyên bố; Incident là hồ sơ xuyên nguồn/batch; Revision lưu delta/xác nhận/thao tác quản trị. Registry bền vững, không là cache được xóa tùy ý.
+- `Message`: Raw input message received from an external source channel.
+- `Observation`: Structured intelligence features and claims extracted from a message.
+- `Incident`: Durable, deduplicated entity tracking threat campaigns across sources and batch executions.
+- `IncidentRevision`: Recorded delta capturing new material facts, authoritative confirmations, or manual operator interventions.
 
-## 2. Quyết định và matching hiện tại
+The registry is an append-only, durable state store—not an ephemeral cache that can be pruned at will.
 
-| Decision | Hành vi |
+---
+
+## 2. Quyết định và matching hiện tại (Classification Decisions and Candidate Matching)
+
+| Decision | Behavioral Contract & Persistence Action |
 | --- | --- |
-| new_incident | Tạo hồ sơ |
-| material_update | Facts mới được policy cho phép, tạo revision |
-| duplicate_observation | Lưu observation/source; suppression tùy enforce projection |
-| authoritative_confirmation | Domain configured xác nhận; revision có thể không material facts |
-| uncertain | Fail-open, không âm thầm loại tin |
+| `new_incident` | Creates a new durable incident entity, primary revision, and identity index |
+| `material_update` | Policy-permitted new facts detected; records a new revision and updates current facts |
+| `duplicate_observation` | Persists observation and source link; suppresses publication if enforcement is enabled |
+| `authoritative_confirmation` | Configured authoritative domain confirms incident; records confirmation revision |
+| `uncertain` | Resolution is ambiguous; fails open to ensure visibility without discarding messages |
 
-Rule sở hữu identity_fields/ttl_hours/material_fact_types/authoritative_sources; policy snapshot lưu cho audit. Multi-rule path chọn một incident, giữ rule decisions; focus/exclusive rule có thể làm owner.
+Detection rules define `identity_fields`, `ttl_hours`, `material_fact_types`, and `authoritative_sources`. Policy snapshots are hashed and stored for auditing. When multiple rules match, the engine selects a primary owner incident while preserving all individual rule decisions.
 
-### 2.1 Identity
+### 2.1 Identity Matching
 
-Identity keys dạng chuỗi; CVE stable overlap điểm 1.0, overlap khác 0.99, entity branches các điểm cố định thấp hơn. Đây là heuristic score, không phải xác suất được calibration.
+Identity keys are normalized strings. Exact CVE overlaps receive a heuristic confidence score of 1.0, related vulnerability overlaps 0.99, and secondary entity branches receive lower fixed weights. These scores represent deterministic heuristic ranks rather than statistical probabilities.
 
-Candidates qua identity table/JSON rule state, có substring branch và semantic fallback khi không có rule. Limit hiện 50; không coi candidates là toàn bộ lịch sử. Resolver không tự gộp chỉ vì similarity.
+Candidates are queried through identity lookup tables and JSON rule states, with substring matching and semantic fallback when no rules match. The candidate search limit is 50. Candidate limits do not represent the entirety of historical state, and the resolver does not merge records solely based on semantic similarity.
 
-### 2.2 TTL
+### 2.2 Time-to-Live (TTL)
 
-Đo từ last_seen theo observation/source timestamp; duplicate có thể cập nhật last_seen. Hết TTL tạo incident mới khi không còn eligible candidate. Stable CVE không tự vượt TTL hữu hạn. TTL không là retention.
+Deduplication TTL is calculated from the incident's `last_seen` timestamp based on observation times. Duplicate observations refresh `last_seen`. When the TTL window elapses, subsequent observations instantiate a new incident entity. Static CVE identifiers do not bypass finite TTL windows. TTL is a correlation window, not a data retention policy.
 
-### 2.3 Material delta
+### 2.3 Material Fact Deltas
 
-Fact key là `(type, value, claim_status)` sau chuẩn hóa cơ bản. New allowlisted facts tạo revision và cộng vào current facts. Allowlist rỗng không tạo material delta từ facts mới; cần cân nhắc khi bật dedup. Chưa có semantic normalization hoặc supersede/retract model đầy đủ.
+Fact keys are represented as `(type, value, claim_status)` tuples following baseline normalization. Newly observed allowlisted facts generate a new revision and are merged into current incident facts. If a rule defines an empty material fact allowlist, new facts do not trigger material revisions.
 
-### 2.4 Authority
+### 2.4 Source Authority
 
-Domain nguồn khớp authoritative_sources, gồm subdomain configured; không tin LLM source role như authority cuối cùng. Evidence/source role vẫn lưu cho audit.
+Source domains are validated against `authoritative_sources`, including configured subdomains. LLM source role labels are treated as untrusted hints rather than definitive authorities. All raw evidence and roles are persisted for auditability.
 
-## 3. Luồng thực tế
+---
+
+## 3. Realtime & Batch Ingestion Workflow (Luồng thực tế)
 
 ```text
-Local session/manual batch -> source -> features/evidence/rules
- -> candidates/IncidentResolver -> plans/report projection
- -> local artifact nếu request cần report
- -> SQLite transaction: observation/incident/revision/source/rules/run/outbox/checkpoint
- -> drain committed outbox -> receipts
+Message Ingestion -> Feature Extraction & Rule Matching
+  -> Candidate Retrieval & IncidentResolver
+  -> Mutation Plans & Report Projection
+  -> Local Markdown Artifacts (if requested)
+  -> SQLite Atomic Transaction:
+       observation + incident + revision + source + rule decisions + run + outbox + checkpoint
+  -> Outbox Drainage -> Telegram Delivery Receipts
 ```
 
-Candidate/resolver errors thành uncertain; input thiếu observation vẫn có fail-open accounting decision. Không chứng nhận pre-LLM fuzzy suppression/canonical verifier từ plan/spec.
+Candidate retrieval or resolver exceptions default to `uncertain` to ensure visibility. Messages lacking structured observations still complete accounting validation.
 
-## 4. Domain/contract
+---
 
-ObservationFeatures chứa identifiers, actors, malware, victims, vendors_products, event_time, facts/evidence, impact/exploitation, source_role, confidence, matched_rule_ids, identity_by_rule, opaque profile_data. Observation lưu URL/hash/summary; Incident identity/current facts; Revision source message/material facts.
+## 4. Domain Model & Protocol Contracts (Domain/contract)
 
-Ports ở mbi/application/incident_ports.py. Analyzer không ghi registry hoặc cấp incident ID; profile schema/prompt và validator quyết định payload hợp lệ.
+- `ObservationFeatures`: Identifiers, threat actors, malware, victims, targeted vendors/products, event timestamps, facts, exploitation status, source roles, confidence, matched rule IDs, and rule identity mappings.
+- Ports are defined in `mbi/application/incident_ports.py`. Analyzers do not directly access the registry or mint incident IDs; JSON schemas, prompts, and application validators govern payload validity.
 
-## 5. Persistence
+---
 
-Schema version 7 ở mbi/adapters/state/sqlite_schema.py. Ngày 12/10/2026, ba database local mti/sni/x-mti-news đã được backup, verify restore và migration lên 7; checkpoint/outbox/receipts được đối chiếu nguyên vẹn trước khi bật runtime. Hồ sơ deploy lưu dưới data/admin/deployments/20261012T120958. Các bảng registry nền tảng:
+## 5. Persistence & Schema Architecture (Persistence)
 
-| Table | Vai trò |
+The operational database implements Schema Version 7 (`mbi/adapters/state/sqlite_schema.py`). Core registry tables include:
+
+| Table Name | Operational Responsibility |
 | --- | --- |
-| checkpoint | Source position committed |
-| runs | Run state |
-| observations | Features/decision/audit/association |
-| incidents | Identity/current facts/first-last seen |
-| incident_revisions | Delta/confirmation/manual changes |
-| incident_sources | Message/URL/role |
-| rule_policy_snapshots | Policy JSON theo hash |
-| incident_rule_state | Rule identity/lifecycle |
-| observation_rule_decisions | Decision theo message/rule/snapshot |
-| incident_identities | Identity index |
-| incident_semantic_vectors | Text/vector index |
-| delivery_outbox | Intent/summary-document receipts |
+| `checkpoint` | Latest durably committed source message position |
+| `runs` | Manifest of batch runs and execution metrics |
+| `observations` | Extracted intelligence features, decisions, and audit metadata |
+| `incidents` | Incident entity identities, current facts, and first/last seen timestamps |
+| `incident_revisions` | Historical fact deltas, confirmations, and operator edits |
+| `incident_sources` | Ingested source message links, URLs, and source roles |
+| `rule_policy_snapshots` | Immutable JSON rule snapshots indexed by SHA256 hash |
+| `incident_rule_state` | Rule identity mappings and lifecycle states |
+| `observation_rule_decisions` | Granular decisions mapped per message, rule, and policy snapshot |
+| `incident_identities` | Identity lookup index for fast candidate retrieval |
+| `incident_semantic_vectors` | Text representations and vector embeddings for semantic search |
+| `delivery_outbox` | Delivery intents and summary/document receipt tracking |
+| `incident_operations` | Audit log of manual administrative actions (merge, split) |
+| `incident_redirects` | Permanent redirect pointers for merged secondary incidents |
 
-Operational adapter WAL/foreign keys/busy timeout. jobs.sqlite riêng không thuộc transaction operational. Report filesystem là artifact, không DB authority.
+The SQLite adapter enables Write-Ahead Logging (`WAL`), strict foreign keys, and busy timeout handlers. `jobs.sqlite` is maintained separately from operational incident transactions.
 
-## 6. Quản trị/audit
+---
 
-### 6.1 Tra cứu
+## 6. Administration, Audit & Curation (Quản trị/audit)
 
-UI profile filters/detail/source links; CLI status/show/explain. Đọc DB local mode=ro, không truy cập server khác.
+### 6.1 Querying & Inspection
 
-### 6.2 Merge/split
+The Web UI provides profile filters, severity selectors, and deep inspection links. The CLI provides `incident-status`, `incident-show`, and `incident-explain`. Always query local databases with `mode=ro`.
 
-API/UI có merge/split với preview và version chống thay đổi đồng thời, implementation mbi/adapters/state/incident_management.py và incident_workflow.py. Merge chuyển associations, hợp facts/identities và giữ redirect từ ID phụ; split tạo hồ sơ cho observations chọn. Operation audit giữ actor local, lý do, thời điểm và snapshot trước/sau. Undo khôi phục những row liên quan khi chưa có mutation tiếp theo. Đây là writes thật, không tự publish hoặc phát lại outbox.
+### 6.2 Merging and Splitting Incidents
 
-Schema 7 thêm incident_changes/incident_reads cho cập nhật chưa xem, observation_reviews cho quyết định thủ công append-only, incident_operations và incident_redirects. Lịch sử trước migration mặc định đã xem; duplicate chỉ đổi last_seen không tạo unread. Review queue gồm uncertain, nhiều candidate, thiếu identity và fact chưa rõ; tạo incident qua review cũng lập chỉ mục identity/rule/semantic trong cùng transaction. Machine audit lịch sử được giữ nguyên.
+The Web API and CLI provide previewable, version-controlled incident manipulation (`mbi/adapters/state/incident_management.py` and `incident_workflow.py`):
+- `merge`: Re-links all observations to a canonical incident, unions facts and identities, creates redirect records, and indexes combined semantic vectors.
+- `split`: Extracts selected observations into a newly minted incident record.
+- Every operation records an audit entry with the operator identity, reason, timestamp, and pre/post state snapshots.
+- Dedicated Chat-Ops operations are automated via `scripts/agent_ops.py` (e.g., `scan-duplicates`, `merge`, `clean-roundup`).
 
-Observation mới lưu published_at/ingested_at và diagnostic identity_shadow; dữ liệu cũ thiếu thời gian trả unknown/null. Fact hỗ trợ fact_id/supersedes/retracts, giữ evidence và lịch sử. Matching mới chỉ chạy shadow, chưa thay matcher thật khi chưa có bộ mẫu thực tế được gán nhãn và ngưỡng chất lượng đã review.
+### 6.3 Semantic Indexing
 
-### 6.3 Semantic index
+The registry stores text and vector embeddings directly in SQLite, computing cosine similarity via in-memory vector routines. It does not rely on a standalone external vector database.
 
-SQLite text/vector JSON, Python cosine search. Không phải ANN/vector service riêng; hiệu năng phải đo DB local.
+### 6.7 Reporting và vận hành (Operational Reporting and Metrics)
 
-### 6.7 Reporting và vận hành
+The system records operational counters: total input messages, analyzed messages, new incidents, material updates, authoritative confirmations, duplicates, and uncertain classifications. Pagination and result limits protect memory performance. Deduplication suppression must be verified against audit decisions, snapshots, and evidence. Never hardcode dynamic incident counts into documentation.
 
-Counters input/analyzed/new/updates/confirmations/duplicates/uncertain. Page/limit có giới hạn; audit suppression bằng decision/snapshot/candidates/evidence. Không ghi counts động vào handbook.
+---
 
-## 7. Thiết kế chưa là hiện trạng
+## 7. Deferred Capabilities (Thiết kế chưa là hiện trạng)
 
-Spec canonical key có registry/verifier nhưng schema hiện không có canonical_incident_keys. Plan/spec không chứng minh triển khai. Domain Incident hiện chưa tách entity/campaign/occurrence bằng relation graph/lifecycle state riêng.
+Historical design specifications (e.g., standalone canonical key verifiers or complex graph campaign taxonomies) represent conceptual proposals archived in `docs/superpowers/`. Current operations rely on Schema Version 7.
 
-## 8. Backup/migration
+---
 
-Theo [runbook Windows](operations-runbook.md): backup API hoặc snapshot khi writers dừng, giữ receipt/state cùng mốc. Không dual-write JSON/SQLite như hai authority. Không reset registry để sửa policy vì có thể đổi suppression/replay.
+## 8. State Backup & Migration (Backup/migration)
 
-## 9. Shadow/enforce trong local
+Refer to the [Windows Operations Runbook](operations-runbook.md). Back up databases using the online SQLite backup API or copy snapshots while writer processes are halted. Never maintain dual JSON and SQLite authorities simultaneously.
 
-Mode trong bundle; snapshots/worker status xác định hành vi. Shadow lưu quyết định; enforce thay projection. Lời khẳng định rollout Linux lịch sử không chứng nhận local runtime.
+---
 
-## 10. Tiêu chí kiểm chứng
+## 9. Shadow vs. Enforce Deployment Modes (Shadow/enforce trong local)
 
-- Identity trong TTL được đối chiếu; new allowlisted facts tạo revision.
-- Ambiguity/resolver failure không làm mất message.
-- Transaction không commit một phần mutations/checkpoint/outbox.
-- Receipts từng phần delivery giữ qua retry.
-- Audit giải thích được decision bằng policy/reason/evidence.
-- Merge/split giữ contract; không suy luận có undo.
+Configured per profile in `incidents.toml`:
+- `shadow`: Ingests and records deduplication decisions in the audit trail without suppressing outbound reports.
+- `enforce`: Enforces suppression, updating incident entities and delivery outbox projections.
 
-Tests domain/application incidents, SQLite contracts, management, UI feed, CLI audit, acceptance. Độ chính xác dữ liệu thực cần audit DB local; source/tests không chứng minh mọi quyết định đã đúng.
+---
+
+## 10. Tiêu chí kiểm chứng (Verification & Acceptance Criteria)
+
+1. **Deterministic Matching**: Known identities within their active TTL window match correctly; newly observed allowlisted facts generate revisions.
+2. **Fail-Open Visibility**: Ambiguity or candidate retrieval errors never discard or drop source messages.
+3. **Atomic Durability**: Partial mutations are never committed; checkpoint advancement occurs strictly with mutation persistence.
+4. **Receipt Tracking**: Outbox delivery receipts are tracked independently from checkpoint advancement.
+5. **Auditable Decisions**: Every classification decision can be explained by policy snapshots, match reasons, and evidentiary facts.
+6. **Integrity Enforcement**: Merges and splits preserve foreign key integrity, generate redirects, and update semantic search vectors.

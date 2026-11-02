@@ -16,6 +16,7 @@ def select_incident_page(
     from_time=None,
     to_time=None,
     current_priorities=None,
+    search=None,
 ):
     if sort not in {"latest", "severity"}:
         raise ValueError("invalid sort")
@@ -42,7 +43,7 @@ def select_incident_page(
             FROM observation_rule_decisions d LEFT JOIN rule_policy_snapshots s ON s.policy_hash=d.policy_hash
             LEFT JOIN json_each(CASE WHEN json_valid(s.payload_json) THEN s.payload_json ELSE '{{}}' END,'$.rules') r ON json_extract(r.value,'$.id')=d.rule_id
             LEFT JOIN configured m ON m.rule_id=d.rule_id),
-          ranked AS (SELECT i.incident_id,i.last_seen_at,{changes} change_sequence,{reads} read_sequence,
+          ranked AS (SELECT i.incident_id,i.last_seen_at,i.identity_json,i.current_facts_json,{changes} change_sequence,{reads} read_sequence,
             CASE WHEN EXISTS(SELECT 1 FROM observation_rule_decisions d WHERE d.incident_id=i.incident_id)
             THEN COALESCE((SELECT MIN({rank}) FROM priorities WHERE incident_id=i.incident_id),
               (SELECT MIN(CASE UPPER(json_extract(features_json,'$.priority')) WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE NULL END) FROM observations WHERE incident_id=i.incident_id AND json_valid(features_json)),99)
@@ -63,6 +64,19 @@ def select_incident_page(
         if to_time:
             conditions.append("julianday(last_seen_at)<=julianday(?)")
             params.append(to_time)
+        if search:
+            search_pat = f"%{search.strip().lower()}%"
+            conditions.append("""(
+                LOWER(incident_id) LIKE ?
+                OR LOWER(identity_json) LIKE ?
+                OR LOWER(current_facts_json) LIKE ?
+                OR EXISTS (
+                    SELECT 1 FROM observations o
+                    WHERE o.incident_id = ranked.incident_id
+                      AND (LOWER(o.features_json) LIKE ? OR LOWER(o.audit_json) LIKE ?)
+                )
+            )""")
+            params.extend([search_pat, search_pat, search_pat, search_pat, search_pat])
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         total = c.execute(cte + "SELECT COUNT(*) FROM ranked" + where, params).fetchone()[0]
         if after:

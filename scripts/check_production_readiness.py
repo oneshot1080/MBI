@@ -92,7 +92,7 @@ def _local_checks(config_path: Path, deps: Dependencies) -> list[CheckResult]:
         _check_deployment_plan(config_path, deps.environ),
         _check_operational_store_for_config(config_path, deps.environ),
         _check_text_file(
-            "deploy script", deps.root / "deploy.sh", ("sync) sync ;;", "check) check ;;")
+            "container configuration", deps.root / "docker-compose.yml", ("services:", "mti-platform:")
         ),
         _check_file("runbook", deps.root / "docs" / "operations-runbook.md"),
         _check_git_worktree(deps.git_status()),

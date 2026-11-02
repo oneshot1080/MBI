@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { IncidentWorkflowPanel } from '../components/IncidentWorkflowPanel';
 import {
   Search,
@@ -15,6 +15,7 @@ import {
   GitMerge,
   Split,
   X,
+  Loader2,
 } from 'lucide-react';
 import { api } from '../api';
 import { IncidentPage, IncidentQuery } from '../types';
@@ -52,6 +53,20 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   const [operationPreview, setOperationPreview] = useState<import('../types').IncidentOperationPreview | null>(null);
   const [operationReason, setOperationReason] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
+
+  const isFirstRender = useRef(true);
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCursorHistory([]);
+      onLoad(query());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
   useEffect(() => { setOperationPreview(null); }, [canonicalId, selectedIncidents, splitSelectedObs, activeProfile]);
 
   useEffect(() => {
@@ -210,8 +225,32 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               placeholder="Tìm CVE, mục tiêu, mã độc..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-64"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') applyFilters();
+              }}
+              className="bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-8 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-64"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setCursorHistory([]);
+                  onLoad({
+                    search: undefined,
+                    severity: severityFilter === 'all' ? undefined : severityFilter,
+                    from: from ? new Date(from).toISOString() : undefined,
+                    to: to ? new Date(to).toISOString() : undefined,
+                    sort,
+                    unread: unreadOnly || undefined,
+                  });
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                title="Xóa tìm kiếm"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Severity Filter */}
@@ -234,12 +273,20 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
           <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" aria-label="Đến thời điểm" />
           <button onClick={showToday} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-500 hover:text-sky-300">Hôm nay</button>
           <button onClick={showLatest} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${sort === 'latest' ? 'border-sky-500 bg-sky-500/10 text-sky-300' : 'border-slate-700 text-slate-200 hover:border-sky-500 hover:text-sky-300'}`}>Mới nhất</button>
-          <button onClick={applyFilters} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500">Áp dụng</button>
+          <button onClick={applyFilters} disabled={isLoading} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 flex items-center space-x-1.5">
+            {isLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+            <span>Áp dụng</span>
+          </button>
         </div>
       </div>
 
       {/* Incidents List */}
-      {page.incidents.length === 0 ? (
+      {isLoading ? (
+        <div className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-12 text-center text-slate-400 flex flex-col items-center justify-center space-y-3">
+          <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
+          <p className="text-sm">Đang tải dữ liệu...</p>
+        </div>
+      ) : page.incidents.length === 0 ? (
         <div className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-12 text-center text-slate-500 space-y-2">
           <Info className="w-8 h-8 mx-auto text-slate-600" />
           <p className="text-sm">Không tìm thấy sự kiện nào phù hợp với bộ lọc.</p>

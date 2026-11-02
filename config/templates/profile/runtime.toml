@@ -1,5 +1,5 @@
 [runtime]
-database = "/var/lib/example/example-state.sqlite"
+database = "/var/lib/example/state.sqlite"
 work_directory = "/var/lib/example/work"
 report_directory = "/var/lib/example/reports"
 lock_directory = "/var/lib/example/locks"

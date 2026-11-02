@@ -13,6 +13,7 @@ from scripts import analyze_recent, rebase_recent
 @pytest.mark.parametrize(
     "script",
     (
+        "agent_ops.py",
         "analyze_recent.py",
         "export_unread.py",
         "rebase_recent.py",

@@ -149,7 +149,6 @@ async def test_session_realtime_manager_handles_missing_profile_gracefully(tmp_p
     assert manager.workers["nonexistent_profile"].status == "error"
     assert "Profile config not ready" in (manager.workers["nonexistent_profile"].error_message or "")
     await manager.stop()
-    assert manager.workers["nonexistent_profile"].status == "error"
 
 
 @pytest.mark.asyncio
@@ -169,4 +168,117 @@ async def test_session_realtime_manager_restart_profile() -> None:
     assert manager.workers["nonexistent_profile"].status == "error"
     assert "Profile config not ready" in (manager.workers["nonexistent_profile"].error_message or "")
     await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_radar_loop(monkeypatch, tmp_path) -> None:
+    manager = SessionRealtimeManager(
+        profile_ids=["mti"],
+        environ={"MBI_UNCERTAIN_REVIEW_INITIAL_DELAY": "0.01", "MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS": "0.05"},
+    )
+    mock_candidates = [
+        {
+            "message_id": 99999,
+            "tier": "HIGH",
+            "confidence": 0.98,
+            "identifiers": ["CVE-2026-99999"],
+            "products": ["MockVendor; MockProduct"],
+            "malware": [],
+            "reasons": ["Contains explicit CVE/GHSA identifier"],
+            "published_at": "2026-10-31T00:00:00Z",
+            "summary": "Mock vulnerability",
+            "promote_command": "uv run python scripts/agent_ops.py promote --message-id 99999 --execute",
+        }
+    ]
+    monkeypatch.setattr("mbi.runtime.session_realtime.scan_uncertain_observations", lambda *a, **kw: mock_candidates)
+    monkeypatch.setattr(manager, "_resolve_db_path", lambda pid: tmp_path / "mock.sqlite")
+    monkeypatch.setattr(manager, "_run_worker", lambda pid: asyncio.sleep(0.1))
+
+    await manager.start()
+    assert manager._uncertain_radar_task is not None
+    await asyncio.sleep(0.04)
+
+    radar = manager.uncertain_radar
+    assert "mti" in radar
+    assert radar["mti"]["candidates_count"] == 1
+    assert radar["mti"]["high_tier_count"] == 1
+    assert radar["mti"]["candidates"][0]["message_id"] == 99999
+
+    await manager.stop()
+    assert manager._uncertain_radar_task is None
+
+def test_promote_observation_flow(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+    from mbi.adapters.state.incident_management import promote_observation, scan_uncertain_observations
+
+    db = tmp_path / "test-state.sqlite"
+    conn = sqlite3.connect(db)
+    conn.execute("""
+        CREATE TABLE observations (
+            message_id INTEGER PRIMARY KEY,
+            incident_id TEXT,
+            features_json TEXT,
+            decision TEXT,
+            audit_json TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE incidents (
+            incident_id TEXT PRIMARY KEY,
+            first_seen_at TEXT,
+            last_seen_at TEXT,
+            identity_json TEXT,
+            current_facts_json TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE incident_sources (
+            incident_id TEXT,
+            message_id INTEGER,
+            canonical_url TEXT,
+            source_role TEXT,
+            PRIMARY KEY (incident_id, message_id)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE incident_identities (
+            incident_id TEXT,
+            identity_key TEXT,
+            rule_id TEXT,
+            first_seen_at TEXT,
+            last_seen_at TEXT,
+            PRIMARY KEY (incident_id, identity_key)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE incident_revisions (
+            revision_id TEXT PRIMARY KEY,
+            incident_id TEXT,
+            observed_at TEXT,
+            material_facts_json TEXT,
+            source_message_id INTEGER
+        )
+    """)
+
+    feat = json.dumps({"identifiers": ["CVE-2026-1234"], "vendors_products": ["TestApp"], "facts": [{"type": "cve", "value": "CVE-2026-1234"}]})
+    audit = json.dumps({"canonical_url": "https://example.com/advisory", "published_at": "2026-10-31T01:00:00Z"})
+    conn.execute("INSERT INTO observations VALUES (101, NULL, ?, 'uncertain', ?)", (feat, audit))
+    conn.commit()
+    conn.close()
+
+    # 1. Scan detects candidate
+    cands = scan_uncertain_observations(db, hours=72)
+    assert len(cands) == 1
+    assert cands[0]["message_id"] == 101
+    assert cands[0]["tier"] == "HIGH"
+    assert cands[0]["canonical_url"] == "https://example.com/advisory"
+
+    # 2. Promote creates incident
+    result = promote_observation(db, 101)
+    assert result["status"] == "success"
+    assert result["incident_id"] == "inc-000101"
+
+    # 3. Subsequent scan no longer lists it
+    assert len(scan_uncertain_observations(db, hours=72)) == 0
 

@@ -54,7 +54,8 @@ EXIT_ALREADY_RUNNING = 75
 _SYSTEMD_UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]*\.(?:service|timer)")
 
 _STATE_DIR_ENV = "MTI_STATE_DIR"
-_SQLITE_STATE_FILENAME = "mti-state.sqlite"
+_SQLITE_STATE_FILENAME = "state.sqlite"
+_LEGACY_SQLITE_STATE_FILENAME = "mti-state.sqlite"
 _SERVICE_STATE_ROOT = Path("/var/lib/mti-digest")
 _CODEX_ENV_ALLOWLIST = (
     "PATH",
@@ -609,8 +610,11 @@ def _audit_database(
     )
     if target_config is not None:
         loaded = deps.load_config(target_config, deps.environ)
-        return loaded.runtime.state_directory / _SQLITE_STATE_FILENAME
-    return _state_dir(deps.environ) / _SQLITE_STATE_FILENAME
+        target = loaded.runtime.state_directory / _SQLITE_STATE_FILENAME
+        return target if target.is_file() or not (loaded.runtime.state_directory / _LEGACY_SQLITE_STATE_FILENAME).is_file() else (loaded.runtime.state_directory / _LEGACY_SQLITE_STATE_FILENAME)
+    fallback_dir = _state_dir(deps.environ)
+    target = fallback_dir / _SQLITE_STATE_FILENAME
+    return target if target.is_file() or not (fallback_dir / _LEGACY_SQLITE_STATE_FILENAME).is_file() else (fallback_dir / _LEGACY_SQLITE_STATE_FILENAME)
 
 
 def _print_incident_status(deps: CliDependencies, reader: IncidentAuditReader, limit: int) -> None:
@@ -678,7 +682,12 @@ def _print_status(
     deps: CliDependencies, state_dir: Path, database_path: Path | None = None
 ) -> None:
     state_path = state_dir / "state.json"
-    sqlite_path = database_path or (state_dir / _SQLITE_STATE_FILENAME)
+    sqlite_path = database_path or (
+        state_dir / _SQLITE_STATE_FILENAME
+        if (state_dir / _SQLITE_STATE_FILENAME).is_file()
+        or not (state_dir / _LEGACY_SQLITE_STATE_FILENAME).is_file()
+        else state_dir / _LEGACY_SQLITE_STATE_FILENAME
+    )
     checkpoint = "uninitialized"
     if sqlite_path.is_file():
         try:

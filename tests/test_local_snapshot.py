@@ -14,12 +14,8 @@ def _sqlite(path: Path) -> None:
 
 
 def _snapshot(root: Path) -> Path:
-    for profile, state_name in (
-        ("mti", "mti-state.sqlite"),
-        ("sni", "sni-state.sqlite"),
-        ("x-mti-news", "state.sqlite"),
-    ):
-        _sqlite(root / profile / state_name)
+    for profile in ("mti", "sni", "x-mti-news"):
+        _sqlite(root / profile / "state.sqlite")
         (root / profile / "telegram.session").write_bytes(b"telegram-session")
     return root
 
@@ -42,12 +38,8 @@ def test_seed_snapshot_copies_one_shared_session_to_every_profile(tmp_path: Path
     root.mkdir()
     layout = LocalLayout.from_root(root)
     snapshot = tmp_path / "snapshot"
-    for profile, state_name in (
-        ("mti", "mti-state.sqlite"),
-        ("sni", "sni-state.sqlite"),
-        ("x-mti-news", "state.sqlite"),
-    ):
-        _sqlite(snapshot / profile / state_name)
+    for profile in ("mti", "sni", "x-mti-news"):
+        _sqlite(snapshot / profile / "state.sqlite")
     shared_session = tmp_path / "telegram.session"
     shared_session.write_bytes(b"shared-telegram-session")
 
@@ -66,7 +58,7 @@ def test_seed_snapshot_refuses_existing_state_without_explicit_restore(tmp_path:
     layout.profile_state_path("mti").parent.mkdir(parents=True)
     layout.profile_state_path("mti").write_bytes(b"existing")
 
-    with pytest.raises(SnapshotError, match="mti-state.sqlite"):
+    with pytest.raises(SnapshotError, match="state.sqlite"):
         seed_snapshot(_snapshot(tmp_path / "snapshot"), layout, replace=False)
 
 

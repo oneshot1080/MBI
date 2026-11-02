@@ -1,400 +1,283 @@
-# Nguyên lý và tư duy thiết kế
+# Nguyên lý và tư duy thiết kế (System Design Principles & Patterns)
 
-Phạm vi: MTI_LOCAL chạy trên máy dev Windows tại `D:/MTI_LOCAL`. Mã deployment Linux còn trong repo là capability kế thừa, không phải môi trường hiện hành.
+Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `D:/MTI_LOCAL`) for local development, and via Docker containerization for deployment.
 
-Tài liệu này giải thích **vì sao** codebase được tổ chức như hiện tại. Nó không chỉ liệt kê SOLID hay pattern; mỗi mục gắn nguyên lý với quyết định cụ thể, lợi ích, giới hạn và dấu hiệu cho thấy thiết kế đang bị phá vỡ.
+This document articulates **why** the codebase is structured as it is. It connects design principles and patterns to concrete architectural decisions, trade-offs, and boundary violation indicators.
 
-## 1. Ý định của người thiết kế
+---
 
-MBI — MB Intelligence xử lý dữ liệu an ninh mạng và giám sát dịch vụ bằng LLM và có side effect gửi Telegram. Rủi ro chính không nằm ở thuật toán khó mà nằm ở việc:
+## 1. Architectural Intent (Ý định của người thiết kế)
 
-- bỏ sót message;
-- gửi thành công nhưng state ghi sai;
-- một thay đổi config âm thầm kích hoạt sai lịch;
-- output LLM hợp JSON nhưng sai accounting;
-- provider/tooling bên ngoài kéo logic nghiệp vụ vào core;
-- người mới không biết đâu là nguồn chân lý.
+MBI (MB Intelligence) processes cyber threat intelligence and monitors critical service channels using LLMs, publishing findings to external Telegram channels. The primary technical risks do not stem from complex algorithmic calculations, but rather:
+- Silently dropping or losing raw input messages;
+- Prematurely recording delivery success before state is committed;
+- Configuration modifications inadvertently triggering erroneous dispatching;
+- LLM outputs adhering to JSON syntax while violating message accounting;
+- External vendor tooling or providers coupling business logic into the core;
+- New developers unable to identify the single source of truth.
 
-Vì vậy thiết kế ưu tiên theo thứ tự:
+Design priorities are strictly ordered:
+1. **Zero Message Loss & Full Traceability**: Never discard raw inputs; maintain comprehensive auditability.
+2. **Centralized, Fail-Fast Configuration**: Validate configurations before executing side effects.
+3. **Provider-Agnostic Core**: Keep domain and application logic isolated from external APIs.
+4. **Local Modifications with Observable Blast Radius**: Maintain clear module boundaries so changes have localized impact.
+5. **Controlled Local Operations**: Provide structured, safe mechanisms for operational side effects and disaster recovery.
+6. **Development Velocity via Clear Boundaries**: Favor clean, explicit interfaces over bypassing validation rules.
 
-1. **Không mất tin và truy vết được.**
-2. **Cấu hình tập trung, fail-fast và audit được.**
-3. **Core độc lập provider.**
-4. **Thay đổi cục bộ, blast radius nhìn thấy được.**
-5. **Operations local có kiểm soát side effects và recovery.**
-6. **Tối ưu tốc độ phát triển bằng boundary rõ, không bằng bỏ validation quan trọng.**
+> [!IMPORTANT]
+> Exactly-once delivery cannot be guaranteed across distributed network boundaries (Telegram API and local persistence). The system intentionally embraces **at-least-once** delivery: an auditable duplicate is vastly preferable to an unrecoverable dropped message.
 
-Exactly-once không được bảo đảm qua ranh giới Telegram API và local persistence. Thiết kế chủ động chọn at-least-once: duplicate có thể điều tra được tốt hơn một batch bị mất vĩnh viễn.
+---
 
-## 2. Nguyên lý “một nguồn chân lý”
+## 2. Single Source of Truth Principle (Nguyên lý “một nguồn chân lý”)
 
-Mỗi loại quyết định chỉ có một owner:
+Each category of system decision has exactly one authoritative owner:
 
-| Quyết định | Owner |
+| Decision Domain | Authoritative Owner |
 | --- | --- |
-| Mode, lịch, timezone | `config/profiles/<id>/service.toml` |
-| Component implementation | `config/profiles/<id>/components.toml` + `ComponentRegistry` |
-| Provider/model/secret path | `config/profiles/<id>/providers.toml` + environment allowlist |
-| Rule và catalog | `config/profiles/<id>/rules.toml` (ví dụ `profiles/mti/rules.toml`) |
-| Thứ tự transaction batch | `RunDigest.execute()` |
-| Accounting contract | JSON schema + `application/stages.py` |
-| Dependency wiring | `composition/` |
-| Listener trong phiên Windows | `start.py` + API lifespan + `SessionRealtimeManager` |
-| Vị trí nguồn đã commit | checkpoint repository |
-| Kết quả từng run | manifest repository |
+| Execution mode, schedule, timezone | `config/profiles/<id>/service.toml` |
+| Component implementation resolution | `config/profiles/<id>/components.toml` + `ComponentRegistry` |
+| Provider settings, model selection, secret paths | `config/profiles/<id>/providers.toml` + environment allowlist |
+| Detection rules, deduplication TTLs | `config/profiles/<id>/rules.toml` |
+| Batch transaction ordering & boundaries | `RunDigest.execute()` |
+| Message accounting contract | JSON schemas + `application/stages.py` |
+| Dependency injection wiring | `mbi/composition/` |
+| Windows in-session worker lifecycle | `start.py` + API lifespan + `SessionRealtimeManager` |
+| Committed source position | Checkpoint repository in SQLite |
+| Run manifests & telemetry | Runs repository in SQLite |
 
-Nếu cùng một quyết định xuất hiện dưới dạng logic ở hai owner, người thay đổi sẽ phải nhớ đồng bộ bằng tay. Đó là drift. Ví dụ xấu là vừa cấu hình lịch trong TOML vừa hard-code calendar trong `deploy.sh`.
+When a decision exists in two places, manual synchronization becomes necessary, leading to architectural drift.
 
-## 3. Clean Code được hiểu như thế nào
+---
 
-Clean Code ở đây không đồng nghĩa với nhiều class hoặc file ngắn tuyệt đối. Nó có nghĩa:
+## 3. Clean Code in MTI (Clean Code được hiểu như thế nào)
 
-- tên phản ánh ngôn ngữ nghiệp vụ: `Checkpoint`, `DeliveryReceipt`, `RunManifest`;
-- function có một lý do thay đổi chính;
-- side effect nằm ở boundary và có thứ tự rõ;
-- dữ liệu quan trọng có type thay vì truyền dict vô danh;
-- lỗi được chuyển thành taxonomy ổn định;
-- caller đọc được ý định mà không cần biết transport;
-- comment giải thích **lý do/ràng buộc**, không kể lại syntax;
-- duplication chỉ được loại khi hai đoạn thật sự chia sẻ cùng một concept.
+Clean Code is not measured by arbitrary line counts or unnecessary class hierarchies. In MTI, it means:
+- Naming reflects core business concepts: `Checkpoint`, `DeliveryReceipt`, `RunManifest`.
+- Functions possess a single, primary reason to change.
+- Side effects reside strictly at system boundaries in explicit, deterministic order.
+- Critical data structures use typed dataclasses rather than untyped dictionaries.
+- Exceptions map into a standardized, predictable error taxonomy.
+- Callers read operational intent without needing transport details.
+- Comments explain **why** a constraint exists, not merely reiterating code syntax.
+- Code deduplication is applied only when two code paths genuinely share the exact same domain concept.
 
-Ví dụ ordering rút gọn (các bước stage được lược bỏ):
+Example of explicit transactional ordering in `RunDigest`:
 
 ```python
 with store.transaction() as unit:
-    # Stage mutations, run, outbox intent and checkpoint together.
+    # Stage mutations, run manifest, outbox intents, and checkpoint atomically.
     unit.checkpoints.put(checkpoint)
     unit.commit()
+# Draining happens exclusively after successful database commit:
 await dispatcher.drain()
 ```
 
-Thứ tự thể hiện invariant. Tách đoạn này thành helper mơ hồ như `finish_run()` có thể làm code ngắn hơn nhưng che mất ý nghĩa transaction; đó không phải cải thiện Clean Code.
+---
 
-## 4. SOLID trong codebase
+## 4. SOLID trong codebase (SOLID Implementation in the Codebase)
 
 ### 4.1 Single Responsibility Principle
 
-Một module/class nên có một lý do chính để thay đổi:
+A module or class should have one, and only one, reason to change:
 
-| Thành phần | Lý do thay đổi hợp lệ |
+| Component | Legitimate Reason to Change |
 | --- | --- |
-| `RunDigest` | business order của một batch thay đổi |
-| `AnalysisPipeline` | stage hoặc accounting policy thay đổi |
-| `CodexCliAnalyzer` | cách gọi/mapping Codex CLI thay đổi |
-| `TelegramMessageSource` | Telethon/source API thay đổi |
-| `TelegramReportPublisher` | Telegram Bot delivery thay đổi |
-| `SQLiteOperationalStore` | persistence checkpoint/incident/outbox thay đổi |
-| `SessionRealtimeManager` | startup/retry/cancellation của profile workers thay đổi |
-| `ApplicationFactory` | cách lắp object graph thay đổi |
+| `RunDigest` | Business orchestration workflow of a batch execution changes |
+| `AnalysisPipeline` | Pipeline stages or message accounting policies change |
+| `CommandCodeAnalysisBackend` | Command Code REST API communication or payload mapping changes |
+| `CodexCliAnalyzer` | Codex CLI invocation or parameter mapping changes |
+| `TelegramMessageSource` | Telegram client library (`Telethon`) or channel ingestion changes |
+| `TelegramReportPublisher` | Outbound Telegram Bot publication formatting changes |
+| `SQLiteOperationalStore` | Persistence mechanisms for checkpoints, incidents, or outbox change |
+| `SessionRealtimeManager` | Lifecycle, startup, retry, or cancellation of profile workers change |
+| `ApplicationFactory` | Composition and object graph wiring change |
 
-Dấu hiệu vi phạm:
-
-- một adapter quyết định message nào quan trọng;
-- renderer commit checkpoint;
-- CLI dựng trực tiếp Telegram/Codex client;
-- config loader mở HTTP session;
-- một file sửa đồng thời vì rule, provider và deployment thay đổi.
+Violation indicators:
+- An adapter deciding which messages are significant.
+- A renderer attempting to commit checkpoints.
+- A CLI command directly instantiating HTTP sessions or Telegram clients.
+- Configuration loaders executing network requests.
 
 ### 4.2 Open/Closed Principle
 
-Core mở cho implementation mới qua port/registry nhưng đóng với việc sửa consumer:
+The core domain and application layers are open for extension via ports and component registries, but closed for modification:
 
 ```text
-config components.analyzer = "new-provider"
+config/profiles/<id>/components.toml (analyzer = "new-provider")
        │
+       ▼
 registry.analyzers.register("new-provider", builder)
        │
-ApplicationFactory resolve Analyzer
+       ▼
+ApplicationFactory resolves Analyzer implementation
        │
-RunDigest vẫn gọi Analyzer.extract/synthesize
+       ▼
+RunDigest invokes Analyzer.extract() / synthesize() via Port protocol
 ```
 
-Thêm analyzer đúng cách không sửa `RunDigest`, renderer, publisher hay source. Tuy nhiên OCP không có nghĩa mọi thứ phải plugin hoá. Thứ tự pipeline hiện cố định có chủ ý; thêm stage là thay đổi contract, phải sửa pipeline và validation công khai.
+Adding a new analyzer does not require modifying `RunDigest`, renderers, publishers, or message sources. However, OCP does not mean pipeline stages should be dynamically pluggable at runtime; the pipeline execution sequence is deliberately fixed to guarantee auditability.
 
 ### 4.3 Liskov Substitution Principle
 
-Mọi implementation của port phải giữ semantic contract, không chỉ đúng chữ ký:
+Every port implementation must honor semantic contracts, not merely match method signatures:
+- `MessageSource.fetch_after(cp)` must only return messages with IDs greater than the checkpoint.
+- `ReportPublisher.publish()` must only return a receipt when all required messages have been transmitted.
+- `CheckpointStore.commit()` must never regress a checkpoint backward in time.
+- `Analyzer` implementations must account for all expected message IDs without silently dropping unparsed entries.
+- `ReportStore.write()` must return a valid path to a persisted file.
 
-- `MessageSource.fetch_after(cp)` chỉ trả ID lớn hơn checkpoint và theo dữ liệu nguồn;
-- `ReportPublisher.publish()` chỉ trả receipt khi mọi phần bắt buộc đã gửi;
-- `CheckpointStore.commit()` không được lùi checkpoint;
-- `Analyzer` phải account đủ expected IDs;
-- `ReportStore.write()` phải trả path của artifact đã ghi được.
-
-Contract tests bảo vệ hành vi thay thế. Một publisher “thành công” sau khi chỉ gửi summary nhưng bỏ document là vi phạm LSP dù type checker vẫn pass.
+Contract test suites in `tests/contracts/` verify behavioral substitutability.
 
 ### 4.4 Interface Segregation Principle
 
-Port được tách theo capability:
+Ports are segmented into focused protocols based on specific capabilities:
+- Batch runs require `MessageSource`.
+- Realtime streaming requires `RealtimeMessageSource`.
+- Sampling tools require `RecentMessageSource`.
+- Unread counters require `UnreadMessageSource`.
 
-- operation batch chỉ cần `MessageSource`;
-- realtime cần thêm `RealtimeMessageSource`;
-- tool sample cần `RecentMessageSource`;
-- tool unread chỉ cần `UnreadMessageSource`.
-
-Không ép một fake test hoặc provider batch phải triển khai listener không dùng. Khi interface phình lên vì một use case mới, ưu tiên tạo capability Protocol mới rồi compose, thay vì thêm method vào port phổ quát.
+Test doubles and batch providers are never forced to implement unused realtime streaming methods.
 
 ### 4.5 Dependency Inversion Principle
 
-Application sở hữu abstraction, adapter phụ thuộc abstraction đó. `RunDigestDependencies` nhận port; nó không import Telegram, Codex hoặc filesystem. Concrete object chỉ xuất hiện trong `composition/builtins.py` và factory.
+High-level application modules depend on abstractions (Protocols), while low-level adapters depend on those same abstractions. `RunDigestDependencies` receives ports; it never imports Telegram, HTTP libraries, or filesystem adapters directly. Concrete implementations are bound exclusively in `mbi/composition/builtins.py`.
 
-DIP giúp:
+DIP ensures:
+- Domain workflows can be verified using fast, lightweight test doubles.
+- Providers can be substituted without altering database transaction invariants.
+- Object graphs are visible from constructors without hidden service locators.
 
-- test use case bằng fake nhỏ;
-- đổi provider mà không đổi transaction invariant;
-- xem dependency graph ngay từ constructor/dataclass;
-- tránh service locator ẩn ở runtime.
+---
 
-Dấu hiệu vi phạm rõ nhất là import `mbi.adapters...` từ `domain/` hoặc `application/`.
+## 5. Các design pattern đang dùng (Design Patterns in Active Use)
 
-## 5. Các design pattern đang dùng
+### 5.1 Ports and Adapters (Hexagonal Architecture)
 
-### 5.1 Ports and Adapters
-
-**Vấn đề:** Telegram, Codex, HTTP và filesystem thay đổi theo API/tooling; invariant business phải ổn định.
-
-**Áp dụng:** port trong application, adapter trong `adapters/`, composition root nối hai phía.
-
-**Lợi ích:** boundary rõ, test độc lập, provider không xâm nhập domain.
-
-**Trade-off:** thêm type và wiring. Chỉ đáng dùng cho boundary thật; không tạo port cho helper nội bộ không có khả năng thay implementation hoặc cần fake.
+- **Problem**: External interfaces (Telegram, Command Code REST API, Codex CLI, SQLite) evolve frequently, while core threat intelligence workflows must remain stable.
+- **Solution**: Declare abstract protocols in `application/`, implement adapters in `adapters/`, and wire them at the Composition Root.
+- **Trade-off**: Requires explicit type definitions and wiring boilerplate, reserved for genuine system boundaries.
 
 ### 5.2 Strategy
 
-**Áp dụng:** `TriggeredRuntime`/`RealtimeRuntime` và `ImmediateDispatchPolicy`/`MicroBatchDispatchPolicy`.
-
-**Ý định:** mode và dispatch algorithm thay đổi độc lập với `RunDigest`.
-
-**Dấu hiệu dùng đúng:** chọn strategy ở composition/deployment từ config; use case không có chuỗi `if mode`.
-
-**Trade-off:** lifecycle khác nhau vẫn cần compiler/validation riêng. Strategy không xoá nhu cầu kiểm tra tính tương thích của config.
+- **Applied to**: `TriggeredRuntime` vs. `RealtimeRuntime`, `ImmediateDispatchPolicy` vs. `MicroBatchDispatchPolicy`, and `PriorityFallbackStrategy` vs. `RoundRobinStrategy`.
+- **Intent**: Allow runtime execution modes, dispatch mechanisms, and multi-model fallback behaviors to vary independently of `RunDigest`.
 
 ### 5.3 Factory + Registry
 
-**Áp dụng:** `ApplicationFactory`, `ComponentRegistry`, `NamedRegistry`.
-
-**Ý định:** tập trung object construction và cho phép thêm implementation bằng key có validation.
-
-**Quy tắc:** registry là object cục bộ, không mutable global; duplicate key fail; unknown key fail ngay khi build.
-
-**Trade-off:** string key là public config contract. Đổi tên key cần migration config và thông báo vận hành.
+- **Applied to**: `ApplicationFactory`, `ComponentRegistry`, and `NamedRegistry`.
+- **Intent**: Centralize object creation and enable adding implementations via validated string identifiers.
+- **Rules**: Registries are local, immutable objects rather than mutable global singletons. Duplicate keys fail fast during initialization.
 
 ### 5.4 Repository
 
-**Áp dụng:** SQLite operational checkpoint/run/incident/outbox repositories và filesystem report adapter.
-
-**Ý định:** core nói bằng operation nghiệp vụ (`commit`, `write_manifest`, `write`) thay vì JSON/path/fsync.
-
-**Trade-off:** repository phải bảo toàn durability semantic. Fake in-memory không chứng minh atomic write; cần contract/integration test cho adapter thật.
+- **Applied to**: SQLite operational repositories for checkpoints, runs, observations, incidents, and outbox intents.
+- **Intent**: High-level application code speaks in domain concepts (`commit`, `record_run`, `find_candidates`) rather than raw SQL or filesystem calls.
 
 ### 5.5 Decorator
 
-**Áp dụng:** `RetryingAnalysisBackend` bọc Codex backend; logging wrapper ở Telegram publisher.
-
-**Ý định:** retry/logging là concern cắt ngang, không phải logic model hay delivery transaction.
-
-**Quy tắc:** decorator không được đổi semantic thành công. Retry chỉ lặp operation retryable và có giới hạn.
+- **Applied to**: `RetryingAnalysisBackend` wrapping analysis backends, and logging wrappers around publishers.
+- **Intent**: Cross-cutting concerns such as retries, metrics, and logging are applied without modifying core analyzer or publisher logic.
 
 ### 5.6 State Machine
 
-**Áp dụng:** lifecycle realtime.
+- **Applied to**: Realtime worker lifecycle and outbox delivery states.
+- **Intent**: Prevent invalid operations (e.g., flushing or closing connections) from uninitialized or terminating states.
 
-**Ý định:** không cho flush, shutdown hoặc reconnect ở trạng thái bất hợp lệ.
+### 5.7 Policy Object and Value Object
 
-**Trade-off:** chỉ cần cho lifecycle có nhiều transition. Batch one-shot đủ rõ bằng control flow, không cần state machine hình thức.
+`AnalysisPolicy`, `BatchWindow`, `Checkpoint`, and `DeliveryReceipt` encapsulate immutable data. They make policies explicit and easily hashable for auditability without serving as service locators.
 
-### 5.7 Policy Object và Value Object
+### 5.8 Template Method (Use Case Level)
 
-`AnalysisPolicy`, `BatchWindow`, `ProductionConfig`, `Checkpoint` đóng gói dữ liệu có nghĩa và bất biến. Chúng làm dependency/policy explicit, dễ hash/audit và tránh truyền primitive rời rạc.
+`RunDigest.execute()` defines the invariant skeleton of a batch execution, delegating specific transformations to configured ports.
 
-Không nhét service method hoặc client hạ tầng vào policy object; chúng là dữ liệu tin cậy, không phải service locator.
+### 5.9 Purposeful Null Object
 
-### 5.8 Template Method ở mức use case
-
-`RunDigest.execute()` định nghĩa skeleton ổn định của batch; port cung cấp từng bước biến đổi. Không dùng inheritance vì composition rõ hơn và Python Protocol đủ cho substitutability.
-
-### 5.9 Null Object có chủ đích
-
-`ImmediateDispatchPolicy.flush()` trả tuple rỗng và `flush_interval = None`, giúp runtime không cần `if policy_name`. Đây là hành vi hợp lệ, không phải `None` mơ hồ.
+`ImmediateDispatchPolicy.flush()` returns an empty tuple with `flush_interval = None`, allowing runtime dispatchers to operate cleanly without conditional `if policy_name` checks.
 
 ### 5.10 Composition Root
 
-`composition/application.py` và `composition/builtins.py` là nơi concrete object graph được dựng. Pattern này gom mọi quyết định construction vào một boundary có thể đọc và kiểm tra, để CLI/use case không tự chọn provider. Composition Root được phép phụ thuộc cả abstraction lẫn implementation; các layer còn lại không có đặc quyền đó.
+`mbi/composition/application.py` and `mbi/composition/builtins.py` represent the sole location where the concrete object graph is assembled. The Composition Root is explicitly permitted to depend on both abstractions and concrete implementations.
 
-## 6. Config-driven không có nghĩa “mọi thứ là config”
+---
 
-Đưa một quyết định vào config khi:
+## 6. Config-Driven vs. Code Boundaries (Config-driven không có nghĩa “mọi thứ là config”)
 
-- operator cần thay đổi giữa các deployment;
-- giá trị là policy/deployment selection, không phải thuật toán;
-- có thể validate trước side effect;
-- có owner và default/constraint rõ;
-- thay đổi không phá invariant.
+Place decisions in configuration when:
+- Operators need to customize behavior across profiles.
+- The parameter is a policy choice rather than an algorithmic invariant.
+- The value can be strictly validated prior to runtime execution.
 
-Giữ trong code khi:
+Keep decisions in code when:
+- It represents an operational transaction sequence (e.g., committing outbox intents before draining).
+- It forms a security boundary (e.g., environment variable allowlists).
+- Making it configurable would transform compile-time safety into runtime failures.
 
-- đó là thứ tự transaction operational và drain outbox sau commit;
-- đó là security boundary như environment allowlist;
-- đó là accounting invariant;
-- nhiều lựa chọn chưa có use case thật;
-- config hoá sẽ biến lỗi compile/test thành lỗi runtime.
+---
 
-Ví dụ: `messages_per_batch` là config hợp lý; cho phép tùy ý tách checkpoint khỏi transaction mutations/outbox là sai thiết kế.
+## 7. Error Taxonomy & Exception Boundaries (Thiết kế lỗi)
 
-## 7. Thiết kế lỗi
+Exceptions are partitioned by system boundary:
 
-Lỗi được phân theo boundary:
-
-| Exception | Exit code | Owner xử lý đầu tiên |
+| Exception Class | Exit Code | Responsible Subsystem |
 | --- | ---: | --- |
-| `ConfigError` | 10 | config/startup |
-| `StateError` | 20 | state/lock/recovery |
-| `SourceError` | 30 | Telegram source/network |
-| `AnalysisError` | 40 | Codex/schema/output |
-| `ValidationError` | 50 | application contract |
-| `DeliveryError` | 60 | Telegram publisher |
-| lock đang giữ | 75 | operator/scheduler |
-| lỗi không phân loại | 1 | developer |
+| `ConfigError` | 10 | Configuration loading and validation |
+| `StateError` | 20 | SQLite operations, locks, and recovery |
+| `SourceError` | 30 | Telegram connection and network ingestion |
+| `AnalysisError` | 40 | LLM communication, schema compliance, fallback limits |
+| `ValidationError` | 50 | Internal application contracts and accounting |
+| `DeliveryError` | 60 | Outbound Telegram dispatching |
+| Lock Held | 75 | Exclusive execution locks |
+| Unclassified Error | 1 | Unhandled system exceptions |
 
-Boundary adapter phải chuyển exception thư viện thành taxonomy này và redact secret. Application không bắt mọi lỗi để tiếp tục mù quáng; nó ghi manifest failure rồi fail rõ ràng để worker status/operator nhìn thấy.
+Adapters convert third-party exceptions into this taxonomy and sanitize sensitive secrets before propagating errors.
 
-## 8. Thiết kế consistency và durability
+---
 
-### Checkpoint
+## 8. Durability, Ordering & Consistency (Thiết kế consistency và durability)
 
-- là source position đã commit, không phải “ID cuối đã đọc thử”;
-- commit bình thường monotonic;
-- update có lock riêng;
-- SQLite persistence trong transaction operational; atomic replace thuộc filesystem adapter lịch sử;
-- rebase là maintenance operation rõ ràng, không phải nhánh ẩn trong commit.
+### Checkpoint Semantics
+- Represents durably committed source position, not merely attempted message reads.
+- Monotonically advances; updates require exclusive locks.
+- Committed within the same atomic transaction as incident mutations and outbox intents.
 
-### Run lock
+### Run Locks
+Exclusive locks encompass the entire batch execution to prevent concurrent workers from processing identical checkpoints.
 
-Một lock bao trùm toàn batch để session realtime, manual run và recovery script không cùng xử lý một checkpoint. Fail-fast thay vì chờ vô hạn giúp operator phát hiện duplicate trigger.
+### Delivery & Outbox
+Telegram dispatching occurs outside the SQLite transaction. The operational pipeline commits mutations, run records, outbox intents, and the checkpoint first. Once committed, the outbox dispatcher drains pending messages and persists delivery receipts.
 
-### Manifest
+---
 
-Manifest là write-ahead audit trail ở mức ứng dụng. Nó không phải log thay thế; log kể điều đã xảy ra, manifest biểu diễn trạng thái nghiệp vụ có cấu trúc.
+## 9. Security & Defense in Depth (Thiết kế bảo mật)
 
-### Delivery
+- Ingested messages are treated as untrusted external inputs.
+- Prompts originate exclusively from verified profile bundles or shared fallbacks.
+- CLI analyzers execute inside ephemeral, read-only sandboxes with strict environment allowlists; HTTP analyzers use dedicated API tokens.
+- Secret tokens and credentials are excluded from logging, artifacts, and version control.
+- Web Console binds exclusively to `127.0.0.1:8501`.
 
-Telegram requests không nằm trong transaction SQLite. Operational branch commit mutations/run/outbox intent/checkpoint trước rồi drain và lưu receipts. Checkpoint không chứng minh report đã giao. `delivered_uncommitted` còn có ý nghĩa ở legacy path; không áp thứ tự của path đó lên SQLite local.
+---
 
-## 9. Thiết kế bảo mật
+## 10. Prohibited Anti-Patterns (Anti-pattern bị cấm)
 
-- Message nguồn là untrusted evidence.
-- Prompt nằm trong profile bundle hoặc shared fallback, không lấy từ source channel.
-- Rule projection chỉ lấy từ config đã validate.
-- Codex chạy ephemeral, bỏ user config/rules, environment allowlist và sandbox read-only.
-- File input/rule/schema/result được giới hạn permission.
-- stderr bị giới hạn độ dài và redact secret.
-- Environment interpolation chỉ cho path/variable được allowlist.
-- Process local chạy bằng Windows user hiện tại, Console bind loopback. Các directive hardening Linux còn trong deployment code không tự áp dụng trên Windows.
-- Tài liệu và log không chứa secret hoặc message content.
+1. Mutable global service locators or registries.
+2. Scattered `os.environ` access outside configuration loaders.
+3. Passing untyped primitives across domain layers instead of value objects.
+4. Adapters making independent decisions regarding detection rules or checkpoints.
+5. Relaxing schema validators to accept LLM output with missing message IDs.
+6. Silently catching generic `Exception` without recording failures.
+7. Committing checkpoints outside the atomic operational transaction.
+8. Modifying SQLite files directly with text editors or deleting databases to bypass provider errors.
+9. Duplicating code paths between triggered batch runs and realtime listeners instead of sharing `RunDigest`.
 
-Không coi sandbox LLM là lớp bảo vệ duy nhất. Schema, validation, permission, state ordering và operator policy tạo defense in depth.
+---
 
-## 10. Nguyên tắc tối ưu khả năng thay đổi
+## 11. Schema-Driven Configuration (Schema-driven configuration)
 
-Một thay đổi tốt có hình dạng:
+The Web Configuration UI serves as an adapter for the underlying configuration models rather than defining its own business rules. TOML files and loader dataclasses remain the authoritative source of truth.
 
-```text
-new implementation
-  + contract test
-  + một registry registration
-  + một config selector
-  + focused documentation update
-```
-
-Một thay đổi có mùi:
-
-```text
-new provider
-  → sửa CLI
-  → sửa RunDigest
-  → sửa renderer
-  → thêm if/else ở nhiều package
-  → copy secret handling
-```
-
-Trước khi thêm abstraction, trả lời:
-
-1. Có ít nhất hai behavior thật sự khác nhau không?
-2. Caller cần biết điều gì tối thiểu?
-3. Semantic contract thay thế là gì?
-4. Failure nào phải được chuẩn hoá?
-5. Config key có trở thành public contract không?
-6. Test nào chứng minh implementation thay thế được?
-
-Nếu chưa trả lời được, ưu tiên code cụ thể, rõ ràng và dễ extract sau.
-
-## 11. Anti-pattern bị cấm
-
-- Service locator/global registry mutable.
-- Đọc `os.environ` rải ngoài configuration/composition boundary.
-- Dict/string primitive đi xuyên nhiều layer thay domain type.
-- Adapter tự quyết định rule/priority/checkpoint.
-- Nới schema/validator để chấp nhận output thiếu ID.
-- Catch `Exception` rồi tiếp tục như thành công.
-- Commit checkpoint tách khỏi mutations/run/outbox intent của operational transaction.
-- Sửa SQLite trong `data/<profile>/` bằng editor hoặc xóa state để xử lý lỗi provider.
-- Dùng systemd/deploy.sh làm thao tác vận hành Windows.
-- Copy một use case cho triggered và realtime thay vì dùng chung `RunDigest`.
-- Tạo tài liệu mới để né cập nhật tài liệu owner hiện có.
-- Giữ plan/spec hoàn tất trong handbook active khiến người mới phải phân biệt bằng suy đoán.
-
-## 12. Tiêu chuẩn review thiết kế
-
-Reviewer phải trả lời được:
-
-- Trách nhiệm mới thuộc layer nào và vì sao?
-- Core có import implementation mới không?
-- Public contract và invariant có thay đổi không?
-- Config có strict validation và activation semantics rõ không?
-- Side effect xảy ra ở đâu, có retry/durability/rollback thế nào?
-- Error được map vào taxonomy nào?
-- Blast radius qua GitNexus gồm flow nào?
-- Focused test nào chứng minh behavior, contract test nào chứng minh substitutability?
-- Operator cần biết lệnh/path/trạng thái mới nào?
-- Handbook owner nào phải cập nhật?
-
-Một thiết kế không được duyệt chỉ vì “test pass”; test phải bảo vệ đúng ý định và invariant được nêu ở trên.
-
-## 13. Khi nào chấp nhận đánh đổi
-
-Tốc độ phát triển quan trọng. Không cần tạo abstraction, mock hoặc test cho mọi helper. Có thể chấp nhận triển khai cụ thể khi phạm vi nhỏ và dễ đảo ngược. Không được đánh đổi các điểm sau:
-
-- accounting đủ message;
-- delivery/checkpoint ordering;
-- config validation trước side effect;
-- secret isolation;
-- mutual exclusion;
-- code/config recovery và backup/restore state;
-- khả năng xác định mode/lịch active.
-
-Đây là ranh giới giữa “test vừa đủ” và “bỏ kiểm soát vận hành local”.
-
-## 14. Schema-driven configuration
-
-Config UI là adapter của configuration contract, không phải nơi tự định nghĩa
-nghiệp vụ. TOML và application loader vẫn là nguồn sự thật; `config_bundle.py`
-chỉ cung cấp metadata, kiểu control, requiredness và lựa chọn an toàn để UI có
-thể render nhất quán.
-
-Nguyên tắc áp dụng:
-
-- Một renderer `ConfigFieldEditor` phục vụ mọi file TOML.
-- Metadata `@title`, `@description`, `@doc` là tài liệu hiển thị cho operator.
-- Enum phải có options rõ ràng; options của component lấy từ registry, không
-  hard-code lại ở React.
-- Frontend gửi giá trị typed; backend kiểm tra key, type, options và profile
-  path trước khi transaction.
-- `update_toml_parameters` thay giá trị tại chỗ để giữ comment và layout.
-- Profile không được nhìn thấy field/option chỉ tồn tại ở profile khác.
-
-### Khi nào cần mở rộng schema
-
-Nếu key mới chỉ là string, integer, number, boolean hoặc list string, parser có
-thể tự suy ra control. Nếu key có tập lựa chọn hữu hạn, bắt buộc đặc biệt, hoặc
-cần control như `time`, phải thêm một entry vào `CONFIG_FIELD_SCHEMA` và test
-contract tương ứng. Không tạo component UI riêng cho từng file cấu hình.
+- A unified `ConfigFieldEditor` renders all TOML configuration files.
+- Component options are dynamically queried from `ComponentRegistry` rather than hardcoded in React.
+- Profile-scoped isolation prevents configuration keys of one profile from appearing in another.
