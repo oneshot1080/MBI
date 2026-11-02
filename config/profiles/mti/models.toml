@@ -1,37 +1,116 @@
 # ==============================================================================
-# @title: Cấu hình Danh mục Model & Chuỗi Fallback cho Command Code CLI Runner
-# @description: Quản lý danh sách mô hình, endpoint, tham số suy luận và chính sách xoay tua khi gặp lỗi/hạn mức.
+# @title: Cấu hình Danh mục Model Xoay Vòng Động (Dynamic Model Rotation)
+# @description: Tự động sắp xếp theo Giá (Ưu tiên Free) -> Context Window (Ưu tiên 1M+)
 # ==============================================================================
 
 [provider]
 name = "commandcode"
-mode = "cli"                              # "cli" (chạy qua Command Code CLI tốc độ cao) hoặc "api" (qua Provider API)
+mode = "cli"
 base_url = "https://api.commandcode.ai/provider/v1"
-api_key_env = "COMMAND_CODE_API_KEY"      # Tự động đọc từ biến môi trường (fallback COMMANDCODE_API_KEY)
-timeout_seconds = 90.0
-max_retries_per_model = 2                 # Số lần retry ngắn cho 1 model trước khi chuyển model tiếp theo
-cooldown_seconds = 300.0                  # Thời gian đưa model vào cooldown (giây) khi gặp 429 hoặc quota limit
+api_key_env = "COMMAND_CODE_API_KEY"
+timeout_seconds = 120.0
+max_retries_per_model = 2
+cooldown_seconds = 300.0
 
 [strategy]
-mode = "priority"                         # "priority" (ưu tiên model lành lặn cao nhất) hoặc "round_robin"
-sticky = true                             # true: duy trì model vừa thành công; false: mỗi batch luôn thử từ đầu chain
+mode = "round_robin"
+sticky = false
+
+[dynamic]
+enabled = true
+top_n = 10
+prefer_free = true
+prefer_context_1m = true
 
 # ==============================================================================
-# DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (FALLBACK CHAIN)
+# DANH MỤC MÔ HÌNH THEO THỨ TỰ XOAY VÒNG ĐỘNG (FALLBACK & ROTATION POOL)
 # ==============================================================================
 
+# [FREE] Context: 1048K (1M+)
 [[models]]
 id = "reflection/beam:free"
-name = "Beam 1.0 (Free)"
+name = "Beam 1.0"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
 enabled = true
-reasoning_effort = "low"                  # "low", "medium", hoặc "high" để kiểm soát thời gian suy luận
 
+# [FREE] Context: 1000K (1M+)
 [[models]]
-id = "deepseek/deepseek-v4.1-flash-fast"
-name = "DeepSeek V4.1 Flash Fast"
+id = "inclusionai/ling-3.1-flash-1019:free"
+name = "Ling 3.1 Flash 1019"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [FREE] Context: 256K (Standard)
+[[models]]
+id = "stealth/glyph-cluster:free"
+name = "Glyph Cluster"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [FREE] Context: 256K (Standard)
+[[models]]
+id = "poolside/laguna-s-2.1-free"
+name = "Laguna S 2.1"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-6-astra"
+name = "GPT-6 Astra"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-6.1-sol"
+name = "GPT-6.1 Sol"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-6.1-terra"
+name = "GPT-6.1 Terra"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-6-sol"
+name = "GPT-6 Sol"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-6-luna"
+name = "GPT-6 Luna"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 4096
+enabled = true
+
+# [$0.000000] Context: 1050K (1M+)
+[[models]]
+id = "gpt-5.6-sol"
+name = "GPT-5.6 Sol"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
