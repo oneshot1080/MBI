@@ -179,18 +179,6 @@ class PublishRealtimeIncidentAlertUseCase:
             malware=malware,
         )
 
-        has_cve = bool(cves) or any("cve" in str(f.get("type", "")).lower() for f in facts)
-        has_malware = bool(malware) or any(
-            t in str(f.get("type", "")).lower()
-            for t in ("malware", "ransomware", "trojan", "stealer", "botnet", "backdoor", "wiper")
-            for f in facts
-        )
-        is_campaign = (not has_cve and bool(malware or actor)) or has_malware or any(
-            t in str(f.get("type", "")).lower()
-            for t in ("campaign", "attack_campaign", "threat_actor")
-            for f in facts
-        )
-
         # Collect matched rules
         rule_list: list[str] = []
         if isinstance(rules_matched, str) and rules_matched:
@@ -203,6 +191,43 @@ class PublishRealtimeIncidentAlertUseCase:
                 for r in feat.get("rules_matched", ()) or feat.get("matched_rule_ids", ()):
                     if r and str(r) not in rule_list:
                         rule_list.append(str(r))
+
+        _VULN_RULES = {
+            "rce-lpe-vulnerability",
+            "popular-products",
+            "technology-vendor-exposure",
+            "software-supply-chain",
+            "vendor-security-advisory",
+            "microsoft-patch-tuesday",
+            "zero-day",
+            "banking-technology-exposure",
+        }
+        _CAMPAIGN_RULES = {
+            "asia-malware",
+            "novel-malware",
+            "ransomware-leak-monitoring",
+            "android-banking-malware",
+        }
+        has_vuln_rule = any(r in _VULN_RULES for r in rule_list)
+        has_campaign_rule = any(r in _CAMPAIGN_RULES for r in rule_list)
+
+        has_cve = bool(cves) or any("cve" in str(f.get("type", "")).lower() for f in facts)
+        has_malware = bool(malware) or any(
+            t in str(f.get("type", "")).lower()
+            for t in ("malware", "ransomware", "trojan", "stealer", "botnet", "backdoor", "wiper")
+            for f in facts
+        )
+
+        if has_vuln_rule and not has_campaign_rule:
+            is_campaign = False
+        elif has_campaign_rule and not has_vuln_rule:
+            is_campaign = True
+        else:
+            is_campaign = (not has_cve and bool(malware or actor)) or has_malware or any(
+                t in str(f.get("type", "")).lower()
+                for t in ("campaign", "attack_campaign", "threat_actor")
+                for f in facts
+            )
 
         rules_str = ", ".join(rule_list) if rule_list else "Chưa rõ"
 

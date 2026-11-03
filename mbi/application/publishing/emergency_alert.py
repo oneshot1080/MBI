@@ -16,32 +16,48 @@ from .ports import TelegramNotifierProtocol
 
 logger = logging.getLogger(__name__)
 
-# Keywords identifying Vietnamese State, Government, Banking, or Critical Infrastructure targets
-_VIETNAM_TARGET_KEYWORDS: tuple[str, ...] = (
-    "vietnam",
-    "việt nam",
-    "vietnamese",
-    ".gov.vn",
-    "chính phủ",
-    "nhà nước",
-    "cơ quan nhà nước",
-    "bộ công an",
-    "bộ quốc phòng",
-    "bộ thông tin",
-    "bộ tài chính",
-    "ngân hàng nhà nước",
-    "vncert",
-    "evn",
-    "tập đoàn điện lực",
-    "petrovietnam",
-    "viettel",
-    "vnpt",
-    "mobifone",
-    "vietcombank",
-    "bidv",
-    "vietinbank",
-    "agribank",
-)
+def _load_vietnam_targets() -> tuple[str, ...]:
+    targets = [
+        "vietnam",
+        "việt nam",
+        "vietnamese",
+        ".gov.vn",
+        "chính phủ",
+        "nhà nước",
+        "cơ quan nhà nước",
+        "bộ công an",
+        "bộ quốc phòng",
+        "bộ thông tin",
+        "bộ tài chính",
+        "ngân hàng nhà nước",
+        "vncert",
+        "evn",
+        "tập đoàn điện lực",
+        "petrovietnam",
+        "viettel",
+        "vnpt",
+        "mobifone",
+        "vietcombank",
+        "bidv",
+        "vietinbank",
+        "agribank",
+    ]
+    try:
+        from pathlib import Path
+        import tomllib
+        rules_path = Path("config/profiles/mti/rules.toml")
+        if rules_path.is_file():
+            with open(rules_path, "rb") as f:
+                data = tomllib.load(f)
+                catalog = data.get("rules", {}).get("catalogs", {}).get("vietnam_critical_targets", [])
+                if catalog:
+                    return tuple(str(k).strip().lower() for k in catalog if str(k).strip())
+    except Exception:
+        pass
+    return tuple(targets)
+
+
+_VIETNAM_TARGET_KEYWORDS: tuple[str, ...] = _load_vietnam_targets()
 
 
 class PublishEmergencyAlertUseCase:

@@ -508,6 +508,26 @@ def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | Non
         connection.close()
 
 
+def _load_generic_malware_terms() -> set[str]:
+    terms = {
+        "malware", "ransomware", "trojan", "infostealer", "stealer",
+        "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
+        "worm", "c2", "c&c",
+    }
+    try:
+        import tomllib
+        rules_path = Path("config/profiles/mti/rules.toml")
+        if rules_path.is_file():
+            with open(rules_path, "rb") as f:
+                data = tomllib.load(f)
+                catalog = data.get("rules", {}).get("catalogs", {}).get("generic_malware_terms", [])
+                if catalog:
+                    return {str(m).strip().lower() for m in catalog if str(m).strip()}
+    except Exception:
+        pass
+    return terms
+
+
 def scan_uncertain_observations(
     db_path: Path,
     *,
@@ -576,11 +596,7 @@ def scan_uncertain_observations(
         reasons = []
         has_cve_or_ghsa = any(str(i).upper().startswith(("CVE-", "GHSA-")) for i in all_idents)
         matched_rules = feat.get("matched_rule_ids", []) or []
-        generic_malware = {
-            "malware", "ransomware", "trojan", "infostealer", "stealer",
-            "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
-            "worm", "c2", "c&c"
-        }
+        generic_malware = _load_generic_malware_terms()
         specific_malware = [m for m in malware if str(m).strip().lower() not in generic_malware]
 
         if has_cve_or_ghsa:

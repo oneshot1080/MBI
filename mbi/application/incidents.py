@@ -42,7 +42,7 @@ from mbi.domain.incidents import (
 
 __all__ = ["IncidentResolver"]
 
-_CVE_RE = re.compile(r"^CVE-\d{4}-\d+$")
+_CVE_RE = re.compile(r"^(?:CVE-\d{4}-\d+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$", re.IGNORECASE)
 _AUTHORITATIVE_ROLES = frozenset({"official", "authoritative", "government"})
 
 
@@ -117,20 +117,46 @@ def _identity_confidence(
 ) -> tuple[float, bool]:
     """Return (confidence, has_stable_overlap) for one candidate."""
     mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
-    feature_ids = {_normalize_identifier(v) for v in (*features.identifiers, *mapped.values())}
-    incident_ids = {_normalize_identifier(v) for v in incident.identity_keys}
+    _placeholder_ids = {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A", ""}
+    feature_ids = {
+        _normalize_identifier(v)
+        for v in (*features.identifiers, *mapped.values())
+        if v and _normalize_identifier(v) not in _placeholder_ids
+    }
+    incident_ids = {
+        _normalize_identifier(v)
+        for v in incident.identity_keys
+        if v and _normalize_identifier(v) not in _placeholder_ids
+    }
     overlap = feature_ids & incident_ids
     if overlap:
         return (1.0, True) if any(_is_stable_identifier(v) for v in overlap) else (0.99, False)
     incident_entities = {_normalize_entity(v, aliases) for v in incident.identity_keys}
-    malware = {_normalize_entity(v, aliases) for v in features.malware}
-    actors = {_normalize_entity(v, aliases) for v in features.actors}
-    victims = {_normalize_entity(v, aliases) for v in features.victims}
-    vendors = {_normalize_entity(v, aliases) for v in features.vendors_products}
-    if malware & incident_entities:
+    _placeholder_entities = {"chưa rõ", "chua ro", "unknown", "none", "n/a", ""}
+    malware = {
+        _normalize_entity(v, aliases)
+        for v in features.malware
+        if _normalize_entity(v, aliases) not in _placeholder_entities
+    }
+    actors = {
+        _normalize_entity(v, aliases)
+        for v in features.actors
+        if _normalize_entity(v, aliases) not in _placeholder_entities
+    }
+    victims = {
+        _normalize_entity(v, aliases)
+        for v in features.victims
+        if _normalize_entity(v, aliases) not in _placeholder_entities
+    }
+    vendors = {
+        _normalize_entity(v, aliases)
+        for v in features.vendors_products
+        if _normalize_entity(v, aliases) not in _placeholder_entities
+    }
+    if malware and (malware & incident_entities):
         return (0.97, False)
-    actor_hit = bool(actors & incident_entities)
-    victim_hit = bool((victims | vendors) & incident_entities)
+    actor_hit = bool(actors and (actors & incident_entities))
+    victim_hit = bool((victims | vendors) and ((victims | vendors) & incident_entities))
     if actor_hit and victim_hit:
         return (0.96, False)
     return (0.0, False)
@@ -325,12 +351,9 @@ class IncidentResolver:
                         mapped[field] = features.vendors_products[0]
             if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
                 if features.vendors_products:
-                    mapped["identifiers"] = features.vendors_products[0]
+                    mapped["identifiers"] = "Chưa rõ"
             if "malware" in rule_policy.identity_fields and not str(mapped.get("malware", "")).strip():
-                if features.vendors_products:
-                    mapped["malware"] = features.vendors_products[0]
-                elif features.victims:
-                    mapped["malware"] = features.victims[0]
+                mapped["malware"] = "Chưa rõ"
             missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
             if missing:
                 return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)
@@ -534,15 +557,20 @@ class IncidentResolver:
         )
 
     def _new_incident(self, features: ObservationFeatures, observed_at: datetime) -> Incident:
+        _placeholders = {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A", ""}
         keys = sorted(
             {
                 value.strip()
                 for value in (*features.identifiers, *features.actors, *features.malware, *features.vendors_products)
-                if value.strip()
+                if value.strip() and _normalize_identifier(value) not in _placeholders
             }
         )
         for values in features.identity_by_rule.values():
-            keys.extend(value.strip() for value in values.values() if value.strip())
+            keys.extend(
+                value.strip()
+                for value in values.values()
+                if value.strip() and _normalize_identifier(value) not in _placeholders
+            )
         keys = sorted(set(keys))
         facts = tuple(sorted(features.facts, key=_fact_key))
         return Incident(

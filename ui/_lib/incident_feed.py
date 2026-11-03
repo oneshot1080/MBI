@@ -151,7 +151,7 @@ def _parse_facts_payload(facts_raw: str) -> list[dict[str, Any]]:
         return []
 
 
-_CVE_REGEX = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+_CVE_REGEX = re.compile(r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b", re.IGNORECASE)
 
 _PRODUCT_FACT_TYPES = (
     "product",
@@ -276,13 +276,31 @@ def _extract_from_features(
     return found_actor
 
 
-_TECH_VENDORS = {
-    "php", "windows", "linux", "apple", "oracle", "microsoft", "cisco",
-    "wordpress", "apache", "google", "adobe", "atlassian", "gitlab",
-    "vmware", "ivanti", "sonicwall", "fortinet", "palo alto", "palo alto networks",
-    "canonical", "drupal", "qualcomm", "node.js", "nodejs", "arista", "axis",
-    "beyondtrust", "ahsay", "prestashop", "keycloak", "magento", "redis",
-}
+def _load_catalog_vendors() -> set[str]:
+    vendors = {
+        "php", "windows", "linux", "apple", "oracle", "microsoft", "cisco",
+        "wordpress", "apache", "google", "adobe", "atlassian", "gitlab",
+        "vmware", "ivanti", "sonicwall", "fortinet", "palo alto", "palo alto networks",
+        "canonical", "drupal", "qualcomm", "node.js", "nodejs", "arista", "axis",
+        "beyondtrust", "ahsay", "prestashop", "keycloak", "magento", "redis",
+    }
+    try:
+        from pathlib import Path
+        import tomllib
+        rules_path = Path("config/profiles/mti/rules.toml")
+        if rules_path.is_file():
+            with open(rules_path, "rb") as f:
+                data = tomllib.load(f)
+                catalog_vendors = data.get("rules", {}).get("catalogs", {}).get("technology_vendors", [])
+                for v in catalog_vendors:
+                    if isinstance(v, str):
+                        vendors.add(v.strip().lower())
+    except Exception:
+        pass
+    return vendors
+
+
+_TECH_VENDORS = _load_catalog_vendors()
 
 
 def _extract_from_identity(

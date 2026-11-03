@@ -405,5 +405,26 @@ def test_pre_cve_vulnerability_falls_back_to_vendors_products() -> None:
     assert plan.decision.kind == "new_incident"
     assert plan.decision.incident_id == "inc-000052"
     assert "Next.js" in plan.incident.identity_keys
+    # When official identifier is not available, record as "Chưa rõ" in rule identity mapping,
+    # but never leak "Chưa rõ" into candidate identity keys.
+    assert plan.observation.features.identity_by_rule["rce-lpe-vulnerability"]["identifiers"] == "Chưa rõ"
+    assert "Chưa rõ" not in plan.incident.identity_keys
+
+
+def test_ghsa_identifier_is_stable_and_resolves() -> None:
+    features = replace(
+        _features(53, identifiers=("GHSA-c968-33g3-wh7p",)),
+        matched_rule_ids=("software-supply-chain",),
+        identity_by_rule={},
+    )
+    resolver = IncidentResolver(
+        _policy(),
+        {"software-supply-chain": DedupPolicy(True, "unlimited", ("identifiers",), (), ())},
+        "rules",
+    )
+    plan = resolver.resolve(features, (), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+    assert "GHSA-c968-33g3-wh7p" in plan.incident.identity_keys
+
 
 

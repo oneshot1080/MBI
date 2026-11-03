@@ -186,7 +186,7 @@ class PublishMorningDigestUseCase:
         for ident in identities:
             val = ident.split(":", 1)[-1].strip() if ":" in ident else ident.strip()
             val_lower = val.lower()
-            if val.upper().startswith("CVE-"):
+            if val.upper().startswith(("CVE-", "GHSA-")):
                 cves.append(val.upper())
             elif any(
                 k in val_lower
