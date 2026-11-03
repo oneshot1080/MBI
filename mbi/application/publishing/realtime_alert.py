@@ -132,9 +132,15 @@ class PublishRealtimeIncidentAlertUseCase:
             malware=malware,
         )
 
-        is_campaign = bool(malware or actor) or any(
+        has_cve = bool(cves) or any("cve" in str(f.get("type", "")).lower() for f in facts)
+        has_malware = bool(malware) or any(
             t in str(f.get("type", "")).lower()
-            for t in ("campaign", "attack_campaign", "malware", "threat_actor")
+            for t in ("malware", "ransomware", "trojan", "stealer", "botnet", "backdoor", "wiper")
+            for f in facts
+        )
+        is_campaign = (not has_cve and bool(malware or actor)) or has_malware or any(
+            t in str(f.get("type", "")).lower()
+            for t in ("campaign", "attack_campaign", "threat_actor")
             for f in facts
         )
 

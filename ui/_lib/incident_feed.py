@@ -261,6 +261,15 @@ def _extract_from_features(
     return found_actor
 
 
+_TECH_VENDORS = {
+    "php", "windows", "linux", "apple", "oracle", "microsoft", "cisco",
+    "wordpress", "apache", "google", "adobe", "atlassian", "gitlab",
+    "vmware", "ivanti", "sonicwall", "fortinet", "palo alto", "palo alto networks",
+    "canonical", "drupal", "qualcomm", "node.js", "nodejs", "arista", "axis",
+    "beyondtrust", "ahsay", "prestashop", "keycloak", "magento", "redis",
+}
+
+
 def _extract_from_identity(
     identity_keys: list[str],
     add_cve_fn: Any,
@@ -277,8 +286,13 @@ def _extract_from_identity(
                 if add_product_fn:
                     add_product_fn(clean)
                 continue
+            clean_low = clean.lower()
+            if clean_low in _TECH_VENDORS:
+                if add_product_fn:
+                    add_product_fn(clean)
+                continue
             if not found_actor and not _CVE_REGEX.match(clean) and len(clean.split()) <= 4 and not clean.isdigit():
-                if clean.lower() not in malware_set:
+                if clean_low not in malware_set:
                     found_actor = clean
     return found_actor
 
