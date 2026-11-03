@@ -9,7 +9,6 @@ from .models import (
     MorningDigestReport,
     RealtimeIncidentAlert,
 )
-from .morning_digest import PublishMorningDigestUseCase
 from .ports import TelegramNotifierProtocol
 from .realtime_alert import PublishRealtimeIncidentAlertUseCase
 
@@ -20,7 +19,6 @@ __all__ = [
     "MorningDigestReport",
     "PublishEmergencyAlertUseCase",
     "PublishEventDeltaAlertUseCase",
-    "PublishMorningDigestUseCase",
     "PublishRealtimeIncidentAlertUseCase",
     "RealtimeIncidentAlert",
     "TelegramNotifierProtocol",

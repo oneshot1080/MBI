@@ -12,7 +12,7 @@ import pytest
 from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
 from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
 from mbi.application.publishing.models import DigestIncidentItem, EmergencyAlert, IncidentDelta
-from mbi.application.publishing.morning_digest import PublishMorningDigestUseCase, LOCAL_TZ
+from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase, LOCAL_TZ
 
 
 class MockTelegramNotifier:

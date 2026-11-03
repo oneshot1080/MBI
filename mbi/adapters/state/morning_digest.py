@@ -13,8 +13,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .models import DigestIncidentItem, MorningDigestReport
-from .ports import TelegramNotifierProtocol
+from mbi.application.publishing.models import DigestIncidentItem, MorningDigestReport
+from mbi.application.publishing.ports import TelegramNotifierProtocol
 
 logger = logging.getLogger(__name__)
 

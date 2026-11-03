@@ -618,7 +618,7 @@ class RunDigest:
                 if report is not None and report_path is not None else None
             )
             unit_of_work.commit()
-        if not request.dry_run and dependencies.publisher is not None:
+        if dependencies.publisher is not None:
             await self._dispatch_incident_alerts(plans, dependencies)
         if item is None:
             finished = replace(manifest, status="committed", completed_at=_aware(dependencies.clock()))
@@ -662,10 +662,8 @@ class RunDigest:
         if publisher is None or not hasattr(publisher, "send_html"):
             return
 
-        from mbi.adapters.publishing.telegram import TelegramNotifierAdapter
         from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
-        notifier = TelegramNotifierAdapter(publisher)
         realtime_uc = PublishRealtimeIncidentAlertUseCase()
 
         for plan in plans:
@@ -699,7 +697,7 @@ class RunDigest:
                             title=title,
                             features_list=features_list,
                         )
-                        await realtime_uc.execute(alert, notifier)
+                        await realtime_uc.execute(alert, publisher)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",
                             incident.incident_id,
@@ -738,7 +736,7 @@ class RunDigest:
                             title=title,
                         )
                         if alert is not None:
-                            await realtime_uc.execute(alert, notifier)
+                            await realtime_uc.execute(alert, publisher)
                             logger.info(
                                 "[alerts] Published Realtime Update Alert for %s",
                                 incident.incident_id,

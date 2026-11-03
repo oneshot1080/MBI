@@ -991,3 +991,30 @@ def test_quick_summary_prefers_complete_cti_statement_over_dangling_fragment() -
     )
     assert summary == "NeedyMantis là malware hậu xâm nhập dạng mô-đun được dùng trong các cuộc tấn công có chủ đích."
 
+
+
+def test_quick_summary_prefers_informative_root_cause_over_vague_consequence() -> None:
+    from ui._lib.incident_feed import _derive_quick_summary
+
+    facts = [
+        {
+            "type": "impact",
+            "value": "Chiếm quyền điều khiển phiên làm việc và mở rộng tấn công sang hệ thống quản trị",
+            "evidence": ["Sự cố có thể dẫn đến chiếm quyền điều khiển phiên làm việc và mở rộng tấn công sang hệ thống quản trị."]
+        },
+        {
+            "type": "vulnerability",
+            "value": "TeamViewer client có lỗ hổng nghiêm trọng gây memory corruption và thực thi mã tùy ý",
+            "evidence": ["TeamViewer client có lỗ hổng nghiêm trọng cho phép máy từ xa đã bị xâm nhập gây memory corruption và thực thi mã tùy ý trên thiết bị quản trị viên."]
+        }
+    ]
+    summary = _derive_quick_summary(
+        rule_label="rce-lpe-vulnerability",
+        facts=facts,
+        threat_actor=None,
+        targets=[],
+        cves=[],
+        products=["TeamViewer; TeamViewer client"],
+        malware=[],
+    )
+    assert summary == "TeamViewer client có lỗ hổng nghiêm trọng cho phép máy từ xa đã bị xâm nhập gây memory corruption và thực thi mã tùy ý trên thiết bị quản trị viên."

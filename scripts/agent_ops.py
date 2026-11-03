@@ -1023,7 +1023,7 @@ def _get_telegram_notifier(profile: str = "mti"):
 def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
     import asyncio
     import aiohttp
-    from mbi.application.publishing.morning_digest import PublishMorningDigestUseCase
+    from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
     from mbi.adapters.publishing.telegram import create_telegram_notifier
 
     db_path = get_profile_db_path(args.profile)

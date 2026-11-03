@@ -15,7 +15,7 @@ from mbi.configuration.loader import load_profile_config
 from mbi.errors import AnalysisError, CheckpointNotInitialized, ConfigError, ValidationError
 from mbi.adapters.state.incident_management import scan_uncertain_observations
 from ui._lib.redaction import redact_text
-from mbi.application.publishing.morning_digest import LOCAL_TZ, PublishMorningDigestUseCase
+from mbi.adapters.state.morning_digest import LOCAL_TZ, PublishMorningDigestUseCase
 from mbi.application.publishing.models import MorningDigestReport
 from mbi.adapters.publishing.telegram import create_telegram_notifier, TelegramNotifierConfig
 

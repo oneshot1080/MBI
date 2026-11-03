@@ -411,8 +411,19 @@ _DANGLING_STARTS = (
     "the exploit", "the attack", "exploited in", "exploited", "enabling", "allowing", "causing"
 )
 
+_ANAPHORIC_STARTS = (
+    "sự cố có thể", "sự cố này", "sự cố dẫn đến", "sự cố gây",
+    "sự việc có thể", "sự việc này", "sự việc dẫn đến",
+    "điều này có thể", "điều này dẫn đến", "điều này khiến", "điều này cho phép",
+    "vụ việc có thể", "vụ việc này",
+    "nguy cơ này", "nguy cơ có thể",
+    "tác động có thể", "hậu quả có thể",
+    "khai thác thành công có thể", "nếu bị khai thác",
+    "nếu khai thác thành công"
+)
+
 _VERB_MARKERS = (
-    " là ", " được ", " bị ", " phát hiện ", " cảnh báo ", " tấn công ",
+    " là ", " có ", " chứa ", " được ", " bị ", " phát hiện ", " cảnh báo ", " tấn công ",
     " khai thác ", " ảnh hưởng ", " sử dụng ", " ghi nhận ", " vận hành ",
     " thực hiện ", " công bố ", " phát hành ", " vá ", " nhắm vào ", " nhắm tới ",
     " gây ", " làm ", " dẫn đến ", " chiếm ", " đánh cắp ", " phát tán ", " lây nhiễm ",
@@ -493,12 +504,12 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     if not _is_complete_statement(val):
         return -100
 
-    val_lower = val.lower()
+    val_lower = val.lower().strip()
     score = 0
     matched_ent = [e for e in set(entities) if len(e) >= 2 and e in val_lower]
     score += len(matched_ent) * 15
 
-    # Prioritize substantive technical actions and attack specifics
+    # Prioritize substantive technical actions and root incident descriptions
     if any(ph in ftype for ph in (
         "attack_technique", "technique", "exploitation", "exploitation_status", "vulnerability",
         "vulnerability_disclosure"
@@ -507,39 +518,62 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     elif any(ph in ftype for ph in (
         "summary", "description", "incident_description", "malware_detection",
         "campaign", "attack", "attack_campaign", "advisory", "security_event",
-        "security_issue", "malware_campaign", "threat", "impact"
+        "security_issue", "malware_campaign", "threat"
     )):
         score += 30
+    elif any(ph in ftype for ph in ("impact",)):
+        score += 15
     elif any(ph in ftype for ph in ("affected_product", "affected_vendor", "product", "vendor", "cve", "identifier")):
         score -= 50
 
     # Specificity boost: technical vector & attack mechanism keywords
     if any(k in val_lower for k in (
-        "lạm dụng", "esc1", "esc8", "chiếm quyền", "rce", "bypass", "leo thang", "tiến tới",
-        "mạo danh", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát"
+        "lạm dụng", "esc1", "esc8", "chiếm quyền", "rce", "lpe", "bypass", "leo thang", "tiến tới",
+        "mạo danh", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát",
+        "thực thi mã", "thực thi lệnh", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm",
+        "buffer overflow", "heap overflow", "lỗ hổng nghiêm trọng", "zero-day", "xâm nhập",
+        "tiêm mã", "chèn mã", "remote code execution"
     )):
         score += 30
 
-    # Reward causality and consequence explanations
-    if any(k in val_lower for k in ("từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới", "để xin", "để khiến")):
+    # Reward causality, exploit mechanism, and consequence explanations
+    if any(k in val_lower for k in (
+        "từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới", "để xin", "để khiến",
+        "cho phép", "tạo điều kiện", "giúp kẻ tấn công"
+    )):
         score += 15
 
     # Substantive sentence boost: combines technical action with consequence/impact
     has_action = any(k in val_lower for k in (
-        "lạm dụng", "khai thác", "tấn công", "mạo danh", "phishing", "thực thi", "rce", "esc1", "esc8", "lỗ hổng"
+        "lạm dụng", "khai thác", "tấn công", "mạo danh", "phishing", "thực thi", "rce", "esc1", "esc8",
+        "lỗ hổng", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm", "overflow", "xâm nhập", "bypass"
     ))
     has_impact = any(k in val_lower for k in (
-        "chiếm quyền", "kiểm soát", "mở rộng", "đánh cắp", "từ đó", "dẫn đến", "tiến tới", "truy cập trái phép", "leo thang"
+        "chiếm quyền", "kiểm soát", "mở rộng", "đánh cắp", "từ đó", "dẫn đến", "tiến tới",
+        "truy cập trái phép", "leo thang", "thực thi mã", "thực thi lệnh", "memory corruption",
+        "lộ lọt", "rò rỉ", "tống tiền", "mã hóa"
     ))
     if has_action and has_impact:
         score += 25
 
-    # Subject clarity bonus (begins with subject or actor)
+    # Lead Statement Bonus: Mentions entity + core incident/vulnerability event
+    lead_event_markers = (
+        "có lỗ hổng", "chứa lỗ hổng", "bị khai thác", "lỗ hổng nghiêm trọng",
+        "phát hiện lỗ hổng", "bị tấn công", "lạm dụng", "phát tán", "cho phép"
+    )
+    if matched_ent and any(m in val_lower for m in lead_event_markers):
+        score += 35
+
+    # Subject clarity bonus (begins with subject, actor, or entity)
     if any(val_lower.startswith(s) for s in ("kẻ tấn công", "tin tặc", "hacker", "nhóm", "apt", "chiến dịch")):
         score += 15
 
     if any(val_lower.startswith(e) for e in entities):
         score += 20
+
+    # Heavy penalty for vague, anaphoric secondary openers (lacks standalone context)
+    if any(val_lower.startswith(s) for s in _ANAPHORIC_STARTS):
+        score -= 50
 
     if any(val_lower.startswith(ds) for ds in _DANGLING_STARTS):
         score -= 40
@@ -734,6 +768,15 @@ def _derive_quick_summary(
             main_p = p_low.split("(", 1)[0].strip()
             if len(main_p) >= 4:
                 entities.append(main_p)
+        # Also extract meaningful sub-words (e.g. "teamviewer" from "teamviewer client")
+        for word in p_low.split():
+            clean_w = word.strip(";,().")
+            if len(clean_w) >= 4 and clean_w not in (
+                "client", "server", "software", "windows", "linux", "cloud",
+                "system", "services", "service", "products", "enterprise", "edition"
+            ):
+                if clean_w not in entities:
+                    entities.append(clean_w)
     for tgt in targets:
         if len(tgt.strip()) >= 4:
             entities.append(tgt.strip().lower())
