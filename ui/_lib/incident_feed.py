@@ -223,6 +223,21 @@ def _scan_cves(text: str, add_cve_fn: Any) -> None:
         add_cve_fn(match)
 
 
+def _is_invalid_product_name(val: str) -> bool:
+    v_low = val.lower().strip()
+    if any(phrase in v_low for phrase in (
+        "listed as", "alongside", "affected references", "reference alongside",
+        "referred to", "reported as", "vulnerability in", "allows remote",
+        "flaws in", "critical infrastructure", "affected:", "affects:",
+        "preliminary", "investigation", "published by", "reported by",
+    )):
+        return True
+    words = val.split()
+    if len(words) > 5 and any(w in v_low for w in ("and", "with", "for", "from", "that", "this", "or", "in")):
+        return True
+    return False
+
+
 def _extract_from_features(
     features_list: list[dict[str, Any]],
     add_cve_fn: Any,
@@ -328,7 +343,8 @@ def _extract_from_facts(
         elif any(tt in ftype for tt in _TARGET_FACT_TYPES) and val:
             add_target_fn(val)
         elif any(pt in ftype for pt in _PRODUCT_FACT_TYPES) and val:
-            add_product_fn(val)
+            if not _is_invalid_product_name(val):
+                add_product_fn(val)
         elif ftype in ("error_code", "mã lỗi", "lỗi", "issue") and val:
             add_target_fn(val)
     return found_actor
@@ -354,6 +370,8 @@ def _extract_incident_entities(
         clean = val.strip()
         if clean and len(clean) <= 100:
             if clean.upper().startswith("CVE-") or _CVE_REGEX.search(clean):
+                return
+            if _is_invalid_product_name(clean):
                 return
             if not any(clean.lower() == p.lower() for p in products):
                 products.append(clean)
@@ -505,14 +523,20 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
         return -100
 
     val_lower = val.lower().strip()
+    if any(phrase in val_lower for phrase in ("listed as", "affected references", "alongside", "affected:", "affects:")):
+        return -100
+
+    if ftype in ("affected_product", "affected_vendor", "affected_products", "vendors_products", "vendor", "product"):
+        return -100
+
     score = 0
-    matched_ent = [e for e in set(entities) if len(e) >= 2 and e in val_lower]
-    score += len(matched_ent) * 15
+    matched_ent = [e for e in set(entities) if len(e) >= 3 and e in val_lower]
+    score += min(len(matched_ent), 3) * 15
 
     # Prioritize substantive technical actions and root incident descriptions
     if any(ph in ftype for ph in (
         "attack_technique", "technique", "exploitation", "exploitation_status", "vulnerability",
-        "vulnerability_disclosure"
+        "vulnerability_disclosure", "authentication_bypass", "weak_encryption", "security_flaw"
     )):
         score += 45
     elif any(ph in ftype for ph in (
@@ -523,7 +547,7 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
         score += 30
     elif any(ph in ftype for ph in ("impact",)):
         score += 15
-    elif any(ph in ftype for ph in ("affected_product", "affected_vendor", "product", "vendor", "cve", "identifier")):
+    elif any(ph in ftype for ph in ("cve", "identifier")):
         score -= 50
 
     # Specificity boost: technical vector & attack mechanism keywords
@@ -532,29 +556,35 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
         "mạo danh", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát",
         "thực thi mã", "thực thi lệnh", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm",
         "buffer overflow", "heap overflow", "lỗ hổng nghiêm trọng", "zero-day", "xâm nhập",
-        "tiêm mã", "chèn mã", "remote code execution"
+        "tiêm mã", "chèn mã", "remote code execution", "xác thực", "toàn vẹn", "giả mạo",
+        "chèn gói", "lưu lượng", "giao thức", "mã hóa", "cửa sau", "roaming", "điều khiển"
     )):
         score += 30
 
     # Reward causality, exploit mechanism, and consequence explanations
     if any(k in val_lower for k in (
         "từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới", "để xin", "để khiến",
-        "cho phép", "tạo điều kiện", "giúp kẻ tấn công"
+        "cho phép", "tạo điều kiện", "giúp kẻ tấn công", "tạo cơ hội"
     )):
         score += 15
 
     # Substantive sentence boost: combines technical action with consequence/impact
     has_action = any(k in val_lower for k in (
         "lạm dụng", "khai thác", "tấn công", "mạo danh", "phishing", "thực thi", "rce", "esc1", "esc8",
-        "lỗ hổng", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm", "overflow", "xâm nhập", "bypass"
+        "lỗ hổng", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm", "overflow", "xâm nhập", "bypass",
+        "xác thực", "giả mạo", "chèn", "bỏ qua"
     ))
     has_impact = any(k in val_lower for k in (
         "chiếm quyền", "kiểm soát", "mở rộng", "đánh cắp", "từ đó", "dẫn đến", "tiến tới",
         "truy cập trái phép", "leo thang", "thực thi mã", "thực thi lệnh", "memory corruption",
-        "lộ lọt", "rò rỉ", "tống tiền", "mã hóa"
+        "lộ lọt", "rò rỉ", "tống tiền", "mã hóa", "toàn vẹn", "tác động", "chiếm đoạt"
     ))
     if has_action and has_impact:
         score += 25
+
+    # Vietnamese natural language bonus
+    if re.search(r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]", val_lower):
+        score += 20
 
     # Lead Statement Bonus: Mentions entity + core incident/vulnerability event
     lead_event_markers = (

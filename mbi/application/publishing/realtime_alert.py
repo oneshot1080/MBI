@@ -16,7 +16,12 @@ from datetime import datetime
 from typing import Any, Sequence
 
 from mbi.application.publishing.ports import AlertTrackerProtocol, TelegramNotifierProtocol
-from ui._lib.incident_feed import _clean_product_name, _derive_quick_summary, _extract_incident_entities
+from ui._lib.incident_feed import (
+    _clean_product_name,
+    _derive_quick_summary,
+    _extract_incident_entities,
+    _is_invalid_product_name,
+)
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")
 
@@ -47,7 +52,8 @@ class PublishRealtimeIncidentAlertUseCase:
     def _extract_cvss(facts: list[dict[str, Any]]) -> str:
         for f in facts:
             v = str(f.get("value", ""))
-            ev = str(f.get("evidence", ""))
+            ev_list = f.get("evidence", [])
+            ev = " ".join(ev_list) if isinstance(ev_list, list) else str(ev_list)
             txt = f"{v} {ev}".lower()
             m = re.search(r"(?:cvss(?:\s*v\d+)?(?:\s*score)?\s*[:=]?\s*|\bcvss\s+)(\d+(?:\.\d+)?)", txt)
             if m:
@@ -55,6 +61,18 @@ class PublishRealtimeIncidentAlertUseCase:
             m2 = re.search(r"\b(10\.0|[1-9]\.\d)\s*\/\s*10", txt)
             if m2:
                 return m2.group(1)
+
+        # Fallback to qualitative risk if no numeric CVSS
+        for f in facts:
+            f_type = str(f.get("type", "")).lower()
+            if "risk" in f_type or "severity" in f_type:
+                ev_list = f.get("evidence", [])
+                ev = " ".join(ev_list) if isinstance(ev_list, list) else str(ev_list)
+                txt = f"{f.get('value', '')} {ev}".lower()
+                if any(k in txt for k in ("đặc biệt nghiêm trọng", "critical", "severe")):
+                    return "Nghiêm trọng (Critical)"
+                if any(k in txt for k in ("nghiêm trọng", "high")):
+                    return "Cao (High)"
         return "Chưa rõ"
 
     @staticmethod
@@ -63,28 +81,62 @@ class PublishRealtimeIncidentAlertUseCase:
         for f in facts:
             f_type = str(f.get("type", "")).lower()
             val = str(f.get("value", "")).strip()
-            ev = str(f.get("evidence", "")).strip()
-            if "vulnerability_type" in f_type and val and val not in types:
-                types.append(val)
-            txt = f"{val} {ev}".lower()
-            if "rce" in txt or "remote code execution" in txt or "thực thi mã từ xa" in txt:
+            ev_list = f.get("evidence", [])
+            ev = " ".join(ev_list) if isinstance(ev_list, list) else str(ev_list)
+            txt = f"{f_type} {val} {ev}".lower()
+
+            if "vulnerability_type" in f_type and val and len(val.split()) <= 5:
+                if val not in types:
+                    types.append(val)
+
+            # RCE
+            if any(k in txt for k in ("rce", "remote code execution", "thực thi mã từ xa")):
                 if "Thực thi mã từ xa (RCE)" not in types:
                     types.append("Thực thi mã từ xa (RCE)")
-            if "lpe" in txt or "privilege escalation" in txt or "leo thang đặc quyền" in txt:
+
+            # LPE
+            if any(k in txt for k in ("lpe", "privilege escalation", "leo thang đặc quyền")):
                 if "Leo thang đặc quyền (LPE)" not in types:
                     types.append("Leo thang đặc quyền (LPE)")
-            if "bypass" in txt or "vượt qua xác thực" in txt:
-                if "Vượt qua xác thực (Bypass)" not in types:
-                    types.append("Vượt qua xác thực (Bypass)")
-            if "sql injection" in txt or "sqli" in txt:
+
+            # Authentication Bypass
+            if any(k in txt for k in (
+                "authentication_bypass", "skip re-authentication", "vượt qua xác thực",
+                "bỏ qua xác thực", "chiếm đoạt xác thực", "lỗ hổng xác thực", "authentication flaw"
+            )) or (("xác thực" in txt or "authentication" in txt) and ("không bảo đảm" in txt or "bypass" in txt or "roaming" in txt or "chiếm đoạt" in txt)):
+                if "Vượt qua xác thực (Authentication Bypass)" not in types:
+                    types.append("Vượt qua xác thực (Authentication Bypass)")
+
+            # Weak Encryption / Backdoor
+            if any(k in txt for k in ("weak_encryption", "mã hóa yếu", "backdoor", "cửa sau", "tea1", "tea4", "tea7")):
+                if "Mã hóa yếu / Cửa sau mật mã (Weak Encryption)" not in types:
+                    types.append("Mã hóa yếu / Cửa sau mật mã (Weak Encryption)")
+
+            # Packet Injection / Spoofing
+            if any(k in txt for k in ("spoofing", "giả mạo", "chèn gói", "chèn lưu lượng", "traffic injection", "packet injection")):
+                if "Giả mạo danh tính & Chèn gói tin (Spoofing & Packet Injection)" not in types:
+                    types.append("Giả mạo danh tính & Chèn gói tin (Spoofing & Packet Injection)")
+
+            # SQL Injection
+            if any(k in txt for k in ("sql injection", "sqli")):
                 if "SQL Injection" not in types:
                     types.append("SQL Injection")
-            if "denial of service" in txt or "dos" in txt or "từ chối dịch vụ" in txt:
+
+            # DoS
+            if any(k in txt for k in ("denial of service", "dos", "từ chối dịch vụ")):
                 if "Từ chối dịch vụ (DoS)" not in types:
                     types.append("Từ chối dịch vụ (DoS)")
-            if "xss" in txt or "cross-site scripting" in txt:
+
+            # XSS
+            if any(k in txt for k in ("xss", "cross-site scripting")):
                 if "Cross-Site Scripting (XSS)" not in types:
                     types.append("Cross-Site Scripting (XSS)")
+
+            # Memory Corruption
+            if any(k in txt for k in ("memory corruption", "tràn bộ nhớ", "buffer overflow", "heap overflow")):
+                if "Lỗi tràn bộ nhớ (Memory Corruption)" not in types:
+                    types.append("Lỗi tràn bộ nhớ (Memory Corruption)")
+
         return ", ".join(types) if types else "Chưa rõ"
 
     @staticmethod
@@ -104,10 +156,15 @@ class PublishRealtimeIncidentAlertUseCase:
                 cands.append("Người dùng Microsoft Teams")
             if "ngân hàng" in txt or "banking" in txt or "tài chính" in txt:
                 cands.append("Ngành tài chính & Ngân hàng")
+            if any(k in txt for k in ("scada", "đường sắt", "sân bay", "hạ tầng trọng yếu", "critical infrastructure")):
+                cands.append("Hạ tầng trọng yếu (SCADA, đường sắt, sân bay)")
+        clean_prods = [_clean_product_name(p) for p in products if p and not _is_invalid_product_name(p)]
+        if clean_prods and cands:
+            return f"{', '.join(clean_prods[:2])} ({cands[0]})"
         if cands:
             return ", ".join(dict.fromkeys(cands))
-        if products:
-            return ", ".join(products[:2])
+        if clean_prods:
+            return ", ".join(clean_prods[:3])
         return "Chưa rõ"
 
     def evaluate_new_incident(
@@ -180,13 +237,14 @@ class PublishRealtimeIncidentAlertUseCase:
             )
 
         category = "vulnerability"
+        clean_prods = list(dict.fromkeys(_clean_product_name(p) for p in prods if p and not _is_invalid_product_name(p)))
         if cves:
             vuln_cve_str = ", ".join(cves)
-        elif prods:
-            clean_prods = list(dict.fromkeys(_clean_product_name(p) for p in prods))
-            vuln_cve_str = ", ".join(clean_prods[:2])
+        elif clean_prods:
+            vuln_cve_str = f"Chưa cấp mã CVE ({clean_prods[0]})"
         else:
-            vuln_cve_str = "Chưa rõ"
+            vuln_cve_str = "Chưa cấp mã CVE"
+        targets_str = self._extract_targets(facts, targets, clean_prods)
         vuln_type_str = self._extract_vuln_type(facts)
         cvss_str = self._extract_cvss(facts)
         return RealtimeIncidentAlert(
@@ -196,6 +254,7 @@ class PublishRealtimeIncidentAlertUseCase:
             vuln_cve=vuln_cve_str,
             vuln_type=vuln_type_str,
             cvss=cvss_str,
+            targets=targets_str,
             rules_matched=rules_str,
             summary=summary,
             source_link=source_link,
@@ -278,6 +337,8 @@ class PublishRealtimeIncidentAlertUseCase:
             if alert.vuln_cve and alert.vuln_cve != "Chưa rõ":
                 lines.append(f"• <b>Lỗ hổng / CVE:</b> {alert.vuln_cve}")
             lines.append(f"• <b>Loại lỗ hổng:</b> {alert.vuln_type}")
+            if alert.targets and alert.targets != "Chưa rõ":
+                lines.append(f"• <b>Đối tượng ảnh hưởng:</b> {alert.targets}")
             lines.append(f"• <b>Điểm CVSS:</b> {alert.cvss}")
             if alert.rules_matched and alert.rules_matched != "Chưa rõ":
                 lines.append(f"• <b>Rules matched:</b> {alert.rules_matched}")
