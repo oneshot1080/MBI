@@ -94,11 +94,11 @@ worktrees/
 .profile-backups/
 config/profiles/.staging/
 
-# Windows MBI_local runtime state (never synchronize or commit)
-data/**
-!data/.gitkeep
-secrets/**
-!secrets/.gitkeep
+# # Windows MBI_local runtime state (never synchronize or commit)
+# data/**
+# !data/.gitkeep
+# secrets/**
+# !secrets/.gitkeep
 
 # Scratch and temporary debug artifacts
 .runs/
