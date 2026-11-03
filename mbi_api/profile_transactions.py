@@ -258,20 +258,25 @@ class ProfileConfigTransaction:
 
         return staged_profile
 
-    def _run_git(self, args: list[str]) -> str:
-        """Run a git command in the repository root and return stripped stdout."""
+    def _run_git(self, args: list[str]) -> str | None:
+        """Run a git command in the repository root if git is available; return stripped stdout or None."""
+        if not (self._root / ".git").is_dir() and not os.environ.get("GIT_DIR"):
+            return None
+        if not shutil.which("git"):
+            return None
         try:
             res = subprocess.run(
                 ["git", *args],
                 cwd=self._root,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
             )
+            if res.returncode != 0:
+                return None
             return res.stdout.strip()
-        except subprocess.CalledProcessError as exc:
-            err_msg = exc.stderr.strip() or exc.stdout.strip() or str(exc)
-            raise ConfigTransactionError(f"Git command failed: {err_msg}") from exc
+        except (subprocess.SubprocessError, OSError, FileNotFoundError):
+            return None
 
     def _replace_directory_atomic(self, target_dir: Path, staged_dir: Path) -> None:
         """Atomically replace target_dir with staged_dir."""
@@ -388,15 +393,18 @@ class ProfileConfigTransaction:
             target_dir = self._profiles_dir / profile_id
             self._replace_directory_atomic(target_dir, staged_profile)
 
-            # Git commit
+            # Git commit (best effort)
             rel_profile_dir = f"config/profiles/{profile_id}"
-            self._run_git(["add", rel_profile_dir])
-            status = self._run_git(["status", "--porcelain", rel_profile_dir])
-            if status:
-                commit_msg = f"chore(profile): update {profile_id} configuration by {actor}"
-                self._run_git(["commit", "-m", commit_msg])
+            commit_hash: str | None = None
+            if self._run_git(["add", rel_profile_dir]) is not None:
+                status = self._run_git(["status", "--porcelain", rel_profile_dir])
+                if status:
+                    commit_msg = f"chore(profile): update {profile_id} configuration by {actor}"
+                    self._run_git(["commit", "-m", commit_msg])
+                commit_hash = self._run_git(["rev-parse", "HEAD"])
 
-            commit_hash = self._run_git(["rev-parse", "HEAD"])
+            if not commit_hash:
+                commit_hash = config.bundle_hash[:12]
 
             # Record audit event
             append_audit_event(
@@ -503,14 +511,18 @@ class ProfileConfigTransaction:
             # Atomically move staged to target
             self._replace_directory_atomic(target_dir, staged_profile)
 
-            # Git commit
+            # Git commit (best effort)
             rel_profile_dir = f"config/profiles/{norm_id}"
-            self._run_git(["add", rel_profile_dir])
-            status = self._run_git(["status", "--porcelain", rel_profile_dir])
-            if status:
-                commit_msg = f"feat(profile): create profile {norm_id} by {actor}"
-                self._run_git(["commit", "-m", commit_msg])
-            commit_hash = self._run_git(["rev-parse", "HEAD"])
+            commit_hash: str | None = None
+            if self._run_git(["add", rel_profile_dir]) is not None:
+                status = self._run_git(["status", "--porcelain", rel_profile_dir])
+                if status:
+                    commit_msg = f"feat(profile): create profile {norm_id} by {actor}"
+                    self._run_git(["commit", "-m", commit_msg])
+                commit_hash = self._run_git(["rev-parse", "HEAD"])
+
+            if not commit_hash:
+                commit_hash = config.bundle_hash[:12]
 
             # Audit
             append_audit_event(
@@ -551,20 +563,22 @@ class ProfileConfigTransaction:
         backup_dest = backup_root / f"{profile_id}-{timestamp}"
         shutil.copytree(target_dir, backup_dest)
 
-        # Git rm
+        # Git rm (best effort)
+        commit_hash: str | None = None
         rel_profile_dir = f"config/profiles/{profile_id}"
-        try:
-            self._run_git(["rm", "-rf", rel_profile_dir])
-        except Exception:
-            if target_dir.exists():
-                shutil.rmtree(target_dir, ignore_errors=True)
-            self._run_git(["add", "-A", rel_profile_dir])
+        self._run_git(["rm", "-rf", rel_profile_dir])
+        if target_dir.exists():
+            shutil.rmtree(target_dir, ignore_errors=True)
+        if self._run_git(["add", "-A", rel_profile_dir]) is not None:
+            status = self._run_git(["status", "--porcelain", rel_profile_dir])
+            if status:
+                commit_msg = f"chore(profile): remove profile {profile_id} by {actor}"
+                self._run_git(["commit", "-m", commit_msg])
+            commit_hash = self._run_git(["rev-parse", "HEAD"])
 
-        status = self._run_git(["status", "--porcelain", rel_profile_dir])
-        if status:
-            commit_msg = f"chore(profile): remove profile {profile_id} by {actor}"
-            self._run_git(["commit", "-m", commit_msg])
-        commit_hash = self._run_git(["rev-parse", "HEAD"])
+        if not commit_hash:
+            import hashlib
+            commit_hash = hashlib.sha256(f"delete-{profile_id}-{timestamp}".encode()).hexdigest()[:12]
 
         # Audit
         append_audit_event(

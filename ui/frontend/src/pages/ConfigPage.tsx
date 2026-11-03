@@ -118,7 +118,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile }) => {
         ? { filename: selectedConfigFile, parameters: parameterValues }
         : { filename: selectedConfigFile, content: configContent });
       setMessage({
-        text: `Đã cập nhật cấu hình '${selectedConfigFile}' thành công! (Git commit tự động)`,
+        text: `Đã cập nhật cấu hình '${selectedConfigFile}' thành công!`,
         isError: false,
       });
       await loadData(activeProfile, selectedConfigFile, selectedPrompt);

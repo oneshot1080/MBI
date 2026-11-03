@@ -114,3 +114,19 @@ def test_privileged_transaction_forwards_only_serialized_profile_changes(
         '{"actor": "console", "changes": {"service.toml": "[service]\\nmode = \\"triggered\\"\\n"}, '
         '"operation": "commit", "profile_id": "mti"}'
     )
+
+def test_profile_transaction_commit_and_create_without_git(tmp_path: Path) -> None:
+    shutil.copytree(Path("config/templates/profile"), tmp_path / "config/templates/profile")
+    tx = ProfileConfigTransaction(tmp_path, {"MBI_LOCAL_WINDOWS": "1", "MBI_LOCAL_ROOT": str(tmp_path)})
+    commit_hash, bundle_hash = tx.create_profile("beta", "Beta", "Threat", "Test Beta")
+    assert commit_hash == bundle_hash[:12]
+    assert (tmp_path / "config/profiles/beta/profile.toml").is_file()
+
+    beta_service = (tmp_path / "config/profiles/beta/service.toml").read_text(encoding="utf-8")
+    updated_service = beta_service.replace("every_minutes = 60", "every_minutes = 30")
+    new_commit_hash, new_bundle_hash = tx.commit(
+        "beta", {"service.toml": updated_service}, actor="admin"
+    )
+    assert new_commit_hash == new_bundle_hash[:12]
+    assert "every_minutes = 30" in (tmp_path / "config/profiles/beta/service.toml").read_text(encoding="utf-8")
+

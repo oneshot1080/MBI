@@ -373,3 +373,20 @@ def test_save_aborts_incomplete_compensating_revert_before_raising(
     assert _git(checkout, "diff", "--", "config/service.toml") == ""
     assert target.read_text(encoding="utf-8") == changed_service_toml()
     assert list((checkout / ".config-backups").glob("service.*.toml"))
+
+def test_save_and_revert_config_change_without_git(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    shutil.copytree(_PROJECT_ROOT / "config", checkout / "config")
+
+    change = save_config_change(
+        checkout, "service.toml", changed_service_toml(), production_environ()
+    )
+    assert change.commit == change.bundle_hash[:12]
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == changed_service_toml()
+    assert (checkout / "admin-audit.jsonl").read_text(encoding="utf-8")
+    assert list((checkout / ".config-backups").glob("service.*.toml"))
+
+    reverted = revert_config_change(checkout, change, production_environ())
+    assert reverted.commit == f"revert-{change.commit[:8]}"
+    assert (checkout / "config" / "service.toml").read_text(encoding="utf-8") == valid_service_toml()
+

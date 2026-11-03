@@ -117,13 +117,22 @@ def save_config_change(
 def revert_config_change(
     checkout: Path, change: ConfigChange, environ: Mapping[str, str]
 ) -> ConfigChange:
-    """Revert an activated change through Git and append a sanitized audit record."""
+    """Revert an activated change through Git or backup and append a sanitized audit record."""
     try:
         config_dir = checkout / "config"
-        declared_member(config_dir / "production.toml", change.member)
-        _git(checkout, "revert", "--no-edit", change.commit)
+        target_file = declared_member(config_dir / "production.toml", change.member)
+        has_git = (checkout / ".git").is_dir() or bool(os.environ.get("GIT_DIR"))
+        if has_git and shutil.which("git"):
+            _git(checkout, "revert", "--no-edit", change.commit)
+            commit = _git(checkout, "rev-parse", "HEAD").strip()
+        else:
+            backup_dir = checkout / ".config-backups"
+            backups = sorted(backup_dir.glob(f"{target_file.stem}.*{target_file.suffix}"))
+            if backups:
+                latest_backup = backups[-1]
+                _atomic_write(target_file, latest_backup.read_text(encoding="utf-8"))
+            commit = f"revert-{change.commit[:8]}"
         config = load_production_config(config_dir / "production.toml", environ)
-        commit = _git(checkout, "rev-parse", "HEAD").strip()
         reverted = ConfigChange(change.member, commit, config.bundle_hash)
         append_audit_event(
             checkout,
@@ -171,22 +180,33 @@ def _backup(source: Path, backup_dir: Path) -> Path:
 def _compensate_failed_save(
     checkout: Path, backup_path: Path | None, git_state: _SaveGitState
 ) -> None:
-    if git_state.phase in {_SavePhase.COMMITTED, _SavePhase.IDENTIFIED}:
-        try:
-            _git(checkout, "revert", "--no-edit", git_state.commit or "HEAD")
-        except (OSError, subprocess.SubprocessError):
-            _abort_incomplete_git_operation(checkout, git_state.member_path)
-            return
+    has_git = (checkout / ".git").is_dir() or bool(os.environ.get("GIT_DIR"))
+    if has_git and shutil.which("git"):
+        if git_state.phase in {_SavePhase.COMMITTED, _SavePhase.IDENTIFIED}:
+            try:
+                _git(checkout, "revert", "--no-edit", git_state.commit or "HEAD")
+            except (OSError, subprocess.SubprocessError):
+                _abort_incomplete_git_operation(checkout, git_state.member_path)
+                return
+        else:
+            try:
+                _git(
+                    checkout,
+                    "restore",
+                    "--source=HEAD",
+                    "--staged",
+                    "--worktree",
+                    "--",
+                    git_state.member_path,
+                )
+            except (OSError, subprocess.SubprocessError):
+                if backup_path and backup_path.is_file():
+                    target = checkout / git_state.member_path
+                    _atomic_write(target, backup_path.read_text(encoding="utf-8"))
     else:
-        _git(
-            checkout,
-            "restore",
-            "--source=HEAD",
-            "--staged",
-            "--worktree",
-            "--",
-            git_state.member_path,
-        )
+        if backup_path and backup_path.is_file():
+            target = checkout / git_state.member_path
+            _atomic_write(target, backup_path.read_text(encoding="utf-8"))
     _remove_backup(backup_path)
 
 
@@ -253,6 +273,10 @@ def _git(checkout: Path, *arguments: str) -> str:
 
 
 def _git_commit(checkout: Path, member: str, bundle_hash: str, git_state: _SaveGitState) -> str:
+    has_git = (checkout / ".git").is_dir() or bool(os.environ.get("GIT_DIR"))
+    if not has_git or not shutil.which("git"):
+        git_state.commit = bundle_hash[:12]
+        return git_state.commit
     git_state.phase = _SavePhase.ADDING
     _git(checkout, "add", "--", f"config/{member}")
     git_state.phase = _SavePhase.COMMITTING
