@@ -740,7 +740,7 @@ def _build_fallback_summary(
             return f"Lỗ hổng mới {cve_str} bị {actor_str} khai thác."
         return f"Phát hiện lỗ hổng bảo mật mới {cve_str}."
     if threat_actor and tgt_str:
-        target_info = f" ({prod_str})" if prod_str else ""
+        target_info = f", {prod_str}" if prod_str else ""
         actor_str = _format_actor(threat_actor, capitalize=True)
         return f"{actor_str} tấn công vào {tgt_str}{target_info}."
     if threat_actor:
@@ -748,9 +748,9 @@ def _build_fallback_summary(
         actor_str = _format_actor(threat_actor, capitalize=False)
         return f"Phát hiện hoạt động tấn công mạng từ {actor_str}{target_info}."
     if tgt_str and prod_str:
-        return f"Ghi nhận sự việc an toàn thông tin nhắm vào {tgt_str} ({prod_str})."
+        return f"Ghi nhận sự việc an toàn thông tin nhắm vào {tgt_str}, {prod_str}."
     if tgt_str:
-        prod_info = f" ({prod_str})" if prod_str else ""
+        prod_info = f", {prod_str}" if prod_str else ""
         return f"Ghi nhận sự việc bảo mật nhắm vào {tgt_str}{prod_info}."
     if prod_str:
         if any(k in ev_lower for k in ("outage", "error", "sự cố", "lỗi")):
