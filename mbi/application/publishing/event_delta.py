@@ -117,19 +117,31 @@ class PublishEventDeltaAlertUseCase:
         return deltas
 
     def render_html(self, delta: IncidentDelta) -> str:
-        """Render a single delta update into clean Telegram HTML."""
-        emoji = _PRIORITY_EMOJIS.get(delta.priority.lower(), "⚪")
-        bullets = "\n".join(f"   • {d}" for d in delta.details)
+        """Render a single delta update into structured Telegram HTML with table."""
+        bullets = "\n".join(f"• {d}" for d in delta.details)
         source_html = f"\n🔗 <a href='{delta.source_link}'>Xem nguồn tin tức</a>" if delta.source_link else ""
+        p_str = delta.priority.upper()[:10]
+        title_str = delta.title[:24]
+        type_str = delta.update_type.upper()[:24]
+        table = (
+            "┌───────────────┬────────────────────────────┐\n"
+            "│ THUỘC TÍNH    │ THÔNG TIN CẬP NHẬT         │\n"
+            "├───────────────┼────────────────────────────┤\n"
+            f"│ Mã sự cố      │ {delta.incident_id:<26} │\n"
+            f"│ Mức độ        │ {p_str:<26} │\n"
+            f"│ Sự kiện       │ {title_str:<26} │\n"
+            f"│ Phân loại     │ {type_str:<26} │\n"
+            "└───────────────┴────────────────────────────┘"
+        )
 
         return (
             f"🔄 <b>CẬP NHẬT TIẾN TRÌNH SỰ CỐ</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"📌 <b>Mã sự cố:</b> <code>{delta.incident_id}</code> | <b>Mức độ:</b> {emoji} <b>{delta.priority.upper()}</b>\n"
-            f"🏷 <b>Sự kiện:</b> <b>{delta.title}</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"<b>{delta.headline}</b>\n"
-            f"{bullets}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"<pre>\n{table}\n</pre>\n"
+            f"📌 <b>NỘI DUNG CHI TIẾT:</b>\n"
+            f"<blockquote expandable>{bullets}</blockquote>\n"
             f"{source_html}\n"
         )
 

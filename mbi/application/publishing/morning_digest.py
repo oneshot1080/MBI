@@ -263,9 +263,39 @@ class PublishMorningDigestUseCase:
             last_seen_at=last_seen,
         )
 
+    @staticmethod
+    def _format_ascii_table(items: Sequence[DigestIncidentItem], title_col: str) -> str:
+        if not items:
+            return "  (Không ghi nhận sự cố trong khung giờ này)"
+        lines = ["┌───┬────────────────────────┬──────────┬───────┐"]
+        lines.append(f"│STT│ {title_col:<22} │ Mức độ   │ Nguồn │")
+        lines.append("├───┼────────────────────────┼──────────┼───────┤")
+        for idx, it in enumerate(items, 1):
+            name = it.title[:22]
+            p_str = it.priority.upper()[:8]
+            s_count = str(it.source_count)[:5]
+            lines.append(f"│{idx:>2} │ {name:<22} │ {p_str:<8} │ {s_count:>5} │")
+        lines.append("└───┴────────────────────────┴──────────┴───────┘")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_details_list(items: Sequence[DigestIncidentItem], is_vuln: bool = True) -> str:
+        lines = []
+        for idx, it in enumerate(items, 1):
+            lines.append(f"<b>{idx}. {it.title}</b> (<code>{it.incident_id}</code>)")
+            if is_vuln:
+                cve_str = ", ".join(it.cves) if it.cves else "Chưa gắn CVE"
+                prod_str = ", ".join(it.affected_products[:2]) if it.affected_products else "Chưa xác định"
+                lines.append(f"   • <b>CVE:</b> {cve_str} | <b>Sản phẩm:</b> {prod_str}")
+            else:
+                act_str = ", ".join(it.actors) if it.actors else "Chưa rõ nhóm"
+                lines.append(f"   • <b>Tác nhân:</b> {act_str}")
+            lines.append(f"   • <b>Tóm tắt:</b> {it.summary[:150]}")
+            lines.append("")
+        return "\n".join(lines).strip()
+
     def render_telegram_html(self, report: MorningDigestReport) -> list[str]:
-        """Format the report into clean Telegram HTML chunks (capped <= 3800 chars)."""
-        chunks: list[str] = []
+        """Format the report into structured Telegram HTML tables (<pre> and <blockquote expandable>)."""
         header = (
             f"🌅 <b>BÁO CÁO TÌNH BÁO AN NINH MẠNG BUỔI SÁNG (08:00)</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -276,68 +306,34 @@ class PublishMorningDigestUseCase:
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
         )
 
-        current_chunk = header
+        t1 = self._format_ascii_table(report.vulnerabilities, "Lỗ hổng / CVE")
+        d1 = self._format_details_list(report.vulnerabilities, is_vuln=True)
+        sec1 = (
+            f"🛡 <b>BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT ({len(report.vulnerabilities)})</b>\n"
+            f"<pre>\n{t1}\n</pre>\n"
+        )
+        if d1:
+            sec1 += f"<blockquote expandable>\n<b>Chi tiết lỗ hổng:</b>\n\n{d1}</blockquote>\n\n"
 
-        # --- SECTION 1: LỖ HỔNG BẢO MẬT ---
-        sec1_title = f"🛡 <b>BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT ({len(report.vulnerabilities)})</b>\n\n"
-        if len(current_chunk) + len(sec1_title) > 3800:
-            chunks.append(current_chunk)
-            current_chunk = sec1_title
-        else:
-            current_chunk += sec1_title
+        t2 = self._format_ascii_table(report.campaigns, "Mã độc / Tác nhân")
+        d2 = self._format_details_list(report.campaigns, is_vuln=False)
+        sec2 = (
+            f"👾 <b>BẢNG 2: MÃ ĐỘC & CHIẾN DỊCH TẤN CÔNG ({len(report.campaigns)})</b>\n"
+            f"<pre>\n{t2}\n</pre>\n"
+        )
+        if d2:
+            sec2 += f"<blockquote expandable>\n<b>Chi tiết mã độc & chiến dịch:</b>\n\n{d2}</blockquote>\n\n"
 
-        for idx, item in enumerate(report.vulnerabilities, 1):
-            emoji = _PRIORITY_EMOJIS.get(item.priority, "⚪")
-            src_str = f"<b>{item.source_count} tin nguồn</b>"
-            prods = ", ".join(item.affected_products[:2]) if item.affected_products else "Chưa xác định"
-            cve_str = ", ".join(item.cves) if item.cves else "Chưa gắn CVE"
+        footer = "📁 <i>Báo cáo Markdown chi tiết đính kèm bên dưới.</i>"
 
-            entry = (
-                f"{idx}. {emoji} <b>[{item.priority.upper()}] {item.title}</b> (<code>{item.incident_id}</code>)\n"
-                f"   • <b>Mã CVE:</b> {cve_str}\n"
-                f"   • <b>Sản phẩm:</b> {prods}\n"
-                f"   • <b>Số tin nguồn:</b> 📰 {src_str}\n"
-                f"   • <b>Tóm tắt:</b> {item.summary[:180]}\n\n"
-            )
+        full_content = header + sec1 + sec2 + footer
+        if len(full_content) <= 3800:
+            return [full_content]
 
-            if len(current_chunk) + len(entry) > 3800:
-                chunks.append(current_chunk)
-                current_chunk = entry
-            else:
-                current_chunk += entry
-
-        # --- SECTION 2: MÃ ĐỘC & CHIẾN DỊCH TẤN CÔNG ---
-        sec2_title = f"\n👾 <b>BẢNG 2: MÃ ĐỘC & CHIẾN DỊCH TẤN CÔNG ({len(report.campaigns)})</b>\n\n"
-        if len(current_chunk) + len(sec2_title) > 3800:
-            chunks.append(current_chunk)
-            current_chunk = sec2_title
-        else:
-            current_chunk += sec2_title
-
-        for idx, item in enumerate(report.campaigns, 1):
-            emoji = _PRIORITY_EMOJIS.get(item.priority, "⚪")
-            src_str = f"<b>{item.source_count} tin nguồn</b>"
-            actors_str = ", ".join(item.actors) if item.actors else "Chưa rõ nhóm"
-            targets_str = ", ".join(item.targets[:2]) if item.targets else "Hệ thống kết nối Internet"
-
-            entry = (
-                f"{idx}. {emoji} <b>[{item.priority.upper()}] {item.title}</b> (<code>{item.incident_id}</code>)\n"
-                f"   • <b>Tác nhân / APT:</b> {actors_str}\n"
-                f"   • <b>Mục tiêu nhắm đến:</b> {targets_str}\n"
-                f"   • <b>Số tin nguồn:</b> 📰 {src_str}\n"
-                f"   • <b>Hành vi / Tác động:</b> {item.summary[:180]}\n\n"
-            )
-
-            if len(current_chunk) + len(entry) > 3800:
-                chunks.append(current_chunk)
-                current_chunk = entry
-            else:
-                current_chunk += entry
-
-        if current_chunk.strip():
-            chunks.append(current_chunk)
-
-        return chunks
+        # If too large, split across 2 chunks cleanly
+        chunk1 = header + sec1
+        chunk2 = sec2 + footer
+        return [chunk1, chunk2]
 
     def render_markdown_document(self, report: MorningDigestReport) -> str:
         """Render complete Markdown document with structured tables for attachment."""
