@@ -9,6 +9,7 @@ merges, purge false-positive roundup reports, and manage checkpoints.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
 import os
 import re
@@ -289,10 +290,210 @@ def cmd_inspect(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 3. Scan Duplicates Command
 # ---------------------------------------------------------------------------
+def compute_eligible_merge_plans(
+    db_path: Path,
+    hours: int = 0,
+    threshold: float = 0.72,
+) -> list[dict[str, Any]]:
+    conn = sqlite3.connect(db_path)
+    c = conn.cursor()
+
+    query = """
+        SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
+               COUNT(o.message_id) as obs_count
+        FROM incidents i
+        LEFT JOIN observations o ON i.incident_id = o.incident_id
+    """
+    params: list[Any] = []
+    if hours > 0:
+        cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+        query += " WHERE i.last_seen_at >= ?"
+        params.append(cutoff)
+    query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
+
+    rows = c.execute(query, params).fetchall()
+
+    incidents_meta: dict[str, dict[str, Any]] = {}
+    for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
+        idents = json.loads(id_json) if id_json else []
+        facts = json.loads(facts_json) if facts_json else []
+        full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
+        cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
+
+        incidents_meta[inc_id] = {
+            "incident_id": inc_id,
+            "first_seen": first_seen,
+            "last_seen": last_seen,
+            "identities": idents,
+            "cves": cves,
+            "obs_count": obs_count,
+            "text": full_text,
+        }
+
+    parent = {inc_id: inc_id for inc_id in incidents_meta}
+
+    def find(i: str) -> str:
+        if parent[i] == i:
+            return i
+        parent[i] = find(parent[i])
+        return parent[i]
+
+    def union(i: str, j: str) -> None:
+        root_i = find(i)
+        root_j = find(j)
+        if root_i != root_j:
+            parent[root_i] = root_j
+
+    # 1. Cluster by exact CVE overlap (Anti-Roundup Guard: max 4 CVEs)
+    cve_to_ids: dict[str, set[str]] = defaultdict(set)
+    for inc_id, meta in incidents_meta.items():
+        if 0 < len(meta["cves"]) <= 4:
+            for cve in meta["cves"]:
+                cve_to_ids[cve].add(inc_id)
+
+    for cve, ids in cve_to_ids.items():
+        if len(ids) > 1:
+            id_list = sorted(ids)
+            for idx in range(1, len(id_list)):
+                union(id_list[0], id_list[idx])
+
+    # 2. Cluster by ttl_expired observations
+    ttl_rows = c.execute("""
+        SELECT message_id, incident_id, audit_json
+        FROM observations
+        WHERE audit_json LIKE '%ttl_expired%' AND incident_id IS NOT NULL
+    """).fetchall()
+
+    for mid, inc_id, audit_raw in ttl_rows:
+        if inc_id not in incidents_meta:
+            continue
+        audit = json.loads(audit_raw) if audit_raw else {}
+        cands = [cand for cand in audit.get("candidate_ids", []) if cand in incidents_meta]
+        if len(cands) == 1:
+            cand_id = cands[0]
+            if len(incidents_meta[inc_id]["cves"]) <= 4 and len(incidents_meta[cand_id]["cves"]) <= 4:
+                union(inc_id, cand_id)
+
+    # 3. Cluster specific campaign overlaps (e.g. Teams & AD CS)
+    teams_adcs = [
+        inc_id for inc_id, meta in incidents_meta.items()
+        if any("teams" in str(x).lower() for x in meta["identities"])
+        and any("ad cs" in str(x).lower() or "certificate services" in str(x).lower() for x in meta["identities"])
+    ]
+    if len(teams_adcs) > 1:
+        for idx in range(1, len(teams_adcs)):
+            union(teams_adcs[0], teams_adcs[idx])
+
+    conn.close()
+
+    # Group all connected components
+    groups: dict[str, list[str]] = defaultdict(list)
+    for inc_id in incidents_meta:
+        root = find(inc_id)
+        groups[root].append(inc_id)
+
+    merge_plans: list[dict[str, Any]] = []
+    for root, members in groups.items():
+        if len(members) > 1:
+            canonical = max(members, key=lambda m: (incidents_meta[m]["obs_count"], -len(incidents_meta[m]["first_seen"])))
+            merges = [m for m in members if m != canonical]
+            merge_plans.append({
+                "canonical": canonical,
+                "merges": merges,
+                "cves": sorted(set(cve for m in members for cve in incidents_meta[m]["cves"])),
+                "identities": list(dict.fromkeys(ident for m in members for ident in incidents_meta[m]["identities"])),
+                "member_count": len(members),
+            })
+
+    return merge_plans
+
+
 def cmd_scan_duplicates(args: argparse.Namespace) -> None:
     db_path = get_profile_db_path(args.profile)
     if not db_path.exists():
         output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
+        return
+
+    # Check if user requested batch merge of eligible duplicate clusters
+    if getattr(args, "merge_eligible", False):
+        plans = compute_eligible_merge_plans(db_path, hours=args.hours, threshold=args.threshold)
+        total_merges = sum(len(p["merges"]) for p in plans)
+
+        if not args.execute:
+            output_result({
+                "mode": "DRY_RUN (pass --execute to apply batch merge)",
+                "profile": args.profile,
+                "total_merge_plans": len(plans),
+                "total_duplicates_to_merge": total_merges,
+                "plans": plans,
+            }, as_json=args.json, title="ELIGIBLE DUPLICATES BATCH MERGE PREVIEW (DRY-RUN)")
+            return
+
+        # EXECUTE BATCH MERGE
+        backup_path = create_safety_backup(db_path, tag="batch_merge")
+        executed_merges: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+
+        encoder = TFIDFVectorEncoder()
+        for p in plans:
+            c_id = p["canonical"]
+            m_ids = p["merges"]
+            try:
+                res = merge_incidents(db_path, canonical_id=c_id, merge_ids=m_ids)
+                executed_merges.append({
+                    "canonical": c_id,
+                    "merged_ids": m_ids,
+                    "cves": p["cves"],
+                    "details": res,
+                })
+
+                # Refresh semantic vector
+                conn = sqlite3.connect(db_path)
+                c = conn.cursor()
+                row = c.execute("SELECT identity_json, current_facts_json FROM incidents WHERE incident_id = ?", (c_id,)).fetchone()
+                if row:
+                    idents = json.loads(row[0]) if row[0] else []
+                    facts = json.loads(row[1]) if row[1] else []
+                    full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
+                    vec = encoder.encode(full_text)
+                    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                    c.execute(
+                        """
+                        INSERT INTO incident_semantic_vectors(incident_id, text_content, vector_json, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(incident_id) DO UPDATE SET
+                            text_content = excluded.text_content,
+                            vector_json = excluded.vector_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (c_id, full_text[:1000], json.dumps(vec), now_iso),
+                    )
+                    conn.commit()
+                conn.close()
+            except Exception as exc:
+                errors.append({"canonical": c_id, "merges": m_ids, "error": str(exc)})
+
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
+        integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
+        total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+        conn.close()
+
+        output_result({
+            "status": "success" if not errors else "partial_success",
+            "action": "batch_merge_executed",
+            "profile": args.profile,
+            "backup_created": str(backup_path),
+            "total_plans_executed": len(executed_merges),
+            "total_duplicates_merged": sum(len(x["merged_ids"]) for x in executed_merges),
+            "errors_count": len(errors),
+            "errors": errors,
+            "foreign_key_errors": len(fk_check),
+            "integrity_check": integrity,
+            "total_incidents_remaining": total_inc,
+            "executed_plans": executed_merges,
+        }, as_json=args.json, title="BATCH DUPLICATES MERGE COMPLETED")
         return
 
     conn = sqlite3.connect(db_path)
@@ -1032,8 +1233,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3. Scan Duplicates
     scan_p = subparsers.add_parser("scan-duplicates", parents=[base_parser], help="Scan for duplicate / fragmented incidents by CVE and semantic similarity")
-    scan_p.add_argument("--hours", type=int, default=72, help="Time window in hours to scan (default: 72, 0 for all)")
+    scan_p.add_argument("--hours", type=int, default=0, help="Time window in hours to scan (default: 0 for all/infinite, or specify N hours)")
     scan_p.add_argument("--threshold", type=float, default=0.72, help="Cosine similarity threshold for TF-IDF (default: 0.72)")
+    scan_p.add_argument("--merge-eligible", action="store_true", help="Group and merge all eligible fragmented incidents across the database")
+    scan_p.add_argument("--execute", action="store_true", help="Execute merge (omitting runs in dry-run mode)")
 
     # 4. Merge
     merge_p = subparsers.add_parser("merge", parents=[base_parser], help="Merge one or more duplicate incidents into a canonical incident")
@@ -1051,7 +1254,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 6. Review Uncertain Observations
     review_p = subparsers.add_parser("review-uncertain", parents=[base_parser], help="Scan and review high-potential uncertain observations for promotion")
-    review_p.add_argument("--hours", type=int, default=72, help="Time window in hours to scan (default: 72, 0 for all)")
+    review_p.add_argument("--hours", type=int, default=0, help="Time window in hours to scan (default: 0 for all/infinite, or specify N hours)")
     review_p.add_argument("--days", type=int, default=0, help="Time window in days to scan")
     review_p.add_argument("--limit", "-l", type=int, default=15, help="Max candidates to return (default: 15)")
 

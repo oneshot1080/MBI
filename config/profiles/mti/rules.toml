@@ -7,7 +7,7 @@ description = "Security events affecting popular products in the tracked catalog
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
@@ -21,7 +21,7 @@ description = "Novel malware campaigns targeting Asia and Southeast Asia."
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "malware", "actors",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
@@ -39,7 +39,7 @@ severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiê
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
@@ -51,7 +51,7 @@ description = "High-sensitivity alert for a reported vulnerability or security i
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
@@ -68,7 +68,7 @@ description = "Immediate alert for an explicitly reported vulnerability or secur
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
@@ -88,7 +88,7 @@ description = "Microsoft Patch Tuesday release coverage, including associated ze
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "release_cycle",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "cisa.gov",]
@@ -106,7 +106,7 @@ security_event_terms = [ "vulnerability", "CVE", "GHSA", "security flaw", "patch
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
@@ -120,7 +120,7 @@ description = "Tracked vendor security advisories and release patches with stabl
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "advisory_id", "vendor",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "google.com", "apple.com", "cisco.com", "fortinet.com", "paloaltonetworks.com", "sap.com", "oracle.com", "adobe.com", "broadcom.com", "vmware.com", "cisa.gov",]
@@ -136,7 +136,7 @@ description = "The vulnerability has been exploited in the wild by malicious act
 exploitation_signals = [ "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "actors",]
 material_fact_types = [ "identifiers", "actors",]
 authoritative_sources = [ "cisa.gov",]
@@ -148,7 +148,7 @@ description = "Vulnerabilities that have been exploited in the wild or publicly 
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "victims", "actors",]
 authoritative_sources = []
@@ -162,7 +162,7 @@ description = "Malwares that target Android phones or banking-related applicatio
 banking_relevance_terms = [ "banking", "ngân hàng",]
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "malware", "actors",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
@@ -174,7 +174,7 @@ description = "Phát hiện và ghi nhận các dòng mã độc mới hoặc bi
 
 [rules.entries.dedup]
 enabled = true
-ttl_hours = 72
+ttl_hours = "unlimited"
 identity_fields = [ "malware", "actors",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
