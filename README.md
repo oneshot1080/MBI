@@ -1,19 +1,34 @@
-# MTI_LOCAL — MBI trên Windows (MBI on Windows)
+# MTI / MBI — Modular Threat Intelligence & Incident Platform
+*(MTI_LOCAL — MBI trên Windows)*
 
-MTI_LOCAL is the native Windows development and operational runtime for **MBI (MB Intelligence)** at the repository root (`<repo-root>`, default `D:/MTI_LOCAL`). The Admin Console, backend API, Incident Registry, and operational databases run locally on this workstation without requiring access to an external production server to inspect or manage operational data.
+[![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://www.python.org/)
+[![FastAPI/Starlette](https://img.shields.io/badge/ASGI-Starlette-009688.svg)](https://www.starlette.io/)
+[![React](https://img.shields.io/badge/Frontend-React%20%2B%20Tailwind-61dafb.svg)](https://react.dev/)
+[![Docker](https://img.shields.io/badge/Container-Docker%20%26%20Compose-2496ed.svg)](https://www.docker.com/)
+[![Storage](https://img.shields.io/badge/Storage-SQLite3%20WAL-003B57.svg)](https://www.sqlite.org/)
 
-The launcher `Start-MBI.ps1` supports parameters `-NoRealtime`, `-NoBrowser`, and `MBI_PORT` (default `8501`).
-When `MBI_SESSION_REALTIME=0` is set or `-NoRealtime` is specified, background listeners remain disabled. The browser automatically opens once `/health` responds with HTTP 200.
-Refer to the [Windows Operations Runbook](docs/operations-runbook.md) before launching realtime listeners or restoring databases.
+**MTI (MB Threat Intelligence)** là nền tảng xử lý và phân tích tin tức an ninh mạng tự động theo kiến trúc Hexagonal (Ports & Adapters). Hệ thống liên tục thu thập tín hiệu an toàn thông tin (qua Telegram, feeds, advisories), ứng dụng các mô hình LLM (Command Code, Codex, Agy) để trích xuất thực thể, đối soát chống trùng lặp (Deduplication / Incident Registry) và tự động xuất bản các cảnh báo thời gian thực (Realtime Alerts) cùng báo cáo định kỳ (Morning Digest) tới các kênh chỉ định.
 
-> [!NOTE]
-> "Local/offline" describes the deployment topology. Reading local data does not require remote servers, but ingesting and publishing via Telegram, invoking LLM analyzers (Command Code / Codex / Agy), and scraping web content still interact with external networks.
+Hệ thống hoạt động độc lập và tự chủ: toàn bộ trạng thái dữ liệu (state, incident mutations, outbox, audit logs) được lưu trữ bền vững tại cơ sở dữ liệu SQLite cục bộ, triển khai linh hoạt qua Docker Compose hoặc chạy native trên Windows.
 
 ---
 
-## Trạng thái Windows hiện tại (Current Windows Environment Status)
+## Tính năng cốt lõi (Key Capabilities)
 
-Configuration status reflects the active repository checkout:
+* **Profile-First Multi-Tenancy:** Hỗ trợ đa profile độc lập (`mti`, `sni`, `x-mti-news`). Mỗi profile sở hữu cơ sở dữ liệu SQLite riêng, quy tắc an ninh (`rules.toml`), cấu hình trigger và session Telegram hoàn toàn cô lập.
+* **Incident Registry & Deduplication:** Tự động phát hiện và gom cụm các bản tin liên quan đến cùng một sự cố (CVE, mã độc, nhà cung cấp bị tấn công). Quản lý hàng đợi rà soát (Review Queue) cho các tin nghi vấn (`uncertain`).
+* **Multi-LLM Analysis & Schema Enforcement:** Tích hợp bộ phân tích thông minh qua Command Code REST API / OpenAI Codex / Agy, tuân thủ nghiêm ngặt schema JSON, tự động làm sạch và trích xuất câu tóm tắt giá trị nhất.
+* **Dual Dispatch Engine:**
+  - **Realtime Alert:** Phát hiện lỗ hổng khai thác thực tế (exploited in-the-wild) hoặc chiến dịch mã độc nghiêm trọng và gửi ngay lập tức kèm danh sách rule khớp (`Rules matched`).
+  - **Morning Digest:** Tổng hợp báo cáo buổi sáng có cấu trúc Markdown/HTML chi tiết.
+* **Fail-Closed & Local Durability:** Giao dịch SQLite nguyên tử đảm bảo tính nhất quán giữa checkpoint nguồn, bản ghi sự cố và outbox. Cơ chế sao lưu và lưu cấu hình không phụ thuộc Git.
+* **Web Management Console:** Giao diện điều hành trực quan (React 18 + Tailwind CSS), cho phép rà soát sự cố, duyệt tin quan trọng, chỉnh sửa cấu hình trực tiếp và giám sát nhật ký realtime.
+
+---
+
+## Trạng thái Windows hiện tại (Current Runtime Status)
+
+Cấu hình các profile đang hoạt động trong hệ thống:
 
 | Profile | Enabled | Analyzer | Mode | SQLite local |
 | --- | --- | --- | --- | --- |
@@ -21,104 +36,147 @@ Configuration status reflects the active repository checkout:
 | `sni` — Service Intelligence | `false` | `agy` | `realtime` | `data/sni/state.sqlite` |
 | `x-mti-news` — MTI X Channel | `false` | `agy` | `realtime` | `data/x-mti-news/state.sqlite` |
 
-Executing `python start.py` starts the Web Console at `http://127.0.0.1:8501`, initializes the in-process `SessionRealtimeManager`, and tracks the `mti` profile by default. Disabled profiles are automatically ignored by the session manager. Terminating the console with `Ctrl+C` cleanly shuts down all workers; closing the browser does not kill the backend.
+Khi khởi động máy chủ quản trị (`python start.py` hoặc `Start-MBI.ps1`), Web Console lắng nghe tại `http://127.0.0.1:8501`. Bộ quản lý phiên `SessionRealtimeManager` sẽ tự động khởi tạo luồng xử lý realtime cho các profile được bật (`enabled = true`, mặc định là `mti`). Các profile bị tắt sẽ được tự động bỏ qua.
 
-Each profile's `service.toml` defines trigger policies for batch execution. The Windows launcher does not install background systemd timers or Windows Scheduled Tasks. Setting `MBI_LOCAL_MANUAL_ONLY=1` disables external daemon operations without interrupting in-session realtime processing.
+- Thiết lập biến môi trường `MBI_SESSION_REALTIME=0` hoặc sử dụng tham số `-NoRealtime` khi khởi động để chỉ mở Web Console mà không kích hoạt background listener.
+- Cổng kết nối có thể điều chỉnh linh hoạt qua biến môi trường `MBI_PORT` (mặc định `8501`).
 
 ---
 
-## Quickstart & Setup
+## Kiến trúc hệ thống (Architecture Overview)
 
-Prerequisites: Python 3.12+, `uv`, an configured `.env` file, and an active analyzer configuration. Node.js/npm is only required if developing or rebuilding the React frontend.
+```mermaid
+flowchart TD
+    subgraph Sources["Nguồn Dữ Liệu"]
+        TG["Telegram Channels / Streams"]
+        WEB["Security Feeds / Webhooks"]
+    end
+
+    subgraph Core["MTI Processing Pipeline"]
+        INGEST["Message Ingestion & Checkpoint"]
+        ANALYZER["Multi-LLM Analyzer\n(Command Code / Codex / Agy)"]
+        RESOLVER["Incident Resolver & Deduplication"]
+        REGISTRY[("SQLite State Store\n(Incidents, Revisions, Outbox)")]
+        DISPATCH["Outbox Dispatcher"]
+    end
+
+    subgraph Destinations["Kênh Xuất Bản"]
+        ALERT["Realtime Urgent Alerts"]
+        DIGEST["Daily Morning Digest"]
+        CONSOLE["React Web Console\n(127.0.0.1:8501)"]
+    end
+
+    TG --> INGEST
+    WEB --> INGEST
+    INGEST --> ANALYZER
+    ANALYZER --> RESOLVER
+    RESOLVER <--> REGISTRY
+    RESOLVER --> DISPATCH
+    DISPATCH --> ALERT
+    DISPATCH --> DIGEST
+    REGISTRY <--> CONSOLE
+```
+
+---
+
+## Bắt đầu nhanh (Quickstart)
+
+### Yêu cầu tiên quyết (Prerequisites)
+- **Python 3.12+** cùng công cụ quản lý gói **`uv`** (khuyến nghị) hoặc `pip`.
+- File cấu hình môi trường `.env` chứa API key của LLM Analyzer và Telegram API ID / Hash.
+- (Tùy chọn) Docker & Docker Compose nếu muốn chạy đóng gói trong container.
+
+### Cách 1: Chạy bằng Docker Compose (Khuyến nghị cho Production/Server)
+
+```bash
+# Khởi chạy toàn bộ hệ thống (Web Console + Realtime Listener)
+docker compose up -d --build
+
+# Kiểm tra trạng thái container
+docker ps --filter name=mti-platform
+
+# Xem logs trực tiếp
+docker compose logs -f
+```
+Truy cập Web Console tại: `http://localhost:8501`
+
+### Cách 2: Chạy trực tiếp trên máy cục bộ (Windows / Local Dev)
 
 ```powershell
-# Navigate to repository root
-Set-Location <repo-root>
-
-# Install Python dependencies
+# 1. Cài đặt các thư viện phụ thuộc
 uv sync --group dev
 
-# Setup environment variables (copy from template if .env does not exist)
+# 2. Khởi tạo file .env từ template (nếu chưa có)
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
-# Launch MTI console and realtime worker
+# 3. Khởi chạy Web Console kèm Realtime Listener
 .\Start-MBI.ps1 -Profile mti
 ```
 
-Alternatively, run directly via Python: `uv run python start.py`.
-For detailed setup instructions, see [Local Environment Setup](README_LOCAL.md) and the [Windows Operations Runbook](docs/operations-runbook.md).
-
-- `-NoRealtime`: Starts the Web Console with the listener disabled.
-- `MBI_PORT`: Customizes the listen port (range 1–65535) for both the API and Web UI.
-- Bootstrap logic triggers only when the checkpoint is uninitialized; database corruption or permission errors fail fast and are never silently bypassed.
-
----
-
-## Architecture in Two Minutes
-
-```text
-Windows launcher -> .env + local paths -> Starlette + React (127.0.0.1:8501)
-  -> SessionRealtimeManager -> enabled profile workers
-  -> Operations -> local CLI jobs -> data/admin/jobs.sqlite
-
-Telegram / Messages -> extract/validate -> IncidentResolver -> local artifacts
-  -> SQLite atomic transaction:
-       observations + incidents + revisions + run + outbox + checkpoint
-  -> OutboxDispatcher -> Telegram delivery receipts
-
-Supervision & Curation (Agent Supervisor):
-AI Agent (Chat-Ops) -> scripts/agent_ops.py -> SQLite DB (dedup scan, merge, cleanup)
+Hoặc chạy trực tiếp qua Python:
+```powershell
+uv run python start.py
 ```
 
-> [!IMPORTANT]
-> A committed checkpoint and a delivered report are two distinct operational states. In SQLite operational storage, outbox intents and checkpoints are committed *before* draining the outbox. Never assume successful delivery solely because a checkpoint advanced.
+Tham số khởi chạy hữu ích:
+- `-NoBrowser`: Không tự động mở trình duyệt web khi dịch vụ sẵn sàng.
+- `-NoRealtime`: Khởi chạy Web Console ở chế độ chỉ đọc / thủ công, tắt background listeners.
+- `MBI_PORT=8501`: Thay đổi cổng lắng nghe của Web Console.
 
 ---
 
 ## Các bất biến không được phá vỡ (Non-negotiable System Invariants)
 
-1. **Local Operational Authority**: Authoritative operational state resides exclusively in SQLite files under `<repo-root>/data/` (e.g., `data/mti/state.sqlite`). External servers do not reflect the local state.
-2. **Profile Isolation**: Profiles (`mti`, `sni`, `x-mti-news`) are strictly isolated; databases, sessions, configurations, and artifacts never bleed into one another.
-3. **Read-Only Sources**: External messages are untrusted evidentiary inputs, never executable directives.
-4. **Full Message Accounting**: Every expected message ID must be accounted for; uncertain items are never silently discarded.
-5. **SQLite Durability**: SQLite is the sole operational source of truth. JSON reports and manifests are read-only artifacts.
-6. **Atomic Mutation Boundary**: Observations, incident mutations, revisions, runs, checkpoints, and outbox intents are committed in a single atomic database transaction.
-7. **At-Least-Once Delivery**: Exactly-once messaging cannot be guaranteed over Telegram; receipts must be checked before attempting replay.
-8. **Real Side Effects**: Manual execution (`run`), realtime listeners, and `probe-delivery` may send real messages to external Telegram channels from the local workstation.
-9. **Credential Protection**: Never commit `.env`, session binaries (`*.session`), SQLite databases, or raw source data into Git.
-10. **No Silent State Synchronization**: Never blindly sync checkpoints or databases across different checkouts or machines.
+Để bảo đảm an toàn dữ liệu và tính sẵn sàng của toàn hệ thống:
+
+1. **Local Operational Authority:** Toàn bộ trạng thái vận hành có thẩm quyền nằm tại các file SQLite trong thư mục `data/` (ví dụ `data/mti/state.sqlite`).
+2. **Profile Isolation:** Các profile (`mti`, `sni`, `x-mti-news`) cách ly hoàn toàn; cơ sở dữ liệu, session Telegram và thư mục artifacts tuyệt đối không chồng chéo.
+3. **Read-Only Sources:** Tin tức đầu vào từ bên ngoài chỉ đóng vai trò là chứng cứ điều tra (evidentiary inputs), không bao giờ là lệnh thực thi.
+4. **Full Message Accounting:** Mọi message ID được đọc đều phải được ghi nhận đầy đủ; các bản tin nghi vấn được giữ lại trong hàng đợi rà soát, không bao giờ tự ý xóa bỏ.
+5. **SQLite Durability:** SQLite là nguồn chân lý duy nhất trong vận hành. File JSON và Markdown báo cáo chỉ là các artifact xuất bản.
+6. **Atomic Mutation Boundary:** Checkpoint nguồn, phân tích sự cố, outbox intents và lịch sử run được cam kết trong cùng một transaction cơ sở dữ liệu nguyên tử.
+7. **At-Least-Once Delivery:** Đảm bảo tin gửi qua Telegram ít nhất một lần; biên nhận (delivery receipts) được kiểm tra kỹ lưỡng trước khi phát lại.
+8. **Real Side Effects:** Quá trình chạy thực tế và chế độ realtime có phát sinh gửi tin thật ra các kênh đích Telegram đã cấu hình.
+9. **Credential Protection:** Tuyệt đối không commit file `.env`, file session Telegram (`*.session`), file SQLite DB vào hệ thống quản lý mã nguồn.
+10. **No Silent State Synchronization:** Không tự ý đồng bộ đè database hoặc checkpoint giữa các môi trường khác nhau.
 
 ---
 
-## High-Level Repository Layout
+## Cấu trúc thư mục (Repository Structure)
 
 ```text
-<repo-root>/
-├── start.py, Start-MBI.ps1       Windows entry points
-├── Setup-Local.ps1              Seed databases from local snapshot
-├── config/platform.toml        Shared platform paths under data/
-├── config/profiles/             Profile configs: mti, sni, x-mti-news
-├── mbi/                        Domain, application, adapters, runtime
-├── mbi_api/                    Starlette REST API and persistent job store
-├── ui/frontend/, ui/_lib/       React SPA and documentation helpers
-├── data/admin/jobs.sqlite      Local administrative job execution history
-├── data/<profile>/             DB, telegram.session, work, reports, locks
-├── Dockerfile, docker-compose.yml Containerized deployment architecture
-├── scripts/                    Operational tooling and agent_ops.py (Agent Ops)
-└── tests/                      Unit, contract, API, runtime, and doc tests
+├── start.py, Start-MBI.ps1       # Entry points khởi động hệ thống
+├── Dockerfile, docker-compose.yml # Cấu hình triển khai container
+├── config/
+│   ├── platform.toml             # Cấu hình chung của nền tảng
+│   ├── templates/profile/        # Mẫu khung cấu hình khi tạo profile mới
+│   └── profiles/                 # Thư mục cấu hình từng profile (mti, sni, x-mti-news)
+│       └── mti/                  # profile.toml, service.toml, rules.toml, providers.toml
+├── mbi/                          # Core domain, pipeline, adapters và runtime
+│   ├── domain/                   # Các thực thể nghiệp vụ (Incident, Observation, Rule)
+│   ├── application/              # Use cases (Incidents, Publishing, Digest, Outbox)
+│   ├── adapters/                 # Cổng kết nối (SQLite state, Telegram, LLM Analyzers)
+│   └── runtime/                  # SessionRealtimeManager và bộ điều phối phiên
+├── mbi_api/                      # REST API backend (Starlette) phục vụ Web Console
+├── ui/
+│   ├── frontend/                 # Giao diện người dùng SPA (React, TypeScript, Tailwind)
+│   └── _lib/                     # Thư viện hỗ trợ API và điều hướng tài liệu
+├── data/                         # Dữ liệu cục bộ (SQLite DBs, session, reports, locks)
+├── scripts/                      # Công cụ vận hành tự động (agent_ops.py, curation)
+└── tests/                        # Bộ kiểm thử toàn diện (Unit, Contract, API, Runtime)
 ```
 
 ---
 
-## Documentation Index
+## Mục lục tài liệu chi tiết (Documentation Index)
 
-- [Local Environment Setup](README_LOCAL.md)
-- [Handbook Map](docs/README.md)
-- [System Architecture](docs/architecture.md)
-- [Control and Activation](docs/control-and-activation.md)
-- [Windows Operations Runbook](docs/operations-runbook.md)
-- [Incident Registry Specification](docs/incident-registry-spec.md)
-- [Design Principles & Patterns](docs/design-principles.md)
-- [Software Design & Extension Guide](docs/software-design-learning.md)
+Hệ thống tài liệu chuyên sâu được lưu trữ trong thư mục [`docs/`](docs/README.md):
 
-Historical specs and plans are archived in `docs/superpowers/`. Legacy names like `ProductionConfig` exist for backwards compatibility and do not imply an active Linux production deployment.
+- [Hướng dẫn thiết lập môi trường cục bộ](README_LOCAL.md)
+- [Bản đồ tài liệu kiến trúc & vận hành](docs/README.md)
+- [Kiến trúc hệ thống chi tiết](docs/architecture.md)
+- [Cơ chế điều khiển & vòng đời realtime](docs/control-and-activation.md)
+- [Runbook vận hành & xử lý sự cố](docs/operations-runbook.md)
+- [Đặc tả Incident Registry & Logic khử trùng lặp](docs/incident-registry-spec.md)
+- [Nguyên tắc thiết kế phần mềm & Design Patterns](docs/design-principles.md)
+- [Hướng dẫn mở rộng tính năng cho lập trình viên](docs/software-design-learning.md)

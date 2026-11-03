@@ -1,59 +1,52 @@
-# Bản đồ handbook MBI (MBI Handbook Map)
+# Bản đồ tài liệu kỹ thuật MTI (Documentation Index)
 
-This active documentation set authoritative describes **MTI_LOCAL on a Windows development workstation** at repository root `<repo-root>` (e.g., `D:/MTI_LOCAL`) and containerized deployments via Docker. All operational state and job logs reside locally under `data/`, with zero requirement to connect via SSH to external remote hosts. Server environments use `Dockerfile` and `docker-compose.yml`, while development runs natively on Windows.
+Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc, cơ chế vận hành và chuẩn mực thiết kế của nền tảng **MTI (MB Threat Intelligence)** tại thư mục gốc `<repo-root>`. Hệ thống hỗ trợ chạy trực tiếp trên máy trạm Windows cũng như triển khai đóng gói container qua Docker / Docker Compose.
 
 ---
 
 ## Bộ tài liệu chuẩn (Standard Documentation Catalog)
 
-| Document | Content & Primary Focus |
-| --- | --- |
-| [README](../README.md) | Windows runtime overview, profiles, quickstart |
-| [Local Environment Setup](../README_LOCAL.md) | Setup, Python dependencies, snapshot/session seeding, manual source sync |
-| [System Architecture](architecture.md) | Hexagonal architecture, entry points, layers, API/UI, state persistence, Fallback analyzer |
-| [Design Principles & Patterns](design-principles.md) | Clean code, SOLID in practice, Ports and Adapters, transactional boundaries, anti-patterns |
-| [Control and Activation](control-and-activation.md) | Session realtime lifecycle, background job management, configuration lifecycle |
-| [Windows Operations Runbook](operations-runbook.md) | Daily health checks, database maintenance, backup/restore, troubleshooting matrix |
-| [Software Design & Extension Guide](software-design-learning.md) | Developer onboarding guide, extension recipes, testing matrix |
-| [Incident Registry Specification](incident-registry-spec.md) | Entity identity, deduplication logic, SQLite schema 7, merge/split operations |
+| Tài liệu | Nội dung & Phạm vi trọng tâm |
+| :--- | :--- |
+| [README chính](../README.md) | Giới thiệu dự án, tính năng cốt lõi, quickstart và kiến trúc tổng quan. |
+| [Thiết lập môi trường](../README_LOCAL.md) | Hướng dẫn cài đặt, quản lý dữ liệu SQLite, Telegram session và khởi chạy cục bộ. |
+| [Kiến trúc hệ thống](architecture.md) | Kiến trúc Hexagonal (Ports & Adapters), composition root, luồng xử lý và API/UI. |
+| [Nguyên tắc thiết kế](design-principles.md) | Áp dụng nguyên lý SOLID, ranh giới transaction an toàn và các Design Pattern. |
+| [Điều khiển & Kích hoạt](control-and-activation.md) | Vòng đời của SessionRealtimeManager, quản lý cấu hình và ma trận side effects. |
+| [Runbook vận hành](operations-runbook.md) | Kiểm tra sức khỏe hệ thống hằng ngày, bảo trì cơ sở dữ liệu SQLite, backup và khắc phục sự cố. |
+| [Hướng dẫn mở rộng cho lập trình viên](software-design-learning.md) | Lộ trình đọc code cho thành viên mới, công thức mở rộng rule, provider và ma trận test. |
+| [Đặc tả Incident Registry](incident-registry-spec.md) | Định danh thực thể an ninh, thuật toán chống trùng lặp, schema SQLite và thao tác merge/split. |
 
 ---
 
-## Role-based Navigation Paths (Lộ trình cho từng vai trò)
+## Lộ trình theo vai trò (Role-based Navigation Paths)
 
-- **Operators & SREs**: Start with [README](../README.md), [Control and Activation](control-and-activation.md), and the [Windows Operations Runbook](operations-runbook.md).
-- **New Developers**: Read [Software Design & Extension Guide](software-design-learning.md), then trace code execution starting from `start.py` -> `mbi/local_runtime.py` -> `mbi_api/app.py` -> `mbi/runtime/session_realtime.py` before inspecting the domain models and `RunDigest`.
-- **Reviewers & Maintainers**: Review system invariants, SQLite schema contracts, test suites, and run impact analysis via GitNexus (`node .gitnexus/run.cjs impact <symbol>`).
-
-> [!NOTE]
-> The `superpowers/` directory contains historical design proposals and specifications. Never treat archived plans or legacy Linux instructions in `superpowers/` as current Windows operations runbooks.
+- **Kỹ sư vận hành (SRE / Operators):** Bắt đầu với [README](../README.md), [Điều khiển & Kích hoạt](control-and-activation.md), và [Runbook vận hành](operations-runbook.md).
+- **Lập trình viên mới (New Developers):** Đọc [Hướng dẫn mở rộng](software-design-learning.md), sau đó lần theo luồng thực thi: `start.py` -> `mbi/local_runtime.py` -> `mbi_api/app.py` -> `mbi/runtime/session_realtime.py`.
+- **Reviewers & Quản trị viên:** Xem lại các bất biến hệ thống, hợp đồng schema SQLite, bộ test suite và phân tích phạm vi ảnh hưởng (impact analysis) qua GitNexus.
 
 ---
 
 ## Nguồn chân lý theo loại thông tin (Source of Truth by Information Domain)
 
-| Domain | Authoritative Source of Truth |
-| --- | --- |
-| Startup parameters, port bindings | `start.py`, `Start-MBI.ps1` |
-| Local workstation environment readiness | `mbi/local_runtime.py` |
-| Realtime worker lifecycle | `SessionRealtimeManager` (`mbi/runtime/session_realtime.py`) and API lifespan |
-| Profile enablement, analyzer selection, mode | `profile.toml`, `components.toml`, `service.toml` within profile directory |
-| Database, artifact, and lock storage paths | `runtime.toml` within each profile directory |
-| Detection rules, deduplication TTLs, catalogs | `rules.toml` and committed database policy snapshots |
-| Provider secrets & API tokens | `providers.toml` and local `.env` file |
-| Administrative job history | SQLite database at `data/admin/jobs.sqlite` |
-| Incident curation & Chat-Ops | `scripts/agent_ops.py` (Agent Ops & Curator) |
-| Checkpoint, incident registry, outbox intent | Profile SQLite database (e.g., `data/mti/state.sqlite`) |
-| Successful report delivery | Delivery receipts in outbox, not checkpoint advancement alone |
-| LLM parsing contracts | JSON schemas (`schemas/`), prompt templates (`prompts/`), and validators |
-
-Terms such as `ProductionConfig` or `load_production_config` are preserved for backward compatibility and do not imply an active Linux server.
+| Miền thông tin | Nguồn chân lý có thẩm quyền |
+| :--- | :--- |
+| Tham số khởi động, bind cổng mạng | `start.py`, `Start-MBI.ps1`, `docker-compose.yml` |
+| Vòng đời tiến trình realtime | `SessionRealtimeManager` (`mbi/runtime/session_realtime.py`) |
+| Bật/tắt profile, chọn analyzer, mode | `profile.toml`, `components.toml`, `service.toml` trong từng thư mục profile |
+| Đường dẫn lưu trữ DB, reports, locks | `runtime.toml` trong từng thư mục profile |
+| Quy tắc phát hiện, TTL khử trùng lặp | `rules.toml` và policy snapshot trong SQLite |
+| Bí mật kết nối & API tokens | `providers.toml` và file cục bộ `.env` |
+| Lịch sử tác vụ quản trị | Cơ sở dữ liệu SQLite tại `data/admin/jobs.sqlite` |
+| Quản lý & gộp/tách sự cố | `scripts/agent_ops.py` (Agent Ops & Incident Registry) |
+| Checkpoint, incident registry, outbox | File SQLite của từng profile (ví dụ `data/mti/state.sqlite`) |
+| Kết quả gửi tin thành công | Biên nhận (receipts) trong outbox, không phụ thuộc vào checkpoint |
+| Hợp đồng phân tích của LLM | JSON schemas (`schemas/`), prompt templates (`prompts/`) |
 
 ---
 
-## Documentation Maintenance Rules (Bảo trì)
+## Nguyên tắc bảo trì tài liệu (Documentation Maintenance Rules)
 
-- Write documentation in clear, professional English while preserving established bilingual headings and code symbols.
-- Never write secrets, real Telegram API credentials, production auth tokens, or raw source message content into the handbook.
-- Keep owner documentation updated when public runtime contracts change; verify with `pytest tests/docs/` and `pytest tests/ui/test_docs.py`.
-- If documentation diverges from code, verify against the local checkout, configurations, and API behavior, documenting actual capabilities accurately.
+1. Viết tài liệu rõ ràng, chuyên nghiệp, giữ nguyên các thuật ngữ kỹ thuật và ký hiệu mã nguồn chuẩn xác.
+2. Tuyệt đối không ghi các thông tin nhạy cảm (secrets, Telegram credentials, production tokens) vào tài liệu.
+3. Khi hợp đồng mã nguồn hoặc API công khai thay đổi, luôn cập nhật tài liệu tương ứng và kiểm chứng lại qua test suite: `pytest tests/docs/`.

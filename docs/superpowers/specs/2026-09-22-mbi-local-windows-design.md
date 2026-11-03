@@ -1,10 +1,10 @@
 # MBI_local trên Windows — thiết kế dự phòng và sandbox phát triển
 
-> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `<repo-root>`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
 
 ## 1. Mục tiêu
 
-`D:\MTI_LOCAL` là một bản MBI độc lập hoàn toàn chạy native trên máy Windows của operator. Nó là phương án vận hành thủ công khi production không truy cập được, đồng thời là nơi phát triển/tự do thử nghiệm tính năng mới mà không làm thay đổi `D:\MTI` hoặc server.
+`<repo-root>` là một bản MBI độc lập hoàn toàn chạy native trên máy Windows của operator. Nó là phương án vận hành thủ công khi production không truy cập được, đồng thời là nơi phát triển/tự do thử nghiệm tính năng mới mà không làm thay đổi `D:\MTI` hoặc server.
 
 Tiêu chí hoàn thành:
 
@@ -17,7 +17,7 @@ Tiêu chí hoàn thành:
 
 ## 2. Ranh giới và nguyên tắc độc lập
 
-`D:\MTI_LOCAL` là root của một Git repository riêng. Nó không dùng worktree, remote, virtualenv, config source, SQLite, Telegram session, Codex runtime hay thư mục report của `D:\MTI`.
+`<repo-root>` là root của một Git repository riêng. Nó không dùng worktree, remote, virtualenv, config source, SQLite, Telegram session, Codex runtime hay thư mục report của `D:\MTI`.
 
 Sự đồng bộ từ MBI chính là thao tác chủ động một chiều. Script `Update-From-MTI.ps1` chỉ sao chép source/config do operator chọn; nó phải từ chối ghi đè `data\`, `secrets\`, `.env` và `.git\`. Bản local không tự pull/push và không có remote production mặc định.
 
@@ -26,7 +26,7 @@ Mọi binding mạng chỉ là loopback. `start.py` chạy Uvicorn ở `127.0.0.
 ## 3. Cấu trúc runtime
 
 ```text
-D:\MTI_LOCAL\
+
 ├── start.py                     # entrypoint duy nhất
 ├── Setup-Local.ps1              # khởi tạo một lần từ snapshot do operator cung cấp
 ├── Update-From-MTI.ps1          # đồng bộ source/config chủ động, bảo toàn state/secrets
@@ -47,13 +47,13 @@ D:\MTI_LOCAL\
 └── tests\
 ```
 
-Mỗi `runtime.toml` trỏ tuyệt đối vào root `D:/MTI_LOCAL/data/<profile>/`. Không profile nào được dùng chung database, file `.session`, lock hay report directory.
+Mỗi `runtime.toml` trỏ tuyệt đối vào root `data/<profile>/`. Không profile nào được dùng chung database, file `.session`, lock hay report directory.
 
 ## 4. Khởi tạo và snapshot
 
 `Setup-Local.ps1` nhận một thư mục snapshot do operator copy từ production. Snapshot chứa đúng ba SQLite files và ba Telegram session files cần thiết. Script:
 
-1. xác nhận root là `D:\MTI_LOCAL` và local state đích chưa tồn tại hoặc operator đã chọn restore rõ ràng;
+1. xác nhận root là `<repo-root>` và local state đích chưa tồn tại hoặc operator đã chọn restore rõ ràng;
 2. kiểm tra file snapshot là regular file và mở được SQLite;
 3. copy vào đường dẫn profile local tương ứng;
 4. đặt permission ACL chỉ cho Windows user hiện tại;
@@ -75,7 +75,7 @@ Console giữ nguyên Operations/Jobs. Các operation `run`, `run-dry`, bootstra
 
 ## 6. Analyzer trên Windows
 
-Production giữ quyền POSIX `0700/0600` cho artifact và từ chối analyzer trên Windows. Local có mode riêng, được bật duy nhất khi `MBI_LOCAL_WINDOWS=1` và root runtime nằm bên dưới `D:\MTI_LOCAL\data`.
+Production giữ quyền POSIX `0700/0600` cho artifact và từ chối analyzer trên Windows. Local có mode riêng, được bật duy nhất khi `MBI_LOCAL_WINDOWS=1` và root runtime nằm bên dưới `data`.
 
 Trong mode này, analyzer không gọi `chmod`; file kế thừa ACL của user Windows đang chạy console. Không mode nào ngoài local Windows được phép bypass guard. Prompt vẫn coi Telegram là dữ liệu không đáng tin và Codex vẫn chạy với sandbox hiện tại.
 
@@ -105,4 +105,4 @@ Trong mode này, analyzer không gọi `chmod`; file kế thừa ACL của user 
 2. Unit test Windows analyzer guard: chỉ local mode bypass POSIX chmod; Windows bình thường vẫn bị từ chối.
 3. Unit test setup: copy snapshot vào ba runtime đích và không ghi đè state đã có.
 4. Smoke test Windows: `uv run start.py`, `GET /api/profiles` trả đúng ba profile và port chỉ bind loopback.
-5. Smoke test từng profile: dry-run bằng Operations/CLI dùng đường dẫn `D:\MTI_LOCAL\data`, không tạo file dưới `D:\MTI`.
+5. Smoke test từng profile: dry-run bằng Operations/CLI dùng đường dẫn `data`, không tạo file dưới `D:\MTI`.

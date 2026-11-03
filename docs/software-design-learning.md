@@ -1,6 +1,6 @@
 # Học tập và mở rộng hệ thống (Software Design & System Extension Guide)
 
-Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `D:/MTI_LOCAL`), using local SQLite databases and in-session realtime workers. Server deployment is containerized via Docker and Docker Compose (`Dockerfile` and `docker-compose.yml`).
+Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `<repo-root>`), using local SQLite databases and in-session realtime workers. Server deployment is containerized via Docker and Docker Compose (`Dockerfile` and `docker-compose.yml`).
 
 This document serves both as an onboarding guide for new developers and as a tactical playbook for extending the codebase. The objective is not merely to memorize pattern names, but to understand **how to introduce changes into the correct architectural boundary, protect critical invariants, and run targeted tests proportional to risk**.
 

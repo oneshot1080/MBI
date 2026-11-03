@@ -1,6 +1,6 @@
 # MTI_LOCAL — môi trường hiện hành
 
-- Repository này chạy native trên máy dev Windows tại `D:/MTI_LOCAL`, không phải production Linux.
+- Repository này chạy native trên Windows hoặc containerized qua Docker, không phải production Linux.
 - Dữ liệu hiện hành: `data/<profile>/`; job history: `data/admin/jobs.sqlite`. Tra cứu hệ thống này dùng DB local, không SSH tới host cũ.
 - Entry points: `start.py` hoặc `Start-MBI.ps1`; Console loopback `127.0.0.1:8501`, realtime theo phiên mặc định cho `mti`.
 - Local/offline không đồng nghĩa không mạng hoặc không side effects: Telegram/analyzer/web vẫn dùng providers; không khởi runtime để kiểm tra docs.

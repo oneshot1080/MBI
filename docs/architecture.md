@@ -2,7 +2,7 @@
 
 ## 1. Local Windows Execution Context (Bối cảnh Windows hiện hành)
 
-MTI_LOCAL executes natively on a Windows development workstation (default repository root `<repo-root>`, e.g., `D:/MTI_LOCAL`). The Starlette ASGI REST API, React Admin Console, and session realtime workers run inside a single Python process. Environment configurations (`.env`), profile configurations, local SQLite databases, and report artifacts reside entirely on the local filesystem. Reading local data does not require remote hosts; outbound Telegram publishing, LLM analysis, and web scraping connect to their respective external network providers.
+MTI_LOCAL executes natively on a Windows development workstation (default repository root `<repo-root>`, e.g., `<repo-root>`). The Starlette ASGI REST API, React Admin Console, and session realtime workers run inside a single Python process. Environment configurations (`.env`), profile configurations, local SQLite databases, and report artifacts reside entirely on the local filesystem. Reading local data does not require remote hosts; outbound Telegram publishing, LLM analysis, and web scraping connect to their respective external network providers.
 
 In the active checkout, profile `mti` is enabled with the `fallback` analyzer (supporting Command Code REST API, OpenAI, Codex), while `sni` and `x-mti-news` are disabled with `agy`. All three profile bundles specify `service.mode = "realtime"`. Configuration specifies intent; actual worker health must be verified at runtime.
 

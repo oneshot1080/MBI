@@ -2,7 +2,7 @@
 
 ## 1. Scope & Execution Parameters (Phạm vi)
 
-MTI_LOCAL operations execute natively on a local Windows workstation at repository root `<repo-root>` (default: `D:/MTI_LOCAL`). All operational data and logs reside under `data/`. Do not use SSH, `deploy.sh`, or systemd commands to manage local Windows sessions.
+MTI_LOCAL operations execute natively on a local Windows workstation at repository root `<repo-root>` (default: `<repo-root>`). All operational data and logs reside under `data/`. Do not use SSH, `deploy.sh`, or systemd commands to manage local Windows sessions.
 
 - Setting `MBI_SESSION_REALTIME=0` or starting with `Start-MBI.ps1 -NoRealtime` opens the Admin Console with background realtime listeners disabled.
 - The `MBI_PORT` parameter configures the listen port within range 1–65535 (default: `8501`). The launcher automatically waits for `/health` before launching the default browser.
@@ -118,14 +118,14 @@ uv run python -m mbi run --profile mti --dry-run
 
 ## 7. Storage Paths & Data Layout (Đường dẫn state)
 
-The default local development layout under repository root (`D:/MTI_LOCAL`):
+The default local development layout under repository root (`<repo-root>`):
 
 | Store / Component | Path |
 | --- | --- |
 | MTI Operational Store | `data/mti/state.sqlite` |
 | SNI Operational Store | `data/sni/state.sqlite` |
 | X MTI Operational Store | `data/x-mti-news/state.sqlite` |
-| Administrative Job Store | `D:/MTI_LOCAL/data/admin/jobs.sqlite` |
+| Administrative Job Store | `data/admin/jobs.sqlite` |
 | Profile Telegram Session | `data/<profile>/telegram.session` |
 | Working Artifacts, Reports, Locks | `data/<profile>/work`, `reports`, `locks` |
 

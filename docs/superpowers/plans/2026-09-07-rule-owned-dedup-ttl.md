@@ -1,6 +1,6 @@
 # Kế hoạch hợp nhất phân loại, dedup và TTL vào rule
 
-> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `<repo-root>`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
 
 **Mục tiêu:** Rule của từng profile là nguồn chính sách duy nhất cho phân loại, severity, nhận diện tin trùng, TTL và các diễn biến cần báo cáo. Giao diện hiển thị `Rules matched`; bỏ `event_type` khỏi hợp đồng xử lý đang hoạt động.
 

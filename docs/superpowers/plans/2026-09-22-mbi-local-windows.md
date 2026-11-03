@@ -1,12 +1,12 @@
 # MBI_local Windows Implementation Plan
 
-> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `D:/MTI_LOCAL`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
+> **Hồ sơ lịch sử/đề xuất — không phải runbook hiện hành.** MTI_LOCAL hiện chạy trên máy dev Windows tại `<repo-root>`, dữ liệu trong `data/`, có realtime theo phiên. Các mô tả production Linux, rollout, paths/lịch cũ hoặc checklist dưới đây phản ánh bối cảnh khi viết, không chứng minh hiện trạng hay tính năng đã triển khai. Đối chiếu [handbook hiện hành](../../README.md) và source/config trước khi sử dụng.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Create `D:\MTI_LOCAL`, a fully independent, manual Windows fallback and development runtime for the `mti`, `sni`, and `x-mti-news` profiles.
+**Goal:** Create `<repo-root>`, a fully independent, manual Windows fallback and development runtime for the `mti`, `sni`, and `x-mti-news` profiles.
 
-**Architecture:** Clone the source into a separate Git repository with no remotes, then add only local runtime entrypoints and data isolation needed to operate it. `start.py` owns local environment setup and loopback-only Uvicorn startup; profile configuration points exclusively to `D:/MTI_LOCAL/data`. The existing ports, profile contracts, Console and CLI are reused; the analyzer gets one narrowly scoped Windows-local permission exception.
+**Architecture:** Clone the source into a separate Git repository with no remotes, then add only local runtime entrypoints and data isolation needed to operate it. `start.py` owns local environment setup and loopback-only Uvicorn startup; profile configuration points exclusively to `data`. The existing ports, profile contracts, Console and CLI are reused; the analyzer gets one narrowly scoped Windows-local permission exception.
 
 **Tech Stack:** Python 3.12+, uv, FastAPI/Uvicorn, SQLite, PowerShell, pytest, stdlib only.
 
@@ -14,8 +14,8 @@
 
 ## Global Constraints
 
-- `D:\MTI_LOCAL` is a Git repository, never a worktree, and has no production remote by default.
-- The bundle contains exactly the `mti`, `sni`, and `x-mti-news` profiles, each with separate SQLite, Telegram session, work, report, lock and job-history paths under `D:/MTI_LOCAL/data`.
+- `<repo-root>` is a Git repository, never a worktree, and has no production remote by default.
+- The bundle contains exactly the `mti`, `sni`, and `x-mti-news` profiles, each with separate SQLite, Telegram session, work, report, lock and job-history paths under `data`.
 - Local execution is manual-only: no systemd, realtime loop, scheduler, Windows Task Scheduler, service, timer or deploy hook.
 - `uv run start.py` is the only server entrypoint and must bind only `127.0.0.1:8501`.
 - Telegram delivery remains enabled through each profile's existing publisher configuration.
@@ -36,7 +36,7 @@
 
 ## File Structure
 
-All implementation work after Task 1 occurs in the independent `D:\MTI_LOCAL` repository. Paths below are relative to that repository.
+All implementation work after Task 1 occurs in the independent `<repo-root>` repository. Paths below are relative to that repository.
 
 ```text
 start.py                                  # Local-only entrypoint: env loading, readiness, loopback Uvicorn
@@ -46,7 +46,7 @@ Setup-Local.ps1                           # Thin PowerShell wrapper for snapshot
 scripts/update_local_source.py            # Safe, testable selected-source copier
 Update-From-MTI.ps1                       # Thin PowerShell wrapper for source update
 .env.example                              # Required local environment variable names only
-config/profiles/*/runtime.toml             # Per-profile paths rooted in D:/MTI_LOCAL/data
+config/profiles/*/runtime.toml             # Per-profile paths rooted in data
 config/profiles/x-mti-news/providers.toml # Local session and channel placeholders, no Linux path
 mbi/adapters/analysis/{codex,opencode}.py # Conditional Windows-local artifact permission guard
 ui/_lib/operations.py                     # Hide Linux-only operations in explicit local mode
@@ -64,7 +64,7 @@ README_LOCAL.md                            # Operator-only setup, restore, run a
 ## Task 1: Create the isolated repository and local data skeleton
 
 **Files:**
-- Create: `D:\MTI_LOCAL` from `D:\MTI`
+- Create: `<repo-root>` from `D:\MTI`
 - Modify: `.gitignore`
 - Create: `data/.gitkeep`, `secrets/.gitkeep`, `.env.example`, `README_LOCAL.md`
 
@@ -77,12 +77,12 @@ README_LOCAL.md                            # Operator-only setup, restore, run a
 Run from PowerShell:
 
 ```powershell
-git clone --no-local D:\MTI D:\MTI_LOCAL
-git -C D:\MTI_LOCAL remote remove origin
-git -C D:\MTI_LOCAL remote -v
+git clone --no-local D:\MTI <repo-root>
+git -C <repo-root> remote remove origin
+git -C <repo-root> remote -v
 ```
 
-Expected: the last command has no output; `D:\MTI_LOCAL\.git` exists and no production remote is configured.
+Expected: the last command has no output; `.git` exists and no production remote is configured.
 
 - [ ] **Step 2: Add the failing layout/readiness test**
 
@@ -299,22 +299,22 @@ In each `config/profiles/<profile>/runtime.toml`, replace Linux state/work/repor
 
 ```toml
 # mti
-state_path = "D:/MTI_LOCAL/data/mti/mti-state.sqlite"
-work_dir = "D:/MTI_LOCAL/data/mti/work"
-report_dir = "D:/MTI_LOCAL/data/mti/reports"
-lock_dir = "D:/MTI_LOCAL/data/mti/locks"
+state_path = "data/mti/mti-state.sqlite"
+work_dir = "data/mti/work"
+report_dir = "data/mti/reports"
+lock_dir = "data/mti/locks"
 
 # sni
-state_path = "D:/MTI_LOCAL/data/sni/sni-state.sqlite"
-work_dir = "D:/MTI_LOCAL/data/sni/work"
-report_dir = "D:/MTI_LOCAL/data/sni/reports"
-lock_dir = "D:/MTI_LOCAL/data/sni/locks"
+state_path = "data/sni/sni-state.sqlite"
+work_dir = "data/sni/work"
+report_dir = "data/sni/reports"
+lock_dir = "data/sni/locks"
 
 # x-mti-news
-state_path = "D:/MTI_LOCAL/data/x-mti-news/state.sqlite"
-work_dir = "D:/MTI_LOCAL/data/x-mti-news/work"
-report_dir = "D:/MTI_LOCAL/data/x-mti-news/reports"
-lock_dir = "D:/MTI_LOCAL/data/x-mti-news/locks"
+state_path = "data/x-mti-news/state.sqlite"
+work_dir = "data/x-mti-news/work"
+report_dir = "data/x-mti-news/reports"
+lock_dir = "data/x-mti-news/locks"
 ```
 
 In `config/profiles/x-mti-news/providers.toml`, replace the hard-coded `/var/lib/x-mti-news/telegram.session` and source channel with:
@@ -324,7 +324,7 @@ session = "${X_MTI_NEWS_SOURCE_SESSION}"
 source_channel = "${X_MTI_NEWS_SOURCE_CHANNEL}"
 ```
 
-Set `X_MTI_NEWS_SOURCE_SESSION=D:/MTI_LOCAL/data/x-mti-news/telegram.session` in `.env.example`; set the other two session variables to their matching `D:/MTI_LOCAL/data/<profile>/telegram.session` paths too.
+Set `X_MTI_NEWS_SOURCE_SESSION=data/x-mti-news/telegram.session` in `.env.example`; set the other two session variables to their matching `data/<profile>/telegram.session` paths too.
 
 - [ ] **Step 6: Run local runtime tests and configuration validation**
 
@@ -794,7 +794,7 @@ git commit -m "feat(local): add protected source update"
 
 **Interfaces:**
 - Consumes: setup, startup, analyzer and local-mode APIs from Tasks 2–6.
-- Produces: reproducible operator smoke procedure proving all three profiles load from `D:\MTI_LOCAL\data` and Console binds only loopback.
+- Produces: reproducible operator smoke procedure proving all three profiles load from `data` and Console binds only loopback.
 
 - [ ] **Step 1: Add a startup command-construction test**
 
@@ -851,7 +851,7 @@ Invoke-RestMethod http://127.0.0.1:8501/api/profiles
 Get-NetTCPConnection -LocalPort 8501 | Select-Object LocalAddress, State
 ```
 
-Expected: the API includes `mti`, `sni`, and `x-mti-news`; listener address is `127.0.0.1`. In Console, open Operations and run one `run-dry` for each profile. Confirm generated work/report paths begin with `D:\MTI_LOCAL\data\` and `git -C D:\MTI status --short` remains unchanged.
+Expected: the API includes `mti`, `sni`, and `x-mti-news`; listener address is `127.0.0.1`. In Console, open Operations and run one `run-dry` for each profile. Confirm generated work/report paths begin with `data\` and `git -C D:\MTI status --short` remains unchanged.
 
 - [ ] **Step 5: Record the recovery procedure and commit final local code**
 

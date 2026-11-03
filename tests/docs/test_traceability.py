@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCUMENTS = {
-    "README.md": ("# MTI_LOCAL — MBI trên Windows", "## Trạng thái Windows hiện tại", "## Các bất biến không được phá vỡ"),
+    "README.md": ("# MTI / MBI — Modular Threat Intelligence & Incident Platform", "## Trạng thái Windows hiện tại", "## Các bất biến không được phá vỡ"),
     "README_LOCAL.md": ("## Dữ liệu và session", "## Cập nhật source thủ công"),
     "docs/README.md": ("## Bộ tài liệu chuẩn", "## Nguồn chân lý theo loại thông tin"),
     "docs/architecture.md": ("## 2. Phong cách kiến trúc", "## 6. Composition root và object graph", "## 12. Capability Linux kế thừa"),

@@ -2,7 +2,7 @@
 
 ## 1. Trạng thái Windows hiện tại (Current Windows Environment Status)
 
-MTI_LOCAL executes on a Windows development workstation (default repository root `<repo-root>`, e.g., `D:/MTI_LOCAL`), with the management console available at `http://127.0.0.1:8501`. `start.py` initiates in-process realtime message processing for profile `mti` by default. In the repository configuration, `mti` is enabled while `sni` and `x-mti-news` are disabled, and all three define `service.mode = "realtime"`. Configuration files represent deployment intent; actual worker operational status must be inspected via the runtime API.
+MTI_LOCAL executes on a Windows development workstation (default repository root `<repo-root>`, e.g., `<repo-root>`), with the management console available at `http://127.0.0.1:8501`. `start.py` initiates in-process realtime message processing for profile `mti` by default. In the repository configuration, `mti` is enabled while `sni` and `x-mti-news` are disabled, and all three define `service.mode = "realtime"`. Configuration files represent deployment intent; actual worker operational status must be inspected via the runtime API.
 
 The environment variable `MBI_LOCAL_MANUAL_ONLY=1` disables external daemon integrations and returns an empty scheduled timer list, without disabling in-session realtime message listening. The Windows launcher does not register systemd timers or Windows Scheduled Tasks.
 

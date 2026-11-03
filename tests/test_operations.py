@@ -24,8 +24,7 @@ def test_local_mode_exposes_only_cli_operations(monkeypatch: pytest.MonkeyPatch)
 def test_active_runbook_paths_are_generated_artifact_paths() -> None:
     runbook = (ROOT / "docs" / "operations-runbook.md").read_text(encoding="utf-8")
     for path in (
-        "D:/MTI_LOCAL",
-        "data/admin/jobs.sqlite",
+                "data/admin/jobs.sqlite",
         "config/platform.toml",
     ):
         assert path in runbook

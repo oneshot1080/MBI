@@ -2,7 +2,7 @@
 
 ## 1. Local Windows Execution Scope (Phạm vi Windows)
 
-The authoritative Incident Registry resides in local SQLite operational databases located at `<repo-root>/data/<profile>/` (default repository root `<repo-root>`, e.g., `D:/MTI_LOCAL`), with independent database files for `mti`, `sni`, and `x-mti-news`. In active checkout, only `mti` is enabled. The configured incident mode does not imply a running listener; process health must be checked via the runtime status API.
+The authoritative Incident Registry resides in local SQLite operational databases located at `<repo-root>/data/<profile>/` (default repository root `<repo-root>`, e.g., `<repo-root>`), with independent database files for `mti`, `sni`, and `x-mti-news`. In active checkout, only `mti` is enabled. The configured incident mode does not imply a running listener; process health must be checked via the runtime status API.
 
 - `Message`: Raw input message received from an external source channel.
 - `Observation`: Structured intelligence features and claims extracted from a message.

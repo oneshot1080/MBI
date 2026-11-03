@@ -1,91 +1,96 @@
-# Thiết lập MTI_LOCAL trên Windows (MTI_LOCAL Local Setup on Windows)
+# Hướng dẫn Thiết lập & Vận hành Cục bộ (Local Setup & Operations Guide)
 
-MTI_LOCAL runs natively on a local Windows development environment (default repository root `<repo-root>`, e.g., `D:/MTI_LOCAL`). All operational databases and working artifacts are kept locally under `data/`. This repository is an active, self-contained system—not merely a temporary fallback when a remote host disconnects.
+Tài liệu này cung cấp hướng dẫn chi tiết để thiết lập, kiểm thử và vận hành nền tảng **MTI** trên môi trường phát triển cục bộ. Toàn bộ cơ sở dữ liệu vận hành, nhật ký công việc và các artifact được lưu trữ độc lập tại thư mục `data/` trong thư mục gốc của dự án (`<repo-root>`).
 
-For an overview, see the [Main README](README.md) and the [Windows Operations Runbook](docs/operations-runbook.md).
+Để có cái nhìn tổng quan về hệ thống, vui lòng tham khảo [README chính](README.md) và [Runbook vận hành](docs/operations-runbook.md).
 
 ---
 
-## Installation & Prerequisites (Cài đặt)
+## 1. Cài đặt & Chuẩn bị môi trường (Prerequisites & Installation)
 
-Ensure Python 3.12+ and `uv` are installed on your workstation.
+Đảm bảo máy trạm đã cài đặt **Python 3.12+** và công cụ quản lý gói **`uv`**.
 
 ```powershell
-# Navigate to your local repository directory
+# Chuyển đến thư mục gốc của repository
 Set-Location <repo-root>
 
-# Synchronize virtual environment with development dependencies
+# Đồng bộ môi trường ảo và cài đặt đầy đủ các gói phụ thuộc cho phát triển
 uv sync --group dev
 ```
 
-If you do not have a local `.env` file, copy it from `.env.example` and populate provider values (e.g., `COMMANDCODE_API_KEY` or `OPENAI_API_KEY`, Telegram API ID, API hash). Never commit credentials or API keys to version control.
-- `mti` uses the `fallback` analyzer (with Command Code REST API / OpenAI / Codex).
-- `sni` and `x-mti-news` default to `agy` but are disabled in active checkout.
-
-Runtime paths are configured in `config/profiles/<profile>/runtime.toml`. When changing repository locations, update the paths accordingly.
+### Cấu hình biến môi trường (`.env`)
+Nếu chưa có file `.env`, hãy sao chép từ file mẫu `.env.example`:
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+Điền các giá trị xác thực cần thiết:
+- API Key cho LLM Analyzer (`COMMANDCODE_API_KEY` hoặc `OPENAI_API_KEY`).
+- Telegram API ID và API Hash của tài khoản thu thập/phát tin.
+- **Lưu ý an toàn:** Tuyệt đối không commit file `.env` hoặc API keys vào hệ thống quản lý phiên bản (Git).
 
 ---
 
-## Dữ liệu và session (Data and Session Management)
+## Dữ liệu và session (Data & Session Management)
 
-Existing local data should be preserved across restarts. Seeding from a database snapshot is an optional initialization step and does not require connecting to an external production server or SSH.
+Dữ liệu vận hành cục bộ được duy trì liên tục qua các lần khởi động lại máy chủ. Khi cần thiết lập môi trường mới từ dữ liệu mẫu hoặc bản sao lưu có sẵn, bạn có thể thực hiện thao tác khởi tạo snapshot mà không cần kết nối tới máy chủ từ xa.
 
-Expected snapshot layout:
-
+### Cấu trúc thư mục snapshot chuẩn:
 ```text
 <snapshot-path>/
-├── mti/mti-state.sqlite
-├── mti/telegram.session
-├── sni/sni-state.sqlite
-├── sni/telegram.session
-├── x-mti-news/state.sqlite
-└── x-mti-news/telegram.session
+├── mti/
+│   ├── mti-state.sqlite
+│   └── telegram.session
+├── sni/
+│   ├── sni-state.sqlite
+│   └── telegram.session
+└── x-mti-news/
+    ├── state.sqlite
+    └── telegram.session
 ```
 
-To initialize your local workspace from a snapshot directory:
-
+### Khởi tạo dữ liệu từ snapshot:
 ```powershell
 .\Setup-Local.ps1 -Snapshot <snapshot-path>
 ```
 
-The script expects state files for all configured profiles. You can supply `-SessionFile` to replicate a single source Telegram session across profiles. Always stop active writers and create a backup before executing with `-Replace`. The script performs atomic file copies; snapshots must be consistent, with SQLite WAL files properly checkpointed before copying.
-
-If a profile lacks a valid Telegram session, authenticate using dedicated interactive tooling; the launcher does not generate new Telegram credentials.
-When an uninitialized checkpoint is detected, the realtime listener bootstraps at the latest channel message, deliberately ignoring the backlog. Database locks, permission errors, or file corruption will not trigger a bootstrap.
+- Sử dụng `-SessionFile` nếu muốn sao chép một file session Telegram dùng chung cho các profile.
+- Luôn dừng các tiến trình đang chạy trước khi thực hiện khởi tạo lại với cờ `-Replace`.
+- Hệ thống hỗ trợ cơ chế tự động bootstrap vị trí tin nhắn mới nhất nếu phát hiện checkpoint chưa được khởi tạo, bỏ qua khối lượng tin nhắn tồn đọng cũ.
 
 ---
 
-## Running MTI_LOCAL (Chạy)
+## 3. Khởi chạy hệ thống (Running Locally)
 
-Launch the MTI service and management console:
-
+### Khởi chạy Console quản trị kèm Realtime Worker:
 ```powershell
 .\Start-MBI.ps1 -Profile mti -NoBrowser
 ```
 
-Access the Admin Console in your browser at `http://127.0.0.1:8501`.
-Specifying multiple profiles (e.g., `-Profile mti,sni`) only activates secondary profiles if they are enabled in their respective `profile.toml` and have valid configurations and sessions.
-Closing your web browser does not stop Python execution. Press `Ctrl+C` in your terminal to cleanly terminate the session.
+Truy cập giao diện quản trị Web tại: `http://127.0.0.1:8501`.
 
-- `-NoRealtime`: Starts the Web Console without initiating background realtime listeners.
-- `MBI_PORT`: Customizes the bind port (range 1–65535) for both the backend API and frontend.
-- Missing `.env` triggers a fatal exit code (2). Missing database or session files for selected profiles produces warnings and keeps the workers in degraded state.
+### Các tham số tùy chỉnh:
+- `-NoRealtime`: Khởi chạy Web Console ở chế độ chỉ đọc / thao tác thủ công, tắt các worker lắng nghe nền.
+- `-NoBrowser`: Không tự động mở tab trình duyệt sau khi máy chủ khởi động thành công.
+- `MBI_PORT`: Tùy chỉnh cổng mạng lắng nghe (mặc định `8501`).
+
+Để dừng dịch vụ, nhấn `Ctrl+C` tại cửa sổ dòng lệnh terminal. Việc đóng trình duyệt web sẽ không làm dừng tiến trình xử lý nền của Python.
 
 ---
 
 ## Cập nhật source thủ công (Manual Source Updates & Git Sync)
 
-Code updates are synchronized using standard Git version control (`git remote`, `git fetch`, `git merge`, or `git cherry-pick`) rather than physical file-copying scripts. This guarantees full commit traceability and prevents inadvertently pulling in obsolete legacy artifacts.
+Mã nguồn được đồng bộ và cập nhật thông qua quy trình Git tiêu chuẩn (`git fetch`, `git merge`, hoặc `git cherry-pick`), đảm bảo tính minh bạch và lịch sử theo dõi rõ ràng.
 
-When synchronizing changes across repositories or branches:
-- Verify your working tree is clean before pulling (`git status`).
-- Local environment files (`.env`) and operational databases under `data/` are excluded via `.gitignore` and remain preserved.
-- When merging changes that introduce new profile configuration schema keys, inspect and merge TOML configuration bundles carefully.
+Khi đồng bộ mã nguồn:
+1. Kiểm tra trạng thái thư mục làm việc để đảm bảo không có xung đột chưa giải quyết (`git status`).
+2. Các file cấu hình cá nhân (`.env`), dữ liệu vận hành cục bộ (`data/`) đã được cấu hình trong `.gitignore` và luôn được giữ an toàn trong suốt quá trình pull/merge.
+3. Khi cập nhật các file schema cấu hình (`config/profiles/`), hãy kiểm tra tính tương thích của các trường cấu hình TOML trước khi khởi động lại dịch vụ.
 
 ---
 
-## Topology & Relationship with Other Environments (Quan hệ với môi trường khác)
+## 5. Mối quan hệ giữa các môi trường (Topology & Environment Isolation)
 
-MTI_LOCAL does not use automated state replication, bi-directional sync, or remote pull/push mechanisms. Snapshots provide a one-way initial seed at a specific point in time. Checkpoints and delivery receipts are strictly local and are never reconciled across different MBI instances.
-
-"Local" means independent local runtime and state storage. It does **not** disable outbound Telegram dispatching or substitute LLM analyzers with offline mocks unless explicitly configured for testing.
+Mỗi cài đặt MTI hoạt động như một hệ thống khép kín và tự chủ:
+- Không sử dụng cơ chế nhân bản trạng thái tự động hai chiều với các máy chủ khác.
+- Vị trí checkpoint đọc tin và biên nhận gửi tin (delivery receipts) mang tính cục bộ tuyệt đối.
+- Thuật ngữ "Local" mô tả kiến trúc triển khai độc lập, tự lưu trữ dữ liệu; hệ thống vẫn tương tác trực tiếp với mạng bên ngoài để tiếp nhận tin Telegram và gọi API của các mô hình LLM.

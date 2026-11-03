@@ -4,7 +4,7 @@
 
 ## Setup
 
-- User chọn triển khai tại D:/MTI_LOCAL trên nhánh codex riêng; nhánh: codex/windows-incident-improvements. Không commit các thay đổi có sẵn; không chạy ingestion hoặc ghi database thật.
+- User chọn triển khai tại <repo-root> trên nhánh codex riêng; nhánh: codex/windows-incident-improvements. Không commit các thay đổi có sẵn; không chạy ingestion hoặc ghi database thật.
 - Ruling: dùng workspace hiện tại theo lựa chọn của user; không tạo worktree vì sẽ thiếu code chưa commit.
 - Pre-flight: task 7/8/11/12 cùng schema, migration tuần tự; task 12 backup cần trước migration, làm phần script trước task 7 rồi nối UI/undo ở task 12. Task 9 baseline bắt buộc trước rollout task 11. Task 8 snapshot/version là đầu vào undo task 12.
 - Ruling: matching mới chỉ shadow/compatibility khi chưa có ngưỡng đánh giá đã chốt; đây là rollout gate của plan, không ngầm đổi matching thật.
