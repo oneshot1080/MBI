@@ -262,7 +262,7 @@ def test_promote_observation_flow(tmp_path: Path) -> None:
     """)
 
     feat = json.dumps({"identifiers": ["CVE-2026-1234"], "vendors_products": ["TestApp"], "facts": [{"type": "cve", "value": "CVE-2026-1234"}]})
-    audit = json.dumps({"canonical_url": "https://example.com/advisory", "published_at": "2026-10-31T01:00:00Z"})
+    audit = json.dumps({"canonical_url": "https://example.com/advisory", "published_at": "2026-11-03T05:11:44.361901+00:00"})
     conn.execute("INSERT INTO observations VALUES (101, NULL, ?, 'uncertain', ?)", (feat, audit))
     conn.commit()
     conn.close()

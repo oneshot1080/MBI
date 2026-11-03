@@ -795,6 +795,227 @@ def cmd_vacuum(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # CLI Argument Parsing
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 9. Morning Digest & Alert Publishing Commands
+# ---------------------------------------------------------------------------
+def _get_telegram_notifier(profile: str = "mti"):
+    from mbi.configuration.models import TelegramProviderConfig
+
+    env_file = PROJECT_ROOT / ".env"
+    env_vars = dict(os.environ)
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env_vars.setdefault(k.strip(), v.strip())
+
+    bot_token = env_vars.get(f"{profile.upper()}_BOT_TOKEN") or env_vars.get("MTI_BOT_TOKEN")
+    chat_id = env_vars.get(f"{profile.upper()}_DESTINATION_CHAT") or env_vars.get("MTI_DESTINATION_CHAT")
+    if not (bot_token and chat_id):
+        raise ValueError(f"Missing {profile.upper()}_BOT_TOKEN or {profile.upper()}_DESTINATION_CHAT in environment")
+
+    return TelegramProviderConfig(bot_token=bot_token, destination_chat=chat_id)
+
+
+def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
+    import asyncio
+    import aiohttp
+    from mbi.application.publishing.morning_digest import PublishMorningDigestUseCase
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+
+    db_path = get_profile_db_path(args.profile)
+    if not db_path.is_file():
+        output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
+        return
+
+    use_case = PublishMorningDigestUseCase(db_path)
+    start_time = None
+    end_time = None
+    if getattr(args, "hours", 0) > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(hours=args.hours)
+    elif getattr(args, "days", 0) > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(days=args.days)
+
+    report = use_case.compile_digest(start_time=start_time, end_time=end_time)
+
+    if not args.execute:
+        html_chunks = use_case.render_telegram_html(report)
+        preview = {
+            "mode": "DRY_RUN (pass --execute to send via Telegram)",
+            "profile": args.profile,
+            "window": f"{report.start_time} -> {report.end_time}",
+            "total_incidents": report.total_incidents,
+            "total_sources": report.total_sources,
+            "vulnerabilities_count": len(report.vulnerabilities),
+            "campaigns_count": len(report.campaigns),
+            "vulnerabilities": [
+                {
+                    "id": v.incident_id,
+                    "title": v.title,
+                    "priority": v.priority,
+                    "source_count": v.source_count,
+                    "cves": list(v.cves),
+                    "summary": v.summary[:100],
+                }
+                for v in report.vulnerabilities
+            ],
+            "campaigns": [
+                {
+                    "id": c.incident_id,
+                    "title": c.title,
+                    "priority": c.priority,
+                    "source_count": c.source_count,
+                    "malware": list(c.malware),
+                    "summary": c.summary[:100],
+                }
+                for c in report.campaigns
+            ],
+            "telegram_html_chunks_count": len(html_chunks),
+            "sample_chunk": html_chunks[0] if html_chunks else "",
+        }
+        output_result(preview, as_json=args.json, title="MORNING DIGEST PREVIEW (DRY-RUN)")
+        return
+
+    async def _send():
+        cfg = _get_telegram_notifier(args.profile)
+        timeout = aiohttp.ClientTimeout(total=60.0)
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            notifier = create_telegram_notifier(cfg, http=http)
+            await use_case.execute(notifier, start_time=start_time, end_time=end_time)
+
+    asyncio.run(_send())
+    output_result({
+        "status": "success",
+        "action": "morning_digest_published",
+        "profile": args.profile,
+        "window": f"{report.start_time} -> {report.end_time}",
+        "total_incidents": report.total_incidents,
+        "total_sources": report.total_sources,
+        "vulnerabilities_count": len(report.vulnerabilities),
+        "campaigns_count": len(report.campaigns),
+    }, as_json=args.json, title="MORNING DIGEST PUBLISHED TO TELEGRAM")
+
+
+def cmd_test_alert(args: argparse.Namespace) -> None:
+    import asyncio
+    import aiohttp
+    from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
+    from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+
+    db_path = get_profile_db_path(args.profile)
+    detail = get_incident_detail(db_path, args.incident_id)
+    if not detail:
+        output_result({"status": "error", "message": f"Incident {args.incident_id} not found"}, as_json=args.json)
+        return
+
+    inc = detail
+    facts = inc.get("current_facts", [])
+    identities = inc.get("identity_keys", [])
+    sources = inc.get("sources", [])
+    source_url = sources[0].get("canonical_url") if sources else None
+    title = identities[0] if identities else f"Sự cố {args.incident_id}"
+
+    if args.type == "emergency":
+        use_case = PublishEmergencyAlertUseCase()
+        alert = use_case.evaluate(
+            incident_id=args.incident_id,
+            title=title,
+            priority="critical",
+            facts=facts,
+            identities=identities,
+            source_link=source_url,
+        )
+        if not alert:
+            output_result({"status": "warning", "message": f"Incident {args.incident_id} does not meet emergency criteria"}, as_json=args.json)
+            return
+
+        html_text = use_case.render_html(alert)
+        if not args.execute:
+            output_result({
+                "mode": "DRY_RUN (pass --execute to send via Telegram)",
+                "alert_type": "emergency_flash_alert",
+                "incident_id": args.incident_id,
+                "reason": alert.reason,
+                "reason_display": alert.reason_display,
+                "title": alert.title,
+                "html_preview": html_text,
+            }, as_json=args.json, title="EMERGENCY FLASH ALERT PREVIEW (DRY-RUN)")
+            return
+
+        async def _send():
+            cfg = _get_telegram_notifier(args.profile)
+            timeout = aiohttp.ClientTimeout(total=30.0)
+            async with aiohttp.ClientSession(timeout=timeout) as http:
+                notifier = create_telegram_notifier(cfg, http=http)
+                await use_case.execute(alert, notifier)
+
+        asyncio.run(_send())
+        output_result({
+            "status": "success",
+            "action": "emergency_alert_published",
+            "incident_id": args.incident_id,
+            "reason": alert.reason,
+        }, as_json=args.json, title="EMERGENCY FLASH ALERT PUBLISHED")
+
+    elif args.type == "delta":
+        use_case = PublishEventDeltaAlertUseCase()
+        prev_facts = facts[1:] if len(facts) > 1 else []
+        deltas = use_case.detect_deltas(
+            incident_id=args.incident_id,
+            title=title,
+            priority="high",
+            previous_facts=prev_facts,
+            new_facts=facts,
+            source_link=source_url,
+        )
+        if not deltas:
+            from mbi.application.publishing.models import IncidentDelta
+            deltas = [
+                IncidentDelta(
+                    incident_id=args.incident_id,
+                    title=title,
+                    priority="high",
+                    update_type="patch",
+                    headline="🛡️ CẬP NHẬT BẢN VÁ TỪ NHÀ CUNG CẤP",
+                    details=("Nhà cung cấp đã phát hành bản vá chính thức.",),
+                    source_link=source_url,
+                    observed_at=datetime.now().isoformat(),
+                )
+            ]
+
+        html_text = use_case.render_html(deltas[0])
+        if not args.execute:
+            output_result({
+                "mode": "DRY_RUN (pass --execute to send via Telegram)",
+                "alert_type": "event_delta_update",
+                "incident_id": args.incident_id,
+                "update_type": deltas[0].update_type,
+                "headline": deltas[0].headline,
+                "details": list(deltas[0].details),
+                "html_preview": html_text,
+            }, as_json=args.json, title="EVENT DELTA UPDATE PREVIEW (DRY-RUN)")
+            return
+
+        async def _send():
+            cfg = _get_telegram_notifier(args.profile)
+            timeout = aiohttp.ClientTimeout(total=30.0)
+            async with aiohttp.ClientSession(timeout=timeout) as http:
+                notifier = create_telegram_notifier(cfg, http=http)
+                await use_case.execute(deltas[0], notifier)
+
+        asyncio.run(_send())
+        output_result({
+            "status": "success",
+            "action": "event_delta_published",
+            "incident_id": args.incident_id,
+            "update_type": deltas[0].update_type,
+        }, as_json=args.json, title="EVENT DELTA PUBLISHED")
+
 def main(argv: list[str] | None = None) -> int:
     base_parser = argparse.ArgumentParser(add_help=False)
     base_parser.add_argument("--profile", "-p", default="mti", help="Profile ID (default: mti)")
@@ -858,6 +1079,18 @@ def main(argv: list[str] | None = None) -> int:
     cp_p.add_argument("--to", default="latest", help="'latest' or integer message ID")
     cp_p.add_argument("--execute", action="store_true", help="Execute reset (omitting runs in dry-run mode)")
 
+    # 9. Publish Morning Digest
+    digest_p = subparsers.add_parser("publish-morning-digest", parents=[base_parser], help="Compile and publish 08:00 AM threat intelligence digest (2 tables sorted by severity & sources)")
+    digest_p.add_argument("--hours", type=int, default=0, help="Time window in hours (default: 18h yesterday -> 8h today)")
+    digest_p.add_argument("--days", type=int, default=0, help="Time window in days")
+    digest_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
+
+    # 10. Test Alert
+    alert_p = subparsers.add_parser("test-alert", parents=[base_parser], help="Test Emergency Flash Alert or Event Delta Update for an incident")
+    alert_p.add_argument("--type", choices=["emergency", "delta"], default="emergency", help="Alert type (emergency or delta)")
+    alert_p.add_argument("--incident-id", "-i", required=True, help="Incident ID to test")
+    alert_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
+
     # 8. Vacuum
     vac_p = subparsers.add_parser("vacuum", parents=[base_parser], help="Run database vacuum and query optimization")
     vac_p.add_argument("--execute", action="store_true", help="Execute vacuum (omitting runs in dry-run mode)")
@@ -874,6 +1107,8 @@ def main(argv: list[str] | None = None) -> int:
         "promote": cmd_promote,
         "reset-checkpoint": cmd_reset_checkpoint,
         "vacuum": cmd_vacuum,
+        "publish-morning-digest": cmd_publish_morning_digest,
+        "test-alert": cmd_test_alert,
     }
 
     try:

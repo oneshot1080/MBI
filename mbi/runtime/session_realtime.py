@@ -15,6 +15,10 @@ from mbi.configuration.loader import load_profile_config
 from mbi.errors import AnalysisError, CheckpointNotInitialized, ConfigError, ValidationError
 from mbi.adapters.state.incident_management import scan_uncertain_observations
 from ui._lib.redaction import redact_text
+from mbi.application.publishing.morning_digest import LOCAL_TZ, PublishMorningDigestUseCase
+from mbi.application.publishing.models import MorningDigestReport
+from mbi.adapters.publishing.telegram import create_telegram_notifier
+from mbi.configuration.models import TelegramProviderConfig
 
 logger = logging.getLogger("mbi.session_realtime")
 
@@ -52,6 +56,7 @@ class SessionRealtimeManager:
         self._running = False
         self._uncertain_radar: dict[str, dict[str, Any]] = {}
         self._uncertain_radar_task: asyncio.Task[None] | None = None
+        self._morning_digest_task: asyncio.Task[None] | None = None
 
     @property
     def workers(self) -> Mapping[str, ProfileWorkerState]:
@@ -60,6 +65,10 @@ class SessionRealtimeManager:
     @property
     def uncertain_radar(self) -> Mapping[str, Any]:
         return self._uncertain_radar
+
+    @property
+    def morning_digest_task(self) -> asyncio.Task[None] | None:
+        return self._morning_digest_task
 
     def _resolve_db_path(self, profile_id: str) -> Path:
         config_dir = (self._config_root or Path("config/profiles")) / profile_id
@@ -127,6 +136,10 @@ class SessionRealtimeManager:
         auto_interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "0"))
         if auto_interval > 0 and self._profile_ids and self._uncertain_radar_task is None:
             self._uncertain_radar_task = asyncio.create_task(self._run_uncertain_review_loop())
+
+        morning_enabled = self._environ.get("MBI_MORNING_DIGEST_ENABLED", "1").lower() in ("1", "true", "yes")
+        if morning_enabled and self._profile_ids and self._morning_digest_task is None:
+            self._morning_digest_task = asyncio.create_task(self._run_morning_digest_loop())
 
     async def _run_worker(self, profile_id: str) -> None:
         state = self._workers[profile_id]
@@ -238,6 +251,9 @@ class SessionRealtimeManager:
         if self._uncertain_radar_task and not self._uncertain_radar_task.done():
             self._uncertain_radar_task.cancel()
             active_tasks.append(self._uncertain_radar_task)
+        if self._morning_digest_task and not self._morning_digest_task.done():
+            self._morning_digest_task.cancel()
+            active_tasks.append(self._morning_digest_task)
         for state in self._workers.values():
             if state.task and not state.task.done():
                 state.status = "stopping"
@@ -250,6 +266,7 @@ class SessionRealtimeManager:
                 state.status = "stopped"
             state.task = None
         self._uncertain_radar_task = None
+        self._morning_digest_task = None
 
     async def _run_uncertain_review_loop(self) -> None:
         """Periodically review uncertain observations across active profiles every 30 minutes."""
@@ -324,6 +341,83 @@ class SessionRealtimeManager:
             radar["candidates"] = [c for c in radar.get("candidates", []) if c.get("message_id") != message_id]
             radar["candidates_count"] = len(radar["candidates"])
             radar["high_tier_count"] = len([c for c in radar["candidates"] if c.get("tier") == "HIGH"])
+
+
+    def _resolve_telegram_config(self, profile_id: str) -> TelegramProviderConfig | None:
+        """Resolve Telegram bot credentials for the profile from env or configuration."""
+        bot_token = self._environ.get(f"{profile_id.upper()}_BOT_TOKEN") or self._environ.get("MTI_BOT_TOKEN")
+        chat_id = self._environ.get(f"{profile_id.upper()}_DESTINATION_CHAT") or self._environ.get("MTI_DESTINATION_CHAT")
+        if bot_token and chat_id:
+            return TelegramProviderConfig(bot_token=bot_token, destination_chat=chat_id)
+        try:
+            config_dir = (self._config_root or Path("config/profiles")) / profile_id
+            cfg = load_profile_config(config_dir, self._environ)
+            tg = cfg.providers.get("telegram")
+            if tg and isinstance(tg, dict):
+                tok = tg.get("bot_token")
+                dst = tg.get("destination_chat")
+                if tok and dst:
+                    return TelegramProviderConfig(bot_token=str(tok), destination_chat=str(dst))
+        except Exception:
+            pass
+        return None
+
+    async def publish_morning_digest_for_profile(
+        self,
+        profile_id: str,
+        start_time: datetime | str | None = None,
+        end_time: datetime | str | None = None,
+    ) -> MorningDigestReport | None:
+        """Compile and send 08:00 AM threat digest for a specific profile."""
+        db_path = self._resolve_db_path(profile_id)
+        if not db_path.is_file():
+            logger.warning("[%s] Morning digest skipped: database not found at %s", profile_id, db_path)
+            return None
+
+        cfg = self._resolve_telegram_config(profile_id)
+        if cfg is None:
+            logger.info("[%s] Telegram notifier not configured for morning digest", profile_id)
+            return None
+
+        import aiohttp
+        use_case = PublishMorningDigestUseCase(db_path)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60.0)) as http:
+            notifier = create_telegram_notifier(cfg, http=http)
+            report = await use_case.execute(notifier, start_time=start_time, end_time=end_time)
+            return report
+
+    async def _run_morning_digest_loop(self) -> None:
+        """Periodically triggers daily morning digest at 08:00 AM local time."""
+        logger.info("[SessionRealtime] Morning digest scheduler started.")
+        while self._running:
+            now = datetime.now(LOCAL_TZ)
+            target = now.replace(hour=8, minute=0, second=0, microsecond=0)
+            if target <= now:
+                target += timedelta(days=1)
+            sleep_seconds = (target - now).total_seconds()
+            logger.info(
+                "[SessionRealtime] Next morning digest scheduled at %s (in %.1f hours)",
+                target.strftime("%Y-%m-%d %H:%M:%S"),
+                sleep_seconds / 3600.0,
+            )
+            try:
+                await asyncio.sleep(sleep_seconds)
+            except asyncio.CancelledError:
+                break
+
+            if not self._running:
+                break
+
+            for pid in self._profile_ids:
+                try:
+                    await self.publish_morning_digest_for_profile(pid)
+                except Exception as exc:
+                    logger.error("[%s] Failed to execute morning digest: %s", pid, exc, exc_info=True)
+
+            try:
+                await asyncio.sleep(65.0)
+            except asyncio.CancelledError:
+                break
 
     async def restart_profile(self, profile_id: str) -> None:
         """Hot-reload a single profile listener with updated configuration and rules."""

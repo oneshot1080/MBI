@@ -61,6 +61,23 @@ class TelegramReportPublisher:
         document_id = await self.send_document(report, markdown_path)
         return DeliveryReceipt(summary_message_id=summary_id, document_message_id=document_id)
 
+    async def send_html(self, text: str, disable_preview: bool = True) -> int:
+        return await self._send_message(text)
+
+    async def send_raw_document(self, filename: str, content: bytes, caption: str = "") -> int:
+        import io
+
+        def payload() -> tuple[aiohttp.FormData, BinaryIO]:
+            bio = io.BytesIO(content)
+            form = aiohttp.FormData()
+            form.add_field("chat_id", str(self._config.destination_chat))
+            if caption:
+                form.add_field("caption", caption)
+            form.add_field("document", bio, filename=filename, content_type="text/markdown")
+            return form, bio  # type: ignore
+
+        return await self._request("sendDocument", payload)
+
     async def send_summary(self, report: RenderedReport) -> int:
         return await self._send_message(report.summary)
 
@@ -177,3 +194,32 @@ def _retry_after(body: Mapping[str, object]) -> float | None:
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
         else None
     )
+
+
+class TelegramNotifierAdapter:
+    """Adapts TelegramReportPublisher to TelegramNotifierProtocol."""
+
+    def __init__(self, publisher: TelegramReportPublisher) -> None:
+        self._publisher = publisher
+
+    async def send_html(self, text: str, disable_preview: bool = True) -> int:
+        return await self._publisher.send_html(text, disable_preview=disable_preview)
+
+    async def send_document(self, filename: str, content: bytes, caption: str = "") -> int:
+        return await self._publisher.send_raw_document(filename, content, caption=caption)
+
+
+def create_telegram_notifier(
+    config: TelegramProviderConfig,
+    http: aiohttp.ClientSession,
+) -> TelegramNotifierAdapter:
+    """Factory creating a TelegramNotifierAdapter."""
+    publisher = TelegramReportPublisher(config, http=http)
+    return TelegramNotifierAdapter(publisher)
+
+
+__all__ = [
+    "TelegramReportPublisher",
+    "TelegramNotifierAdapter",
+    "create_telegram_notifier",
+]

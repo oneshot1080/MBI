@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -61,6 +62,8 @@ from mbi.errors import (
     StateError,
     ValidationError,
 )
+
+logger = logging.getLogger("mbi.application.run_digest")
 
 RunStatus = Literal[
     "started",
@@ -615,6 +618,8 @@ class RunDigest:
                 if report is not None and report_path is not None else None
             )
             unit_of_work.commit()
+        if not request.dry_run and dependencies.publisher is not None:
+            await self._dispatch_incident_alerts(plans, dependencies)
         if item is None:
             finished = replace(manifest, status="committed", completed_at=_aware(dependencies.clock()))
             dependencies.manifests.write_manifest(finished)
@@ -641,6 +646,95 @@ class RunDigest:
         finished = replace(delivered, status="committed", completed_at=_aware(dependencies.clock()))
         dependencies.manifests.write_manifest(finished)
         return RunOutcome("delivered", run_id, report_path, messages[-1].id, incident_counts)
+
+
+    async def _dispatch_incident_alerts(
+        self,
+        plans: tuple[IncidentMutationPlan, ...],
+        dependencies: RunDigestDependencies,
+    ) -> None:
+        """Dispatches real-time Flash Alerts (Critical/Vietnam) and Event Delta alerts.
+
+        Only operates on confirmed incidents that were just persisted.
+        Never throws to caller to preserve transactional failure-domain isolation.
+        """
+        publisher = dependencies.publisher
+        if publisher is None or not hasattr(publisher, "send_html"):
+            return
+
+        from mbi.adapters.publishing.telegram import TelegramNotifierAdapter
+        from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
+        from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
+
+        notifier = TelegramNotifierAdapter(publisher)
+        emergency_uc = PublishEmergencyAlertUseCase()
+        delta_uc = PublishEventDeltaAlertUseCase()
+
+        for plan in plans:
+            try:
+                subplans = plan.per_rule_plans or (plan,)
+                for sub in subplans:
+                    incident = sub.incident
+                    if incident is None:
+                        continue
+
+                    # 1. Emergency Flash Alert: Critical severity or Vietnam targeting
+                    if sub.decision.kind == "new_incident":
+                        title = (sub.observation.canonical_summary or "").strip()
+                        if not title:
+                            title = f"Sự cố an ninh {incident.incident_id}"
+                        priority = sub.observation.features.priority or "high"
+                        alert = emergency_uc.evaluate(
+                            incident_id=incident.incident_id,
+                            title=title,
+                            priority=priority,
+                            facts=list(incident.current_facts),
+                            identities=list(incident.identity_keys),
+                            source_link=sub.observation.canonical_url,
+                        )
+                        if alert is not None:
+                            await emergency_uc.execute(alert, notifier)
+                            logger.info(
+                                "[alerts] Published Emergency Flash Alert for %s (%s)",
+                                incident.incident_id,
+                                alert.reason_display,
+                            )
+
+                    # 2. Event Delta Alert: Vendor patches, new attack vector/PoC, product scope
+                    elif sub.decision.kind in ("material_update", "authoritative_confirmation"):
+                        title = (sub.observation.canonical_summary or "").strip()
+                        if not title:
+                            title = f"Sự cố an ninh {incident.incident_id}"
+                        priority = sub.observation.features.priority or "high"
+                        new_facts = list(sub.revision.material_facts) if sub.revision else list(sub.decision.material_facts)
+                        if not new_facts:
+                            new_facts = list(incident.current_facts)
+                        new_fact_vals = {str(getattr(nf, "value", "")).strip().lower() for nf in new_facts}
+                        prev_facts = [
+                            f for f in incident.current_facts
+                            if str(getattr(f, "value", "")).strip().lower() not in new_fact_vals
+                        ]
+                        deltas = delta_uc.detect_deltas(
+                            incident_id=incident.incident_id,
+                            title=title,
+                            priority=priority,
+                            previous_facts=prev_facts,
+                            new_facts=new_facts,
+                            source_link=sub.observation.canonical_url,
+                        )
+                        for delta in deltas:
+                            await delta_uc.execute(delta, notifier)
+                            logger.info(
+                                "[alerts] Published Event Delta Alert for %s: %s",
+                                incident.incident_id,
+                                delta.headline,
+                            )
+            except Exception as alert_err:
+                logger.warning(
+                    "[alerts] Failed to dispatch incident alert for plan %s: %s",
+                    plan.decision.incident_id,
+                    alert_err,
+                )
 
     def _enqueue_report(
         self,
