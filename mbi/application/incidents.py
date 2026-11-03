@@ -206,9 +206,16 @@ class IncidentResolver:
                 for rule_id in rule_ids
                 for item in plan.rule_decisions
             )
+            merged_features = replace(
+                features,
+                identity_by_rule={
+                    **features.identity_by_rule,
+                    **plan.observation.features.identity_by_rule,
+                },
+            )
             return (replace(
                 plan,
-                observation=replace(plan.observation, features=features),
+                observation=replace(plan.observation, features=merged_features),
                 rule_decisions=decisions,
             ),)
         plans = tuple(
@@ -243,9 +250,18 @@ class IncidentResolver:
             )
             for rule_id in rule_ids
         )
+        merged_identity = {
+            k: v
+            for p in plans
+            for k, v in p.observation.features.identity_by_rule.items()
+        }
+        combined_features = replace(
+            features,
+            identity_by_rule={**features.identity_by_rule, **merged_identity},
+        )
         return (replace(
             selected,
-            observation=replace(selected.observation, features=features),
+            observation=replace(selected.observation, features=combined_features),
             decision=decision,
             rule_decisions=decisions,
         ),)
@@ -310,6 +326,11 @@ class IncidentResolver:
             if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
                 if features.vendors_products:
                     mapped["identifiers"] = features.vendors_products[0]
+            if "malware" in rule_policy.identity_fields and not str(mapped.get("malware", "")).strip():
+                if features.vendors_products:
+                    mapped["malware"] = features.vendors_products[0]
+                elif features.victims:
+                    mapped["malware"] = features.victims[0]
             missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
             if missing:
                 return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)

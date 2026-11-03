@@ -22,7 +22,7 @@ description = "Novel malware campaigns targeting Asia and Southeast Asia."
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
-identity_fields = [ "malware", "actors",]
+identity_fields = [ "malware",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
 [rules.entries.criteria]
@@ -122,7 +122,7 @@ exploitation_signals = [ "đang bị khai thác tích cực", "phát hiện khai
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
-identity_fields = [ "identifiers", "actors",]
+identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "identifiers", "actors",]
 authoritative_sources = [ "cisa.gov",]
 [[rules.entries]]

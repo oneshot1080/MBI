@@ -200,8 +200,8 @@ def list_review_queue(
           WHERE NOT EXISTS(SELECT 1 FROM observation_reviews r WHERE r.message_id=o.message_id)
           ), flagged AS (SELECT *,
           (decision='uncertain' OR incident_id IS NULL) uncertain,
-          (COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
-          (COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
+          (incident_id IS NULL AND COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
+          (incident_id IS NULL AND COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND COALESCE(json_array_length(f,'$.vendors_products'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
           (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact,
           (COALESCE(json_array_length(f,'$.identifiers'),0)>0 OR COALESCE(json_array_length(f,'$.matched_rule_ids'),0)>0) is_high_tier
           FROM pending) SELECT message_id,incident_id,features_json,decision,audit_json,is_high_tier FROM flagged
@@ -255,11 +255,11 @@ def list_review_queue(
                 reasons = []
                 if row[3] == "uncertain" or row[1] is None:
                     reasons.append("uncertain")
-                if len(audit.get("candidate_ids", [])) > 1:
+                if row[1] is None and len(audit.get("candidate_ids", [])) > 1:
                     reasons.append("multiple_candidates")
-                if not any(
+                if row[1] is None and not any(
                     features.get(key)
-                    for key in ("identifiers", "actors", "malware", "victims", "identity_by_rule")
+                    for key in ("identifiers", "actors", "malware", "victims", "vendors_products", "identity_by_rule")
                 ):
                     reasons.append("missing_identity")
                 if any(
