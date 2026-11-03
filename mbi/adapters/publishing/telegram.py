@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import json
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from pathlib import Path
@@ -62,8 +63,10 @@ class TelegramReportPublisher:
         document_id = await self.send_document(report, markdown_path)
         return DeliveryReceipt(summary_message_id=summary_id, document_message_id=document_id)
 
-    async def send_html(self, text: str, disable_preview: bool = True) -> int:
-        return await self._send_message(text)
+    async def send_html(
+        self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None
+    ) -> int:
+        return await self._send_message(text, reply_to_message_id=reply_to_message_id)
 
     async def send_raw_document(self, filename: str, content: bytes, caption: str = "") -> int:
         import io
@@ -85,16 +88,23 @@ class TelegramReportPublisher:
     async def send_document(self, report: RenderedReport, markdown_path: Path) -> int:
         return await self._send_document(report, markdown_path)
 
-    async def _send_message(self, summary: str) -> int:
-        return await self._request(
-            "sendMessage",
-            {
-                "chat_id": self._config.destination_chat,
-                "text": summary,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-            },
-        )
+    async def _send_message(
+        self, summary: str, reply_to_message_id: int | None = None
+    ) -> int:
+        payload: dict[str, object] = {
+            "chat_id": self._config.destination_chat,
+            "text": summary,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_to_message_id is not None:
+            payload["reply_to_message_id"] = reply_to_message_id
+            payload["allow_sending_without_reply"] = True
+            payload["reply_parameters"] = json.dumps({
+                "message_id": reply_to_message_id,
+                "allow_sending_without_reply": True,
+            })
+        return await self._request("sendMessage", payload)
 
     async def _send_document(self, report: RenderedReport, markdown_path: Path) -> int:
         def payload() -> tuple[aiohttp.FormData, BinaryIO]:
@@ -210,8 +220,12 @@ class TelegramNotifierAdapter:
     def __init__(self, publisher: TelegramReportPublisher) -> None:
         self._publisher = publisher
 
-    async def send_html(self, text: str, disable_preview: bool = True) -> int:
-        return await self._publisher.send_html(text, disable_preview=disable_preview)
+    async def send_html(
+        self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None
+    ) -> int:
+        return await self._publisher.send_html(
+            text, disable_preview=disable_preview, reply_to_message_id=reply_to_message_id
+        )
 
     async def send_document(self, filename: str, content: bytes, caption: str = "") -> int:
         return await self._publisher.send_raw_document(filename, content, caption=caption)

@@ -1399,11 +1399,13 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             return
 
         async def _send():
+            from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+            tracker = SQLiteAlertTracker(db_path) if db_path else None
             cfg = _get_telegram_notifier(args.profile)
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with aiohttp.ClientSession(timeout=timeout) as http:
                 notifier = create_telegram_notifier(cfg, http=http)
-                await use_case.execute(alert, notifier)
+                await use_case.execute(alert, notifier, tracker=tracker)
 
         asyncio.run(_send())
         output_result({
@@ -1438,12 +1440,17 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
                 source_link=source_url,
             )
 
+        from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+        tracker = SQLiteAlertTracker(db_path) if db_path else None
+        reply_id = args.reply_to or (tracker.get_initial_alert_message_id(args.incident_id) if tracker else None)
+
         html_text = use_case.render_html(alert)
         if not args.execute:
             output_result({
                 "mode": "DRY_RUN (pass --execute to send via Telegram)",
                 "alert_type": "incident_update_alert",
                 "incident_id": args.incident_id,
+                "reply_to_message_id": reply_id,
                 "summary": alert.summary,
                 "html_preview": html_text,
             }, as_json=args.json, title="INCIDENT UPDATE ALERT PREVIEW (DRY-RUN)")
@@ -1454,13 +1461,14 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with aiohttp.ClientSession(timeout=timeout) as http:
                 notifier = create_telegram_notifier(cfg, http=http)
-                await use_case.execute(alert, notifier)
+                await use_case.execute(alert, notifier, reply_to_message_id=reply_id, tracker=tracker)
 
         asyncio.run(_send())
         output_result({
             "status": "success",
             "action": "incident_update_published",
             "incident_id": args.incident_id,
+            "reply_to_message_id": reply_id,
             "summary": alert.summary,
         }, as_json=args.json, title="INCIDENT UPDATE PUBLISHED")
 
@@ -1541,6 +1549,7 @@ def main(argv: list[str] | None = None) -> int:
     alert_p = subparsers.add_parser("test-alert", parents=[base_parser], help="Test Emergency Flash Alert or Event Delta Update for an incident")
     alert_p.add_argument("--type", choices=["new", "update", "emergency", "delta"], default="new", help="Alert type (new incident alert or update)")
     alert_p.add_argument("--incident-id", "-i", required=True, help="Incident ID to test")
+    alert_p.add_argument("--reply-to", type=int, default=None, help="Explicit Telegram message ID to reply to")
     alert_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
 
     # 8. Vacuum

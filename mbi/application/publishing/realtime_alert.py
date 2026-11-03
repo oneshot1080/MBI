@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Sequence
 
-from mbi.application.publishing.ports import TelegramNotifierProtocol
+from mbi.application.publishing.ports import AlertTrackerProtocol, TelegramNotifierProtocol
 from ui._lib.incident_feed import _clean_product_name, _derive_quick_summary, _extract_incident_entities
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")
@@ -301,16 +301,34 @@ class PublishRealtimeIncidentAlertUseCase:
         self,
         alert: RealtimeIncidentAlert,
         notifier: TelegramNotifierProtocol,
+        *,
+        reply_to_message_id: int | None = None,
+        tracker: AlertTrackerProtocol | None = None,
     ) -> bool:
-        """Broadcast alert to Telegram destination."""
+        """Broadcast alert to Telegram destination, replying to initial alert if update."""
+        if not alert.is_new and reply_to_message_id is None and tracker is not None:
+            reply_to_message_id = tracker.get_initial_alert_message_id(alert.incident_id)
+
         html_text = self.render_html(alert)
-        msg_id = await notifier.send_html(html_text)
+        try:
+            msg_id = await notifier.send_html(html_text, reply_to_message_id=reply_to_message_id)
+        except TypeError:
+            msg_id = await notifier.send_html(html_text)
+
+        if msg_id > 0 and tracker is not None:
+            tracker.record_alert(
+                alert.incident_id,
+                msg_id,
+                alert_type="new" if alert.is_new else "update",
+            )
+
         logger.info(
-            "[realtime_alert] Published alert for %s (is_new=%s, category=%s, msg_id=%s)",
+            "[realtime_alert] Published alert for %s (is_new=%s, category=%s, msg_id=%s, reply_to=%s)",
             alert.incident_id,
             alert.is_new,
             alert.category,
             msg_id,
+            reply_to_message_id,
         )
         return msg_id > 0
 

@@ -1047,6 +1047,8 @@ class SQLiteOperationalStore:
         self.runs = SQLiteRunRepository(self._session)
         self.incidents = SQLiteIncidentRepository(self._session)
         self.outbox = SQLiteDeliveryOutboxRepository(self._session)
+        from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+        self.alerts = SQLiteAlertTracker(path)
 
     def initialize(self) -> None:
         try:

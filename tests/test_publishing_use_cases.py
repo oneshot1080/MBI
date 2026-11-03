@@ -19,9 +19,13 @@ class MockTelegramNotifier:
     def __init__(self) -> None:
         self.sent_htmls: list[str] = []
         self.sent_docs: list[tuple[str, bytes, str]] = []
+        self.sent_replies: list[int | None] = []
 
-    async def send_html(self, text: str, disable_preview: bool = True) -> int:
+    async def send_html(
+        self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None
+    ) -> int:
         self.sent_htmls.append(text)
+        self.sent_replies.append(reply_to_message_id)
         return len(self.sent_htmls)
 
     async def send_document(self, filename: str, content: bytes, caption: str = "") -> int:
@@ -448,3 +452,81 @@ async def test_realtime_alert_includes_rules_matched() -> None:
     rendered_camp = uc.render_html(camp_alert)
     assert "• <b>Rules matched:</b> novel-malware" in rendered_camp
     assert "• <b>Loại sự kiện:</b> Mã độc / Chiến dịch tấn công" in rendered_camp
+
+
+@pytest.mark.asyncio
+async def test_telegram_publisher_reply_parameters() -> None:
+    """Verify TelegramReportPublisher includes reply_parameters and reply_to_message_id."""
+    from mbi.adapters.publishing.telegram import TelegramReportPublisher, TelegramNotifierConfig
+
+    captured_payloads: list[dict] = []
+
+    class DummySession:
+        def post(self, url, data=None):
+            captured_payloads.append(data)
+            class DummyResponse:
+                status = 200
+                async def json(self, content_type=None):
+                    return {"ok": True, "result": {"message_id": 999}}
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    pass
+            return DummyResponse()
+
+    cfg = TelegramNotifierConfig(bot_token="test_tok", destination_chat=-100123456)
+    pub = TelegramReportPublisher(cfg, http=DummySession())  # type: ignore
+
+    msg_id = await pub.send_html("<b>Test update</b>", reply_to_message_id=555)
+    assert msg_id == 999
+    assert len(captured_payloads) == 1
+    payload = captured_payloads[0]
+    assert payload["reply_to_message_id"] == 555
+    assert payload["allow_sending_without_reply"] is True
+    assert json.loads(payload["reply_parameters"]) == {
+        "message_id": 555,
+        "allow_sending_without_reply": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_realtime_alert_tracks_and_replies_to_initial_alert(tmp_path: Path) -> None:
+    """Verify that an update alert automatically replies to the initial incident alert message ID."""
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+    from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+
+    db_path = tmp_path / "test-alerts.sqlite"
+    tracker = SQLiteAlertTracker(db_path)
+    uc = PublishRealtimeIncidentAlertUseCase()
+    notifier = MockTelegramNotifier()
+
+    # 1. New incident alert
+    new_alert = uc.evaluate_new_incident(
+        incident_id="inc-thread-1",
+        facts=[{"type": "vulnerability", "value": "Initial bug report", "evidence": "vuln"}],
+        identities=["CVE-2026-0001"],
+        source_link="https://t.me/c/test/1",
+        title="Initial Advisory",
+    )
+    ok1 = await uc.execute(new_alert, notifier, tracker=tracker)
+    assert ok1 is True
+    assert len(notifier.sent_htmls) == 1
+    assert notifier.sent_replies[0] is None
+    # Initial message ID returned by mock is 1
+    assert tracker.get_initial_alert_message_id("inc-thread-1") == 1
+
+    # 2. Update alert on the same incident
+    update_alert = uc.evaluate_update(
+        incident_id="inc-thread-1",
+        previous_facts=[{"type": "vulnerability", "value": "Initial bug report"}],
+        new_facts=[{"type": "patch", "value": "Patch 1.0 released by vendor"}],
+        identities=["CVE-2026-0001"],
+        source_link="https://t.me/c/test/2",
+        title="Patch Update",
+    )
+    assert update_alert is not None
+    ok2 = await uc.execute(update_alert, notifier, tracker=tracker)
+    assert ok2 is True
+    assert len(notifier.sent_htmls) == 2
+    # Verify the update alert replied to message ID 1!
+    assert notifier.sent_replies[1] == 1

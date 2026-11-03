@@ -665,6 +665,7 @@ class RunDigest:
         from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
         realtime_uc = PublishRealtimeIncidentAlertUseCase()
+        tracker = getattr(dependencies.operational_store, "alerts", None)
 
         for plan in plans:
             try:
@@ -702,7 +703,7 @@ class RunDigest:
                             features_list=features_list,
                             rules_matched=matched_rules,
                         )
-                        await realtime_uc.execute(alert, publisher)
+                        await realtime_uc.execute(alert, publisher, tracker=tracker)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",
                             incident.incident_id,
@@ -741,7 +742,7 @@ class RunDigest:
                             title=title,
                         )
                         if alert is not None:
-                            await realtime_uc.execute(alert, publisher)
+                            await realtime_uc.execute(alert, publisher, tracker=tracker)
                             logger.info(
                                 "[alerts] Published Realtime Update Alert for %s",
                                 incident.incident_id,
