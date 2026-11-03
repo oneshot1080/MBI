@@ -683,12 +683,16 @@ class RunDigest:
                         ]
                         identities = list(incident.identity_keys)
                         features_list = []
+                        matched_rules = []
                         if hasattr(sub.observation, "features") and sub.observation.features:
                             feat = sub.observation.features
+                            matched_rules = list(getattr(feat, "matched_rule_ids", ()) or getattr(feat, "rules_matched", ()))
                             features_list.append({
                                 "priority": getattr(feat, "priority", None),
-                                "rules_matched": getattr(feat, "rules_matched", ()),
+                                "rules_matched": matched_rules,
                             })
+                        if not matched_rules and hasattr(sub, "rule_decisions") and sub.rule_decisions:
+                            matched_rules = [r.rule_id for r in sub.rule_decisions if getattr(r, "rule_id", None)]
                         alert = realtime_uc.evaluate_new_incident(
                             incident_id=incident.incident_id,
                             facts=facts_dict,
@@ -696,6 +700,7 @@ class RunDigest:
                             source_link=sub.observation.canonical_url,
                             title=title,
                             features_list=features_list,
+                            rules_matched=matched_rules,
                         )
                         await realtime_uc.execute(alert, publisher)
                         logger.info(

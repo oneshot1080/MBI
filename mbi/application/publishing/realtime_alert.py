@@ -34,6 +34,7 @@ class RealtimeIncidentAlert:
     malware: str = "Chưa rõ"
     threat_actor: str = "Chưa rõ"
     targets: str = "Chưa rõ"
+    rules_matched: str = "Chưa rõ"
     summary: str = ""
     source_link: str | None = None
     observed_at: str = ""
@@ -117,6 +118,7 @@ class PublishRealtimeIncidentAlertUseCase:
         source_link: str | None = None,
         title: str | None = None,
         features_list: list[dict[str, Any]] | None = None,
+        rules_matched: Sequence[str] | str | None = None,
     ) -> RealtimeIncidentAlert:
         """Evaluate a confirmed new incident and build a structured real-time alert."""
         actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
@@ -144,6 +146,21 @@ class PublishRealtimeIncidentAlertUseCase:
             for f in facts
         )
 
+        # Collect matched rules
+        rule_list: list[str] = []
+        if isinstance(rules_matched, str) and rules_matched:
+            rule_list.append(rules_matched)
+        elif isinstance(rules_matched, (list, tuple)):
+            rule_list.extend(str(r) for r in rules_matched if r)
+
+        if features_list:
+            for feat in features_list:
+                for r in feat.get("rules_matched", ()) or feat.get("matched_rule_ids", ()):
+                    if r and str(r) not in rule_list:
+                        rule_list.append(str(r))
+
+        rules_str = ", ".join(rule_list) if rule_list else "Chưa rõ"
+
         if is_campaign:
             category = "campaign"
             malware_str = ", ".join(malware) if malware else "Chưa rõ"
@@ -156,6 +173,7 @@ class PublishRealtimeIncidentAlertUseCase:
                 malware=malware_str,
                 threat_actor=actor_str,
                 targets=targets_str,
+                rules_matched=rules_str,
                 summary=summary,
                 source_link=source_link,
                 observed_at=datetime.now().isoformat(),
@@ -178,6 +196,7 @@ class PublishRealtimeIncidentAlertUseCase:
             vuln_cve=vuln_cve_str,
             vuln_type=vuln_type_str,
             cvss=cvss_str,
+            rules_matched=rules_str,
             summary=summary,
             source_link=source_link,
             observed_at=datetime.now().isoformat(),
@@ -260,6 +279,8 @@ class PublishRealtimeIncidentAlertUseCase:
                 lines.append(f"• <b>Lỗ hổng / CVE:</b> {alert.vuln_cve}")
             lines.append(f"• <b>Loại lỗ hổng:</b> {alert.vuln_type}")
             lines.append(f"• <b>Điểm CVSS:</b> {alert.cvss}")
+            if alert.rules_matched and alert.rules_matched != "Chưa rõ":
+                lines.append(f"• <b>Rules matched:</b> {alert.rules_matched}")
             lines.append(f"• <b>Tóm tắt:</b> {alert.summary}")
             return "\n".join(lines) + source_html
 
@@ -270,8 +291,10 @@ class PublishRealtimeIncidentAlertUseCase:
             f"• <b>Mã độc:</b> {alert.malware}",
             f"• <b>Tác nhân:</b> {alert.threat_actor}",
             f"• <b>Mục tiêu:</b> {alert.targets}",
-            f"• <b>Tóm tắt:</b> {alert.summary}",
         ]
+        if alert.rules_matched and alert.rules_matched != "Chưa rõ":
+            lines.append(f"• <b>Rules matched:</b> {alert.rules_matched}")
+        lines.append(f"• <b>Tóm tắt:</b> {alert.summary}")
         return "\n".join(lines) + source_html
 
     async def execute(

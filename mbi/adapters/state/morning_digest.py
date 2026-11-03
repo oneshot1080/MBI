@@ -103,6 +103,17 @@ class PublishMorningDigestUseCase:
                 str(r["canonical_url"]) for r in src_links_rows if r["canonical_url"]
             )
 
+            # Fetch matched rules
+            matched_rules = ()
+            try:
+                rule_rows = cur.execute(
+                    "SELECT DISTINCT rule_id FROM observation_rule_decisions WHERE incident_id = ?",
+                    (inc_id,),
+                ).fetchall()
+                matched_rules = tuple(str(r[0]) for r in rule_rows if r[0])
+            except sqlite3.OperationalError:
+                pass
+
             # Parse identities and facts
             identities_raw = json.loads(row["identity_json"]) if row["identity_json"] else []
             identities: list[str] = (
@@ -122,6 +133,7 @@ class PublishMorningDigestUseCase:
                 source_links=source_links,
                 identities=identities,
                 facts=facts,
+                matched_rules=matched_rules,
             )
 
             if item.category == "vulnerability":
@@ -159,6 +171,7 @@ class PublishMorningDigestUseCase:
         source_links: tuple[str, ...],
         identities: list[str],
         facts: list[dict],
+        matched_rules: tuple[str, ...] = (),
     ) -> DigestIncidentItem:
         """Parse structured fields and determine category, priority, and summary."""
         cves: list[str] = []
@@ -290,6 +303,7 @@ class PublishMorningDigestUseCase:
             targets=tuple(targets),
             summary=summary,
             source_links=source_links,
+            matched_rules=matched_rules,
             first_seen_at=first_seen,
             last_seen_at=last_seen,
         )
@@ -346,6 +360,8 @@ class PublishMorningDigestUseCase:
             else:
                 act_str = ", ".join(it.actors) if it.actors else "Chưa rõ nhóm"
                 block.append(f"   • <b>Tác nhân:</b> {act_str}")
+            if it.matched_rules:
+                block.append(f"   • <b>Rules matched:</b> {', '.join(it.matched_rules)}")
             block.append(f"   • <b>Tóm tắt:</b> {it.summary[:130]}")
             block.append("")
             block_text = "\n".join(block)

@@ -1373,6 +1373,9 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
     title = identities[0] if identities else f"Sự cố {args.incident_id}"
 
     use_case = PublishRealtimeIncidentAlertUseCase()
+    matched_rules = list(dict.fromkeys(
+        r for o in detail.get("observations", []) for r in o.get("matched_rule_ids", []) if r
+    ))
 
     if args.type in ("new", "emergency"):
         alert = use_case.evaluate_new_incident(
@@ -1381,6 +1384,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             identities=identities,
             source_link=source_url,
             title=title,
+            rules_matched=matched_rules,
         )
         html_text = use_case.render_html(alert)
         if not args.execute:

@@ -22,6 +22,7 @@ class DigestIncidentItem:
     summary: str = ""
     recommendations: tuple[str, ...] = ()
     source_links: tuple[str, ...] = ()
+    matched_rules: tuple[str, ...] = ()
     first_seen_at: str = ""
     last_seen_at: str = ""
 

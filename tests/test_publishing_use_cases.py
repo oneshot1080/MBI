@@ -415,3 +415,36 @@ async def test_session_realtime_morning_digest_task(test_db: Path) -> None:
     # Verify task cleanly cancels on stop
     await mgr.stop()
     assert mgr.morning_digest_task is None
+
+
+@pytest.mark.asyncio
+async def test_realtime_alert_includes_rules_matched() -> None:
+    """Verify that real-time alert includes Rules matched in rendered template."""
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+    # 1. Vulnerability alert
+    vuln_alert = uc.evaluate_new_incident(
+        incident_id="inc-test-01",
+        facts=[{"type": "vulnerability", "value": "RCE in Oracle", "evidence": "remote code execution"}],
+        identities=["CVE-2026-9999", "Oracle; Database"],
+        rules_matched=["rce-lpe-vulnerability", "technology-vendor-exposure"],
+        source_link="https://t.me/c/test/123",
+        title="Oracle RCE",
+    )
+    rendered_vuln = uc.render_html(vuln_alert)
+    assert "• <b>Rules matched:</b> rce-lpe-vulnerability, technology-vendor-exposure" in rendered_vuln
+    assert "• <b>Loại sự kiện:</b> Lỗ hổng" in rendered_vuln
+
+    # 2. Campaign alert
+    camp_alert = uc.evaluate_new_incident(
+        incident_id="inc-test-02",
+        facts=[{"type": "malware", "value": "RedLine Stealer", "evidence": "steals tokens"}],
+        identities=["RedLine", "APT29"],
+        rules_matched=["novel-malware"],
+        source_link="https://t.me/c/test/124",
+        title="RedLine Campaign",
+    )
+    rendered_camp = uc.render_html(camp_alert)
+    assert "• <b>Rules matched:</b> novel-malware" in rendered_camp
+    assert "• <b>Loại sự kiện:</b> Mã độc / Chiến dịch tấn công" in rendered_camp
