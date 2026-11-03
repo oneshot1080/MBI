@@ -709,17 +709,24 @@ class RunDigest:
                     # 2. Existing Incident Updated -> Broadcast concise update ("Cập nhật: <summary>")
                     elif sub.decision.kind in ("material_update", "authoritative_confirmation"):
                         title = (sub.observation.canonical_summary or "").strip()
-                        new_facts = list(sub.revision.material_facts) if sub.revision else list(sub.decision.material_facts)
-                        if not new_facts:
-                            new_facts = list(incident.current_facts)
-                        new_facts_dict = [
-                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
-                            for f in new_facts
-                        ]
+                        new_facts_dict = []
+                        if hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts") and sub.observation.features.facts:
+                            new_facts_dict = [
+                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                                for f in sub.observation.features.facts
+                            ]
+                        if not new_facts_dict:
+                            new_facts = list(sub.revision.material_facts) if sub.revision else list(sub.decision.material_facts)
+                            if not new_facts:
+                                new_facts = list(incident.current_facts)
+                            new_facts_dict = [
+                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                                for f in new_facts
+                            ]
                         prev_facts_dict = [
                             {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
                             for f in incident.current_facts
-                            if f not in new_facts
+                            if f not in new_facts_dict
                         ]
                         identities = list(incident.identity_keys)
                         alert = realtime_uc.evaluate_update(

@@ -1158,8 +1158,12 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
         }, as_json=args.json, title="NEW INCIDENT ALERT PUBLISHED")
 
     elif args.type in ("update", "delta"):
-        prev_facts = facts[1:] if len(facts) > 1 else []
-        new_facts = facts[:1] if facts else []
+        substantive_facts = [
+            f for f in facts
+            if str(f.get("type", "")).lower() not in ("affected_product", "affected_products", "vendor")
+        ]
+        new_facts = substantive_facts if substantive_facts else facts
+        prev_facts = [f for f in facts if f not in new_facts]
         alert = use_case.evaluate_update(
             incident_id=args.incident_id,
             previous_facts=prev_facts,

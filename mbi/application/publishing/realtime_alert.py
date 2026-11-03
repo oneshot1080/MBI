@@ -187,7 +187,7 @@ class PublishRealtimeIncidentAlertUseCase:
         title: str | None = None,
     ) -> RealtimeIncidentAlert | None:
         """Evaluate new facts on an existing incident and build a concise update alert."""
-        if not new_facts:
+        if not new_facts and not previous_facts:
             return None
 
         actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
@@ -203,6 +203,30 @@ class PublishRealtimeIncidentAlertUseCase:
             malware=malware,
         )
 
+        # Ensure update summary provides real technical/campaign intelligence rather than robotic boilerplate
+        is_generic = (
+            not update_summary
+            or update_summary.startswith("Ghi nhận sự việc an toàn thông tin")
+            or update_summary.startswith("Cảnh báo nguy cơ")
+            or update_summary.startswith("Cập nhật diễn biến kỹ thuật mới")
+        )
+        if is_generic and (previous_facts or new_facts):
+            combined_facts = [*new_facts, *previous_facts]
+            c_actor, c_targets, c_cves, c_prods, _, c_mal = _extract_incident_entities(
+                combined_facts, identity_keys=identities
+            )
+            context_summary = _derive_quick_summary(
+                title or "incident",
+                combined_facts,
+                actor or c_actor,
+                list(dict.fromkeys([*targets, *c_targets])),
+                list(dict.fromkeys([*cves, *c_cves])),
+                list(dict.fromkeys([*prods, *c_prods])),
+                malware=list(dict.fromkeys([*(malware or []), *(c_mal or [])])),
+            )
+            if context_summary and not context_summary.startswith("Ghi nhận sự việc"):
+                update_summary = context_summary
+
         return RealtimeIncidentAlert(
             incident_id=incident_id,
             is_new=False,
@@ -214,7 +238,7 @@ class PublishRealtimeIncidentAlertUseCase:
 
     def render_html(self, alert: RealtimeIncidentAlert) -> str:
         """Render alert into clean, human-readable Telegram HTML without heavy tables."""
-        source_html = f"\n\n🔗 <a href='{alert.source_link}'>Xem nguồn tin tức</a>" if alert.source_link else ""
+        source_html = f"\n\n<a href='{alert.source_link}'>Xem nguồn tin tức</a>" if alert.source_link else ""
 
         # Case 1: Incident Update -> "Cập nhật: <summary>"
         if not alert.is_new:

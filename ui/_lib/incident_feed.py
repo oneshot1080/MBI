@@ -448,6 +448,16 @@ def _clean_product_name(product: str) -> str:
     return clean
 
 
+def _dedup_product_names(products: list[str]) -> list[str]:
+    cleaned = [_clean_product_name(p) for p in products if p and p.strip()]
+    unique: list[str] = []
+    for p in sorted(dict.fromkeys(cleaned), key=len, reverse=True):
+        p_low = p.lower()
+        if not any(p_low in u.lower() or u.lower() in p_low for u in unique):
+            unique.append(p)
+    return unique
+
+
 def _is_complete_statement(text: str) -> bool:
     t = text.strip()
     words = t.split()
@@ -622,7 +632,7 @@ def _build_fallback_summary(
     if is_service or is_sni:
         return _build_service_summary(rule_label, targets, products)
 
-    clean_products = [_clean_product_name(p) for p in products]
+    clean_products = _dedup_product_names(products)
     ev_lower = rule_label.lower()
     cve_str = _join_naturally(cves[:2])
     prod_str = _join_naturally(clean_products[:2])
@@ -667,7 +677,11 @@ def _build_fallback_summary(
     if prod_str:
         if any(k in ev_lower for k in ("outage", "error", "sự cố", "lỗi")):
             return f"Dịch vụ {prod_str} ghi nhận sự cố hoặc phản ánh gián đoạn."
-        return f"Ghi nhận sự việc an toàn thông tin liên quan đến {prod_str}."
+        if any(k in ev_lower for k in ("campaign", "chiến dịch", "tấn công", "attack", "malware", "mã độc")):
+            return f"Phát hiện chiến dịch tấn công mạng liên quan đến {prod_str}."
+        if any(k in ev_lower for k in ("update", "cập nhật", "delta", "revision")):
+            return f"Cập nhật diễn biến kỹ thuật mới liên quan đến {prod_str}."
+        return f"Cảnh báo nguy cơ an toàn thông tin và lỗ hổng ảnh hưởng đến {prod_str}."
 
     return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
