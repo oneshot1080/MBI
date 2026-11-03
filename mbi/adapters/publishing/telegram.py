@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from pathlib import Path
@@ -196,6 +197,13 @@ def _retry_after(body: Mapping[str, object]) -> float | None:
     )
 
 
+
+@dataclass(frozen=True, slots=True)
+class TelegramNotifierConfig:
+    bot_token: str
+    destination_chat: str | int
+
+
 class TelegramNotifierAdapter:
     """Adapts TelegramReportPublisher to TelegramNotifierProtocol."""
 
@@ -210,7 +218,7 @@ class TelegramNotifierAdapter:
 
 
 def create_telegram_notifier(
-    config: TelegramProviderConfig,
+    config: TelegramProviderConfig | TelegramNotifierConfig | Any,
     http: aiohttp.ClientSession,
 ) -> TelegramNotifierAdapter:
     """Factory creating a TelegramNotifierAdapter."""
@@ -222,4 +230,5 @@ __all__ = [
     "TelegramReportPublisher",
     "TelegramNotifierAdapter",
     "create_telegram_notifier",
+    "TelegramNotifierConfig",
 ]

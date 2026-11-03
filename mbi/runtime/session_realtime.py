@@ -17,8 +17,7 @@ from mbi.adapters.state.incident_management import scan_uncertain_observations
 from ui._lib.redaction import redact_text
 from mbi.application.publishing.morning_digest import LOCAL_TZ, PublishMorningDigestUseCase
 from mbi.application.publishing.models import MorningDigestReport
-from mbi.adapters.publishing.telegram import create_telegram_notifier
-from mbi.configuration.models import TelegramProviderConfig
+from mbi.adapters.publishing.telegram import create_telegram_notifier, TelegramNotifierConfig
 
 logger = logging.getLogger("mbi.session_realtime")
 
@@ -343,12 +342,12 @@ class SessionRealtimeManager:
             radar["high_tier_count"] = len([c for c in radar["candidates"] if c.get("tier") == "HIGH"])
 
 
-    def _resolve_telegram_config(self, profile_id: str) -> TelegramProviderConfig | None:
+    def _resolve_telegram_config(self, profile_id: str) -> TelegramNotifierConfig | None:
         """Resolve Telegram bot credentials for the profile from env or configuration."""
         bot_token = self._environ.get(f"{profile_id.upper()}_BOT_TOKEN") or self._environ.get("MTI_BOT_TOKEN")
         chat_id = self._environ.get(f"{profile_id.upper()}_DESTINATION_CHAT") or self._environ.get("MTI_DESTINATION_CHAT")
         if bot_token and chat_id:
-            return TelegramProviderConfig(bot_token=bot_token, destination_chat=chat_id)
+            return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
         try:
             config_dir = (self._config_root or Path("config/profiles")) / profile_id
             cfg = load_profile_config(config_dir, self._environ)
@@ -357,7 +356,7 @@ class SessionRealtimeManager:
                 tok = tg.get("bot_token")
                 dst = tg.get("destination_chat")
                 if tok and dst:
-                    return TelegramProviderConfig(bot_token=str(tok), destination_chat=str(dst))
+                    return TelegramNotifierConfig(bot_token=str(tok), destination_chat=str(dst))
         except Exception:
             pass
         return None

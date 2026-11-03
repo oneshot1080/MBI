@@ -800,7 +800,7 @@ def cmd_vacuum(args: argparse.Namespace) -> None:
 # 9. Morning Digest & Alert Publishing Commands
 # ---------------------------------------------------------------------------
 def _get_telegram_notifier(profile: str = "mti"):
-    from mbi.configuration.models import TelegramProviderConfig
+    from mbi.adapters.publishing.telegram import TelegramNotifierConfig
 
     env_file = PROJECT_ROOT / ".env"
     env_vars = dict(os.environ)
@@ -816,7 +816,7 @@ def _get_telegram_notifier(profile: str = "mti"):
     if not (bot_token and chat_id):
         raise ValueError(f"Missing {profile.upper()}_BOT_TOKEN or {profile.upper()}_DESTINATION_CHAT in environment")
 
-    return TelegramProviderConfig(bot_token=bot_token, destination_chat=chat_id)
+    return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
 
 
 def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
