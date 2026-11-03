@@ -402,6 +402,9 @@ _VERB_MARKERS = (
     " khai thác ", " ảnh hưởng ", " sử dụng ", " ghi nhận ", " vận hành ",
     " thực hiện ", " công bố ", " phát hành ", " vá ", " nhắm vào ", " nhắm tới ",
     " gây ", " làm ", " dẫn đến ", " chiếm ", " đánh cắp ", " phát tán ", " lây nhiễm ",
+    " lạm dụng ", " mạo danh ", " chiếm quyền ", " cho phép ", " thực thi ", " mở rộng ",
+    " kiểm soát ", " tiến tới ", " cấp quyền ", " vượt qua ", " leo thang ", " truy cập ",
+    " cài đặt ", " triển khai ", " tống tiền ", " mã hóa ",
     " is ", " are ", " was ", " were ", " has ", " have ", " been ",
     " released ", " addresses ", " reported ", " targets ", " targeted ",
     " exploited ", " enables ", " allows ", " causes ", " operates ",
@@ -468,29 +471,64 @@ def _evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
 
     val_lower = val.lower()
     score = 0
-    matched_ent = [e for e in entities if len(e) >= 3 and e in val_lower]
-    score += len(matched_ent) * 20
+    matched_ent = [e for e in set(entities) if len(e) >= 2 and e in val_lower]
+    score += len(matched_ent) * 15
 
+    # Prioritize substantive technical actions and attack specifics
     if any(ph in ftype for ph in (
-        "summary", "description", "incident_description", "malware_detection",
-        "campaign", "attack", "attack_campaign", "vulnerability_disclosure",
-        "advisory", "security_event", "security_issue", "vulnerability", "malware_campaign"
+        "attack_technique", "technique", "exploitation", "exploitation_status", "vulnerability",
+        "vulnerability_disclosure"
     )):
+        score += 45
+    elif any(ph in ftype for ph in (
+        "summary", "description", "incident_description", "malware_detection",
+        "campaign", "attack", "attack_campaign", "advisory", "security_event",
+        "security_issue", "malware_campaign", "threat", "impact"
+    )):
+        score += 30
+    elif any(ph in ftype for ph in ("affected_product", "affected_vendor", "product", "vendor", "cve", "identifier")):
+        score -= 50
+
+    # Specificity boost: technical vector & attack mechanism keywords
+    if any(k in val_lower for k in (
+        "lạm dụng", "esc1", "esc8", "chiếm quyền", "rce", "bypass", "leo thang", "tiến tới",
+        "mạo danh", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát"
+    )):
+        score += 30
+
+    # Reward causality and consequence explanations
+    if any(k in val_lower for k in ("từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới", "để xin", "để khiến")):
+        score += 15
+
+    # Substantive sentence boost: combines technical action with consequence/impact
+    has_action = any(k in val_lower for k in (
+        "lạm dụng", "khai thác", "tấn công", "mạo danh", "phishing", "thực thi", "rce", "esc1", "esc8", "lỗ hổng"
+    ))
+    has_impact = any(k in val_lower for k in (
+        "chiếm quyền", "kiểm soát", "mở rộng", "đánh cắp", "từ đó", "dẫn đến", "tiến tới", "truy cập trái phép", "leo thang"
+    ))
+    if has_action and has_impact:
         score += 25
+
+    # Subject clarity bonus (begins with subject or actor)
+    if any(val_lower.startswith(s) for s in ("kẻ tấn công", "tin tặc", "hacker", "nhóm", "apt", "chiến dịch")):
+        score += 15
 
     if any(val_lower.startswith(e) for e in entities):
-        score += 25
+        score += 20
 
     if any(val_lower.startswith(ds) for ds in _DANGLING_STARTS):
         score -= 40
 
     if not matched_ent:
-        score -= 40
+        score -= 20
 
-    if 40 <= len(val) <= 160:
-        score += 15
-    elif len(val) > 220:
-        score -= 10
+    if 60 <= len(val) <= 220:
+        score += 25
+    elif 30 <= len(val) < 60:
+        score += 10
+    elif len(val) > 280:
+        score -= 15
 
     return score
 
@@ -658,25 +696,51 @@ def _derive_quick_summary(
     for cve in cves:
         entities.append(cve.lower())
     for prod in clean_products:
-        if len(prod) >= 4 and prod.lower() not in ("windows", "linux", "cloud", "products"):
-            entities.append(prod.lower())
+        p_low = prod.lower()
+        if len(p_low) >= 4 and p_low not in ("windows", "linux", "cloud", "products"):
+            entities.append(p_low)
+        if "(" in p_low and ")" in p_low:
+            sub = p_low.split("(", 1)[1].split(")", 1)[0].strip()
+            if len(sub) >= 2:
+                entities.append(sub)
+            main_p = p_low.split("(", 1)[0].strip()
+            if len(main_p) >= 4:
+                entities.append(main_p)
     for tgt in targets:
         if len(tgt.strip()) >= 4:
             entities.append(tgt.strip().lower())
 
     scored_facts: list[tuple[int, str]] = []
+    seen_cands: set[str] = set()
+
     for f in facts:
-        val = str(f.get("value", "")).strip()
         ftype = str(f.get("type", "")).lower()
-        score = _evaluate_fact_score(val, ftype, entities)
-        if score > -60:
-            scored_facts.append((score, val))
+        candidates: list[str] = []
+        val = str(f.get("value", "")).strip()
+        if val:
+            candidates.append(val)
+        ev_list = f.get("evidence", [])
+        if isinstance(ev_list, list):
+            for ev in ev_list:
+                ev_str = str(ev).strip()
+                if ev_str and ev_str not in candidates:
+                    candidates.append(ev_str)
+        elif isinstance(ev_list, str) and ev_list.strip():
+            candidates.append(ev_list.strip())
+
+        for cand in candidates:
+            if cand in seen_cands:
+                continue
+            seen_cands.add(cand)
+            score = _evaluate_fact_score(cand, ftype, entities)
+            if score > -60:
+                scored_facts.append((score, cand))
 
     scored_facts.sort(key=lambda item: item[0], reverse=True)
     if scored_facts and scored_facts[0][0] >= 15:
         best_sentence = scored_facts[0][1].rstrip(".")
-        if len(best_sentence) > 180:
-            best_sentence = best_sentence[:177].rsplit(" ", 1)[0] + "..."
+        if len(best_sentence) > 220:
+            best_sentence = best_sentence[:217].rsplit(" ", 1)[0] + "..."
         return f"{best_sentence}."
 
     return _build_fallback_summary(

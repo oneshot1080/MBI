@@ -243,7 +243,38 @@ class PublishMorningDigestUseCase:
         else:
             title = f"Sự cố an ninh {inc_id}"
 
-        summary = "; ".join(fact_texts[:2]) if fact_texts else "Chưa có mô tả chi tiết."
+        # Select highest-value summary sentence: prioritize attack technique, exploit, campaign, evidence
+        best_summary = None
+        best_score = -100
+        for fact in facts:
+            f_type = str(fact.get("type", "")).lower()
+            cands = []
+            v = str(fact.get("value", "")).strip()
+            if v:
+                cands.append(v)
+            evs = fact.get("evidence", [])
+            if isinstance(evs, list):
+                for e in evs:
+                    e_str = str(e).strip()
+                    if e_str and e_str not in cands:
+                        cands.append(e_str)
+            for cand in cands:
+                sc = 0
+                if any(st in f_type for st in ("technique", "exploit", "attack", "campaign", "impact", "threat")):
+                    sc += 40
+                elif any(mt in f_type for mt in ("product", "vendor", "cve")):
+                    sc -= 40
+                if any(k in cand.lower() for k in ("lạm dụng", "chiếm quyền", "esc", "rce", "bypass", "tiến tới", "vá", "khai thác", "tấn công", "mạo danh")):
+                    sc += 30
+                if any(k in cand.lower() for k in ("từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới")):
+                    sc += 15
+                if 40 <= len(cand) <= 220:
+                    sc += 20
+                if sc > best_score and len(cand) >= 20:
+                    best_score = sc
+                    best_summary = cand
+
+        summary = best_summary if best_summary else ("; ".join(fact_texts[:2]) if fact_texts else "Chưa có mô tả chi tiết.")
 
         return DigestIncidentItem(
             incident_id=inc_id,
