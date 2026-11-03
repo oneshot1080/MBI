@@ -193,7 +193,7 @@ def generate_models_toml(
     provider_name: str = "commandcode",
     mode: str = "cli",
     strategy: str = "round_robin",
-    timeout_seconds: float = 120.0,
+    timeout_seconds: float = 300.0,
     sticky: bool = False,
     dynamic_enabled: bool = True,
 ) -> str:

@@ -1,6 +1,6 @@
 # ==============================================================================
-# @title: Cấu hình Danh mục Model Xoay Vòng Động (Dynamic Model Rotation)
-# @description: Tự động sắp xếp theo Giá (Ưu tiên Free) -> Context Window (Ưu tiên 1M+)
+# @title: Cấu hình Danh mục Model Theo Thứ Tự Ưu Tiên (Priority Strategy)
+# @description: Khóa dính model hàng đầu để tối ưu KV Cache, tự động fallback khi lỗi
 # ==============================================================================
 
 [provider]
@@ -8,109 +8,64 @@ name = "commandcode"
 mode = "cli"
 base_url = "https://api.commandcode.ai/provider/v1"
 api_key_env = "COMMAND_CODE_API_KEY"
-timeout_seconds = 120.0
+timeout_seconds = 300.0
 max_retries_per_model = 2
 cooldown_seconds = 300.0
 
 [strategy]
-mode = "round_robin"
-sticky = false
+mode = "priority"
+sticky = true
 
 [dynamic]
-enabled = true
-top_n = 10
-prefer_free = true
+enabled = false
+top_n = 5
+prefer_free = false
 prefer_context_1m = true
 
 # ==============================================================================
-# DANH MỤC MÔ HÌNH THEO THỨ TỰ XOAY VÒNG ĐỘNG (FALLBACK & ROTATION POOL)
+# DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
 # ==============================================================================
 
-# [FREE] Context: 1048K (1M+)
+# [PRIMARY - Ưu tiên số 1] Siêu nhanh, Hybrid-Attention, KV Cache tối ưu
 [[models]]
-id = "reflection/beam:free"
-name = "Beam 1.0"
+id = "deepseek/deepseek-v4.1-flash"
+name = "DeepSeek V4.1 Flash"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
 enabled = true
 
-# [FREE] Context: 1000K (1M+)
+# [FALLBACK 1 - Dự phòng cấp 1] Frontier reasoning, 1M Context
 [[models]]
-id = "inclusionai/ling-3.1-flash-1019:free"
-name = "Ling 3.1 Flash 1019"
+id = "moonshotai/kimi-k3.1-pro"
+name = "Kimi K3.1 Pro (1M)"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
 enabled = true
 
-# [FREE] Context: 256K (Standard)
+# [FALLBACK 2 - Dự phòng cấp 2] GLM-5.3 Flash, 1M Context, tốc độ cao
 [[models]]
-id = "stealth/glyph-cluster:free"
-name = "Glyph Cluster"
+id = "z-ai/glm-5.3-flash"
+name = "GLM 5.3 Flash (1M)"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
 enabled = true
 
-# [FREE] Context: 256K (Standard)
+# [FALLBACK 3 - Dự phòng cấp 3] Qwen 3.8 Flash, chuyên môn an ninh & agentic
 [[models]]
-id = "poolside/laguna-s-2.1-free"
-name = "Laguna S 2.1"
+id = "qwen/qwen3.8-flash"
+name = "Qwen 3.8 Flash"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096
 enabled = true
 
-# [$0.000000] Context: 1050K (1M+)
+# [FALLBACK 4 - Dự phòng cấp 4] Qwen 3.7 Flash
 [[models]]
-id = "gpt-6-astra"
-name = "GPT-6 Astra"
-endpoint = "chat/completions"
-temperature = 0.1
-max_tokens = 4096
-enabled = true
-
-# [$0.000000] Context: 1050K (1M+)
-[[models]]
-id = "gpt-6.1-sol"
-name = "GPT-6.1 Sol"
-endpoint = "chat/completions"
-temperature = 0.1
-max_tokens = 4096
-enabled = true
-
-# [$0.000000] Context: 1050K (1M+)
-[[models]]
-id = "gpt-6.1-terra"
-name = "GPT-6.1 Terra"
-endpoint = "chat/completions"
-temperature = 0.1
-max_tokens = 4096
-enabled = true
-
-# [$0.000000] Context: 1050K (1M+)
-[[models]]
-id = "gpt-6-sol"
-name = "GPT-6 Sol"
-endpoint = "chat/completions"
-temperature = 0.1
-max_tokens = 4096
-enabled = true
-
-# [$0.000000] Context: 1050K (1M+)
-[[models]]
-id = "gpt-6-luna"
-name = "GPT-6 Luna"
-endpoint = "chat/completions"
-temperature = 0.1
-max_tokens = 4096
-enabled = true
-
-# [$0.000000] Context: 1050K (1M+)
-[[models]]
-id = "gpt-5.6-sol"
-name = "GPT-5.6 Sol"
+id = "qwen/qwen3.7-flash"
+name = "Qwen 3.7 Flash"
 endpoint = "chat/completions"
 temperature = 0.1
 max_tokens = 4096

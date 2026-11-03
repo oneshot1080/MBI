@@ -32,7 +32,7 @@ from .prompts import load_and_render_prompt
 logger = logging.getLogger(__name__)
 
 _DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1"
-_DEFAULT_TIMEOUT = 60.0
+_DEFAULT_TIMEOUT = 300.0
 _DEFAULT_COOLDOWN = 300.0
 
 
