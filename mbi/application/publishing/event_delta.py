@@ -120,18 +120,21 @@ class PublishEventDeltaAlertUseCase:
         """Render a single delta update into structured Telegram HTML with table."""
         bullets = "\n".join(f"• {d}" for d in delta.details)
         source_html = f"\n🔗 <a href='{delta.source_link}'>Xem nguồn tin tức</a>" if delta.source_link else ""
-        p_str = delta.priority.upper()[:10]
-        title_str = delta.title[:24]
-        type_str = delta.update_type.upper()[:24]
+        p_str = delta.priority.upper()[:16]
+        inc_str = delta.incident_id[:16]
+        title_str = delta.title[:16]
+        type_str = delta.update_type.upper()[:16]
         table = (
-            "┌───────────────┬────────────────────────────┐\n"
-            "│ THUỘC TÍNH    │ THÔNG TIN CẬP NHẬT         │\n"
-            "├───────────────┼────────────────────────────┤\n"
-            f"│ Mã sự cố      │ {delta.incident_id:<26} │\n"
-            f"│ Mức độ        │ {p_str:<26} │\n"
-            f"│ Sự kiện       │ {title_str:<26} │\n"
-            f"│ Phân loại     │ {type_str:<26} │\n"
-            "└───────────────┴────────────────────────────┘"
+            "<pre>\n"
+            "┌──────────┬────────────────┐\n"
+            "│Thuộc tính│Thông tin mới   │\n"
+            "├──────────┼────────────────┤\n"
+            f"│Mã sự cố  │{inc_str:<16}│\n"
+            f"│Mức độ    │{p_str:<16}│\n"
+            f"│Sự kiện   │{title_str:<16}│\n"
+            f"│Phân loại │{type_str:<16}│\n"
+            "└──────────┴────────────────┘\n"
+            "</pre>"
         )
 
         return (

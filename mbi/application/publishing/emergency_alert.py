@@ -123,18 +123,21 @@ class PublishEmergencyAlertUseCase:
     def render_html(self, alert: EmergencyAlert) -> str:
         """Render high-visibility Flash Alert into structured Telegram HTML with table."""
         source_html = f"\n🔗 <a href='{alert.source_link}'>Xem nguồn tin tức ban đầu</a>" if alert.source_link else ""
-        p_str = alert.priority.upper()[:10]
-        title_str = alert.title[:24]
-        target_str = alert.targets[:24]
+        p_str = alert.priority.upper()[:16]
+        inc_str = alert.incident_id[:16]
+        title_str = alert.title[:16]
+        target_str = alert.targets[:16]
         table = (
-            "┌───────────────┬────────────────────────────┐\n"
-            "│ THUỘC TÍNH    │ THÔNG TIN CHI TIẾT         │\n"
-            "├───────────────┼────────────────────────────┤\n"
-            f"│ Mã sự cố      │ {alert.incident_id:<26} │\n"
-            f"│ Mức độ        │ {p_str:<26} │\n"
-            f"│ Sự kiện       │ {title_str:<26} │\n"
-            f"│ Mục tiêu      │ {target_str:<26} │\n"
-            "└───────────────┴────────────────────────────┘"
+            "<pre>\n"
+            "┌──────────┬────────────────┐\n"
+            "│Thuộc tính│Thông tin       │\n"
+            "├──────────┼────────────────┤\n"
+            f"│Mã sự cố  │{inc_str:<16}│\n"
+            f"│Mức độ    │{p_str:<16}│\n"
+            f"│Sự kiện   │{title_str:<16}│\n"
+            f"│Mục tiêu  │{target_str:<16}│\n"
+            "└──────────┴────────────────┘\n"
+            "</pre>"
         )
 
         return (

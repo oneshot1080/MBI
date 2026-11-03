@@ -295,34 +295,69 @@ class PublishMorningDigestUseCase:
         )
 
     @staticmethod
-    def _format_ascii_table(items: Sequence[DigestIncidentItem], title_col: str) -> str:
+    def _format_ascii_table(items: Sequence[DigestIncidentItem], title_col: str, max_rows: int = 8) -> str:
         if not items:
             return "  (Không ghi nhận sự cố trong khung giờ này)"
-        lines = ["┌───┬────────────────────────┬──────────┬───────┐"]
-        lines.append(f"│STT│ {title_col:<22} │ Mức độ   │ Nguồn │")
-        lines.append("├───┼────────────────────────┼──────────┼───────┤")
-        for idx, it in enumerate(items, 1):
-            name = it.title[:22]
-            p_str = it.priority.upper()[:8]
-            s_count = str(it.source_count)[:5]
-            lines.append(f"│{idx:>2} │ {name:<22} │ {p_str:<8} │ {s_count:>5} │")
-        lines.append("└───┴────────────────────────┴──────────┴───────┘")
+        hdr_title = "Lỗ hổng / CVE" if "lỗ" in title_col.lower() else "Mã độc / APT"
+        lines = ["┌──┬───────────────┬────┬──┐"]
+        lines.append(f"│# │{hdr_title:<15}│Mức │Ng│")
+        lines.append("├──┼───────────────┼────┼──┤")
+        for idx, it in enumerate(items[:max_rows], 1):
+            if it.cves:
+                name = it.cves[0][:15]
+            elif it.malware:
+                name = it.malware[0][:15]
+            elif it.actors:
+                name = it.actors[0][:15]
+            else:
+                name = it.title
+                for prefix in ("Mã độc ", "Chiến dịch APT ", "Chiến dịch ", "Lỗ hổng bảo mật ", "Lỗ hổng "):
+                    if name.startswith(prefix):
+                        name = name[len(prefix):]
+                        break
+                name = name[:15]
+            p_str = it.priority.upper()
+            if p_str == "CRITICAL":
+                p_str = "CRIT"
+            elif p_str == "MEDIUM":
+                p_str = "MED "
+            else:
+                p_str = p_str[:4]
+            s_count = str(it.source_count)[:2]
+            lines.append(f"│{idx:>2}│{name:<15}│{p_str:<4}│{s_count:>2}│")
+        if len(items) > max_rows:
+            remain = len(items) - max_rows
+            rem_label = f"+{remain} mục khác"
+            lines.append(f"│..│{rem_label:<15}│... │..│")
+        lines.append("└──┴───────────────┴────┴──┘")
         return "\n".join(lines)
 
     @staticmethod
-    def _format_details_list(items: Sequence[DigestIncidentItem], is_vuln: bool = True) -> str:
+    def _format_details_list(items: Sequence[DigestIncidentItem], is_vuln: bool = True, max_chars: int = 2200) -> str:
         lines = []
+        curr_len = 0
+        included = 0
         for idx, it in enumerate(items, 1):
-            lines.append(f"<b>{idx}. {it.title}</b> (<code>{it.incident_id}</code>)")
+            block = [f"<b>{idx}. {it.title}</b> (<code>{it.incident_id}</code>)"]
             if is_vuln:
                 cve_str = ", ".join(it.cves) if it.cves else "Chưa gắn CVE"
                 prod_str = ", ".join(it.affected_products[:2]) if it.affected_products else "Chưa xác định"
-                lines.append(f"   • <b>CVE:</b> {cve_str} | <b>Sản phẩm:</b> {prod_str}")
+                block.append(f"   • <b>CVE:</b> {cve_str} | <b>Sản phẩm:</b> {prod_str}")
             else:
                 act_str = ", ".join(it.actors) if it.actors else "Chưa rõ nhóm"
-                lines.append(f"   • <b>Tác nhân:</b> {act_str}")
-            lines.append(f"   • <b>Tóm tắt:</b> {it.summary[:150]}")
-            lines.append("")
+                block.append(f"   • <b>Tác nhân:</b> {act_str}")
+            block.append(f"   • <b>Tóm tắt:</b> {it.summary[:130]}")
+            block.append("")
+            block_text = "\n".join(block)
+            if curr_len + len(block_text) > max_chars:
+                break
+            lines.append(block_text)
+            curr_len += len(block_text)
+            included += 1
+
+        if included < len(items):
+            remain = len(items) - included
+            lines.append(f"<i>... và {remain} sự cố khác (chi tiết đầy đủ trong file Markdown đính kèm bên dưới).</i>")
         return "\n".join(lines).strip()
 
     def render_telegram_html(self, report: MorningDigestReport) -> list[str]:
@@ -338,19 +373,19 @@ class PublishMorningDigestUseCase:
         )
 
         t1 = self._format_ascii_table(report.vulnerabilities, "Lỗ hổng / CVE")
-        d1 = self._format_details_list(report.vulnerabilities, is_vuln=True)
+        d1 = self._format_details_list(report.vulnerabilities, is_vuln=True, max_chars=2200)
         sec1 = (
             f"🛡 <b>BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT ({len(report.vulnerabilities)})</b>\n"
-            f"{t1}\n\n"
+            f"<pre>\n{t1}\n</pre>\n\n"
         )
         if d1:
-            sec1 += f"<blockquote expandable>\n<b>Chi tiết lỗ hổng:</b>\n\n{d1}</blockquote>\n\n"
+            sec1 += f"<blockquote expandable>\n<b>Chi tiết lỗ hổng hàng đầu:</b>\n\n{d1}</blockquote>\n\n"
 
         t2 = self._format_ascii_table(report.campaigns, "Mã độc / Tác nhân")
-        d2 = self._format_details_list(report.campaigns, is_vuln=False)
+        d2 = self._format_details_list(report.campaigns, is_vuln=False, max_chars=2200)
         sec2 = (
             f"👾 <b>BẢNG 2: MÃ ĐỘC & CHIẾN DỊCH TẤN CÔNG ({len(report.campaigns)})</b>\n"
-            f"{t2}\n\n"
+            f"<pre>\n{t2}\n</pre>\n\n"
         )
         if d2:
             sec2 += f"<blockquote expandable>\n<b>Chi tiết mã độc & chiến dịch:</b>\n\n{d2}</blockquote>\n\n"
