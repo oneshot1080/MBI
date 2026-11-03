@@ -386,8 +386,9 @@ async def test_run_digest_dispatch_incident_alerts() -> None:
 
     # Assert both alerts were dispatched
     assert len(notifier_mock.sent_htmls) == 2
-    assert "[FLASH ALERT]" in notifier_mock.sent_htmls[0]
-    assert "CẬP NHẬT TIẾN TRÌNH SỰ CỐ" in notifier_mock.sent_htmls[1]
+    assert "Ghi nhận sự kiện mới" in notifier_mock.sent_htmls[0]
+    assert "Loại sự kiện:</b> Lỗ hổng" in notifier_mock.sent_htmls[0]
+    assert "Cập nhật:" in notifier_mock.sent_htmls[1]
 
 
 @pytest.mark.asyncio

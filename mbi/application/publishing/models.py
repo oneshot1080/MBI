@@ -50,6 +50,22 @@ class IncidentDelta:
 
 
 @dataclass(frozen=True, slots=True)
+class RealtimeIncidentAlert:
+    incident_id: str
+    is_new: bool
+    category: str
+    vuln_cve: str = "Chưa rõ"
+    vuln_type: str = "Chưa rõ"
+    cvss: str = "Chưa rõ"
+    malware: str = "Chưa rõ"
+    threat_actor: str = "Chưa rõ"
+    targets: str = "Chưa rõ"
+    summary: str = ""
+    source_link: str | None = None
+    observed_at: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class EmergencyAlert:
     incident_id: str
     title: str
@@ -68,4 +84,5 @@ __all__ = [
     "MorningDigestReport",
     "IncidentDelta",
     "EmergencyAlert",
+    "RealtimeIncidentAlert",
 ]

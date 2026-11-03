@@ -903,8 +903,7 @@ def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
 def cmd_test_alert(args: argparse.Namespace) -> None:
     import asyncio
     import aiohttp
-    from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
-    from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
     from mbi.adapters.publishing.telegram import create_telegram_notifier
 
     db_path = get_profile_db_path(args.profile)
@@ -920,31 +919,26 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
     source_url = sources[0].get("canonical_url") if sources else None
     title = identities[0] if identities else f"Sự cố {args.incident_id}"
 
-    if args.type == "emergency":
-        use_case = PublishEmergencyAlertUseCase()
-        alert = use_case.evaluate(
+    use_case = PublishRealtimeIncidentAlertUseCase()
+
+    if args.type in ("new", "emergency"):
+        alert = use_case.evaluate_new_incident(
             incident_id=args.incident_id,
-            title=title,
-            priority="critical",
             facts=facts,
             identities=identities,
             source_link=source_url,
+            title=title,
         )
-        if not alert:
-            output_result({"status": "warning", "message": f"Incident {args.incident_id} does not meet emergency criteria"}, as_json=args.json)
-            return
-
         html_text = use_case.render_html(alert)
         if not args.execute:
             output_result({
                 "mode": "DRY_RUN (pass --execute to send via Telegram)",
-                "alert_type": "emergency_flash_alert",
+                "alert_type": "new_incident_alert",
                 "incident_id": args.incident_id,
-                "reason": alert.reason,
-                "reason_display": alert.reason_display,
-                "title": alert.title,
+                "category": alert.category,
+                "summary": alert.summary,
                 "html_preview": html_text,
-            }, as_json=args.json, title="EMERGENCY FLASH ALERT PREVIEW (DRY-RUN)")
+            }, as_json=args.json, title="NEW INCIDENT ALERT PREVIEW (DRY-RUN)")
             return
 
         async def _send():
@@ -957,48 +951,41 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
         asyncio.run(_send())
         output_result({
             "status": "success",
-            "action": "emergency_alert_published",
+            "action": "new_incident_alert_published",
             "incident_id": args.incident_id,
-            "reason": alert.reason,
-        }, as_json=args.json, title="EMERGENCY FLASH ALERT PUBLISHED")
+            "category": alert.category,
+        }, as_json=args.json, title="NEW INCIDENT ALERT PUBLISHED")
 
-    elif args.type == "delta":
-        use_case = PublishEventDeltaAlertUseCase()
+    elif args.type in ("update", "delta"):
         prev_facts = facts[1:] if len(facts) > 1 else []
-        deltas = use_case.detect_deltas(
+        new_facts = facts[:1] if facts else []
+        alert = use_case.evaluate_update(
             incident_id=args.incident_id,
-            title=title,
-            priority="high",
             previous_facts=prev_facts,
-            new_facts=facts,
+            new_facts=new_facts,
+            identities=identities,
             source_link=source_url,
+            title=title,
         )
-        if not deltas:
-            from mbi.application.publishing.models import IncidentDelta
-            deltas = [
-                IncidentDelta(
-                    incident_id=args.incident_id,
-                    title=title,
-                    priority="high",
-                    update_type="patch",
-                    headline="🛡️ CẬP NHẬT BẢN VÁ TỪ NHÀ CUNG CẤP",
-                    details=("Nhà cung cấp đã phát hành bản vá chính thức.",),
-                    source_link=source_url,
-                    observed_at=datetime.now().isoformat(),
-                )
-            ]
+        if not alert:
+            from mbi.application.publishing.realtime_alert import RealtimeIncidentAlert
+            alert = RealtimeIncidentAlert(
+                incident_id=args.incident_id,
+                is_new=False,
+                category="update",
+                summary="Cập nhật bản vá chính thức và các biện pháp giảm thiểu từ nhà cung cấp.",
+                source_link=source_url,
+            )
 
-        html_text = use_case.render_html(deltas[0])
+        html_text = use_case.render_html(alert)
         if not args.execute:
             output_result({
                 "mode": "DRY_RUN (pass --execute to send via Telegram)",
-                "alert_type": "event_delta_update",
+                "alert_type": "incident_update_alert",
                 "incident_id": args.incident_id,
-                "update_type": deltas[0].update_type,
-                "headline": deltas[0].headline,
-                "details": list(deltas[0].details),
+                "summary": alert.summary,
                 "html_preview": html_text,
-            }, as_json=args.json, title="EVENT DELTA UPDATE PREVIEW (DRY-RUN)")
+            }, as_json=args.json, title="INCIDENT UPDATE ALERT PREVIEW (DRY-RUN)")
             return
 
         async def _send():
@@ -1006,15 +993,15 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with aiohttp.ClientSession(timeout=timeout) as http:
                 notifier = create_telegram_notifier(cfg, http=http)
-                await use_case.execute(deltas[0], notifier)
+                await use_case.execute(alert, notifier)
 
         asyncio.run(_send())
         output_result({
             "status": "success",
-            "action": "event_delta_published",
+            "action": "incident_update_published",
             "incident_id": args.incident_id,
-            "update_type": deltas[0].update_type,
-        }, as_json=args.json, title="EVENT DELTA PUBLISHED")
+            "summary": alert.summary,
+        }, as_json=args.json, title="INCIDENT UPDATE PUBLISHED")
 
 def main(argv: list[str] | None = None) -> int:
     base_parser = argparse.ArgumentParser(add_help=False)
@@ -1087,7 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 10. Test Alert
     alert_p = subparsers.add_parser("test-alert", parents=[base_parser], help="Test Emergency Flash Alert or Event Delta Update for an incident")
-    alert_p.add_argument("--type", choices=["emergency", "delta"], default="emergency", help="Alert type (emergency or delta)")
+    alert_p.add_argument("--type", choices=["new", "update", "emergency", "delta"], default="new", help="Alert type (new incident alert or update)")
     alert_p.add_argument("--incident-id", "-i", required=True, help="Incident ID to test")
     alert_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
 

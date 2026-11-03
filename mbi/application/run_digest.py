@@ -663,12 +663,10 @@ class RunDigest:
             return
 
         from mbi.adapters.publishing.telegram import TelegramNotifierAdapter
-        from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
-        from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
+        from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
         notifier = TelegramNotifierAdapter(publisher)
-        emergency_uc = PublishEmergencyAlertUseCase()
-        delta_uc = PublishEventDeltaAlertUseCase()
+        realtime_uc = PublishRealtimeIncidentAlertUseCase()
 
         for plan in plans:
             try:
@@ -678,56 +676,65 @@ class RunDigest:
                     if incident is None:
                         continue
 
-                    # 1. Emergency Flash Alert: Critical severity or Vietnam targeting
+                    # 1. New Confirmed Incident -> Immediately broadcast structured alert
                     if sub.decision.kind == "new_incident":
                         title = (sub.observation.canonical_summary or "").strip()
-                        if not title:
-                            title = f"Sự cố an ninh {incident.incident_id}"
-                        priority = sub.observation.features.priority or "high"
-                        alert = emergency_uc.evaluate(
+                        facts_dict = [
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                            for f in incident.current_facts
+                        ]
+                        identities = list(incident.identity_keys)
+                        features_list = []
+                        if hasattr(sub.observation, "features") and sub.observation.features:
+                            feat = sub.observation.features
+                            features_list.append({
+                                "priority": getattr(feat, "priority", None),
+                                "rules_matched": getattr(feat, "rules_matched", ()),
+                            })
+                        alert = realtime_uc.evaluate_new_incident(
                             incident_id=incident.incident_id,
-                            title=title,
-                            priority=priority,
-                            facts=list(incident.current_facts),
-                            identities=list(incident.identity_keys),
+                            facts=facts_dict,
+                            identities=identities,
                             source_link=sub.observation.canonical_url,
+                            title=title,
+                            features_list=features_list,
                         )
-                        if alert is not None:
-                            await emergency_uc.execute(alert, notifier)
-                            logger.info(
-                                "[alerts] Published Emergency Flash Alert for %s (%s)",
-                                incident.incident_id,
-                                alert.reason_display,
-                            )
+                        await realtime_uc.execute(alert, notifier)
+                        logger.info(
+                            "[alerts] Published Realtime Alert for new incident %s (%s)",
+                            incident.incident_id,
+                            alert.category,
+                        )
 
-                    # 2. Event Delta Alert: Vendor patches, new attack vector/PoC, product scope
+                    # 2. Existing Incident Updated -> Broadcast concise update ("Cập nhật: <summary>")
                     elif sub.decision.kind in ("material_update", "authoritative_confirmation"):
                         title = (sub.observation.canonical_summary or "").strip()
-                        if not title:
-                            title = f"Sự cố an ninh {incident.incident_id}"
-                        priority = sub.observation.features.priority or "high"
                         new_facts = list(sub.revision.material_facts) if sub.revision else list(sub.decision.material_facts)
                         if not new_facts:
                             new_facts = list(incident.current_facts)
-                        new_fact_vals = {str(getattr(nf, "value", "")).strip().lower() for nf in new_facts}
-                        prev_facts = [
-                            f for f in incident.current_facts
-                            if str(getattr(f, "value", "")).strip().lower() not in new_fact_vals
+                        new_facts_dict = [
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                            for f in new_facts
                         ]
-                        deltas = delta_uc.detect_deltas(
+                        prev_facts_dict = [
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                            for f in incident.current_facts
+                            if f not in new_facts
+                        ]
+                        identities = list(incident.identity_keys)
+                        alert = realtime_uc.evaluate_update(
                             incident_id=incident.incident_id,
-                            title=title,
-                            priority=priority,
-                            previous_facts=prev_facts,
-                            new_facts=new_facts,
+                            previous_facts=prev_facts_dict,
+                            new_facts=new_facts_dict,
+                            identities=identities,
                             source_link=sub.observation.canonical_url,
+                            title=title,
                         )
-                        for delta in deltas:
-                            await delta_uc.execute(delta, notifier)
+                        if alert is not None:
+                            await realtime_uc.execute(alert, notifier)
                             logger.info(
-                                "[alerts] Published Event Delta Alert for %s: %s",
+                                "[alerts] Published Realtime Update Alert for %s",
                                 incident.incident_id,
-                                delta.headline,
                             )
             except Exception as alert_err:
                 logger.warning(
