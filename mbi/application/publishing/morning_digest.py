@@ -310,7 +310,7 @@ class PublishMorningDigestUseCase:
         d1 = self._format_details_list(report.vulnerabilities, is_vuln=True)
         sec1 = (
             f"🛡 <b>BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT ({len(report.vulnerabilities)})</b>\n"
-            f"<pre>\n{t1}\n</pre>\n"
+            f"{t1}\n\n"
         )
         if d1:
             sec1 += f"<blockquote expandable>\n<b>Chi tiết lỗ hổng:</b>\n\n{d1}</blockquote>\n\n"
@@ -319,7 +319,7 @@ class PublishMorningDigestUseCase:
         d2 = self._format_details_list(report.campaigns, is_vuln=False)
         sec2 = (
             f"👾 <b>BẢNG 2: MÃ ĐỘC & CHIẾN DỊCH TẤN CÔNG ({len(report.campaigns)})</b>\n"
-            f"<pre>\n{t2}\n</pre>\n"
+            f"{t2}\n\n"
         )
         if d2:
             sec2 += f"<blockquote expandable>\n<b>Chi tiết mã độc & chiến dịch:</b>\n\n{d2}</blockquote>\n\n"

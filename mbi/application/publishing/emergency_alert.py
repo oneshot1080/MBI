@@ -142,7 +142,7 @@ class PublishEmergencyAlertUseCase:
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"<b>{alert.reason_display}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"<pre>\n{table}\n</pre>\n"
+            f"{table}\n\n"
             f"🔍 <b>Tình tiết / Dấu hiệu:</b> {alert.indicators}\n\n"
             f"👉 <b>HÀNH ĐỘNG KHẨN CẤP:</b>\n"
             f"<blockquote expandable>{alert.action_required}</blockquote>\n"

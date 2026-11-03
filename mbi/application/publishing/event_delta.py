@@ -139,7 +139,7 @@ class PublishEventDeltaAlertUseCase:
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"<b>{delta.headline}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"<pre>\n{table}\n</pre>\n"
+            f"{table}\n\n"
             f"📌 <b>NỘI DUNG CHI TIẾT:</b>\n"
             f"<blockquote expandable>{bullets}</blockquote>\n"
             f"{source_html}\n"
