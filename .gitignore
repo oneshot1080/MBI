@@ -105,3 +105,26 @@ config/profiles/.staging/
 scratch/
 scratchpad/
 rules_dump.txt
+
+# ==============================================================================
+# Operational Data Tracking (Preserving DBs & Sessions, Excluding Backups/Runs/Locks)
+# ==============================================================================
+!data/
+!data/**
+**/backups/
+**/backups/**
+*.bak*
+**/.runs/
+**/.runs/**
+**/runs/
+**/runs/**
+data/**/locks/*
+!data/**/locks/.gitkeep
+data/**/work/*
+!data/**/work/.gitkeep
+data/**/.console.lock
+data/**/*.lock
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.session-journal
