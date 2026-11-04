@@ -437,6 +437,83 @@ export interface ConfigFileInfo {
   summary: string;
 }
 
+export interface OpsHealthData {
+  status: 'ok' | 'degraded';
+  profile: string;
+  timestamp: string;
+  database: {
+    path: string;
+    exists: boolean;
+    size_bytes?: number;
+    size_mb?: number;
+    journal_mode?: string;
+    table_counts?: Record<string, number>;
+    error?: string;
+  };
+  pipeline: {
+    max_observed_message_id?: number;
+    last_processed_message_id?: number;
+    checkpoint_updated_at?: string | null;
+    lag_messages?: number;
+    is_up_to_date?: boolean;
+  };
+  tools: {
+    agy: boolean;
+    codex: boolean;
+    opencode: boolean;
+  };
+}
+
+export interface OpsObservationItem {
+  message_id: number;
+  incident_id: string | null;
+  decision: string;
+  reason_codes: string[];
+  summary: string;
+}
+
+export interface OpsDuplicateCluster {
+  type: 'cve_overlap' | 'semantic_similarity';
+  cve?: string | null;
+  canonical_id: string;
+  merge_ids: string[];
+  canonical_identities: string[];
+  merge_identities: string[][];
+  score: number;
+  reason: string;
+}
+
+export interface OpsEligibleMergePlan {
+  canonical: string;
+  merges: string[];
+  cves: string[];
+  identities: string[];
+  member_count: number;
+}
+
+export interface OpsDuplicateScanResult {
+  status: string;
+  profile: string;
+  scanned_incidents: number;
+  duplicate_clusters_count: number;
+  clusters: OpsDuplicateCluster[];
+  eligible_merge_plans: OpsEligibleMergePlan[];
+}
+
+export interface OpsDryRunPreview {
+  mode?: string;
+  status?: string;
+  profile?: string;
+  canonical_id?: string;
+  merge_ids?: string[];
+  canonical_identities?: string[];
+  merge_identities?: Record<string, string[]>;
+  reason?: string;
+  backup_created?: string;
+  details?: any;
+  [key: string]: any;
+}
+
 export interface DocItem {
   id: string;
   path: string;

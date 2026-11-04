@@ -20,6 +20,10 @@ import {
   RulesData,
   ScrapedArticle,
   TelemetryData,
+  OpsHealthData,
+  OpsObservationItem,
+  OpsDuplicateScanResult,
+  OpsDryRunPreview,
   requireProfileId,
 } from './types';
 
@@ -394,6 +398,97 @@ export const api = {
     return fetchJson<any>(`${API_BASE}/profiles/${pid}/incidents/merge`, {
       method: 'POST',
       body: JSON.stringify({ canonical_id: canonicalId, merge_ids: mergeIds }),
+    });
+  },
+
+  // Agent Ops Administration
+  async getOpsHealth(profileId: string): Promise<OpsHealthData> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<OpsHealthData>(`${API_BASE}/profiles/${pid}/ops/health`);
+  },
+
+  async getOpsObservations(profileId: string, params?: { decision?: string; messageId?: number; limit?: number }): Promise<{ status: string; count: number; observations: OpsObservationItem[] }> {
+    const pid = requireProfileId(profileId);
+    const sp = new URLSearchParams();
+    if (params?.decision) sp.append('decision', params.decision);
+    if (params?.messageId) sp.append('message_id', params.messageId.toString());
+    if (params?.limit) sp.append('limit', params.limit.toString());
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/observations?${sp.toString()}`);
+  },
+
+  async scanOpsDuplicates(profileId: string, hours = 0, threshold = 0.72): Promise<OpsDuplicateScanResult> {
+    const pid = requireProfileId(profileId);
+    const sp = new URLSearchParams({ hours: hours.toString(), threshold: threshold.toString() });
+    return fetchJson<OpsDuplicateScanResult>(`${API_BASE}/profiles/${pid}/ops/duplicates?${sp.toString()}`);
+  },
+
+  async mergeOpsIncidents(profileId: string, payload: { canonical_id: string; merge_ids: string[]; reason?: string; execute?: boolean }): Promise<OpsDryRunPreview> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<OpsDryRunPreview>(`${API_BASE}/profiles/${pid}/ops/merge`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async batchMergeOpsDuplicates(profileId: string, payload: { hours?: number; threshold?: number; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/batch-merge-duplicates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cleanOpsRoundup(profileId: string, payload: { incident_id: string; message_id?: number; reason?: string; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/clean-roundup`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getOpsUncertain(profileId: string, hours = 0, limit = 20): Promise<{ status: string; count: number; candidates: any[] }> {
+    const pid = requireProfileId(profileId);
+    const sp = new URLSearchParams({ hours: hours.toString(), limit: limit.toString() });
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/uncertain?${sp.toString()}`);
+  },
+
+  async promoteOpsObservation(profileId: string, payload: { message_id: number; incident_id?: string; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/promote`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async resetOpsCheckpoint(profileId: string, payload: { to?: string | number; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/reset-checkpoint`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async vacuumOpsDatabase(profileId: string, execute = false): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/vacuum`, {
+      method: 'POST',
+      body: JSON.stringify({ execute }),
+    });
+  },
+
+  async publishOpsMorningDigest(profileId: string, payload: { hours?: number; days?: number; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/morning-digest`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async testOpsAlert(profileId: string, payload: { incident_id: string; type?: string; reply_to?: number; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/test-alert`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 

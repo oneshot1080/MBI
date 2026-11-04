@@ -16,6 +16,20 @@ from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from mbi.runtime.session_realtime import SessionRealtimeManager
+from mbi_api.routes.agent_ops import (
+    batch_merge_ops_duplicates,
+    clean_ops_roundup,
+    get_ops_health,
+    list_ops_observations,
+    merge_ops_incidents,
+    promote_ops_observation,
+    publish_ops_morning_digest,
+    reset_ops_checkpoint,
+    review_ops_uncertain,
+    scan_ops_duplicates,
+    test_ops_alert,
+    vacuum_ops_database,
+)
 from mbi_api.routes.config import (
     get_config_file,
     get_profile_config,
@@ -237,6 +251,19 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations/run", run_profile_operation, methods=["POST"]),
+    # Admin Agent Ops
+    Route("/api/profiles/{profile_id}/ops/health", get_ops_health, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/ops/observations", list_ops_observations, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/ops/duplicates", scan_ops_duplicates, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/ops/merge", merge_ops_incidents, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/batch-merge-duplicates", batch_merge_ops_duplicates, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/clean-roundup", clean_ops_roundup, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/uncertain", review_ops_uncertain, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/ops/promote", promote_ops_observation, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/reset-checkpoint", reset_ops_checkpoint, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/vacuum", vacuum_ops_database, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/morning-digest", publish_ops_morning_digest, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/test-alert", test_ops_alert, methods=["POST"]),
     # Legacy / convenience endpoints for rules
     Route("/api/rules/{profile_id}", get_rules_data, methods=["GET"]),
     Route("/api/rules/{profile_id}/raw", get_raw_rules, methods=["GET"]),
