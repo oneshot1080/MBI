@@ -12,7 +12,7 @@ import shutil
 import signal
 import sys
 from pathlib import Path
-from typing import Any, Callable, Protocol, cast, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 
 from jsonschema import ValidationError, validate
 
@@ -42,6 +42,7 @@ Quy tắc biên tập:
 6. Điều kiện khai thác (conditions_list) nêu rõ phiên bản, cấu hình hoặc quyền hạn cần thiết.
 7. `affected_versions` và `fixed_versions` phải nhóm theo sản phẩm. Không suy đoán phiên bản vá lỗi khi nguồn không nêu.
 8. `summary` bắt buộc đúng khuôn: "Khai thác lỗ hổng thành công, tin tặc [không cần xác thực] có thể [hậu quả kỹ thuật] trên hệ thống nạn nhân." Chỉ dùng "không cần xác thực" khi nguồn xác nhận.
+9. Không viết khuyến nghị bên ngoài phần khuyến nghị, phần phân tích chỉ tập trung phân tích kĩ thuật và hành vi.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
 {
