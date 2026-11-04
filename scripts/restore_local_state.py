@@ -1,9 +1,12 @@
 """Restore one Windows profile offline, retaining a verified backup of its current state."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import sqlite3
+import sys
 import tempfile
 import tomllib
 import uuid
@@ -12,11 +15,15 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from mbi.adapters.state.local_backup import backup_database, restore_database
-from mbi.adapters.state.sqlite_schema import SCHEMA_VERSION
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from mbi.adapters.state.local_backup import backup_database, restore_database  # noqa: E402
+from mbi.adapters.state.sqlite_schema import SCHEMA_VERSION  # noqa: E402
 
 
-def restore_local_state(root: Path, profile_id: str, backup: Path):
+def restore_local_state(root: Path, profile_id: str, backup: Path) -> dict[str, str]:
     root = root.resolve()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", profile_id):
         raise ValueError("invalid profile id")
@@ -71,7 +78,7 @@ def restore_local_state(root: Path, profile_id: str, backup: Path):
         ) from error
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--backup", required=True, type=Path)

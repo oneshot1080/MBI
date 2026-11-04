@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,7 +66,7 @@ def _service_state(profile: str, skip_systemd: bool) -> str:
     return completed.stdout.strip() or "unknown"
 
 
-def _latest_run(database: Path) -> tuple[dict, str | None] | None:
+def _latest_run(database: Path) -> tuple[dict[str, Any], str | None] | None:
     with sqlite3.connect(database) as connection:
         row = connection.execute(
             "SELECT payload_json, updated_at FROM runs ORDER BY updated_at DESC LIMIT 1"

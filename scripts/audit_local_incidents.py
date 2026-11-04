@@ -1,5 +1,7 @@
 """Read-only local snapshot audit. Output contains counts, never source text."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import sqlite3
@@ -7,9 +9,10 @@ import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 
-def audit_database(database: Path) -> dict:
+def audit_database(database: Path) -> dict[str, Any]:
     if not database.is_file():
         raise ValueError("database does not exist")
     with tempfile.TemporaryDirectory() as temporary:
@@ -31,7 +34,7 @@ def audit_database(database: Path) -> dict:
                     "shadow_missing": 0,
                     "shadow_disagreements": 0,
                 }
-                decisions = {}
+                decisions: dict[str, int] = {}
                 for _, decision, raw_features, raw_audit in rows:
                     decisions[decision] = decisions.get(decision, 0) + 1
                     try:
@@ -90,7 +93,7 @@ def audit_database(database: Path) -> dict:
     }
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)

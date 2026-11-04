@@ -9,7 +9,6 @@ merges, purge false-positive roundup reports, and manage checkpoints.
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 import json
 import os
 import re
@@ -18,9 +17,10 @@ import sqlite3
 import sys
 import tomllib
 import urllib.request
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # Ensure stdout handles UTF-8 on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -32,8 +32,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mbi.adapters.analysis.semantic_matcher import TFIDFVectorEncoder, cosine_similarity
-from mbi.adapters.state.incident_management import get_incident_detail, merge_incidents, scan_uncertain_observations, promote_observation
+from mbi.adapters.analysis.semantic_matcher import (  # noqa: E402
+    TFIDFVectorEncoder,
+    cosine_similarity,
+)
+from mbi.adapters.state.incident_management import (  # noqa: E402
+    get_incident_detail,
+    merge_incidents,
+    promote_observation,
+    scan_uncertain_observations,
+)
 
 _CVE_PATTERN = re.compile(r"CVE-\d{4}-\d+", re.IGNORECASE)
 
@@ -290,14 +298,48 @@ def cmd_inspect(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 3. Scan Duplicates Command
 # ---------------------------------------------------------------------------
-def compute_eligible_merge_plans(
-    db_path: Path,
-    hours: int = 0,
-    threshold: float = 0.72,
-) -> list[dict[str, Any]]:
+def _update_incident_semantic_vector(
+    db_path: Path, incident_id: str, encoder: TFIDFVectorEncoder | None = None
+) -> None:
+    if encoder is None:
+        encoder = TFIDFVectorEncoder()
     conn = sqlite3.connect(db_path)
-    c = conn.cursor()
+    try:
+        c = conn.cursor()
+        row = c.execute(
+            "SELECT identity_json, current_facts_json FROM incidents WHERE incident_id = ?",
+            (incident_id,),
+        ).fetchone()
+        if not row:
+            return
+        idents = json.loads(row[0]) if row[0] else []
+        facts = json.loads(row[1]) if row[1] else []
+        full_text = " ".join(
+            [str(x) for x in idents]
+            + [str(f.get("value", "")) for f in facts if isinstance(f, dict)]
+        )
+        vec = encoder.encode(full_text)
+        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        c.execute(
+            """
+            INSERT INTO incident_semantic_vectors(incident_id, text_content, vector_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(incident_id) DO UPDATE SET
+                text_content = excluded.text_content,
+                vector_json = excluded.vector_json,
+                updated_at = excluded.updated_at
+            """,
+            (incident_id, full_text[:1000], json.dumps(vec), now_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
+
+def _load_incidents_meta(
+    conn: sqlite3.Connection, hours: int = 0
+) -> dict[str, dict[str, Any]]:
+    c = conn.cursor()
     query = """
         SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
                COUNT(o.message_id) as obs_count
@@ -312,14 +354,15 @@ def compute_eligible_merge_plans(
     query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
 
     rows = c.execute(query, params).fetchall()
-
     incidents_meta: dict[str, dict[str, Any]] = {}
     for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
         idents = json.loads(id_json) if id_json else []
         facts = json.loads(facts_json) if facts_json else []
-        full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
+        full_text = " ".join(
+            [str(x) for x in idents]
+            + [str(f.get("value", "")) for f in facts if isinstance(f, dict)]
+        )
         cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
-
         incidents_meta[inc_id] = {
             "incident_id": inc_id,
             "first_seen": first_seen,
@@ -329,22 +372,13 @@ def compute_eligible_merge_plans(
             "obs_count": obs_count,
             "text": full_text,
         }
+    return incidents_meta
 
-    parent = {inc_id: inc_id for inc_id in incidents_meta}
 
-    def find(i: str) -> str:
-        if parent[i] == i:
-            return i
-        parent[i] = find(parent[i])
-        return parent[i]
-
-    def union(i: str, j: str) -> None:
-        root_i = find(i)
-        root_j = find(j)
-        if root_i != root_j:
-            parent[root_i] = root_j
-
-    # 1. Cluster by exact CVE overlap (Anti-Roundup Guard: max 4 CVEs)
+def _cluster_by_cve(
+    incidents_meta: dict[str, dict[str, Any]],
+    union_fn: Callable[[str, str], None],
+) -> None:
     cve_to_ids: dict[str, set[str]] = defaultdict(set)
     for inc_id, meta in incidents_meta.items():
         if 0 < len(meta["cves"]) <= 4:
@@ -355,9 +389,15 @@ def compute_eligible_merge_plans(
         if len(ids) > 1:
             id_list = sorted(ids)
             for idx in range(1, len(id_list)):
-                union(id_list[0], id_list[idx])
+                union_fn(id_list[0], id_list[idx])
 
-    # 2. Cluster by ttl_expired observations
+
+def _cluster_by_ttl_and_campaigns(
+    conn: sqlite3.Connection,
+    incidents_meta: dict[str, dict[str, Any]],
+    union_fn: Callable[[str, str], None],
+) -> None:
+    c = conn.cursor()
     ttl_rows = c.execute("""
         SELECT message_id, incident_id, audit_json
         FROM observations
@@ -372,9 +412,8 @@ def compute_eligible_merge_plans(
         if len(cands) == 1:
             cand_id = cands[0]
             if len(incidents_meta[inc_id]["cves"]) <= 4 and len(incidents_meta[cand_id]["cves"]) <= 4:
-                union(inc_id, cand_id)
+                union_fn(inc_id, cand_id)
 
-    # 3. Cluster specific campaign overlaps (e.g. Teams & AD CS)
     teams_adcs = [
         inc_id for inc_id, meta in incidents_meta.items()
         if any("teams" in str(x).lower() for x in meta["identities"])
@@ -382,11 +421,36 @@ def compute_eligible_merge_plans(
     ]
     if len(teams_adcs) > 1:
         for idx in range(1, len(teams_adcs)):
-            union(teams_adcs[0], teams_adcs[idx])
+            union_fn(teams_adcs[0], teams_adcs[idx])
 
-    conn.close()
 
-    # Group all connected components
+def compute_eligible_merge_plans(
+    db_path: Path,
+    hours: int = 0,
+    threshold: float = 0.72,
+) -> list[dict[str, Any]]:
+    conn = sqlite3.connect(db_path)
+    try:
+        incidents_meta = _load_incidents_meta(conn, hours=hours)
+        parent = {inc_id: inc_id for inc_id in incidents_meta}
+
+        def find(i: str) -> str:
+            if parent[i] == i:
+                return i
+            parent[i] = find(parent[i])
+            return parent[i]
+
+        def union(i: str, j: str) -> None:
+            root_i = find(i)
+            root_j = find(j)
+            if root_i != root_j:
+                parent[root_i] = root_j
+
+        _cluster_by_cve(incidents_meta, union)
+        _cluster_by_ttl_and_campaigns(conn, incidents_meta, union)
+    finally:
+        conn.close()
+
     groups: dict[str, list[str]] = defaultdict(list)
     for inc_id in incidents_meta:
         root = find(inc_id)
@@ -395,17 +459,132 @@ def compute_eligible_merge_plans(
     merge_plans: list[dict[str, Any]] = []
     for root, members in groups.items():
         if len(members) > 1:
-            canonical = max(members, key=lambda m: (incidents_meta[m]["obs_count"], -len(incidents_meta[m]["first_seen"])))
+            canonical = max(
+                members,
+                key=lambda m: (incidents_meta[m]["obs_count"], -len(incidents_meta[m]["first_seen"])),
+            )
             merges = [m for m in members if m != canonical]
             merge_plans.append({
                 "canonical": canonical,
                 "merges": merges,
                 "cves": sorted(set(cve for m in members for cve in incidents_meta[m]["cves"])),
-                "identities": list(dict.fromkeys(ident for m in members for ident in incidents_meta[m]["identities"])),
+                "identities": list(
+                    dict.fromkeys(ident for m in members for ident in incidents_meta[m]["identities"])
+                ),
                 "member_count": len(members),
             })
 
     return merge_plans
+
+
+def _execute_batch_merge(
+    db_path: Path, plans: list[dict[str, Any]], profile: str
+) -> dict[str, Any]:
+    backup_path = create_safety_backup(db_path, tag="batch_merge")
+    executed_merges: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    encoder = TFIDFVectorEncoder()
+
+    for p in plans:
+        c_id = p["canonical"]
+        m_ids = p["merges"]
+        try:
+            res = merge_incidents(db_path, canonical_id=c_id, merge_ids=m_ids)
+            executed_merges.append({
+                "canonical": c_id,
+                "merged_ids": m_ids,
+                "cves": p["cves"],
+                "details": res,
+            })
+            _update_incident_semantic_vector(db_path, c_id, encoder=encoder)
+        except Exception as exc:
+            errors.append({"canonical": c_id, "merges": m_ids, "error": str(exc)})
+
+    conn = sqlite3.connect(db_path)
+    try:
+        c = conn.cursor()
+        fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
+        integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
+        total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+    finally:
+        conn.close()
+
+    return {
+        "status": "success" if not errors else "partial_success",
+        "action": "batch_merge_executed",
+        "profile": profile,
+        "backup_created": str(backup_path),
+        "total_plans_executed": len(executed_merges),
+        "total_duplicates_merged": sum(len(x["merged_ids"]) for x in executed_merges),
+        "errors_count": len(errors),
+        "errors": errors,
+        "foreign_key_errors": len(fk_check),
+        "integrity_check": integrity,
+        "total_incidents_remaining": total_inc,
+        "executed_plans": executed_merges,
+    }
+
+
+def _scan_clusters_by_similarity(
+    incidents_meta: dict[str, dict[str, Any]], threshold: float
+) -> list[dict[str, Any]]:
+    encoder = TFIDFVectorEncoder()
+    vectors: dict[str, list[float]] = {}
+    cve_to_ids: dict[str, list[str]] = {}
+
+    for inc_id, meta in incidents_meta.items():
+        vectors[inc_id] = encoder.encode(meta["text"])
+        for cve in meta["cves"]:
+            cve_to_ids.setdefault(cve, []).append(inc_id)
+
+    clusters: list[dict[str, Any]] = []
+    clustered_ids: set[str] = set()
+
+    for cve, ids in sorted(cve_to_ids.items()):
+        unique_ids = [i for i in ids if i in incidents_meta]
+        if len(unique_ids) > 1:
+            canonical = max(
+                unique_ids,
+                key=lambda i: (incidents_meta[i]["obs_count"], -len(incidents_meta[i]["first_seen"])),
+            )
+            merge_ids = [i for i in unique_ids if i != canonical]
+            clusters.append({
+                "type": "cve_overlap",
+                "cve": cve,
+                "canonical_id": canonical,
+                "merge_ids": merge_ids,
+                "canonical_identities": incidents_meta[canonical]["identities"],
+                "merge_identities": [incidents_meta[m]["identities"] for m in merge_ids],
+                "score": 1.0,
+                "reason": f"Shared identical {cve}",
+            })
+            clustered_ids.update(unique_ids)
+
+    inc_ids_list = list(incidents_meta.keys())
+    for i in range(len(inc_ids_list)):
+        id_a = inc_ids_list[i]
+        for j in range(i + 1, len(inc_ids_list)):
+            id_b = inc_ids_list[j]
+            if id_a in clustered_ids and id_b in clustered_ids:
+                continue
+            sim = cosine_similarity(vectors[id_a], vectors[id_b])
+            if sim >= threshold:
+                canonical = (
+                    id_a if incidents_meta[id_a]["obs_count"] >= incidents_meta[id_b]["obs_count"] else id_b
+                )
+                merge_id = id_b if canonical == id_a else id_a
+                clusters.append({
+                    "type": "semantic_similarity",
+                    "cve": None,
+                    "canonical_id": canonical,
+                    "merge_ids": [merge_id],
+                    "canonical_identities": incidents_meta[canonical]["identities"],
+                    "merge_identities": [incidents_meta[merge_id]["identities"]],
+                    "score": round(sim, 3),
+                    "reason": f"High semantic similarity ({sim:.2f})",
+                })
+
+    return clusters
 
 
 def cmd_scan_duplicates(args: argparse.Namespace) -> None:
@@ -414,7 +593,6 @@ def cmd_scan_duplicates(args: argparse.Namespace) -> None:
         output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
         return
 
-    # Check if user requested batch merge of eligible duplicate clusters
     if getattr(args, "merge_eligible", False):
         plans = compute_eligible_merge_plans(db_path, hours=args.hours, threshold=args.threshold)
         total_merges = sum(len(p["merges"]) for p in plans)
@@ -429,166 +607,21 @@ def cmd_scan_duplicates(args: argparse.Namespace) -> None:
             }, as_json=args.json, title="ELIGIBLE DUPLICATES BATCH MERGE PREVIEW (DRY-RUN)")
             return
 
-        # EXECUTE BATCH MERGE
-        backup_path = create_safety_backup(db_path, tag="batch_merge")
-        executed_merges: list[dict[str, Any]] = []
-        errors: list[dict[str, Any]] = []
-
-        encoder = TFIDFVectorEncoder()
-        for p in plans:
-            c_id = p["canonical"]
-            m_ids = p["merges"]
-            try:
-                res = merge_incidents(db_path, canonical_id=c_id, merge_ids=m_ids)
-                executed_merges.append({
-                    "canonical": c_id,
-                    "merged_ids": m_ids,
-                    "cves": p["cves"],
-                    "details": res,
-                })
-
-                # Refresh semantic vector
-                conn = sqlite3.connect(db_path)
-                c = conn.cursor()
-                row = c.execute("SELECT identity_json, current_facts_json FROM incidents WHERE incident_id = ?", (c_id,)).fetchone()
-                if row:
-                    idents = json.loads(row[0]) if row[0] else []
-                    facts = json.loads(row[1]) if row[1] else []
-                    full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
-                    vec = encoder.encode(full_text)
-                    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-                    c.execute(
-                        """
-                        INSERT INTO incident_semantic_vectors(incident_id, text_content, vector_json, updated_at)
-                        VALUES (?, ?, ?, ?)
-                        ON CONFLICT(incident_id) DO UPDATE SET
-                            text_content = excluded.text_content,
-                            vector_json = excluded.vector_json,
-                            updated_at = excluded.updated_at
-                        """,
-                        (c_id, full_text[:1000], json.dumps(vec), now_iso),
-                    )
-                    conn.commit()
-                conn.close()
-            except Exception as exc:
-                errors.append({"canonical": c_id, "merges": m_ids, "error": str(exc)})
-
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
-        fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
-        integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
-        total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
-        conn.close()
-
-        output_result({
-            "status": "success" if not errors else "partial_success",
-            "action": "batch_merge_executed",
-            "profile": args.profile,
-            "backup_created": str(backup_path),
-            "total_plans_executed": len(executed_merges),
-            "total_duplicates_merged": sum(len(x["merged_ids"]) for x in executed_merges),
-            "errors_count": len(errors),
-            "errors": errors,
-            "foreign_key_errors": len(fk_check),
-            "integrity_check": integrity,
-            "total_incidents_remaining": total_inc,
-            "executed_plans": executed_merges,
-        }, as_json=args.json, title="BATCH DUPLICATES MERGE COMPLETED")
+        result = _execute_batch_merge(db_path, plans, args.profile)
+        output_result(result, as_json=args.json, title="BATCH DUPLICATES MERGE COMPLETED")
         return
 
     conn = sqlite3.connect(db_path)
-    c = conn.cursor()
+    try:
+        incidents_meta = _load_incidents_meta(conn, hours=args.hours)
+    finally:
+        conn.close()
 
-    query = """
-        SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
-               COUNT(o.message_id) as obs_count
-        FROM incidents i
-        LEFT JOIN observations o ON i.incident_id = o.incident_id
-    """
-    params: list[Any] = []
-    if args.hours > 0:
-        cutoff = (datetime.now(UTC) - timedelta(hours=args.hours)).isoformat().replace("+00:00", "Z")
-        query += " WHERE i.last_seen_at >= ?"
-        params.append(cutoff)
-    query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
-
-    rows = c.execute(query, params).fetchall()
-    conn.close()
-
-    encoder = TFIDFVectorEncoder()
-    incidents_meta: dict[str, dict[str, Any]] = {}
-    cve_to_ids: dict[str, list[str]] = {}
-    vectors: dict[str, list[float]] = {}
-
-    for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
-        idents = json.loads(id_json) if id_json else []
-        facts = json.loads(facts_json) if facts_json else []
-        full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
-        cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
-
-        incidents_meta[inc_id] = {
-            "incident_id": inc_id,
-            "first_seen": first_seen,
-            "last_seen": last_seen,
-            "identities": idents,
-            "cves": cves,
-            "obs_count": obs_count,
-            "text": full_text,
-        }
-        vectors[inc_id] = encoder.encode(full_text)
-        for cve in cves:
-            cve_to_ids.setdefault(cve, []).append(inc_id)
-
-    # 1. Cluster by exact CVE overlap
-    clusters: list[dict[str, Any]] = []
-    clustered_ids: set[str] = set()
-
-    for cve, ids in sorted(cve_to_ids.items()):
-        unique_ids = [i for i in ids if i in incidents_meta]
-        if len(unique_ids) > 1:
-            # Pick canonical: highest observation count, or earliest first_seen
-            canonical = max(unique_ids, key=lambda i: (incidents_meta[i]["obs_count"], -len(incidents_meta[i]["first_seen"])))
-            merge_ids = [i for i in unique_ids if i != canonical]
-            clusters.append({
-                "type": "cve_overlap",
-                "cve": cve,
-                "canonical_id": canonical,
-                "merge_ids": merge_ids,
-                "canonical_identities": incidents_meta[canonical]["identities"],
-                "merge_identities": [incidents_meta[m]["identities"] for m in merge_ids],
-                "score": 1.0,
-                "reason": f"Shared identical {cve}",
-            })
-            clustered_ids.update(unique_ids)
-
-    # 2. Cluster by high semantic similarity (TF-IDF >= threshold)
-    inc_ids_list = list(incidents_meta.keys())
-    threshold = float(args.threshold)
-    for i in range(len(inc_ids_list)):
-        id_a = inc_ids_list[i]
-        for j in range(i + 1, len(inc_ids_list)):
-            id_b = inc_ids_list[j]
-            if id_a in clustered_ids and id_b in clustered_ids:
-                continue
-            sim = cosine_similarity(vectors[id_a], vectors[id_b])
-            if sim >= threshold:
-                canonical = id_a if incidents_meta[id_a]["obs_count"] >= incidents_meta[id_b]["obs_count"] else id_b
-                merge_id = id_b if canonical == id_a else id_a
-                clusters.append({
-                    "type": "semantic_similarity",
-                    "cve": None,
-                    "canonical_id": canonical,
-                    "merge_ids": [merge_id],
-                    "canonical_identities": incidents_meta[canonical]["identities"],
-                    "merge_identities": [incidents_meta[merge_id]["identities"]],
-                    "score": round(sim, 3),
-                    "reason": f"High semantic similarity ({sim:.2f})",
-                })
-
+    clusters = _scan_clusters_by_similarity(incidents_meta, threshold=float(args.threshold))
     output_result({
         "status": "ok",
         "profile": args.profile,
-        "scanned_incidents": len(rows),
+        "scanned_incidents": len(incidents_meta),
         "duplicate_clusters_count": len(clusters),
         "clusters": clusters,
     }, as_json=args.json, title="DUPLICATE INCIDENTS SCAN RESULTS")
@@ -646,30 +679,11 @@ def cmd_merge(args: argparse.Namespace) -> None:
         res = merge_incidents(db_path, canonical_id=canonical_id, merge_ids=merge_ids)
 
         # Refresh semantic vector
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
-        row = c.execute("SELECT identity_json, current_facts_json FROM incidents WHERE incident_id = ?", (canonical_id,)).fetchone()
-        if row:
-            idents = json.loads(row[0]) if row[0] else []
-            facts = json.loads(row[1]) if row[1] else []
-            full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
-            encoder = TFIDFVectorEncoder()
-            vec = encoder.encode(full_text)
-            now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-            c.execute(
-                """
-                INSERT INTO incident_semantic_vectors(incident_id, text_content, vector_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(incident_id) DO UPDATE SET
-                    text_content = excluded.text_content,
-                    vector_json = excluded.vector_json,
-                    updated_at = excluded.updated_at
-                """,
-                (canonical_id, full_text[:1000], json.dumps(vec), now_iso),
-            )
-            conn.commit()
+        _update_incident_semantic_vector(db_path, canonical_id)
 
         # Integrity verification
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
         fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
         integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
         total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
@@ -805,189 +819,215 @@ def cmd_clean_roundup(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 6. Review Uncertain Observations Command (Radar for Missed Incidents)
 # ---------------------------------------------------------------------------
-def cmd_review_uncertain(args: argparse.Namespace) -> None:
-    db_path = get_profile_db_path(args.profile)
-    if not db_path.exists():
-        output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
-        return
+def _build_incident_indexes(
+    cur: sqlite3.Cursor,
+) -> tuple[
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, dict[str, Any]],
+]:
+    ident_to_inc: dict[str, set[str]] = defaultdict(set)
+    product_to_inc: dict[str, set[str]] = defaultdict(set)
+    malware_to_inc: dict[str, set[str]] = defaultdict(set)
+    actor_to_inc: dict[str, set[str]] = defaultdict(set)
+    inc_info: dict[str, dict[str, Any]] = {}
 
-    if getattr(args, "merge_eligible", False):
-        execute = getattr(args, "execute", False)
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-
-        # 1. Build index of existing incidents
-        ident_to_inc = defaultdict(set)
-        product_to_inc = defaultdict(set)
-        malware_to_inc = defaultdict(set)
-        actor_to_inc = defaultdict(set)
-        inc_info = {}
-
-        for row in cur.execute("SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json FROM incidents").fetchall():
-            inc_id = row["incident_id"]
-            ident = json.loads(row["identity_json"]) if row["identity_json"] else []
-            facts = json.loads(row["current_facts_json"]) if row["current_facts_json"] else []
-            inc_info[inc_id] = {
-                "first_seen_at": row["first_seen_at"],
-                "last_seen_at": row["last_seen_at"],
-                "ident": ident,
-                "facts": facts,
-            }
-            for ik in ident:
-                ik_str = str(ik).strip()
-                if re.match(r"^(CVE-\d{4}-\d+|GHSA-[a-z0-9\-]+)", ik_str, re.IGNORECASE):
-                    ident_to_inc[ik_str.upper()].add(inc_id)
-                elif ";" in ik_str:
-                    product_to_inc[ik_str.lower()].add(inc_id)
-                else:
-                    actor_to_inc[ik_str.lower()].add(inc_id)
-
-            for f in facts:
-                ftype = str(f.get("type", "")).lower()
-                val = str(f.get("value", "")).strip()
-                for cve_match in re.findall(r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", val, re.IGNORECASE):
-                    ident_to_inc[cve_match.upper()].add(inc_id)
-                if "product" in ftype and ";" in val:
-                    product_to_inc[val.lower()].add(inc_id)
-                elif "malware" in ftype and len(val) >= 3:
-                    malware_to_inc[val.lower()].add(inc_id)
-                elif "actor" in ftype and len(val) >= 3:
-                    actor_to_inc[val.lower()].add(inc_id)
-
-        # 2. Query all uncertain observations
-        obs_rows = cur.execute("""
-            SELECT message_id, features_json, audit_json
-            FROM observations
-            WHERE decision = 'uncertain'
-            ORDER BY message_id ASC
-        """).fetchall()
-
-        ROUNDUP_TERMS = ("tổng hợp", "điểm tin", "roundup", "recap", "weekly review", "daily review", "top vulnerabilities")
-        merges = []
-        skipped_roundup = 0
-
-        for row in obs_rows:
-            msg_id = row["message_id"]
-            feat = json.loads(row["features_json"]) if row["features_json"] else {}
-            audit = json.loads(row["audit_json"]) if row["audit_json"] else {}
-            identifiers = feat.get("identifiers", [])
-            products = feat.get("vendors_products", [])
-            actors = feat.get("actors", [])
-            malware = feat.get("malware", [])
-            facts = feat.get("facts", [])
-            event_time = feat.get("event_time") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
-            canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{msg_id}"
-
-            evidence_texts = []
-            for f in facts:
-                for ev in f.get("evidence", []):
-                    evidence_texts.append(str(ev).lower())
-            full_text = " ".join(evidence_texts)
-
-            unique_vendors = set()
-            for p in products:
-                if ";" in p:
-                    unique_vendors.add(p.split(";")[0].strip().lower())
-
-            if len(unique_vendors) >= 4 or len(identifiers) >= 6 or any(rt in full_text for rt in ROUNDUP_TERMS):
-                skipped_roundup += 1
-                continue
-
-            found_cves = set()
-            for id_val in identifiers:
-                found_cves.add(str(id_val).strip().upper())
-            for f in facts:
-                for ev in f.get("evidence", []):
-                    for cve in re.findall(r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", str(ev), re.IGNORECASE):
-                        found_cves.add(cve.upper())
-
-            cve_target_incs = defaultdict(list)
-            for cve in found_cves:
-                if cve in ident_to_inc:
-                    for inc in ident_to_inc[cve]:
-                        cve_target_incs[inc].append(cve)
-
-            if cve_target_incs:
-                sorted_incs = sorted(cve_target_incs.items(), key=lambda x: len(x[1]), reverse=True)
-                best_inc, matched_ids = sorted_incs[0]
-                merges.append({
-                    "message_id": msg_id,
-                    "target_incident": best_inc,
-                    "reason": f"CVE: {', '.join(matched_ids)}",
-                    "facts": facts,
-                    "event_time": event_time,
-                    "canonical_url": canonical_url,
-                    "audit": audit,
-                })
+    for row in cur.execute(
+        "SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json FROM incidents"
+    ).fetchall():
+        inc_id = row["incident_id"]
+        ident = json.loads(row["identity_json"]) if row["identity_json"] else []
+        facts = json.loads(row["current_facts_json"]) if row["current_facts_json"] else []
+        inc_info[inc_id] = {
+            "first_seen_at": row["first_seen_at"],
+            "last_seen_at": row["last_seen_at"],
+            "ident": ident,
+            "facts": facts,
+        }
+        for ik in ident:
+            ik_str = str(ik).strip()
+            if re.match(r"^(CVE-\d{4}-\d+|GHSA-[a-z0-9\-]+)", ik_str, re.IGNORECASE):
+                ident_to_inc[ik_str.upper()].add(inc_id)
+            elif ";" in ik_str:
+                product_to_inc[ik_str.lower()].add(inc_id)
             else:
-                matched_other = defaultdict(list)
-                for mal in malware:
-                    m_low = mal.strip().lower()
-                    if m_low in malware_to_inc:
-                        for inc in malware_to_inc[m_low]:
-                            matched_other[inc].append(f"Malware:{mal}")
-                for act in actors:
-                    a_low = act.strip().lower()
-                    if a_low in actor_to_inc and len(a_low) >= 4 and a_low not in ("unknown", "dprk", "china", "russia"):
-                        for inc in actor_to_inc[a_low]:
-                            matched_other[inc].append(f"Actor:{act}")
-                for prod in products:
-                    p_low = prod.strip().lower()
-                    if p_low in product_to_inc and not any(gen in p_low for gen in ["linux;", "windows;", "cloud;", "wordpress;"]):
-                        for inc in product_to_inc[p_low]:
-                            matched_other[inc].append(f"Product:{prod}")
+                actor_to_inc[ik_str.lower()].add(inc_id)
 
-                for inc_id, reasons in matched_other.items():
-                    has_act = any("Actor" in r for r in reasons)
-                    has_mal = any("Malware" in r for r in reasons)
-                    has_prod = any("Product" in r for r in reasons)
-                    if (has_act and has_mal) or (has_act and has_prod) or (has_mal and has_prod):
-                        merges.append({
-                            "message_id": msg_id,
-                            "target_incident": inc_id,
-                            "reason": f"Entity: {', '.join(reasons)}",
-                            "facts": facts,
-                            "event_time": event_time,
-                            "canonical_url": canonical_url,
-                            "audit": audit,
-                        })
-                        break
+        for f in facts:
+            ftype = str(f.get("type", "")).lower()
+            val = str(f.get("value", "")).strip()
+            for cve_match in re.findall(
+                r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", val, re.IGNORECASE
+            ):
+                ident_to_inc[cve_match.upper()].add(inc_id)
+            if "product" in ftype and ";" in val:
+                product_to_inc[val.lower()].add(inc_id)
+            elif "malware" in ftype and len(val) >= 3:
+                malware_to_inc[val.lower()].add(inc_id)
+            elif "actor" in ftype and len(val) >= 3:
+                actor_to_inc[val.lower()].add(inc_id)
 
-        by_inc = defaultdict(list)
-        for m in merges:
-            by_inc[m["target_incident"]].append(m)
+    return ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc, inc_info
 
-        if not execute:
-            conn.close()
-            output_result({
-                "status": "dry_run",
-                "profile": args.profile,
-                "total_uncertain_scanned": len(obs_rows),
-                "skipped_roundup_count": skipped_roundup,
-                "eligible_merges_count": len(merges),
-                "target_incidents_count": len(by_inc),
-                "planned_merges": [
-                    {
-                        "target_incident": inc_id,
-                        "identities": inc_info[inc_id]["ident"],
-                        "merged_messages_count": len(items),
-                        "sample_messages": [f"#{item['message_id']} ({item['reason']})" for item in items[:5]],
-                    }
-                    for inc_id, items in sorted(by_inc.items(), key=lambda x: len(x[1]), reverse=True)
-                ],
-                "note": "Re-run with --execute to commit merges into state database.",
-            }, as_json=args.json, title="UNCERTAIN OBSERVATIONS MERGE PREVIEW (DRY-RUN)")
-            return
 
-        # Execute
-        backup_dir = db_path.parent / "backups"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_file = backup_dir / f"state.sqlite.bak_uncertain_merge_{ts}"
-        with open(backup_file, "wb") as bf, open(db_path, "rb") as sf:
-            bf.write(sf.read())
+def _match_by_cve(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    ident_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    identifiers = feat.get("identifiers", [])
+    facts = feat.get("facts", [])
+    event_time = feat.get("event_time") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{msg_id}"
 
+    found_cves = set()
+    for id_val in identifiers:
+        found_cves.add(str(id_val).strip().upper())
+    for f in facts:
+        for ev in f.get("evidence", []):
+            for cve in re.findall(r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", str(ev), re.IGNORECASE):
+                found_cves.add(cve.upper())
+
+    cve_target_incs: dict[str, list[str]] = defaultdict(list)
+    for cve in found_cves:
+        if cve in ident_to_inc:
+            for inc in ident_to_inc[cve]:
+                cve_target_incs[inc].append(cve)
+
+    if not cve_target_incs:
+        return None
+
+    sorted_incs = sorted(cve_target_incs.items(), key=lambda x: len(x[1]), reverse=True)
+    best_inc, matched_ids = sorted_incs[0]
+    return {
+        "message_id": msg_id,
+        "target_incident": best_inc,
+        "reason": f"CVE: {', '.join(matched_ids)}",
+        "facts": facts,
+        "event_time": event_time,
+        "canonical_url": canonical_url,
+        "audit": audit,
+    }
+
+
+def _match_by_entities(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    products = feat.get("vendors_products", [])
+    actors = feat.get("actors", [])
+    malware = feat.get("malware", [])
+    facts = feat.get("facts", [])
+    event_time = feat.get("event_time") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{msg_id}"
+
+    matched_other: dict[str, list[str]] = defaultdict(list)
+    for mal in malware:
+        m_low = mal.strip().lower()
+        if m_low in malware_to_inc:
+            for inc in malware_to_inc[m_low]:
+                matched_other[inc].append(f"Malware:{mal}")
+    for act in actors:
+        a_low = act.strip().lower()
+        if a_low in actor_to_inc and len(a_low) >= 4 and a_low not in ("unknown", "dprk", "china", "russia"):
+            for inc in actor_to_inc[a_low]:
+                matched_other[inc].append(f"Actor:{act}")
+    for prod in products:
+        p_low = prod.strip().lower()
+        if p_low in product_to_inc and not any(gen in p_low for gen in ["linux;", "windows;", "cloud;", "wordpress;"]):
+            for inc in product_to_inc[p_low]:
+                matched_other[inc].append(f"Product:{prod}")
+
+    for inc_id, reasons in matched_other.items():
+        has_act = any("Actor" in r for r in reasons)
+        has_mal = any("Malware" in r for r in reasons)
+        has_prod = any("Product" in r for r in reasons)
+        if (has_act and has_mal) or (has_act and has_prod) or (has_mal and has_prod):
+            return {
+                "message_id": msg_id,
+                "target_incident": inc_id,
+                "reason": f"Entity: {', '.join(reasons)}",
+                "facts": facts,
+                "event_time": event_time,
+                "canonical_url": canonical_url,
+                "audit": audit,
+            }
+    return None
+
+
+def _match_single_observation(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    ident_to_inc: dict[str, set[str]],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    cve_match = _match_by_cve(msg_id, feat, audit, ident_to_inc)
+    if cve_match:
+        return cve_match
+    return _match_by_entities(
+        msg_id, feat, audit, product_to_inc, malware_to_inc, actor_to_inc
+    )
+
+
+def _match_uncertain_observations(
+    obs_rows: list[sqlite3.Row],
+    ident_to_inc: dict[str, set[str]],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> tuple[list[dict[str, Any]], int]:
+    roundup_terms = (
+        "tổng hợp", "điểm tin", "roundup", "recap", "weekly review", "daily review", "top vulnerabilities"
+    )
+    merges: list[dict[str, Any]] = []
+    skipped_roundup = 0
+
+    for row in obs_rows:
+        msg_id = row["message_id"]
+        feat = json.loads(row["features_json"]) if row["features_json"] else {}
+        audit = json.loads(row["audit_json"]) if row["audit_json"] else {}
+        identifiers = feat.get("identifiers", [])
+        products = feat.get("vendors_products", [])
+        facts = feat.get("facts", [])
+
+        evidence_texts = [str(ev).lower() for f in facts for ev in f.get("evidence", [])]
+        full_text = " ".join(evidence_texts)
+
+        unique_vendors = {p.split(";")[0].strip().lower() for p in products if ";" in p}
+        if len(unique_vendors) >= 4 or len(identifiers) >= 6 or any(rt in full_text for rt in roundup_terms):
+            skipped_roundup += 1
+            continue
+
+        match = _match_single_observation(
+            msg_id, feat, audit, ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc
+        )
+        if match:
+            merges.append(match)
+
+    return merges, skipped_roundup
+
+
+def _execute_uncertain_merges(
+    db_path: Path,
+    by_inc: dict[str, list[dict[str, Any]]],
+    inc_info: dict[str, dict[str, Any]],
+    merges: list[dict[str, Any]],
+    profile: str,
+) -> dict[str, Any]:
+    backup_file = create_safety_backup(db_path, tag="uncertain_merge")
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.cursor()
         cur.execute("PRAGMA foreign_keys = ON")
         cur.execute("PRAGMA busy_timeout = 15000")
         cur.execute("BEGIN IMMEDIATE")
@@ -1050,17 +1090,72 @@ def cmd_review_uncertain(args: argparse.Namespace) -> None:
         conn.commit()
         fk_errors = cur.execute("PRAGMA foreign_key_check").fetchall()
         integrity = cur.execute("PRAGMA integrity_check").fetchall()
+    finally:
         conn.close()
 
-        output_result({
-            "status": "ok",
-            "profile": args.profile,
-            "backup_file": str(backup_file),
-            "merged_observations_count": len(merges),
-            "enriched_incidents_count": len(by_inc),
-            "foreign_key_errors": len(fk_errors),
-            "integrity_check": integrity[0][0] if integrity else "unknown",
-        }, as_json=args.json, title="UNCERTAIN OBSERVATIONS MERGE EXECUTION COMPLETED")
+    return {
+        "status": "ok",
+        "profile": profile,
+        "backup_file": str(backup_file),
+        "merged_observations_count": len(merges),
+        "enriched_incidents_count": len(by_inc),
+        "foreign_key_errors": len(fk_errors),
+        "integrity_check": integrity[0][0] if integrity else "unknown",
+    }
+
+
+def cmd_review_uncertain(args: argparse.Namespace) -> None:
+    db_path = get_profile_db_path(args.profile)
+    if not db_path.exists():
+        output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
+        return
+
+    if getattr(args, "merge_eligible", False):
+        execute = getattr(args, "execute", False)
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            cur = conn.cursor()
+            ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc, inc_info = _build_incident_indexes(cur)
+            obs_rows = cur.execute("""
+                SELECT message_id, features_json, audit_json
+                FROM observations
+                WHERE decision = 'uncertain'
+                ORDER BY message_id ASC
+            """).fetchall()
+            merges, skipped_roundup = _match_uncertain_observations(
+                obs_rows, ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc
+            )
+        finally:
+            conn.close()
+
+        by_inc: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for m in merges:
+            by_inc[m["target_incident"]].append(m)
+
+        if not execute:
+            output_result({
+                "status": "dry_run",
+                "profile": args.profile,
+                "total_uncertain_scanned": len(obs_rows),
+                "skipped_roundup_count": skipped_roundup,
+                "eligible_merges_count": len(merges),
+                "target_incidents_count": len(by_inc),
+                "planned_merges": [
+                    {
+                        "target_incident": inc_id,
+                        "identities": inc_info[inc_id]["ident"],
+                        "merged_messages_count": len(items),
+                        "sample_messages": [f"#{item['message_id']} ({item['reason']})" for item in items[:5]],
+                    }
+                    for inc_id, items in sorted(by_inc.items(), key=lambda x: len(x[1]), reverse=True)
+                ],
+                "note": "Re-run with --execute to commit merges into state database.",
+            }, as_json=args.json, title="UNCERTAIN OBSERVATIONS MERGE PREVIEW (DRY-RUN)")
+            return
+
+        summary = _execute_uncertain_merges(db_path, by_inc, inc_info, merges, args.profile)
+        output_result(summary, as_json=args.json, title="UNCERTAIN OBSERVATIONS MERGE EXECUTION COMPLETED")
         return
 
     hours = getattr(args, "hours", 0) or (getattr(args, "days", 0) * 24)
@@ -1252,7 +1347,7 @@ def cmd_vacuum(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 9. Morning Digest & Alert Publishing Commands
 # ---------------------------------------------------------------------------
-def _get_telegram_notifier(profile: str = "mti"):
+def _get_telegram_notifier(profile: str = "mti") -> Any:
     from mbi.adapters.publishing.telegram import TelegramNotifierConfig
 
     env_file = PROJECT_ROOT / ".env"
@@ -1274,9 +1369,11 @@ def _get_telegram_notifier(profile: str = "mti"):
 
 def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
     import asyncio
+
     import aiohttp
-    from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
+
     from mbi.adapters.publishing.telegram import create_telegram_notifier
+    from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
 
     db_path = get_profile_db_path(args.profile)
     if not db_path.is_file():
@@ -1333,7 +1430,7 @@ def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
         output_result(preview, as_json=args.json, title="MORNING DIGEST PREVIEW (DRY-RUN)")
         return
 
-    async def _send():
+    async def _send() -> None:
         cfg = _get_telegram_notifier(args.profile)
         timeout = aiohttp.ClientTimeout(total=60.0)
         async with aiohttp.ClientSession(timeout=timeout) as http:
@@ -1355,9 +1452,11 @@ def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
 
 def cmd_test_alert(args: argparse.Namespace) -> None:
     import asyncio
+
     import aiohttp
-    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
     from mbi.adapters.publishing.telegram import create_telegram_notifier
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
     db_path = get_profile_db_path(args.profile)
     detail = get_incident_detail(db_path, args.incident_id)
@@ -1398,7 +1497,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             }, as_json=args.json, title="NEW INCIDENT ALERT PREVIEW (DRY-RUN)")
             return
 
-        async def _send():
+        async def _send() -> None:
             from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
             tracker = SQLiteAlertTracker(db_path) if db_path else None
             cfg = _get_telegram_notifier(args.profile)
@@ -1422,7 +1521,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
         ]
         new_facts = substantive_facts if substantive_facts else facts
         prev_facts = [f for f in facts if f not in new_facts]
-        alert = use_case.evaluate_update(
+        alert_candidate = use_case.evaluate_update(
             incident_id=args.incident_id,
             previous_facts=prev_facts,
             new_facts=new_facts,
@@ -1430,7 +1529,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             source_link=source_url,
             title=title,
         )
-        if not alert:
+        if not alert_candidate:
             from mbi.application.publishing.realtime_alert import RealtimeIncidentAlert
             alert = RealtimeIncidentAlert(
                 incident_id=args.incident_id,
@@ -1439,6 +1538,8 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
                 summary="Cập nhật bản vá chính thức và các biện pháp giảm thiểu từ nhà cung cấp.",
                 source_link=source_url,
             )
+        else:
+            alert = alert_candidate
 
         from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
         tracker = SQLiteAlertTracker(db_path) if db_path else None
@@ -1456,7 +1557,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             }, as_json=args.json, title="INCIDENT UPDATE ALERT PREVIEW (DRY-RUN)")
             return
 
-        async def _send():
+        async def _send() -> None:
             cfg = _get_telegram_notifier(args.profile)
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with aiohttp.ClientSession(timeout=timeout) as http:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,11 +13,11 @@ def test_load_application_raises_not_implemented() -> None:
         load_application(Path("production.toml"), {"MTI_API_ID": "1"})
 
 
-def test_load_profile_application_delegates_to_composition(monkeypatch) -> None:
+def test_load_profile_application_delegates_to_composition(monkeypatch: pytest.MonkeyPatch) -> None:
     expected_app = object()
     seen: list[object] = []
 
-    def mock_build(profile_id, environ, **kwargs):
+    def mock_build(profile_id: str, environ: dict[str, str], **kwargs: Any) -> object:
         seen.append((profile_id, environ, kwargs))
         return expected_app
 

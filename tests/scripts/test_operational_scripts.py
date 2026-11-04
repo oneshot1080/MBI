@@ -9,21 +9,26 @@ import pytest
 
 from scripts import analyze_recent, rebase_recent
 
-
-@pytest.mark.parametrize(
-    "script",
-    (
-        "agent_ops.py",
-        "analyze_recent.py",
-        "export_unread.py",
-        "rebase_recent.py",
-        "reset_checkpoint_to_latest.py",
-        "check_production_readiness.py",
-        "setup_telegram_session.py",
-        "mbi_admin_privileged.py",
-        "migrate_mbi_layout.py",
-    ),
+OPERATIONAL_SCRIPTS = (
+    "agent_ops.py",
+    "analyze_recent.py",
+    "apply_deployment.py",
+    "audit_local_incidents.py",
+    "check_job_progress.py",
+    "check_production_readiness.py",
+    "export_unread.py",
+    "mbi_admin_privileged.py",
+    "migrate_mbi_layout.py",
+    "rebase_recent.py",
+    "reset_checkpoint_to_latest.py",
+    "restore_local_state.py",
+    "setup_local_snapshot.py",
+    "setup_telegram_session.py",
+    "sync_dynamic_models.py",
 )
+
+
+@pytest.mark.parametrize("script", OPERATIONAL_SCRIPTS)
 def test_operational_scripts_expose_network_free_help(script: str) -> None:
     completed = subprocess.run(
         [sys.executable, str(Path("scripts") / script), "--help"],
@@ -38,7 +43,7 @@ def test_operational_scripts_expose_network_free_help(script: str) -> None:
 
 @pytest.mark.asyncio
 async def test_rebase_delegates_the_atomic_operation_to_the_composed_application(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rebased: list[int] = []
 
@@ -59,7 +64,7 @@ async def test_rebase_delegates_the_atomic_operation_to_the_composed_application
 
 @pytest.mark.asyncio
 async def test_reset_checkpoint_delegates_to_the_composed_application(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     called = False
 
@@ -83,7 +88,7 @@ async def test_reset_checkpoint_delegates_to_the_composed_application(
 
 @pytest.mark.asyncio
 async def test_recent_sample_delegates_analysis_to_the_composed_application(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: list[tuple[int, Path]] = []
 
