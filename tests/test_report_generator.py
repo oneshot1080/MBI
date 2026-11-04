@@ -32,7 +32,7 @@ from ui._lib.report_generator.docx_renderer import (
     render_vulnerability_report,
     sanitize_filename,
 )
-from ui._lib.report_generator.iocs_processor import defang, extract_iocs, refang
+from ui._lib.report_generator.iocs_processor import clear_vt_cache, defang, enrich_iocs_with_virustotal, extract_iocs, find_package, is_public_ip, refang
 from ui._lib.report_generator.sentence_builder import (
     build_vulnerability_qualifier_sentence,
 )
@@ -645,3 +645,159 @@ async def test_commandcode_adapter_drafts_malware() -> None:
     assert result.name == "chiến dịch mã độc RedHook"
     assert result.region == "Việt Nam"
     assert "44d88612fea8a8f36de82e1278abb02f" in result.md5_list
+
+
+def test_is_public_ip_filtering() -> None:
+    # Valid public IPs
+    assert is_public_ip("45.131.66.106") is True
+    assert is_public_ip("185.220.101.5") is True
+
+    # Test-Net documentation IPs (RFC 5737) are reserved
+    assert is_public_ip("198.51.100.1") is False
+
+    # Private RFC 1918 IPs
+    assert is_public_ip("10.0.0.1") is False
+    assert is_public_ip("172.16.0.1") is False
+    assert is_public_ip("172.31.255.254") is False
+    assert is_public_ip("192.168.1.1") is False
+
+    # Special / Loopback / Invalid
+    assert is_public_ip("127.0.0.1") is False
+    assert is_public_ip("0.0.0.0") is False
+    assert is_public_ip("224.0.0.1") is False
+    assert is_public_ip("169.254.1.1") is False
+    assert is_public_ip("invalid_ip") is False
+
+    # Common resolvers
+    assert is_public_ip("8.8.8.8") is False
+    assert is_public_ip("1.1.1.1") is False
+    assert is_public_ip("9.9.9.9") is False
+
+
+def test_find_package_recursive() -> None:
+    attrs = {
+        "androguard": {
+            "Package": "com.target.banking.fake",
+            "activities": ["MainActivity"]
+        },
+        "names": ["sample.apk"]
+    }
+    assert find_package(attrs) == "com.target.banking.fake"
+
+    nested_list = [{"info": {"packagename": "org.evil.dropper"}}]
+    assert find_package(nested_list) == "org.evil.dropper"
+
+    no_pkg = {"info": "clean"}
+    assert find_package(no_pkg) is None
+
+
+def test_enrich_iocs_with_virustotal_completes_hashes_and_finds_package() -> None:
+    clear_vt_cache()
+    raw_iocs = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": [],
+        "md5": [],
+        "domains": [],
+        "ips": ["45.131.66.106"],
+    }
+
+    mock_file_response = {
+        "data": {
+            "attributes": {
+                "md5": "d41d8cd98f00b204e9800998ecf8427e",
+                "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "last_analysis_stats": {"malicious": 42},
+                "androguard": {"PackageName": "com.fraud.bankapp"},
+            }
+        }
+    }
+    mock_ip_response = {
+        "data": {
+            "attributes": {
+                "last_analysis_stats": {"malicious": 12}
+            }
+        }
+    }
+
+    class MockResp:
+        def __init__(self, data, status_code=200):
+            self._data = data
+            self.status_code = status_code
+
+        def json(self):
+            return self._data
+
+    def mock_get(url, *args, **kwargs):
+        if "files" in url:
+            return MockResp(mock_file_response)
+        if "ip_addresses" in url:
+            return MockResp(mock_ip_response)
+        return MockResp({}, status_code=404)
+
+    with patch("requests.Session.get", side_effect=mock_get):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key="test_api_key")
+
+    assert "d41d8cd98f00b204e9800998ecf8427e" in enriched["md5"]
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in enriched["sha1"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in enriched["sha256"]
+    assert meta["vt_verified"] is True
+    assert "com.fraud.bankapp" in meta["android_packages"]
+    assert meta["vt_stats"]["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]["malicious"] == 42
+    assert meta["vt_stats"]["45.131.66.106"]["malicious"] == 12
+
+
+def test_enrich_iocs_without_api_key_returns_gracefully() -> None:
+    clear_vt_cache()
+    raw_iocs = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": [],
+        "md5": [],
+        "domains": [],
+        "ips": [],
+    }
+    with patch("ui._lib.report_generator.iocs_processor.get_vt_api_key", return_value=None):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key=None)
+
+    assert enriched == raw_iocs
+    assert meta["vt_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_local_adapter_draft_malware_enriches_android_package() -> None:
+    clear_vt_cache()
+    adapter = LocalRuleDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/android-rat",
+        title="Chiến dịch phát tán mã độc FakeToken trên hệ điều hành Android",
+        raw_text="Phát hiện mã độc tấn công ngân hàng với mã băm e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
+    )
+
+    mock_enriched = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+        "md5": ["d41d8cd98f00b204e9800998ecf8427e"],
+        "domains": [],
+        "ips": [],
+    }
+    mock_meta = {
+        "vt_verified": True,
+        "android_packages": ["com.faketoken.bankbot"],
+        "vt_stats": {},
+    }
+
+    with patch(
+        "ui._lib.report_generator.ai_adapters.enrich_iocs_with_virustotal",
+        return_value=(mock_enriched, mock_meta),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.CRITICAL,
+            date_str="0411202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert "d41d8cd98f00b204e9800998ecf8427e" in result.md5_list
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in result.sha1_list
+    assert any("com.faketoken.bankbot" in p for p in result.analysis_paragraphs)

@@ -23,7 +23,10 @@ from ui._lib.report_generator.contracts import (
     VersionGroup,
     VulnerabilityReportData,
 )
-from ui._lib.report_generator.iocs_processor import extract_iocs
+from ui._lib.report_generator.iocs_processor import (
+    enrich_iocs_with_virustotal,
+    extract_iocs,
+)
 from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
 
 _VULN_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
@@ -99,9 +102,9 @@ _VULNERABILITY_DRAFT_SCHEMA = {
         "reference_urls",
     ],
     "properties": {
-        "title": {"type": "string"},
-        "products": {"type": "string"},
-        "summary": {"type": "string"},
+        "title": {"type": ["string", "null"]},
+        "products": {"type": ["string", "null"]},
+        "summary": {"type": ["string", "null"]},
         "cve_list": {
             "type": "array",
             "items": {
@@ -115,10 +118,10 @@ _VULNERABILITY_DRAFT_SCHEMA = {
                     "attack_scenarios",
                 ],
                 "properties": {
-                    "cve_id": {"type": "string"},
-                    "name": {"type": "string"},
-                    "product": {"type": "string"},
-                    "cvss": {"type": "string"},
+                    "cve_id": {"type": ["string", "null"]},
+                    "name": {"type": ["string", "null"]},
+                    "product": {"type": ["string", "null"]},
+                    "cvss": {"type": ["string", "null"]},
                     "detail_paragraphs": {"type": "array", "items": {"type": "string"}},
                     "attack_scenarios": {"type": "array", "items": {"type": "string"}},
                 },
@@ -199,6 +202,36 @@ def _kill_process_group(process: Any) -> None:
     except ProcessLookupError:
         pass
 
+
+
+def _normalize_cve_item(c: dict[str, Any], default_product: str = "") -> CveItem:
+    cve_id_val = str(c.get("cve_id") or "").strip()
+    if not cve_id_val or cve_id_val.lower() in ("none", "null", "chưa rõ", "chưa có", "cve-xxxx-xxxx"):
+        cve_id_val = "chưa rõ"
+
+    cvss_val = str(c.get("cvss") or "").strip()
+    if not cvss_val or cvss_val.lower() in ("none", "null", "chưa rõ", "chưa có", "n/a"):
+        cvss_val = "chưa rõ"
+
+    name_val = str(c.get("name") or "lỗ hổng bảo mật").strip()
+    product_val = str(c.get("product") or default_product).strip()
+
+    detail_paras = [str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()]
+    if not detail_paras:
+        detail_paras = ["Cần cập nhật chi tiết phân tích kỹ thuật của lỗ hổng."]
+
+    scenarios = [str(s) for s in c.get("attack_scenarios", []) if str(s).strip()]
+    if not scenarios:
+        scenarios = ["Tin tặc gửi yêu cầu khai thác lỗ hổng tới hệ thống nạn nhân."]
+
+    return CveItem(
+        cve_id=cve_id_val,
+        name=name_val,
+        product=product_val,
+        cvss=cvss_val,
+        detail_paragraphs=detail_paras,
+        attack_scenarios=scenarios,
+    )
 
 
 def _standard_vulnerability_summary(value: str) -> str:
@@ -358,7 +391,8 @@ class LocalRuleDraftingAdapter:
         profile_id: str = "mti",
     ) -> MalwareReportData:
         text = article.raw_text
-        iocs = extract_iocs(text)
+        raw_iocs = extract_iocs(text)
+        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
         paras = [p for p in article.paragraphs if len(p) > 60][:6]
         if not paras:
             paras = [
@@ -366,6 +400,12 @@ class LocalRuleDraftingAdapter:
                 "Sau khi được thực thi, mã độc tiến hành giải mã payload thứ cấp và thiết lập cơ chế duy trì trên hệ thống.",
                 "Hạ tầng máy chủ điều khiển (C2) được sử dụng để tiếp nhận thông tin đánh cắp và chỉ đạo các hành vi tiếp theo.",
             ]
+
+        android_pkgs = vt_meta.get("android_packages", [])
+        if android_pkgs:
+            paras.append(
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+            )
 
         return MalwareReportData(
             report_id=f"{report_prefix}-{date_str}",
@@ -444,23 +484,11 @@ class CodexCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
-        cve_items: list[CveItem] = []
-        for c in parsed_json.get("cve_list", []):
-            if isinstance(c, dict):
-                cve_items.append(
-                    CveItem(
-                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
-                        name=str(c.get("name", "")),
-                        product=str(c.get("product", "")),
-                        cvss=str(c.get("cvss", "")),
-                        detail_paragraphs=[
-                            str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()
-                        ],
-                        attack_scenarios=[
-                            str(s) for s in c.get("attack_scenarios", []) if str(s).strip()
-                        ],
-                    )
-                )
+        cve_items: list[CveItem] = [
+            _normalize_cve_item(c, default_product=article.title[:40])
+            for c in parsed_json.get("cve_list", [])
+            if isinstance(c, dict)
+        ]
 
         ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
         if article.url and article.url not in ref_urls:
@@ -525,10 +553,19 @@ class CodexCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Codex trả về dữ liệu báo cáo mã độc không đúng schema")
 
-        iocs = extract_iocs(article.raw_text)
+        raw_iocs = extract_iocs(article.raw_text)
+        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
         analysis_paragraphs = [
             str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
         ]
+        if not analysis_paragraphs:
+            analysis_paragraphs = [article.raw_text[:300]]
+
+        android_pkgs = vt_meta.get("android_packages", [])
+        if android_pkgs:
+            analysis_paragraphs.append(
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+            )
 
         return MalwareReportData(
             report_id=f"{report_prefix}-{date_str}",
@@ -537,7 +574,7 @@ class CodexCliDraftingAdapter:
             severity=severity,
             summary=str(parsed_json.get("summary", "")),
             region=str(parsed_json.get("region", "Toàn cầu")),
-            analysis_paragraphs=analysis_paragraphs or [article.raw_text[:300]],
+            analysis_paragraphs=analysis_paragraphs,
             md5_list=iocs["md5"],
             sha1_list=iocs["sha1"],
             sha256_list=iocs["sha256"],
@@ -682,23 +719,11 @@ class AgyCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Agy trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
-        cve_items: list[CveItem] = []
-        for c in parsed_json.get("cve_list", []):
-            if isinstance(c, dict):
-                cve_items.append(
-                    CveItem(
-                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
-                        name=str(c.get("name", "")),
-                        product=str(c.get("product", "")),
-                        cvss=str(c.get("cvss", "")),
-                        detail_paragraphs=[
-                            str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()
-                        ],
-                        attack_scenarios=[
-                            str(s) for s in c.get("attack_scenarios", []) if str(s).strip()
-                        ],
-                    )
-                )
+        cve_items: list[CveItem] = [
+            _normalize_cve_item(c, default_product=article.title[:40])
+            for c in parsed_json.get("cve_list", [])
+            if isinstance(c, dict)
+        ]
 
         ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
         if article.url and article.url not in ref_urls:
@@ -764,10 +789,19 @@ class AgyCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Agy trả về dữ liệu báo cáo mã độc không đúng schema")
 
-        iocs = extract_iocs(article.raw_text)
+        raw_iocs = extract_iocs(article.raw_text)
+        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
         analysis_paragraphs = [
             str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
         ]
+        if not analysis_paragraphs:
+            analysis_paragraphs = [article.raw_text[:300]]
+
+        android_pkgs = vt_meta.get("android_packages", [])
+        if android_pkgs:
+            analysis_paragraphs.append(
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+            )
 
         return MalwareReportData(
             report_id=f"{report_prefix}-{date_str}",
@@ -776,7 +810,7 @@ class AgyCliDraftingAdapter:
             severity=severity,
             summary=str(parsed_json.get("summary", "")),
             region=str(parsed_json.get("region", "Toàn cầu")),
-            analysis_paragraphs=analysis_paragraphs or [article.raw_text[:300]],
+            analysis_paragraphs=analysis_paragraphs,
             md5_list=iocs["md5"],
             sha1_list=iocs["sha1"],
             sha256_list=iocs["sha256"],
@@ -929,23 +963,11 @@ class CommandCodeCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _VULNERABILITY_DRAFT_SCHEMA):
             raise RuntimeError("Command Code trả về dữ liệu báo cáo lỗ hổng không đúng schema")
 
-        cve_items: list[CveItem] = []
-        for c in parsed_json.get("cve_list", []):
-            if isinstance(c, dict):
-                cve_items.append(
-                    CveItem(
-                        cve_id=str(c.get("cve_id", "CVE-2026-XXXX")),
-                        name=str(c.get("name", "")),
-                        product=str(c.get("product", "")),
-                        cvss=str(c.get("cvss", "")),
-                        detail_paragraphs=[
-                            str(p) for p in c.get("detail_paragraphs", []) if str(p).strip()
-                        ],
-                        attack_scenarios=[
-                            str(s) for s in c.get("attack_scenarios", []) if str(s).strip()
-                        ],
-                    )
-                )
+        cve_items: list[CveItem] = [
+            _normalize_cve_item(c, default_product=article.title[:40])
+            for c in parsed_json.get("cve_list", [])
+            if isinstance(c, dict)
+        ]
 
         ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
         if article.url and article.url not in ref_urls:
@@ -1011,10 +1033,19 @@ class CommandCodeCliDraftingAdapter:
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError("Command Code trả về dữ liệu báo cáo mã độc không đúng schema")
 
-        iocs = extract_iocs(article.raw_text)
+        raw_iocs = extract_iocs(article.raw_text)
+        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
         analysis_paragraphs = [
             str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
         ]
+        if not analysis_paragraphs:
+            analysis_paragraphs = [article.raw_text[:300]]
+
+        android_pkgs = vt_meta.get("android_packages", [])
+        if android_pkgs:
+            analysis_paragraphs.append(
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+            )
 
         return MalwareReportData(
             report_id=f"{report_prefix}-{date_str}",
@@ -1023,7 +1054,7 @@ class CommandCodeCliDraftingAdapter:
             severity=severity,
             summary=str(parsed_json.get("summary", "")),
             region=str(parsed_json.get("region", "Toàn cầu")),
-            analysis_paragraphs=analysis_paragraphs or [article.raw_text[:300]],
+            analysis_paragraphs=analysis_paragraphs,
             md5_list=iocs["md5"],
             sha1_list=iocs["sha1"],
             sha256_list=iocs["sha256"],

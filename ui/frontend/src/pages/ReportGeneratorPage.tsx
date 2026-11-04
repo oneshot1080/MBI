@@ -64,6 +64,56 @@ const ReportPreview: React.FC<{ type: 'vulnerability' | 'malware'; data: any }> 
           </> : <>
             <h2 className="mb-1 text-[14pt] font-bold">Phân tích chi tiết</h2>
             {(data.analysis_paragraphs || []).map((paragraph: string, index: number) => <p key={index} className="mb-2 text-justify">{paragraph}</p>)}
+            {((data.sha256_list?.length || 0) + (data.md5_list?.length || 0) + (data.sha1_list?.length || 0) > 0) && (
+              <section className="mb-3">
+                <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Mã băm tệp tin</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-slate-400 text-xs text-left mb-2">
+                    <thead>
+                      <tr className="bg-slate-100 font-bold">
+                        <th className="border border-slate-400 p-1 w-12 text-center">STT</th>
+                        <th className="border border-slate-400 p-1 w-20">Loại</th>
+                        <th className="border border-slate-400 p-1">Giá trị mã băm</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.sha256_list?.map((h: string, idx: number) => (
+                        <tr key={`sha256-${idx}`}>
+                          <td className="border border-slate-400 p-1 text-center">{idx + 1}</td>
+                          <td className="border border-slate-400 p-1 font-semibold text-slate-700">SHA-256</td>
+                          <td className="border border-slate-400 p-1 font-mono break-all">{h}</td>
+                        </tr>
+                      ))}
+                      {data.sha1_list?.map((h: string, idx: number) => (
+                        <tr key={`sha1-${idx}`}>
+                          <td className="border border-slate-400 p-1 text-center">-</td>
+                          <td className="border border-slate-400 p-1 font-semibold text-slate-700">SHA-1</td>
+                          <td className="border border-slate-400 p-1 font-mono break-all">{h}</td>
+                        </tr>
+                      ))}
+                      {data.md5_list?.map((h: string, idx: number) => (
+                        <tr key={`md5-${idx}`}>
+                          <td className="border border-slate-400 p-1 text-center">-</td>
+                          <td className="border border-slate-400 p-1 font-semibold text-slate-700">MD5</td>
+                          <td className="border border-slate-400 p-1 font-mono break-all">{h}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+            {((data.domains_list?.length || 0) > 0 || (data.ips_list?.length || 0) > 0) && (
+              <section className="mb-3">
+                <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Mạng và máy chủ điều khiển</h2>
+                {!!data.domains_list?.length && (
+                  <p className="mb-1"><strong>Tên miền:</strong> {data.domains_list.join(', ')}</p>
+                )}
+                {!!data.ips_list?.length && (
+                  <p className="mb-1"><strong>Địa chỉ IP:</strong> {data.ips_list.join(', ')}</p>
+                )}
+              </section>
+            )}
             <h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2>
             <p className="mb-3 text-justify">{data.recommendations}</p>
           </>}
@@ -509,35 +559,101 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 />
               </div>
 
-              {/* IOCs Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs">
-                  <div className="text-slate-400 font-medium mb-1">Hashes (SHA256):</div>
-                  <div className="font-mono text-sky-400 truncate">
-                    {draftData.sha256_list?.length || 0} hashes
+              {/* IOCs Editing */}
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                    Dấu Hiệu Nhận Biết (IOC) - Chỉnh sửa trước khi xuất báo cáo
+                  </h4>
+                  <span className="text-xs text-sky-400 font-mono">
+                    Tổng: {(draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)} mục
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Mã Băm SHA-256 ({draftData.sha256_list?.length || 0})
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={(draftData.sha256_list || []).join('\n')}
+                      onChange={(e) => setDraftData({
+                        ...draftData,
+                        sha256_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                      })}
+                      placeholder="Mỗi mã SHA256 một dòng..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-sky-400 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Mã Băm SHA-1 ({draftData.sha1_list?.length || 0})
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={(draftData.sha1_list || []).join('\n')}
+                      onChange={(e) => setDraftData({
+                        ...draftData,
+                        sha1_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                      })}
+                      placeholder="Mỗi mã SHA1 một dòng..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-sky-400 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Mã Băm MD5 ({draftData.md5_list?.length || 0})
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={(draftData.md5_list || []).join('\n')}
+                      onChange={(e) => setDraftData({
+                        ...draftData,
+                        md5_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                      })}
+                      placeholder="Mỗi mã MD5 một dòng..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-sky-400 focus:outline-none focus:border-sky-500"
+                    />
                   </div>
                 </div>
-                <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs">
-                  <div className="text-slate-400 font-medium mb-1">Domains C2:</div>
-                  <div className="font-mono text-sky-400 truncate">
-                    {draftData.domains_list?.length || 0} domains
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Tên Miền C2 (Domains) ({draftData.domains_list?.length || 0})
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={(draftData.domains_list || []).join('\n')}
+                      onChange={(e) => setDraftData({
+                        ...draftData,
+                        domains_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                      })}
+                      placeholder="Mỗi tên miền một dòng..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-amber-400 focus:outline-none focus:border-sky-500"
+                    />
                   </div>
-                </div>
-                <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-xs">
-                  <div className="text-slate-400 font-medium mb-1">IPs Độc Hại:</div>
-                  <div className="font-mono text-sky-400 truncate">
-                    {draftData.ips_list?.length || 0} IPs
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Địa Chỉ IP Máy Chủ Điều Khiển (IPs) ({draftData.ips_list?.length || 0})
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={(draftData.ips_list || []).join('\n')}
+                      onChange={(e) => setDraftData({
+                        ...draftData,
+                        ips_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                      })}
+                      placeholder="Mỗi địa chỉ IP một dòng..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-emerald-400 focus:outline-none focus:border-sky-500"
+                    />
                   </div>
                 </div>
               </div>
-
-              <details className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
-                <summary className="cursor-pointer font-medium">IOC trích xuất ({(draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)})</summary>
-                <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-sky-300">{[
-                  ...draftData.md5_list || [], ...draftData.sha1_list || [], ...draftData.sha256_list || [],
-                  ...draftData.domains_list || [], ...draftData.ips_list || [],
-                ].join('\n') || 'Không có IOC được trích xuất.'}</pre>
-              </details>
             </div>
           )}
           {previewData && <ReportPreview type={reportType} data={previewData} />}
