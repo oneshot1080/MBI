@@ -12,6 +12,9 @@ from docx.oxml.ns import qn
 
 from ui._lib.report_generator import web_scraper
 from ui._lib.report_generator.ai_adapters import (
+    AgyCliDraftingAdapter,
+    BaseCliDraftingAdapter,
+    BaseDraftingAdapter,
     CommandCodeCliDraftingAdapter,
     CodexCliDraftingAdapter,
     DraftingAdapterRegistry,
@@ -801,3 +804,23 @@ async def test_local_adapter_draft_malware_enriches_android_package() -> None:
     assert "d41d8cd98f00b204e9800998ecf8427e" in result.md5_list
     assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in result.sha1_list
     assert any("com.faketoken.bankbot" in p for p in result.analysis_paragraphs)
+
+
+def test_drafting_adapter_inheritance_and_protocol_conformance() -> None:
+    assert issubclass(LocalRuleDraftingAdapter, BaseDraftingAdapter)
+    assert issubclass(BaseCliDraftingAdapter, BaseDraftingAdapter)
+    assert issubclass(CodexCliDraftingAdapter, BaseCliDraftingAdapter)
+    assert issubclass(AgyCliDraftingAdapter, BaseCliDraftingAdapter)
+    assert issubclass(CommandCodeCliDraftingAdapter, BaseCliDraftingAdapter)
+
+    for cls in (
+        LocalRuleDraftingAdapter,
+        CodexCliDraftingAdapter,
+        AgyCliDraftingAdapter,
+        CommandCodeCliDraftingAdapter,
+    ):
+        inst = cls()
+        assert isinstance(inst, BaseDraftingAdapter)
+        assert hasattr(inst, "is_available")
+        assert hasattr(inst, "draft_vulnerability")
+        assert hasattr(inst, "draft_malware")
