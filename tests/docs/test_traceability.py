@@ -15,6 +15,7 @@ DOCUMENTS = {
     "docs/incident-registry-spec.md": ("## 2. Quyết định và matching hiện tại", "## 5. Persistence", "## 10. Tiêu chí kiểm chứng"),
     "docs/design-principles.md": ("## 4. SOLID trong codebase", "## 5. Các design pattern đang dùng"),
     "docs/software-design-learning.md": ("## 2. Lộ trình đọc code cho người mới", "## 31. Ma trận test vừa đủ"),
+    "docs/api.md": ("# Tài liệu API hệ thống MTI / MBI", "## 1. Tổng quan & Phương thức xác thực", "## 3. Quản trị vận hành & Giám sát sự cố"),
 }
 
 

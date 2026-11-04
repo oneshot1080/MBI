@@ -246,7 +246,7 @@ export interface OperationSpec {
   confirmation_required: boolean;
   area: 'operations' | 'maintenance';
   executor: 'cli' | 'script';
-  systemd_unit?: string;
+  target_unit?: string;
   side_effects?: string[];
 }
 

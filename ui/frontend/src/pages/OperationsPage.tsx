@@ -1398,7 +1398,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
         title={`Xác nhận kích hoạt: ${pendingConfirmSpec?.label}`}
         message={`Thao tác này có mức độ rủi ro '${pendingConfirmSpec?.risk}'. ${pendingConfirmSpec?.impact}`}
         profileId={activeProfile}
-        systemdUnit={pendingConfirmSpec ? getSpecExecutionTarget(pendingConfirmSpec.key, activeProfile) : undefined}
+        targetUnit={pendingConfirmSpec ? getSpecExecutionTarget(pendingConfirmSpec.key, activeProfile) : undefined}
         sideEffects={pendingConfirmSpec ? getSpecSideEffects(pendingConfirmSpec, activeProfile) : []}
         confirmText="Đồng ý thực thi"
         confirmVariant={pendingConfirmSpec?.risk === 'checkpoint-change' ? 'warning' : 'primary'}

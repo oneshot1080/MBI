@@ -16,6 +16,7 @@ Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc,
 | [Runbook vận hành](operations-runbook.md) | Kiểm tra sức khỏe hệ thống hằng ngày, bảo trì cơ sở dữ liệu SQLite, backup và khắc phục sự cố. |
 | [Hướng dẫn mở rộng cho lập trình viên](software-design-learning.md) | Lộ trình đọc code cho thành viên mới, công thức mở rộng rule, provider và ma trận test. |
 | [Đặc tả Incident Registry](incident-registry-spec.md) | Định danh thực thể an ninh, thuật toán chống trùng lặp, schema SQLite và thao tác merge/split. |
+| [Đặc tả REST API](api.md) | Danh mục chi tiết các API giám sát, Telemetry, Admin Ops, Incident Curation và Reports. |
 
 ---
 

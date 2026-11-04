@@ -8,7 +8,7 @@ interface ConfirmModalProps {
   title: string;
   message: string;
   profileId?: string;
-  systemdUnit?: string;
+  targetUnit?: string;
   sideEffects?: string[];
   confirmText?: string;
   confirmVariant?: 'danger' | 'warning' | 'primary';
@@ -22,7 +22,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   message,
   profileId,
-  systemdUnit,
+  targetUnit,
   sideEffects,
   confirmText = 'Xác nhận thực hiện',
   confirmVariant = 'warning',
@@ -62,7 +62,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
         <p className="text-sm text-slate-300 leading-relaxed">{message}</p>
 
-        {(profileId || systemdUnit || (sideEffects && sideEffects.length > 0)) && (
+        {(profileId || targetUnit || (sideEffects && sideEffects.length > 0)) && (
           <div className="p-3 bg-slate-950/80 rounded-lg border border-slate-800 text-xs space-y-1.5 font-mono">
             {profileId && (
               <div className="flex justify-between">
@@ -70,10 +70,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 <span className="font-bold text-sky-400 uppercase">{profileId}</span>
               </div>
             )}
-            {systemdUnit && (
+            {targetUnit && (
               <div className="flex justify-between">
-                <span className="text-slate-400">Tiến trình / Dịch vụ:</span>
-                <span className="text-amber-400">{systemdUnit}</span>
+                <span className="text-slate-400">Mục tiêu thực thi:</span>
+                <span className="text-amber-400">{targetUnit}</span>
               </div>
             )}
             {sideEffects && sideEffects.length > 0 && (

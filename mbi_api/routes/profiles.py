@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -19,7 +17,6 @@ from mbi_api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
     create_profile_config_transaction,
-    profile_unit_names,
 )
 from ui._lib.profiles_manager import get_profile_metrics
 
@@ -29,28 +26,13 @@ _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 def _profile_runtime_state(profile_id: str) -> str:
     if os.environ.get("MBI_LOCAL_MANUAL_ONLY") == "1":
         return "manual-only"
-    systemctl = shutil.which("systemctl")
-    if not systemctl:
-        if os.environ.get("MBI_SESSION_REALTIME") == "1":
-            realtime_profiles = [
-                p.strip()
-                for p in os.environ.get("MBI_REALTIME_PROFILES", "mti").split(",")
-                if p.strip()
-            ]
-            return "active" if profile_id in realtime_profiles else "inactive"
-        return "unknown"
-    for unit in profile_unit_names(profile_id):
-        try:
-            result = subprocess.run(
-                [systemctl, "is-active", unit],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError:
-            return "unknown"
-        if result.returncode == 0:
-            return "active"
+    if os.environ.get("MBI_SESSION_REALTIME") == "1":
+        realtime_profiles = [
+            p.strip()
+            for p in os.environ.get("MBI_REALTIME_PROFILES", "mti").split(",")
+            if p.strip()
+        ]
+        return "active" if profile_id in realtime_profiles else "inactive"
     return "inactive"
 
 

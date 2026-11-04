@@ -110,27 +110,7 @@ def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
 
 
 def read_env_var_from_system_files(key: str) -> str | None:
-    """Attempt to read a specific environment variable from standard system env files."""
-    candidates = [
-        Path("/etc/mbi/mbi.env"),
-        Path("/etc/mti-admin/mti-admin.env"),
-        Path("/etc/mti-digest/mti-digest.env"),
-    ]
-    for env_path in candidates:
-        if env_path.is_file():
-            try:
-                for line in env_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if "=" in line:
-                        k, v = line.split("=", 1)
-                        if k.strip() == key:
-                            cleaned = v.strip().strip("'\"")
-                            if cleaned:
-                                return cleaned
-            except Exception:
-                pass
+    """Return None as system /etc/mbi environment files are not used in local Windows/Docker."""
     return None
 
 

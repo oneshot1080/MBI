@@ -16,7 +16,7 @@ interface JobModalProps {
 function getJobTriggerLabel(job: JobRecord): string {
   const trigger = String(job.metadata?.trigger || 'manual');
   if (trigger === 'realtime') return 'Realtime';
-  if (trigger === 'systemd') return 'Systemd';
+  if (trigger === 'systemd' || trigger === 'scheduler') return 'Scheduler';
   if (trigger === 'cli') return 'CLI';
   return 'Manual';
 }

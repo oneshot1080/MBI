@@ -69,7 +69,7 @@ def inspect_profile_units(profile_id: str) -> list[dict[str, str]]:
     """Return best-effort runtime state for the fixed units owned by a profile."""
     systemctl_path = shutil.which("systemctl")
     if not systemctl_path:
-        return [{"name": unit, "active": "unknown", "enabled": "unknown"} for unit in profile_unit_names(profile_id)]
+        return []
 
     states: list[dict[str, str]] = []
     for unit in profile_unit_names(profile_id):
@@ -137,7 +137,7 @@ class ProfileConfigTransaction:
             "units": units,
             "backup_directory": str(self._root / ".profile-backups"),
             "retained_paths": retained_paths,
-            "warning": "Profile services will be stopped and disabled; runtime data is retained." if target.is_dir() else "Profile does not exist.",
+            "warning": "Profile configuration will be backed up and removed; runtime data is retained." if target.is_dir() else "Profile does not exist.",
         }
 
     def _build_validation_environment(self, staged_profile: Path) -> dict[str, str]:
