@@ -12,9 +12,11 @@ import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, Sequence
 
 from mbi.application.publishing.models import DigestIncidentItem, MorningDigestReport
 from mbi.application.publishing.ports import TelegramNotifierProtocol
+from mbi.domain.incident_summary import derive_quick_summary, extract_incident_entities
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +125,25 @@ class PublishMorningDigestUseCase:
             )
 
             facts_raw = json.loads(row["current_facts_json"]) if row["current_facts_json"] else []
-            facts: list[dict] = facts_raw if isinstance(facts_raw, list) else []
+            facts: list[dict[str, Any]] = facts_raw if isinstance(facts_raw, list) else []
+
+            # Query observation features for rich entity extraction
+            obs_features: list[dict[str, Any]] = []
+            try:
+                feat_rows = cur.execute(
+                    "SELECT features_json FROM observations WHERE incident_id = ? ORDER BY message_id DESC",
+                    (inc_id,),
+                ).fetchall()
+                for fr in feat_rows:
+                    if fr[0]:
+                        try:
+                            f_data = json.loads(fr[0])
+                            if isinstance(f_data, dict):
+                                obs_features.append(f_data)
+                        except Exception:
+                            pass
+            except sqlite3.OperationalError:
+                pass
 
             item = self._build_incident_item(
                 inc_id=inc_id,
@@ -134,6 +154,7 @@ class PublishMorningDigestUseCase:
                 identities=identities,
                 facts=facts,
                 matched_rules=matched_rules,
+                features_list=obs_features,
             )
 
             if item.category == "vulnerability":
@@ -170,8 +191,9 @@ class PublishMorningDigestUseCase:
         src_count: int,
         source_links: tuple[str, ...],
         identities: list[str],
-        facts: list[dict],
+        facts: list[dict[str, Any]],
         matched_rules: tuple[str, ...] = (),
+        features_list: list[dict[str, Any]] | None = None,
     ) -> DigestIncidentItem:
         """Parse structured fields and determine category, priority, and summary."""
         cves: list[str] = []
@@ -256,38 +278,26 @@ class PublishMorningDigestUseCase:
         else:
             title = f"Sự cố an ninh {inc_id}"
 
-        # Select highest-value summary sentence: prioritize attack technique, exploit, campaign, evidence
-        best_summary = None
-        best_score = -100
-        for fact in facts:
-            f_type = str(fact.get("type", "")).lower()
-            cands = []
-            v = str(fact.get("value", "")).strip()
-            if v:
-                cands.append(v)
-            evs = fact.get("evidence", [])
-            if isinstance(evs, list):
-                for e in evs:
-                    e_str = str(e).strip()
-                    if e_str and e_str not in cands:
-                        cands.append(e_str)
-            for cand in cands:
-                sc = 0
-                if any(st in f_type for st in ("technique", "exploit", "attack", "campaign", "impact", "threat")):
-                    sc += 40
-                elif any(mt in f_type for mt in ("product", "vendor", "cve")):
-                    sc -= 40
-                if any(k in cand.lower() for k in ("lạm dụng", "chiếm quyền", "esc", "rce", "bypass", "tiến tới", "vá", "khai thác", "tấn công", "mạo danh")):
-                    sc += 30
-                if any(k in cand.lower() for k in ("từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới")):
-                    sc += 15
-                if 40 <= len(cand) <= 220:
-                    sc += 20
-                if sc > best_score and len(cand) >= 20:
-                    best_score = sc
-                    best_summary = cand
+        # Select highest-value summary sentence: unified domain incident summary
+        ent_actor, ent_targets, ent_cves, ent_prods, _, ent_mal = extract_incident_entities(
+            facts, identity_keys=identities, features_list=features_list
+        )
+        all_actors = list(dict.fromkeys([*([ent_actor] if ent_actor else []), *actors]))
+        all_targets = list(dict.fromkeys([*targets, *ent_targets]))
+        all_cves = list(dict.fromkeys([*cves, *ent_cves]))
+        all_products = list(dict.fromkeys([*products, *ent_prods]))
+        all_malware = list(dict.fromkeys([*malware, *ent_mal]))
 
-        summary = best_summary if best_summary else ("; ".join(fact_texts[:2]) if fact_texts else "Chưa có mô tả chi tiết.")
+        rule_label = ", ".join(matched_rules) if matched_rules else category
+        summary = derive_quick_summary(
+            rule_label=rule_label,
+            facts=facts,
+            threat_actor=all_actors[0] if all_actors else None,
+            targets=all_targets,
+            cves=all_cves,
+            products=all_products,
+            malware=all_malware,
+        )
 
         return DigestIncidentItem(
             incident_id=inc_id,
@@ -362,7 +372,7 @@ class PublishMorningDigestUseCase:
                 block.append(f"   • <b>Tác nhân:</b> {act_str}")
             if it.matched_rules:
                 block.append(f"   • <b>Rules matched:</b> {', '.join(it.matched_rules)}")
-            block.append(f"   • <b>Tóm tắt:</b> {it.summary[:130]}")
+            block.append(f"   • <b>Tóm tắt:</b> {it.summary}")
             block.append("")
             block_text = "\n".join(block)
             if curr_len + len(block_text) > max_chars:
@@ -420,19 +430,19 @@ class PublishMorningDigestUseCase:
     def render_markdown_document(self, report: MorningDigestReport) -> str:
         """Render complete Markdown document with structured tables for attachment."""
         lines: list[str] = [
-            f"# Báo Cáo Tình Báo An Ninh Mạng Buổi Sáng (08:00)",
-            f"",
+            "# Báo Cáo Tình Báo An Ninh Mạng Buổi Sáng (08:00)",
+            "",
             f"- **Khung thời gian tổng hợp:** {report.start_time} ➔ {report.end_time}",
             f"- **Tổng số sự cố đã xác nhận:** {report.total_incidents}",
             f"- **Tổng số tin nguồn độc lập:** {report.total_sources}",
             f"- **Thời điểm khởi tạo báo cáo:** {report.generated_at}",
-            f"",
-            f"---",
-            f"",
+            "",
+            "---",
+            "",
             f"## BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT & ADVISORY ({len(report.vulnerabilities)})",
-            f"",
-            f"| STT | Mã Sự Cố | Lỗ hổng / CVE | Sản phẩm ảnh hưởng | Mức độ | Số tin nguồn | Tóm tắt & Trạng thái |",
-            f"| :---: | :---: | :--- | :--- | :---: | :---: | :--- |",
+            "",
+            "| STT | Mã Sự Cố | Lỗ hổng / CVE | Sản phẩm ảnh hưởng | Mức độ | Số tin nguồn | Tóm tắt & Trạng thái |",
+            "| :---: | :---: | :--- | :--- | :---: | :---: | :--- |",
         ]
 
         for idx, item in enumerate(report.vulnerabilities, 1):
@@ -443,13 +453,13 @@ class PublishMorningDigestUseCase:
             )
 
         lines.extend([
-            f"",
-            f"---",
-            f"",
+            "",
+            "---",
+            "",
             f"## BẢNG 2: MÃ ĐỘC, BOTNET & CHIẾN DỊCH TẤN CÔNG APT ({len(report.campaigns)})",
-            f"",
-            f"| STT | Mã Sự Cố | Mã độc / Chiến dịch | Tác nhân (APT) | Mục tiêu nhắm đến | Mức độ | Số tin nguồn | Hành vi & Kỹ thuật |",
-            f"| :---: | :---: | :--- | :--- | :--- | :---: | :---: | :--- |",
+            "",
+            "| STT | Mã Sự Cố | Mã độc / Chiến dịch | Tác nhân (APT) | Mục tiêu nhắm đến | Mức độ | Số tin nguồn | Hành vi & Kỹ thuật |",
+            "| :---: | :---: | :--- | :--- | :--- | :---: | :---: | :--- |",
         ])
 
         for idx, item in enumerate(report.campaigns, 1):

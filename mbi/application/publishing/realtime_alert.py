@@ -16,11 +16,13 @@ from datetime import datetime
 from typing import Any, Sequence
 
 from mbi.application.publishing.ports import AlertTrackerProtocol, TelegramNotifierProtocol
-from ui._lib.incident_feed import (
+from mbi.domain.incident_summary import (
     _clean_product_name,
     _derive_quick_summary,
     _extract_incident_entities,
     _is_invalid_product_name,
+    derive_quick_summary,
+    extract_incident_entities,
 )
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")
@@ -166,17 +168,8 @@ class PublishRealtimeIncidentAlertUseCase:
         rules_matched: Sequence[str] | str | None = None,
     ) -> RealtimeIncidentAlert:
         """Evaluate a confirmed new incident and build a structured real-time alert."""
-        actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
+        actor, targets, cves, prods, ev_list, malware = extract_incident_entities(
             facts, identity_keys=identities, features_list=features_list
-        )
-        summary = _derive_quick_summary(
-            title or "incident",
-            facts,
-            actor,
-            targets,
-            cves,
-            prods,
-            malware=malware,
         )
 
         # Collect matched rules
@@ -191,6 +184,17 @@ class PublishRealtimeIncidentAlertUseCase:
                 for r in feat.get("rules_matched", ()) or feat.get("matched_rule_ids", ()):
                     if r and str(r) not in rule_list:
                         rule_list.append(str(r))
+
+        rule_label = ", ".join(rule_list) if rule_list else (title or "incident")
+        summary = derive_quick_summary(
+            rule_label,
+            facts,
+            actor,
+            targets,
+            cves,
+            prods,
+            malware=malware,
+        )
 
         _VULN_RULES = {
             "rce-lpe-vulnerability",
