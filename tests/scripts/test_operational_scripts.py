@@ -17,7 +17,6 @@ OPERATIONAL_SCRIPTS = (
     "check_job_progress.py",
     "check_production_readiness.py",
     "export_unread.py",
-    "mbi_admin_privileged.py",
     "migrate_mbi_layout.py",
     "rebase_recent.py",
     "reset_checkpoint_to_latest.py",

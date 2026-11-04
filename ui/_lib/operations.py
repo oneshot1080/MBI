@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
 import os
+import subprocess as subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,11 +22,6 @@ from ui._lib.cli_runner import run_cli
 from ui._lib.contracts import UiOperation, UiResult
 
 _CONFIG_ARGUMENTS = ("--config", "config/production.toml")
-_PRIVILEGED_PREFIX = (
-    "/usr/bin/sudo",
-    "--non-interactive",
-    "/usr/local/libexec/mbi-admin-privileged",
-)
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 Clock = Callable[[ZoneInfo], datetime]
@@ -186,28 +181,6 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             OperationRisk.CHECKPOINT_CHANGE,
             True,
             UiOperation.BOOTSTRAP,
-        ),
-        "sync": OperationSpec(
-            "sync",
-            "Đồng bộ cấu trúc runtime",
-            (*_PRIVILEGED_PREFIX, "sync"),
-            "Kiểm tra và chuẩn bị cấu trúc thư mục runtime data/ cho các profile.",
-            OperationRisk.CHECKPOINT_CHANGE,
-            True,
-            UiOperation.SYNC,
-            OperationArea.OPERATIONS,
-            OperationExecutor.SCRIPT,
-        ),
-        "reset-checkpoint": OperationSpec(
-            "reset-checkpoint",
-            "Reset checkpoint to latest unread",
-            (*_PRIVILEGED_PREFIX, "reset-checkpoint"),
-            "Moves checkpoint forward to the newest unread message on the source channel, skipping accumulated backlog.",
-            OperationRisk.CHECKPOINT_CHANGE,
-            True,
-            UiOperation.RESET_CHECKPOINT,
-            OperationArea.OPERATIONS,
-            OperationExecutor.SCRIPT,
         ),
         "analyze-recent": OperationSpec(
             "analyze-recent",
@@ -440,7 +413,7 @@ def run_activation(
                 )
         try:
             completed = subprocess.run(
-                (*_PRIVILEGED_PREFIX, action),
+                (sys.executable, "-m", "mbi.cli", action),
                 shell=False,
                 check=False,
                 stdout=subprocess.DEVNULL,

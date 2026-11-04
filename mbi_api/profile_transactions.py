@@ -14,9 +14,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import subprocess
-import sys
+import shutil as shutil
+import subprocess as subprocess
 import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -47,94 +46,12 @@ class ConfigTransactionError(ValueError):
     """Raised when a profile configuration transaction fails validation or execution."""
 
 
-class PrivilegedProfileConfigTransaction:
-    """Delegate profile mutations to the fixed sudo allowlist entry."""
-
-    _command = (
-        "sudo",
-        "-n",
-        "/usr/local/libexec/mbi-admin-privileged",
-        "apply-profile-transaction",
-    )
-
-    def _request(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        try:
-            result = subprocess.run(
-                self._command,
-                input=json.dumps(payload, sort_keys=True),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError as exc:
-            raise ConfigTransactionError(f"Unable to start configuration transaction: {exc}") from exc
-        if result.returncode:
-            detail = result.stderr.strip() or result.stdout.strip() or "privileged transaction failed"
-            raise ConfigTransactionError(detail)
-        try:
-            response = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise ConfigTransactionError("Privileged transaction returned invalid JSON") from exc
-        if not isinstance(response, dict):
-            raise ConfigTransactionError("Privileged transaction returned an invalid response")
-        return response
-
-    @staticmethod
-    def _result(response: Mapping[str, Any]) -> tuple[str, str]:
-        commit = response.get("commit")
-        bundle_hash = response.get("bundle_hash")
-        if not isinstance(commit, str) or not isinstance(bundle_hash, str):
-            raise ConfigTransactionError("Privileged transaction returned incomplete result")
-        return commit, bundle_hash
-
-    def commit(self, profile_id: str, changes: Mapping[Any, str], actor: str = "admin") -> tuple[str, str]:
-        response = self._request(
-            {"operation": "commit", "profile_id": profile_id, "changes": dict(changes), "actor": actor}
-        )
-        return self._result(response)
-
-    def create_profile(
-        self,
-        profile_id: str,
-        name: str,
-        domain: str,
-        description: str,
-        enabled: bool = False,
-        actor: str = "admin",
-        custom_files: Mapping[Path | str, str] | None = None,
-    ) -> tuple[str, str]:
-        response = self._request(
-            {
-                "operation": "create",
-                "profile_id": profile_id,
-                "name": name,
-                "domain": domain,
-                "description": description,
-                "enabled": enabled,
-                "actor": actor,
-                "custom_files": {str(path): value for path, value in (custom_files or {}).items()},
-            }
-        )
-        return self._result(response)
-
-    def delete_profile(self, profile_id: str, actor: str = "admin", *, confirmed: bool = False) -> str:
-        response = self._request(
-            {"operation": "delete", "profile_id": profile_id, "actor": actor, "confirmed": confirmed}
-        )
-        commit = response.get("commit")
-        if not isinstance(commit, str):
-            raise ConfigTransactionError("Privileged transaction returned incomplete result")
-        return commit
-
-
 def create_profile_config_transaction(
     repo_root: Path | None = None,
     environment: Mapping[str, str] | None = None,
-) -> ProfileConfigTransaction | PrivilegedProfileConfigTransaction:
+) -> ProfileConfigTransaction:
     """Return the only profile mutation path allowed for the current process."""
     env = environment if environment is not None else os.environ
-    if env.get("MBI_PROFILE_TRANSACTION_MODE") == "privileged":
-        return PrivilegedProfileConfigTransaction()
     return ProfileConfigTransaction(repo_root, environment=env)
 
 
@@ -593,78 +510,3 @@ class ProfileConfigTransaction:
         )
 
         return commit_hash
-
-
-def _run_privileged_transaction() -> int:
-    """Execute one validated profile mutation received from the fixed sudo wrapper."""
-    try:
-        payload = json.load(sys.stdin)
-        if not isinstance(payload, dict):
-            raise ConfigTransactionError("Transaction payload must be an object")
-        profile_id = payload.get("profile_id")
-        actor = payload.get("actor", "admin")
-        if not isinstance(profile_id, str) or not isinstance(actor, str):
-            raise ConfigTransactionError("profile_id and actor must be strings")
-
-        source_root = Path(os.environ["MBI_PROFILE_TRANSACTION_SOURCE"])
-        git_dir = Path(os.environ["MBI_PROFILE_TRANSACTION_GIT_DIR"])
-        if not source_root.is_dir() or not git_dir.is_dir():
-            raise ConfigTransactionError("Configured profile transaction repository is unavailable")
-        os.environ["GIT_DIR"] = str(git_dir)
-        os.environ["GIT_WORK_TREE"] = str(source_root)
-        transaction = ProfileConfigTransaction(source_root)
-        operation = payload.get("operation")
-
-        if operation == "commit":
-            changes = payload.get("changes")
-            if not isinstance(changes, dict) or not all(
-                isinstance(path, str) and isinstance(content, str) for path, content in changes.items()
-            ):
-                raise ConfigTransactionError("changes must map relative file paths to text")
-            commit, bundle_hash = transaction.commit(profile_id, changes, actor=actor)
-            result: dict[str, str] = {"commit": commit, "bundle_hash": bundle_hash}
-        elif operation == "create":
-            fields = {name: payload.get(name) for name in ("name", "domain", "description")}
-            custom_files = payload.get("custom_files", {})
-            if (
-                not all(isinstance(value, str) for value in fields.values())
-                or not isinstance(payload.get("enabled", False), bool)
-                or not isinstance(custom_files, dict)
-                or not all(isinstance(path, str) and isinstance(content, str) for path, content in custom_files.items())
-            ):
-                raise ConfigTransactionError("Invalid create-profile transaction payload")
-            commit, bundle_hash = transaction.create_profile(
-                profile_id,
-                fields["name"],
-                fields["domain"],
-                fields["description"],
-                enabled=payload.get("enabled", False),
-                actor=actor,
-                custom_files=custom_files,
-            )
-            result = {"commit": commit, "bundle_hash": bundle_hash}
-        elif operation == "delete":
-            if payload.get("confirmed") is not True:
-                raise ConfigTransactionError("Deletion requires explicit confirmation")
-            result = {"commit": transaction.delete_profile(profile_id, actor=actor, confirmed=True)}
-        else:
-            raise ConfigTransactionError("Unsupported profile transaction operation")
-    except (ConfigTransactionError, KeyError, json.JSONDecodeError, OSError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
-        return 1
-
-    print(json.dumps(result, sort_keys=True))
-    return 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Expose only the private entry point used by the fixed sudo wrapper."""
-    args = sys.argv[1:] if argv is None else argv
-    if args != ["--privileged-transaction"]:
-        print("usage: python -m mbi_api.profile_transactions --privileged-transaction", file=sys.stderr)
-        return 2
-    return _run_privileged_transaction()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

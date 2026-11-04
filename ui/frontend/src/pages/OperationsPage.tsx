@@ -49,8 +49,6 @@ interface OperationsPageProps {
 }
 
 function getSpecExecutionTarget(key: string, profileId: string): string {
-  if (key === 'realtime') return `mbi-${profileId}-realtime`;
-  if (key.includes('run') || key === 'status') return `mbi-${profileId}`;
   return `${key} (${profileId})`;
 }
 
@@ -71,7 +69,7 @@ function getSpecSideEffects(spec: OperationSpec, profileId: string): string[] {
 function getJobTriggerLabel(job: JobRecord): string {
   const trigger = String(job.metadata?.trigger || 'manual');
   if (trigger === 'realtime') return 'Realtime';
-  if (trigger === 'systemd') return 'Systemd';
+  if (trigger === 'systemd') return 'Scheduler';
   if (trigger === 'cli') return 'CLI';
   return 'Manual';
 }
@@ -499,38 +497,40 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Danh mục các tác vụ độc lập
             </span>
-            <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
-              <button
-                onClick={() => setSelectedArea('all')}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                  selectedArea === 'all'
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Tất cả ({specs.length})
-              </button>
-              <button
-                onClick={() => setSelectedArea('operations')}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                  selectedArea === 'operations'
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Vận hành chính
-              </button>
-              <button
-                onClick={() => setSelectedArea('maintenance')}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                  selectedArea === 'maintenance'
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bảo trì & Kiểm thử
-              </button>
-            </div>
+            {specs.some((s) => s.area === 'maintenance') && (
+              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
+                <button
+                  onClick={() => setSelectedArea('all')}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                    selectedArea === 'all'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Tất cả ({specs.length})
+                </button>
+                <button
+                  onClick={() => setSelectedArea('operations')}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                    selectedArea === 'operations'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Vận hành chính
+                </button>
+                <button
+                  onClick={() => setSelectedArea('maintenance')}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                    selectedArea === 'maintenance'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Bảo trì & Kiểm thử
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Operations Grid */}
@@ -570,13 +570,6 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
           </div>
 
           {/* Persistent Jobs History Section */}
-          {scheduled.length > 0 && (
-            <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-4 text-xs text-slate-300">
-              <span className="font-semibold text-sky-300">Sẽ chạy theo systemd: </span>
-              {scheduled.map((item) => `${item.unit} — ${item.next_run}`).join(' · ')}
-            </div>
-          )}
-
           <div className="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center space-x-2">

@@ -11,7 +11,6 @@ import pytest
 
 from mbi.configuration.loader import load_production_config
 from mbi.configuration.models import ProductionConfig
-from mbi_api.executor import build_operation_argv
 from ui._lib import operations
 from ui._lib.checkout import ConfigChange
 from ui._lib.contracts import UiOperation, UiResult
@@ -57,28 +56,16 @@ def test_registry_preserves_only_current_operations_with_risk_metadata() -> None
         "run-dry",
         "run",
         "bootstrap",
-        "sync",
-        "reset-checkpoint",
         "job-progress",
     )
     assert operation_spec("status").risk is OperationRisk.READ_ONLY
     assert operation_spec("run").confirmation_required is True
     assert operation_spec("bootstrap").confirmation_required is True
-    assert operation_spec("reset-checkpoint").confirmation_required is True
-    assert operation_spec("reset-checkpoint").risk is OperationRisk.CHECKPOINT_CHANGE
 
 
 def test_registry_rejects_unknown_operation() -> None:
     with pytest.raises(ValueError, match="unsupported admin operation"):
         operation_spec("custom-command")
-
-
-def test_sync_operation_uses_fixed_privileged_vector_without_profile_argument() -> None:
-    spec = operation_spec("sync")
-
-    assert spec.confirmation_required is True
-    assert spec.argv[-1] == "sync"
-    assert build_operation_argv(spec, "alpha") == list(spec.argv)
 
 
 def test_registered_operation_requires_configured_confirmation(

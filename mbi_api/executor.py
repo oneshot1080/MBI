@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
+import subprocess as subprocess
 from io import StringIO
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from mbi.cli import CliDependencies
 from mbi.cli import main as cli_main
 from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.operations import (
-    _PRIVILEGED_PREFIX,
     OperationExecutor,
     OperationSpec,
     operation_spec,
@@ -27,9 +25,6 @@ def build_operation_argv(spec: OperationSpec, profile_id: str) -> list[str]:
         raise ValueError("profile_id is required to build operation argv")
 
     argv = list(spec.argv)
-
-    if tuple(argv[: len(_PRIVILEGED_PREFIX)]) == _PRIVILEGED_PREFIX:
-        return argv
 
     # If this is a CLI operation, ensure --profile <profile_id> is used
     new_argv: list[str] = []
@@ -95,26 +90,7 @@ def execute_operation(
     except Exception:
         pass
 
-    # Cross-platform execution resolution for legacy privileged actions
     exec_argv = list(argv)
-    if tuple(exec_argv[: len(_PRIVILEGED_PREFIX)]) == _PRIVILEGED_PREFIX:
-        action = exec_argv[-1]
-        if action == "sync":
-            exec_argv = [
-                sys.executable,
-                str(_PROJECT_ROOT / "scripts" / "apply_deployment.py"),
-                "--profile",
-                profile_id,
-            ]
-        elif action == "reset-checkpoint":
-            exec_argv = [
-                sys.executable,
-                str(_PROJECT_ROOT / "scripts" / "reset_checkpoint_to_latest.py"),
-                "--profile",
-                profile_id,
-                "--env-file",
-                str(_PROJECT_ROOT / ".env"),
-            ]
 
     exit_code = 1
     log_output = ""

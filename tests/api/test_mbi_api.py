@@ -195,24 +195,10 @@ async def test_operations_jobs_list(client: AsgiClient) -> None:
     assert isinstance(data["jobs"], list)
 
 
-def test_profile_timer_status_reads_next_systemd_run(monkeypatch) -> None:
+def test_profile_timer_status_returns_empty_in_local_runtime() -> None:
     from mbi_api.routes.operations import _profile_timer_status
 
-    class Result:
-        returncode = 0
-        stdout = "active\nWed 2026-09-09 15:00:00 +07\n"
-
-    monkeypatch.setattr(
-        "mbi_api.routes.operations.subprocess.run", lambda *_args, **_kwargs: Result()
-    )
-
-    assert _profile_timer_status("mti") == [
-        {
-            "unit": "mbi-mti.timer",
-            "state": "active",
-            "next_run": "Wed 2026-09-09 15:00:00 +07",
-        }
-    ]
+    assert _profile_timer_status("mti") == []
 
 
 @pytest.mark.asyncio
