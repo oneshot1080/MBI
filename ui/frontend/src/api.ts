@@ -484,6 +484,14 @@ export const api = {
     });
   },
 
+  async publishOpsEveningDigest(profileId: string, payload: { hours?: number; days?: number; execute?: boolean }): Promise<any> {
+    const pid = requireProfileId(profileId);
+    return fetchJson(`${API_BASE}/profiles/${pid}/ops/evening-digest`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async testOpsAlert(profileId: string, payload: { incident_id: string; type?: string; reply_to?: number; execute?: boolean }): Promise<any> {
     const pid = requireProfileId(profileId);
     return fetchJson(`${API_BASE}/profiles/${pid}/ops/test-alert`, {

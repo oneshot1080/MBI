@@ -202,23 +202,38 @@ Các API quản trị được tích hợp từ công cụ `scripts/agent_ops.py
 - **Body:** `{}`
 - **Mô tả:** Chạy lệnh `VACUUM` và `PRAGMA optimize` trên tệp SQLite của hồ sơ tương ứng.
 
-### 3.11 Phát hành bản tin tổng hợp buổi sáng
+### 3.11 Phát hành bản tin tổng hợp buổi sáng (08:00)
 - **Endpoint:** `POST /api/profiles/{profile_id}/ops/morning-digest`
 - **Body:**
 ```json
 {
-  "target_chat": null,
-  "dry_run": false
+  "hours": 0,
+  "days": 0,
+  "execute": false
 }
 ```
+- **Mô tả:** Thu thập và tổng hợp các sự cố trong ca đêm (mặc định 18:00 hôm trước đến 08:00 hôm nay), phân loại lỗ hổng và chiến dịch tấn công, định dạng bảng HTML gửi vào kênh Telegram.
 
-### 3.12 Bắn cảnh báo an ninh thử nghiệm
+### 3.12 Phát hành bản tin tổng hợp cuối ngày (18:00)
+- **Endpoint:** `POST /api/profiles/{profile_id}/ops/evening-digest`
+- **Body:**
+```json
+{
+  "hours": 0,
+  "days": 0,
+  "execute": false
+}
+```
+- **Mô tả:** Thu thập và tổng hợp toàn bộ diễn biến an ninh mạng trong ca ngày (mặc định 08:00 đến 18:00 cùng ngày, hoặc tùy biến qua `hours`/`days`). Dữ liệu được phân bổ thành 2 nhóm chuyên biệt: Lỗ hổng bảo mật và Chiến dịch/Mã độc, sắp xếp theo mức độ nghiêm trọng và số lượng nguồn tin độc lập. Hỗ trợ xem trước (`execute: false`) và gửi phát hành Telegram (`execute: true`).
+
+### 3.13 Bắn cảnh báo an ninh thử nghiệm
 - **Endpoint:** `POST /api/profiles/{profile_id}/ops/test-alert`
 - **Body:**
 ```json
 {
-  "title": "[TEST] Kiểm tra kết nối Telegram Alert",
-  "message": "Nội dung tin nhắn thử nghiệm từ Admin Ops Console."
+  "incident_id": "inc-071862",
+  "type": "new",
+  "execute": false
 }
 ```
 

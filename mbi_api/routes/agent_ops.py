@@ -7,16 +7,15 @@ checkpoint reset, and database maintenance.
 
 from __future__ import annotations
 
-import asyncio
-from collections import defaultdict
-from datetime import UTC, datetime, timedelta
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sqlite3
 import tomllib
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
@@ -74,7 +73,7 @@ def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
     return backup_path
 
 
-def compute_eligible_merge_plans(
+def compute_eligible_merge_plans(  # noqa: C901
     db_path: Path,
     hours: int = 0,
     threshold: float = 0.72,
@@ -976,6 +975,7 @@ async def vacuum_ops_database(request: Request) -> JSONResponse:
 async def publish_ops_morning_digest(request: Request) -> JSONResponse:
     """Compile and optionally publish the 08:00 AM threat intelligence digest."""
     import aiohttp
+
     from mbi.adapters.publishing.telegram import create_telegram_notifier
     from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
 
@@ -1059,12 +1059,103 @@ async def publish_ops_morning_digest(request: Request) -> JSONResponse:
     })
 
 
+async def publish_ops_evening_digest(request: Request) -> JSONResponse:
+    """Compile and optionally publish the 18:00 PM threat intelligence digest."""
+    import aiohttp
+
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+    from mbi.adapters.state.evening_digest import PublishEveningDigestUseCase
+
+    profile_id = request.path_params.get("profile_id", "mti")
+    db_path = get_profile_db_path(profile_id)
+    if not db_path.is_file():
+        return JSONResponse({"error": f"Database not found at {db_path}"}, status_code=404)
+
+    try:
+        body = await request.json() if request.method == "POST" else {}
+    except Exception:
+        body = {}
+
+    execute = bool(body.get("execute", False))
+    hours = int(body.get("hours", 0))
+    days = int(body.get("days", 0))
+
+    use_case = PublishEveningDigestUseCase(db_path)
+    start_time = None
+    end_time = None
+    if hours > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(hours=hours)
+    elif days > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(days=days)
+
+    report = use_case.compile_digest(start_time=start_time, end_time=end_time)
+    html_chunks = use_case.render_telegram_html(report)
+
+    if not execute:
+        return JSONResponse({
+            "mode": "dry_run",
+            "profile": profile_id,
+            "window": f"{report.start_time} -> {report.end_time}",
+            "total_incidents": report.total_incidents,
+            "total_sources": report.total_sources,
+            "vulnerabilities_count": len(report.vulnerabilities),
+            "campaigns_count": len(report.campaigns),
+            "vulnerabilities": [
+                {
+                    "id": v.incident_id,
+                    "title": v.title,
+                    "priority": v.priority,
+                    "source_count": v.source_count,
+                    "cves": list(v.cves),
+                    "summary": v.summary,
+                }
+                for v in report.vulnerabilities
+            ],
+            "campaigns": [
+                {
+                    "id": c.incident_id,
+                    "title": c.title,
+                    "priority": c.priority,
+                    "source_count": c.source_count,
+                    "malware": list(c.malware),
+                    "summary": c.summary,
+                }
+                for c in report.campaigns
+            ],
+            "telegram_html_chunks_count": len(html_chunks),
+            "sample_chunk": html_chunks[0] if html_chunks else "",
+        })
+
+    cfg = _get_telegram_notifier(profile_id)
+    timeout = aiohttp.ClientTimeout(total=60.0)
+    async with aiohttp.ClientSession(timeout=timeout) as http:
+        notifier = create_telegram_notifier(cfg, http=http)
+        await use_case.execute(notifier, start_time=start_time, end_time=end_time)
+
+    return JSONResponse({
+        "status": "success",
+        "action": "evening_digest_published",
+        "profile": profile_id,
+        "window": f"{report.start_time} -> {report.end_time}",
+        "total_incidents": report.total_incidents,
+        "total_sources": report.total_sources,
+        "vulnerabilities_count": len(report.vulnerabilities),
+        "campaigns_count": len(report.campaigns),
+    })
+
+
 async def test_ops_alert(request: Request) -> JSONResponse:
     """Preview or dispatch a realtime flash alert or event update."""
     import aiohttp
+
     from mbi.adapters.publishing.telegram import create_telegram_notifier
     from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
-    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase, RealtimeIncidentAlert
+    from mbi.application.publishing.realtime_alert import (
+        PublishRealtimeIncidentAlertUseCase,
+        RealtimeIncidentAlert,
+    )
 
     profile_id = request.path_params.get("profile_id", "mti")
     db_path = get_profile_db_path(profile_id)

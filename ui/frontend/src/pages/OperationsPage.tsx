@@ -116,6 +116,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
 
   // Publishing State
   const [digestHours, setDigestHours] = useState<number>(0);
+  const [eveningDigestHours, setEveningDigestHours] = useState<number>(0);
   const [alertIncidentId, setAlertIncidentId] = useState('');
   const [alertType, setAlertType] = useState<'new' | 'update'>('new');
   const [isProcessingPublish, setIsProcessingPublish] = useState(false);
@@ -330,6 +331,25 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
       });
     } catch (err: any) {
       setOpsErrorMessage(err.message || 'Lỗi khi xử lý bản tin');
+    } finally {
+      setIsProcessingPublish(false);
+    }
+  };
+
+  // Handle Evening Digest
+  const handleEveningDigest = async (execute: boolean) => {
+    if (!activeProfile) return;
+    try {
+      setIsProcessingPublish(true);
+      setOpsErrorMessage(null);
+      const res = await api.publishOpsEveningDigest(activeProfile, { hours: eveningDigestHours, execute });
+      setOpsResultModal({
+        title: execute ? 'Kết quả phát hành bản tin cuối ngày 18:00' : 'Xem trước bản tin cuối ngày 18:00 (Dry-run)',
+        isDryRun: !execute,
+        data: res,
+      });
+    } catch (err: any) {
+      setOpsErrorMessage(err.message || 'Lỗi khi xử lý bản tin cuối ngày');
     } finally {
       setIsProcessingPublish(false);
     }
@@ -1268,14 +1288,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
             <div className="space-y-6">
               <div>
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  Bản Tin Tình Báo 08:00 & Thử Nghiệm Phát Hành Cảnh Báo
+                  Bản Tin Tình Báo (08:00 & 18:00) & Thử Nghiệm Phát Hành Cảnh Báo
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Biên soạn báo cáo điểm tin tổng hợp buổi sáng và gửi cảnh báo khẩn cấp hoặc cập nhật sự cố ra kênh phân phối Telegram.
+                  Biên soạn báo cáo điểm tin tổng hợp sáng/tối và gửi cảnh báo khẩn cấp hoặc cập nhật sự cố ra kênh phân phối Telegram.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Morning Digest Card */}
                 <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
                   <div className="flex items-center space-x-2">
@@ -1315,6 +1335,52 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       }}
                       disabled={isProcessingPublish}
                       className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Phát hành qua Telegram</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Evening Digest Card */}
+                <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center space-x-2">
+                    <FileText className="w-4 h-4 text-indigo-400" />
+                    <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      Biên Soạn Bản Tin Cuối Ngày 18:00 PM
+                    </h4>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Thu thập các lỗ hổng bảo mật và chiến dịch mã độc trong ca ngày (08h - 18h), tự động định dạng 2 bảng HTML gửi Telegram.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Khung giờ thu thập (giờ) <span className="text-slate-500">(0 = 08h sáng nay đến 18h chiều nay)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={eveningDigestHours}
+                      onChange={(e) => setEveningDigestHours(parseInt(e.target.value, 10) || 0)}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div className="pt-2 flex items-center space-x-3">
+                    <button
+                      onClick={() => handleEveningDigest(false)}
+                      disabled={isProcessingPublish}
+                      className="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+                    >
+                      Xem trước bản tin (Dry-run)
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirm('Xác nhận phát hành bản tin cuối ngày 18:00 PM trực tiếp ra kênh Telegram?')) {
+                          handleEveningDigest(true);
+                        }
+                      }}
+                      disabled={isProcessingPublish}
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm flex items-center space-x-1.5"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>Phát hành qua Telegram</span>

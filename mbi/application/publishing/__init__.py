@@ -5,6 +5,7 @@ from .event_delta import PublishEventDeltaAlertUseCase
 from .models import (
     DigestIncidentItem,
     EmergencyAlert,
+    EveningDigestReport,
     IncidentDelta,
     MorningDigestReport,
     RealtimeIncidentAlert,
@@ -15,6 +16,7 @@ from .realtime_alert import PublishRealtimeIncidentAlertUseCase
 __all__ = [
     "DigestIncidentItem",
     "EmergencyAlert",
+    "EveningDigestReport",
     "IncidentDelta",
     "MorningDigestReport",
     "PublishEmergencyAlertUseCase",

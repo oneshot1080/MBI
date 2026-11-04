@@ -24,6 +24,7 @@ from mbi_api.routes.agent_ops import (
     merge_ops_incidents,
     promote_ops_observation,
     publish_ops_morning_digest,
+    publish_ops_evening_digest,
     reset_ops_checkpoint,
     review_ops_uncertain,
     scan_ops_duplicates,
@@ -263,6 +264,7 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/ops/reset-checkpoint", reset_ops_checkpoint, methods=["POST"]),
     Route("/api/profiles/{profile_id}/ops/vacuum", vacuum_ops_database, methods=["POST"]),
     Route("/api/profiles/{profile_id}/ops/morning-digest", publish_ops_morning_digest, methods=["POST"]),
+    Route("/api/profiles/{profile_id}/ops/evening-digest", publish_ops_evening_digest, methods=["POST"]),
     Route("/api/profiles/{profile_id}/ops/test-alert", test_ops_alert, methods=["POST"]),
     # Legacy / convenience endpoints for rules
     Route("/api/rules/{profile_id}", get_rules_data, methods=["GET"]),

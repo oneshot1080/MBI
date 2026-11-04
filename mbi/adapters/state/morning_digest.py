@@ -183,7 +183,7 @@ class PublishMorningDigestUseCase:
             total_sources=total_sources,
         )
 
-    def _build_incident_item(
+    def _build_incident_item(  # noqa: C901
         self,
         inc_id: str,
         first_seen: str,

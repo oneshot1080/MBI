@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from mbi.adapters.state.evening_digest import PublishEveningDigestUseCase
+from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
 from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
 from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
-from mbi.application.publishing.models import DigestIncidentItem, EmergencyAlert, IncidentDelta
-from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase, LOCAL_TZ
 
 
 class MockTelegramNotifier:
@@ -175,6 +175,57 @@ async def test_morning_digest_compilation_and_sorting(test_db: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_evening_digest_compilation_and_sorting(test_db: Path) -> None:
+    """Verify that evening digest groups incidents into 2 tables, sorts by Priority then Source Count, and generates telegram chunks."""
+    use_case = PublishEveningDigestUseCase(test_db)
+    now_utc = datetime.now(timezone.utc)
+    start_dt = now_utc - timedelta(hours=12)
+    end_dt = now_utc + timedelta(hours=1)
+
+    report = use_case.compile_digest(start_time=start_dt, end_time=end_dt)
+
+    assert report.total_incidents == 4
+    assert len(report.vulnerabilities) == 2
+    assert len(report.campaigns) == 2
+
+    # Table 1 (Vulnerabilities):
+    # inc-071691 has priority critical (weight 4) and 3 sources
+    # inc-071761 has priority high (weight 3) and 1 source
+    assert report.vulnerabilities[0].incident_id == "inc-071691"
+    assert report.vulnerabilities[0].source_count == 3
+    assert report.vulnerabilities[0].priority == "critical"
+
+    assert report.vulnerabilities[1].incident_id == "inc-071761"
+    assert report.vulnerabilities[1].source_count == 1
+
+    # Table 2 (Campaigns):
+    # inc-071762 has priority critical and 4 sources -> MUST BE #1
+    # inc-071737 has priority critical and 2 sources -> MUST BE #2
+    assert report.campaigns[0].incident_id == "inc-071762"
+    assert report.campaigns[0].source_count == 4
+
+    assert report.campaigns[1].incident_id == "inc-071737"
+    assert report.campaigns[1].source_count == 2
+
+    # Verify Markdown table rendering
+    md = use_case.render_markdown_document(report)
+    assert "BẢNG 1: DANH SÁCH LỖ HỔNG BẢO MẬT & ADVISORY" in md
+    assert "BẢNG 2: MÃ ĐỘC, BOTNET & CHIẾN DỊCH TẤN CÔNG APT" in md
+
+    # Verify Telegram HTML chunks rendering
+    chunks = use_case.render_telegram_html(report)
+    assert len(chunks) >= 1
+    assert "BÁO CÁO TỔNG KẾT AN NINH MẠNG CUỐI NGÀY" in chunks[0]
+
+    # Verify execution via notifier
+    mock_notifier = MockTelegramNotifier()
+    await use_case.execute(mock_notifier, start_time=start_dt, end_time=end_dt)
+    assert len(mock_notifier.sent_htmls) >= 1
+    assert len(mock_notifier.sent_docs) == 1
+    assert "BÁO CÁO TỔNG KẾT AN NINH MẠNG CUỐI NGÀY" in mock_notifier.sent_htmls[0]
+
+
+@pytest.mark.asyncio
 async def test_event_delta_detection_and_publish() -> None:
     """Verify that event delta detects vendor patches, new attack vectors, and scope expansion."""
     use_case = PublishEventDeltaAlertUseCase()
@@ -275,10 +326,16 @@ async def test_emergency_alert_evaluation_and_publish() -> None:
 async def test_run_digest_dispatch_incident_alerts() -> None:
     """Verify that RunDigest._dispatch_incident_alerts fires Emergency & Delta alerts."""
     from unittest.mock import MagicMock
+
     from mbi.application.run_digest import RunDigest, RunDigestDependencies
     from mbi.domain.incidents import (
-        Incident, IncidentDecision, IncidentMutationPlan, IncidentRevision,
-        Observation, ObservationFact, ObservationFeatures,
+        Incident,
+        IncidentDecision,
+        IncidentMutationPlan,
+        IncidentRevision,
+        Observation,
+        ObservationFact,
+        ObservationFeatures,
     )
 
     notifier_mock = MockTelegramNotifier()
@@ -396,12 +453,13 @@ async def test_run_digest_dispatch_incident_alerts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_realtime_morning_digest_task(test_db: Path) -> None:
-    """Verify that SessionRealtimeManager schedules and cleans up morning digest task."""
+async def test_session_realtime_digest_tasks(test_db: Path) -> None:
+    """Verify that SessionRealtimeManager schedules and cleans up morning and evening digest tasks."""
     from mbi.runtime.session_realtime import SessionRealtimeManager
 
     environ = {
         "MBI_MORNING_DIGEST_ENABLED": "1",
+        "MBI_EVENING_DIGEST_ENABLED": "1",
         "MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS": "0",
         "MTI_BOT_TOKEN": "mock_token",
         "MTI_DESTINATION_CHAT": "mock_chat",
@@ -411,14 +469,17 @@ async def test_session_realtime_morning_digest_task(test_db: Path) -> None:
     # Mock _resolve_db_path to return test_db
     mgr._resolve_db_path = lambda pid: test_db  # type: ignore
 
-    # Verify task starts
+    # Verify tasks start
     await mgr.start()
     assert mgr.morning_digest_task is not None
     assert not mgr.morning_digest_task.done()
+    assert mgr.evening_digest_task is not None
+    assert not mgr.evening_digest_task.done()
 
-    # Verify task cleanly cancels on stop
+    # Verify tasks cleanly cancel on stop
     await mgr.stop()
     assert mgr.morning_digest_task is None
+    assert mgr.evening_digest_task is None
 
 
 @pytest.mark.asyncio
@@ -457,7 +518,7 @@ async def test_realtime_alert_includes_rules_matched() -> None:
 @pytest.mark.asyncio
 async def test_telegram_publisher_reply_parameters() -> None:
     """Verify TelegramReportPublisher includes reply_parameters and reply_to_message_id."""
-    from mbi.adapters.publishing.telegram import TelegramReportPublisher, TelegramNotifierConfig
+    from mbi.adapters.publishing.telegram import TelegramNotifierConfig, TelegramReportPublisher
 
     captured_payloads: list[dict] = []
 
@@ -492,8 +553,8 @@ async def test_telegram_publisher_reply_parameters() -> None:
 @pytest.mark.asyncio
 async def test_realtime_alert_tracks_and_replies_to_initial_alert(tmp_path: Path) -> None:
     """Verify that an update alert automatically replies to the initial incident alert message ID."""
-    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
     from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
     db_path = tmp_path / "test-alerts.sqlite"
     tracker = SQLiteAlertTracker(db_path)

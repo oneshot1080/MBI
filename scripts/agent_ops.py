@@ -1450,6 +1450,89 @@ def cmd_publish_morning_digest(args: argparse.Namespace) -> None:
     }, as_json=args.json, title="MORNING DIGEST PUBLISHED TO TELEGRAM")
 
 
+def cmd_publish_evening_digest(args: argparse.Namespace) -> None:
+    import asyncio
+
+    import aiohttp
+
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+    from mbi.adapters.state.evening_digest import PublishEveningDigestUseCase
+
+    db_path = get_profile_db_path(args.profile)
+    if not db_path.is_file():
+        output_result({"status": "error", "message": f"DB not found at {db_path}"}, as_json=args.json)
+        return
+
+    use_case = PublishEveningDigestUseCase(db_path)
+    start_time = None
+    end_time = None
+    if getattr(args, "hours", 0) > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(hours=args.hours)
+    elif getattr(args, "days", 0) > 0:
+        end_time = datetime.now()
+        start_time = end_time - timedelta(days=args.days)
+
+    report = use_case.compile_digest(start_time=start_time, end_time=end_time)
+
+    if not args.execute:
+        html_chunks = use_case.render_telegram_html(report)
+        preview = {
+            "mode": "DRY_RUN (pass --execute to send via Telegram)",
+            "profile": args.profile,
+            "window": f"{report.start_time} -> {report.end_time}",
+            "total_incidents": report.total_incidents,
+            "total_sources": report.total_sources,
+            "vulnerabilities_count": len(report.vulnerabilities),
+            "campaigns_count": len(report.campaigns),
+            "vulnerabilities": [
+                {
+                    "id": v.incident_id,
+                    "title": v.title,
+                    "priority": v.priority,
+                    "source_count": v.source_count,
+                    "cves": list(v.cves),
+                    "summary": v.summary,
+                }
+                for v in report.vulnerabilities
+            ],
+            "campaigns": [
+                {
+                    "id": c.incident_id,
+                    "title": c.title,
+                    "priority": c.priority,
+                    "source_count": c.source_count,
+                    "malware": list(c.malware),
+                    "summary": c.summary,
+                }
+                for c in report.campaigns
+            ],
+            "telegram_html_chunks_count": len(html_chunks),
+            "sample_chunk": html_chunks[0] if html_chunks else "",
+        }
+        output_result(preview, as_json=args.json, title="EVENING DIGEST PREVIEW (DRY-RUN)")
+        return
+
+    async def _send() -> None:
+        cfg = _get_telegram_notifier(args.profile)
+        timeout = aiohttp.ClientTimeout(total=60.0)
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            notifier = create_telegram_notifier(cfg, http=http)
+            await use_case.execute(notifier, start_time=start_time, end_time=end_time)
+
+    asyncio.run(_send())
+    output_result({
+        "status": "success",
+        "action": "evening_digest_published",
+        "profile": args.profile,
+        "window": f"{report.start_time} -> {report.end_time}",
+        "total_incidents": report.total_incidents,
+        "total_sources": report.total_sources,
+        "vulnerabilities_count": len(report.vulnerabilities),
+        "campaigns_count": len(report.campaigns),
+    }, as_json=args.json, title="EVENING DIGEST PUBLISHED TO TELEGRAM")
+
+
 def cmd_test_alert(args: argparse.Namespace) -> None:
     import asyncio
 
@@ -1646,6 +1729,12 @@ def main(argv: list[str] | None = None) -> int:
     digest_p.add_argument("--days", type=int, default=0, help="Time window in days")
     digest_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
 
+    # Publish Evening Digest
+    evening_p = subparsers.add_parser("publish-evening-digest", parents=[base_parser], help="Compile and publish 18:00 PM threat intelligence digest (2 tables sorted by severity & sources)")
+    evening_p.add_argument("--hours", type=int, default=0, help="Time window in hours")
+    evening_p.add_argument("--days", type=int, default=0, help="Time window in days")
+    evening_p.add_argument("--execute", action="store_true", help="Send to Telegram (omitting runs in dry-run preview mode)")
+
     # 10. Test Alert
     alert_p = subparsers.add_parser("test-alert", parents=[base_parser], help="Test Emergency Flash Alert or Event Delta Update for an incident")
     alert_p.add_argument("--type", choices=["new", "update", "emergency", "delta"], default="new", help="Alert type (new incident alert or update)")
@@ -1670,6 +1759,7 @@ def main(argv: list[str] | None = None) -> int:
         "reset-checkpoint": cmd_reset_checkpoint,
         "vacuum": cmd_vacuum,
         "publish-morning-digest": cmd_publish_morning_digest,
+        "publish-evening-digest": cmd_publish_evening_digest,
         "test-alert": cmd_test_alert,
     }
 

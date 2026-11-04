@@ -39,6 +39,17 @@ class MorningDigestReport:
 
 
 @dataclass(frozen=True, slots=True)
+class EveningDigestReport:
+    start_time: str
+    end_time: str
+    vulnerabilities: tuple[DigestIncidentItem, ...]
+    campaigns: tuple[DigestIncidentItem, ...]
+    total_incidents: int
+    total_sources: int
+    generated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+
+
+@dataclass(frozen=True, slots=True)
 class IncidentDelta:
     incident_id: str
     title: str

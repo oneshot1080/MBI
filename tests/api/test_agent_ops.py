@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-import sqlite3
-
 import pytest
 from starlette.testclient import TestClient
 
@@ -83,3 +79,27 @@ def test_ops_vacuum_dry_run(client):
     data = response.json()
     assert data["mode"] == "dry_run"
     assert "size_bytes" in data
+
+
+def test_ops_morning_digest_dry_run(client):
+    response = client.post(
+        "/api/profiles/mti/ops/morning-digest",
+        json={"execute": False},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["mode"] == "dry_run"
+    assert "total_incidents" in data
+    assert "telegram_html_chunks_count" in data
+
+
+def test_ops_evening_digest_dry_run(client):
+    response = client.post(
+        "/api/profiles/mti/ops/evening-digest",
+        json={"execute": False},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["mode"] == "dry_run"
+    assert "total_incidents" in data
+    assert "telegram_html_chunks_count" in data
