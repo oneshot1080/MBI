@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -469,13 +470,23 @@ class RunDigest:
                             features, candidates, feature_observed_at, source_urls.get(features.message_id)
                         )
                         if plan.decision.kind == "new_incident":
+                            if not _has_security_signals(features):
+                                plan = _excluded_plan(
+                                    features, "non_security_noise", source_urls.get(features.message_id)
+                                )
+                            else:
+                                plan = _uncertain_plan(
+                                    features, "no_rule_match", source_urls.get(features.message_id)
+                                )
+                    else:
+                        if not _has_security_signals(features):
+                            plan = _excluded_plan(
+                                features, "non_security_noise", source_urls.get(features.message_id)
+                            )
+                        else:
                             plan = _uncertain_plan(
                                 features, "no_rule_match", source_urls.get(features.message_id)
                             )
-                    else:
-                        plan = _uncertain_plan(
-                            features, "no_rule_match", source_urls.get(features.message_id)
-                        )
             except Exception:
                 plan = _uncertain_plan(
                     features, "resolver_error", source_urls.get(features.message_id)
@@ -819,6 +830,69 @@ class RunDigest:
         return DeliveryReceipt(current.summary_message_id, current.document_message_id)
 
 
+_GENERIC_NOISE_TERMS = frozenset({
+    "malware", "ransomware", "trojan", "infostealer", "stealer",
+    "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
+    "worm", "c2", "c&c"
+})
+_CVE_SIGNAL_RE = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
+
+
+def _has_security_signals(features: ObservationFeatures) -> bool:
+    """Return True if observation contains authentic cybersecurity threat indicators."""
+    # 1. Explicit CVE/GHSA in identifiers
+    for ident in features.identifiers:
+        u = ident.strip().upper()
+        if u.startswith(("CVE-", "GHSA-")):
+            return True
+
+    # 2. Fact texts or evidence contain CVE
+    for fact in features.facts:
+        if _CVE_SIGNAL_RE.search(fact.value or ""):
+            return True
+        for ev in fact.evidence:
+            if _CVE_SIGNAL_RE.search(ev or ""):
+                return True
+
+    # 3. Specific malware or threat actors (not generic keywords alone)
+    specific_malware = [m for m in features.malware if str(m).strip().lower() not in _GENERIC_NOISE_TERMS]
+    if specific_malware or features.actors:
+        return True
+
+    # 4. Enterprise vendors/products paired with exploitation/impact
+    if (features.vendors_products or features.victims) and (features.exploitation or features.impact):
+        return True
+
+    # 5. Matched security rules
+    if features.matched_rule_ids:
+        return True
+
+    return False
+
+
+def _excluded_plan(
+    features: ObservationFeatures, reason: str, source_url: str | None = None
+) -> IncidentMutationPlan:
+    """Plan for noise / non-security items filtered at gatekeeper."""
+    observation = Observation(
+        message_id=features.message_id,
+        canonical_url=source_url,
+        content_hash=f"excluded-{features.message_id}",
+        features=features,
+    )
+    decision = IncidentDecision(
+        kind="excluded",
+        incident_id=None,
+        candidate_ids=(),
+        reason_codes=(reason,),
+        identity_confidence=0.0,
+        material_facts=(),
+    )
+    return IncidentMutationPlan(
+        observation=observation, decision=decision, incident=None, revision=None
+    )
+
+
 def _uncertain_plan(
     features: ObservationFeatures, reason: str, source_url: str | None = None
 ) -> IncidentMutationPlan:
@@ -858,6 +932,7 @@ def _incident_counts(
     authoritative_confirmations = 0
     duplicate_observations = 0
     uncertain_observations = len(orphans)
+    excluded_observations = 0
     for plan in plans:
         if plan.decision.kind == "new_incident":
             new_incidents += 1
@@ -867,6 +942,8 @@ def _incident_counts(
             authoritative_confirmations += 1
         elif plan.decision.kind == "duplicate_observation":
             duplicate_observations += 1
+        elif plan.decision.kind == "excluded":
+            excluded_observations += 1
         else:
             uncertain_observations += 1
     return IncidentCounts(
@@ -877,6 +954,7 @@ def _incident_counts(
         authoritative_confirmations=authoritative_confirmations,
         duplicate_observations=duplicate_observations,
         uncertain_observations=uncertain_observations,
+        excluded_observations=excluded_observations,
     )
 
 

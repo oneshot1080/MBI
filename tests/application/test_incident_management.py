@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 
 from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
-from mbi.adapters.state.incident_management import get_incident_detail, merge_incidents, split_incident
+from mbi.adapters.state.incident_management import (
+    auto_merge_eligible_uncertain,
+    get_incident_detail,
+    merge_incidents,
+    prune_non_security_uncertain_noise,
+    split_incident,
+)
 from mbi.errors import StateError
 
 
@@ -124,3 +130,101 @@ def test_split_all_observations_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="cannot split all observations"):
         split_incident(db_path, incident_id="inc-1", observation_ids=[101, 102])
+
+
+def test_auto_merge_eligible_uncertain(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-automerge.sqlite"
+    _setup_test_db(db_path)
+
+    # Insert an uncertain observation with CVE-2026-0001 (matches inc-1)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json)
+            VALUES (?, NULL, ?, 'uncertain', ?)
+            """,
+            (
+                301,
+                json.dumps({
+                    "identifiers": ["CVE-2026-0001"],
+                    "vendors_products": ["Apache; HTTP Server"],
+                    "facts": [{"type": "impact", "value": "RCE", "evidence": ["CVE-2026-0001 exploited"]}],
+                }),
+                json.dumps({"canonical_url": "https://t.me/c/1/301"}),
+            ),
+        )
+
+    # Dry run
+    dry = auto_merge_eligible_uncertain(db_path, execute=False, create_backup=False)
+    assert dry["status"] == "dry_run"
+    assert dry["eligible_merges_count"] == 1
+    assert dry["planned_merges"][0]["target_incident"] == "inc-1"
+
+    # Execute
+    res = auto_merge_eligible_uncertain(db_path, execute=True, create_backup=False)
+    assert res["status"] == "ok"
+    assert res["merged_observations_count"] == 1
+    assert res["enriched_incidents_count"] == 1
+
+    # Verify state in DB
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute("SELECT incident_id, decision FROM observations WHERE message_id = 301").fetchone()
+        assert row[0] == "inc-1"
+        assert row[1] == "duplicate"
+
+
+def test_prune_non_security_uncertain_noise(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-prune.sqlite"
+    _setup_test_db(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        # 1. Security uncertain (has CVE)
+        conn.execute(
+            """
+            INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json)
+            VALUES (?, NULL, ?, 'uncertain', ?)
+            """,
+            (
+                401,
+                json.dumps({
+                    "identifiers": ["CVE-2026-5555"],
+                    "facts": [{"type": "vulnerability", "value": "auth bypass", "evidence": ["CVE-2026-5555"]}],
+                }),
+                json.dumps({"canonical_summary": "Security alert"}),
+            ),
+        )
+        # 2. Non-security noise (no CVE, no exploit, no rules, just marketing/business)
+        conn.execute(
+            """
+            INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json)
+            VALUES (?, NULL, ?, 'uncertain', ?)
+            """,
+            (
+                402,
+                json.dumps({
+                    "identifiers": ["market growth"],
+                    "vendors_products": ["Acme Corp"],
+                    "facts": [{"type": "business", "value": "market expanded", "evidence": ["earnings rose 10%"]}],
+                }),
+                json.dumps({"canonical_summary": "Business article"}),
+            ),
+        )
+
+    # Dry run
+    dry = prune_non_security_uncertain_noise(db_path, execute=False)
+    assert dry["status"] == "dry_run"
+    assert dry["noise_count"] == 1
+    assert dry["retained_uncertain_count"] == 1
+
+    # Execute
+    exec_res = prune_non_security_uncertain_noise(db_path, execute=True)
+    assert exec_res["status"] == "success"
+    assert exec_res["pruned_noise_count"] == 1
+
+    # Verify in DB
+    with sqlite3.connect(db_path) as conn:
+        row_sec = conn.execute("SELECT decision FROM observations WHERE message_id = 401").fetchone()
+        row_noise = conn.execute("SELECT decision FROM observations WHERE message_id = 402").fetchone()
+        assert row_sec[0] == "uncertain"
+        assert row_noise[0] == "excluded"
+

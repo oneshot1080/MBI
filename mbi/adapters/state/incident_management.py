@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -932,4 +934,531 @@ def dismiss_legacy_observations(
         "status": "success",
         "dismissed_count": dismissed_count,
         "cutoff": cutoff,
+    }
+
+
+def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
+    """Create a timestamped safety backup before destructive operations."""
+    backup_dir = db_path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
+
+    src_conn = sqlite3.connect(db_path)
+    dst_conn = sqlite3.connect(backup_path)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return backup_path
+
+
+def _build_incident_indexes(
+    cur: sqlite3.Cursor,
+) -> tuple[
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[str, dict[str, Any]],
+]:
+    ident_to_inc: dict[str, set[str]] = defaultdict(set)
+    product_to_inc: dict[str, set[str]] = defaultdict(set)
+    malware_to_inc: dict[str, set[str]] = defaultdict(set)
+    actor_to_inc: dict[str, set[str]] = defaultdict(set)
+    inc_info: dict[str, dict[str, Any]] = {}
+
+    for row in cur.execute(
+        "SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json FROM incidents"
+    ).fetchall():
+        if isinstance(row, sqlite3.Row) or isinstance(row, dict):
+            inc_id = row["incident_id"]
+            ident_raw = row["identity_json"]
+            facts_raw = row["current_facts_json"]
+            first_seen = row["first_seen_at"]
+            last_seen = row["last_seen_at"]
+        else:
+            inc_id, first_seen, last_seen, ident_raw, facts_raw = row[0], row[1], row[2], row[3], row[4]
+
+        ident = json.loads(ident_raw) if ident_raw else []
+        facts = json.loads(facts_raw) if facts_raw else []
+        inc_info[inc_id] = {
+            "first_seen_at": first_seen,
+            "last_seen_at": last_seen,
+            "ident": ident,
+            "facts": facts,
+        }
+        for ik in ident:
+            ik_str = str(ik).strip()
+            if re.match(r"^(CVE-\d{4}-\d+|GHSA-[a-z0-9\-]+)", ik_str, re.IGNORECASE):
+                ident_to_inc[ik_str.upper()].add(inc_id)
+            elif ";" in ik_str:
+                product_to_inc[ik_str.lower()].add(inc_id)
+            else:
+                actor_to_inc[ik_str.lower()].add(inc_id)
+
+        for f in facts:
+            ftype = str(f.get("type", "")).lower()
+            val = str(f.get("value", "")).strip()
+            for cve_match in re.findall(
+                r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", val, re.IGNORECASE
+            ):
+                ident_to_inc[cve_match.upper()].add(inc_id)
+            if "product" in ftype and ";" in val:
+                product_to_inc[val.lower()].add(inc_id)
+            elif "malware" in ftype and len(val) >= 3:
+                malware_to_inc[val.lower()].add(inc_id)
+            elif "actor" in ftype and len(val) >= 3:
+                actor_to_inc[val.lower()].add(inc_id)
+
+    return ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc, inc_info
+
+
+def _match_by_cve(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    ident_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    identifiers = feat.get("identifiers", [])
+    facts = feat.get("facts", [])
+    event_time = feat.get("event_time") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{msg_id}"
+
+    found_cves = set()
+    for id_val in identifiers:
+        found_cves.add(str(id_val).strip().upper())
+    for f in facts:
+        for ev in f.get("evidence", []):
+            for cve in re.findall(r"CVE-\d{4}-\d+|GHSA-[a-zA-Z0-9\-]+", str(ev), re.IGNORECASE):
+                found_cves.add(cve.upper())
+
+    cve_target_incs: dict[str, list[str]] = defaultdict(list)
+    for cve in found_cves:
+        if cve in ident_to_inc:
+            for inc in ident_to_inc[cve]:
+                cve_target_incs[inc].append(cve)
+
+    if not cve_target_incs:
+        return None
+
+    sorted_incs = sorted(cve_target_incs.items(), key=lambda x: len(x[1]), reverse=True)
+    best_inc, matched_ids = sorted_incs[0]
+    return {
+        "message_id": msg_id,
+        "target_incident": best_inc,
+        "reason": f"CVE: {', '.join(matched_ids)}",
+        "facts": facts,
+        "event_time": event_time,
+        "canonical_url": canonical_url,
+        "audit": audit,
+    }
+
+
+def _match_by_entities(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    products = feat.get("vendors_products", [])
+    actors = feat.get("actors", [])
+    malware = feat.get("malware", [])
+    facts = feat.get("facts", [])
+    event_time = feat.get("event_time") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{msg_id}"
+
+    matched_other: dict[str, list[str]] = defaultdict(list)
+    for mal in malware:
+        m_low = mal.strip().lower()
+        if m_low in malware_to_inc:
+            for inc in malware_to_inc[m_low]:
+                matched_other[inc].append(f"Malware:{mal}")
+    for act in actors:
+        a_low = act.strip().lower()
+        if a_low in actor_to_inc and len(a_low) >= 4 and a_low not in ("unknown", "dprk", "china", "russia"):
+            for inc in actor_to_inc[a_low]:
+                matched_other[inc].append(f"Actor:{act}")
+    for prod in products:
+        p_low = prod.strip().lower()
+        if p_low in product_to_inc and not any(gen in p_low for gen in ["linux;", "windows;", "cloud;", "wordpress;"]):
+            for inc in product_to_inc[p_low]:
+                matched_other[inc].append(f"Product:{prod}")
+
+    for inc_id, reasons in matched_other.items():
+        has_act = any("Actor" in r for r in reasons)
+        has_mal = any("Malware" in r for r in reasons)
+        has_prod = any("Product" in r for r in reasons)
+        if (has_act and has_mal) or (has_act and has_prod) or (has_mal and has_prod):
+            return {
+                "message_id": msg_id,
+                "target_incident": inc_id,
+                "reason": f"Entity: {', '.join(reasons)}",
+                "facts": facts,
+                "event_time": event_time,
+                "canonical_url": canonical_url,
+                "audit": audit,
+            }
+    return None
+
+
+def _match_single_observation(
+    msg_id: int,
+    feat: dict[str, Any],
+    audit: dict[str, Any],
+    ident_to_inc: dict[str, set[str]],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> dict[str, Any] | None:
+    cve_match = _match_by_cve(msg_id, feat, audit, ident_to_inc)
+    if cve_match:
+        return cve_match
+    return _match_by_entities(
+        msg_id, feat, audit, product_to_inc, malware_to_inc, actor_to_inc
+    )
+
+
+def _match_uncertain_observations(
+    obs_rows: list[Any],
+    ident_to_inc: dict[str, set[str]],
+    product_to_inc: dict[str, set[str]],
+    malware_to_inc: dict[str, set[str]],
+    actor_to_inc: dict[str, set[str]],
+) -> tuple[list[dict[str, Any]], int]:
+    roundup_terms = (
+        "tổng hợp", "điểm tin", "roundup", "recap", "weekly review", "daily review", "top vulnerabilities"
+    )
+    merges: list[dict[str, Any]] = []
+    skipped_roundup = 0
+
+    for row in obs_rows:
+        if isinstance(row, sqlite3.Row) or isinstance(row, dict):
+            msg_id = row["message_id"]
+            feat_str = row["features_json"]
+            audit_str = row["audit_json"]
+        else:
+            msg_id, feat_str, audit_str = row[0], row[1], row[2]
+
+        feat = json.loads(feat_str) if feat_str else {}
+        audit = json.loads(audit_str) if audit_str else {}
+        identifiers = feat.get("identifiers", [])
+        products = feat.get("vendors_products", [])
+        facts = feat.get("facts", [])
+
+        evidence_texts = [str(ev).lower() for f in facts for ev in f.get("evidence", [])]
+        full_text = " ".join(evidence_texts)
+
+        unique_vendors = {p.split(";")[0].strip().lower() for p in products if ";" in p}
+        if len(unique_vendors) >= 4 or len(identifiers) >= 6 or any(rt in full_text for rt in roundup_terms):
+            skipped_roundup += 1
+            continue
+
+        match = _match_single_observation(
+            msg_id, feat, audit, ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc
+        )
+        if match:
+            merges.append(match)
+
+    return merges, skipped_roundup
+
+
+def _execute_uncertain_merges(
+    db_path: Path,
+    by_inc: dict[str, list[dict[str, Any]]],
+    inc_info: dict[str, dict[str, Any]],
+    merges: list[dict[str, Any]],
+    profile: str = "mti",
+    *,
+    create_backup: bool = True,
+) -> dict[str, Any]:
+    backup_file = create_safety_backup(db_path, tag="uncertain_merge") if create_backup else None
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute("PRAGMA foreign_keys = ON")
+        cur.execute("PRAGMA busy_timeout = 15000")
+        cur.execute("BEGIN IMMEDIATE")
+
+        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+        for target_inc, items in by_inc.items():
+            inc_data = inc_info[target_inc]
+            curr_facts = list(inc_data["facts"])
+            first_seen = inc_data["first_seen_at"]
+            last_seen = inc_data["last_seen_at"]
+
+            for item in items:
+                mid = item["message_id"]
+                ev_time = item["event_time"]
+                c_url = item["canonical_url"]
+                obs_facts = item["facts"]
+                audit = item["audit"]
+
+                if ev_time and ev_time < first_seen:
+                    first_seen = ev_time
+                if ev_time and ev_time > last_seen:
+                    last_seen = ev_time
+
+                for f in obs_facts:
+                    f_val = f.get("value", "")
+                    if f_val and not any(cf.get("value") == f_val for cf in curr_facts):
+                        curr_facts.append(f)
+
+                audit["decision_kind"] = "duplicate"
+                audit["merged_into"] = target_inc
+                audit["merge_reason"] = item["reason"]
+                cur.execute(
+                    "UPDATE observations SET incident_id = ?, decision = 'duplicate', audit_json = ? WHERE message_id = ?",
+                    (target_inc, json.dumps(audit, ensure_ascii=False), mid),
+                )
+                try:
+                    cur.execute(
+                        "UPDATE observation_rule_decisions SET incident_id = ?, decision_kind = 'duplicate' WHERE message_id = ?",
+                        (target_inc, mid),
+                    )
+                except sqlite3.OperationalError:
+                    pass
+
+                cur.execute(
+                    "INSERT OR IGNORE INTO incident_sources(incident_id, message_id, canonical_url, source_role) VALUES (?, ?, ?, 'update')",
+                    (target_inc, mid, c_url),
+                )
+                rev_id = f"rev-merge-obs-{mid}"
+                cur.execute(
+                    "INSERT OR IGNORE INTO incident_revisions(revision_id, incident_id, observed_at, material_facts_json, source_message_id) VALUES (?, ?, ?, ?, ?)",
+                    (rev_id, target_inc, ev_time or now_iso, json.dumps(obs_facts, ensure_ascii=False), mid),
+                )
+                try:
+                    cur.execute(
+                        "INSERT OR IGNORE INTO observation_reviews(message_id, action, reason, actor, created_at, version) VALUES (?, 'merge', ?, 'auto_merge', ?, 'v1')",
+                        (mid, f"Merged into {target_inc} via {item['reason']}", now_iso),
+                    )
+                except sqlite3.OperationalError:
+                    pass
+
+            cur.execute(
+                "UPDATE incidents SET first_seen_at = ?, last_seen_at = ?, current_facts_json = ? WHERE incident_id = ?",
+                (first_seen, last_seen, json.dumps(curr_facts, ensure_ascii=False), target_inc),
+            )
+            try:
+                cur.execute(
+                    "INSERT INTO incident_changes(incident_id, kind, changed_at) VALUES (?, 'sources_merged', ?)",
+                    (target_inc, now_iso),
+                )
+            except sqlite3.OperationalError:
+                pass
+
+        conn.commit()
+        fk_errors = cur.execute("PRAGMA foreign_key_check").fetchall()
+        integrity = cur.execute("PRAGMA integrity_check").fetchall()
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok",
+        "profile": profile,
+        "backup_file": str(backup_file) if backup_file else None,
+        "merged_observations_count": len(merges),
+        "enriched_incidents_count": len(by_inc),
+        "foreign_key_errors": len(fk_errors),
+        "integrity_check": integrity[0][0] if integrity else "unknown",
+    }
+
+
+def auto_merge_eligible_uncertain(
+    db_path: Path,
+    profile: str = "mti",
+    *,
+    execute: bool = True,
+    create_backup: bool = True,
+) -> dict[str, Any]:
+    """Scan uncertain observations and automatically merge those matching existing incidents."""
+    if not db_path.exists():
+        return {"status": "error", "message": f"Database not found at {db_path}"}
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.cursor()
+        ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc, inc_info = _build_incident_indexes(cur)
+        obs_rows = cur.execute(
+            """
+            SELECT message_id, features_json, audit_json
+            FROM observations
+            WHERE decision = 'uncertain' AND incident_id IS NULL
+            ORDER BY message_id ASC
+            """
+        ).fetchall()
+        merges, skipped_roundup = _match_uncertain_observations(
+            obs_rows, ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc
+        )
+    finally:
+        conn.close()
+
+    by_inc: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for m in merges:
+        by_inc[m["target_incident"]].append(m)
+
+    if not execute:
+        return {
+            "status": "dry_run",
+            "profile": profile,
+            "total_uncertain_scanned": len(obs_rows),
+            "skipped_roundup_count": skipped_roundup,
+            "eligible_merges_count": len(merges),
+            "target_incidents_count": len(by_inc),
+            "planned_merges": [
+                {
+                    "target_incident": inc_id,
+                    "identities": inc_info[inc_id]["ident"],
+                    "merged_messages_count": len(items),
+                    "sample_messages": [f"#{item['message_id']} ({item['reason']})" for item in items[:5]],
+                }
+                for inc_id, items in sorted(by_inc.items(), key=lambda x: len(x[1]), reverse=True)
+            ],
+            "note": "Re-run with execute=True to commit merges into state database.",
+        }
+
+    if not merges:
+        return {
+            "status": "ok",
+            "profile": profile,
+            "total_uncertain_scanned": len(obs_rows),
+            "skipped_roundup_count": skipped_roundup,
+            "merged_observations_count": 0,
+            "enriched_incidents_count": 0,
+        }
+
+    return _execute_uncertain_merges(
+        db_path, by_inc, inc_info, merges, profile=profile, create_backup=create_backup
+    )
+
+
+def prune_non_security_uncertain_noise(
+    db_path: Path,
+    profile: str = "mti",
+    *,
+    execute: bool = False,
+    limit: int = 10000,
+) -> dict[str, Any]:
+    """Identify and prune non-security noise out of uncertain observations by marking them as excluded."""
+    if not db_path.exists():
+        return {"status": "error", "message": f"Database not found at {db_path}"}
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.cursor()
+        rows = cur.execute(
+            """
+            SELECT message_id, features_json, audit_json
+            FROM observations
+            WHERE decision = 'uncertain' AND incident_id IS NULL
+            ORDER BY message_id ASC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        generic_malware = _load_generic_malware_terms()
+        noise_ids: list[int] = []
+        noise_samples: list[dict[str, Any]] = []
+
+        for row in rows:
+            mid = row["message_id"]
+            feat = json.loads(row["features_json"]) if row["features_json"] else {}
+            facts = feat.get("facts", [])
+            ev_text = " ".join(str(e) for f in facts for e in f.get("evidence", [])).lower()
+
+            has_cve = any(str(i).upper().startswith(("CVE-", "GHSA-")) for i in feat.get("identifiers", []))
+            matched_rules = bool(feat.get("matched_rule_ids"))
+            specific_malware = [m for m in feat.get("malware", []) if str(m).strip().lower() not in generic_malware]
+            has_kw = any(kw in ev_text for kw in (
+                "vulnerability", "exploit", "cve-", "remote code execution",
+                "privilege escalation", "zero-day", "0-day", "poc", "proof-of-concept",
+                "denial of service", "ransomware", "backdoor", "trojan", "infostealer",
+                "botnet", "credential dumping", "sql injection", "buffer overflow",
+            ))
+
+            if not has_cve and not matched_rules and not specific_malware and not has_kw:
+                noise_ids.append(mid)
+                if len(noise_samples) < 5:
+                    fact_preview = "; ".join(str(f.get("value", "")) for f in facts if isinstance(f, dict))[:100]
+                    noise_samples.append({
+                        "message_id": mid,
+                        "products": feat.get("vendors_products", [])[:2],
+                        "summary": fact_preview or (feat.get("impact", ["No summary"])[0]),
+                    })
+    finally:
+        conn.close()
+
+    if not execute:
+        return {
+            "status": "dry_run",
+            "profile": profile,
+            "total_uncertain_scanned": len(rows),
+            "noise_count": len(noise_ids),
+            "retained_uncertain_count": len(rows) - len(noise_ids),
+            "sample_noise": noise_samples,
+            "note": "Re-run with execute=True (or CLI flag --execute) to convert non-security noise to excluded.",
+        }
+
+    backup_path = create_safety_backup(db_path, tag="prune_noise")
+    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute("PRAGMA foreign_keys = ON")
+        cur.execute("PRAGMA busy_timeout = 15000")
+        cur.execute("BEGIN IMMEDIATE")
+
+        for mid in noise_ids:
+            # Load existing audit_json to preserve properties
+            row = cur.execute("SELECT audit_json FROM observations WHERE message_id = ?", (mid,)).fetchone()
+            audit = json.loads(row[0]) if (row and row[0]) else {}
+            audit["decision_kind"] = "excluded"
+            audit["reason_codes"] = ["non_security_noise_pruned"]
+
+            cur.execute(
+                "UPDATE observations SET decision = 'excluded', audit_json = ? WHERE message_id = ?",
+                (json.dumps(audit, ensure_ascii=False), mid),
+            )
+            try:
+                cur.execute(
+                    "UPDATE observation_rule_decisions SET decision_kind = 'excluded' WHERE message_id = ?",
+                    (mid,),
+                )
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO observation_reviews(message_id, action, reason, actor, created_at, version)
+                    VALUES (?, 'ignore', 'non_security_noise_pruned', 'automation', ?, 'v1')
+                    """,
+                    (mid, now_iso),
+                )
+            except sqlite3.OperationalError:
+                pass
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return {
+        "status": "success",
+        "profile": profile,
+        "backup_created": str(backup_path),
+        "total_uncertain_scanned": len(rows),
+        "pruned_noise_count": len(noise_ids),
+        "retained_uncertain_count": len(rows) - len(noise_ids),
     }

@@ -53,6 +53,7 @@ _DECISION_KINDS = frozenset(
         "authoritative_confirmation",
         "uncertain",
         "unassigned",
+        "excluded",
     }
 )
 _CANDIDATE_LIMIT = 50
@@ -583,7 +584,7 @@ class SQLiteIncidentRepository:
                 where_match = f"({rule_match}) AND rule_state.incident_id IS NOT NULL"
                 identity_params = rule_params
         else:
-            identity_keys = list(dict.fromkeys((*features.identifiers, *features.actors, *features.malware)))
+            identity_keys = list(dict.fromkeys((*features.identifiers, *features.actors, *features.malware, *features.vendors_products)))
             if identity_keys:
                 placeholders = ",".join("?" for _ in identity_keys)
                 where_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({placeholders}))"

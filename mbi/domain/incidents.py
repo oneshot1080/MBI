@@ -16,6 +16,7 @@ IncidentDecisionKind = Literal[
     "duplicate_observation",
     "authoritative_confirmation",
     "uncertain",
+
 ]
 
 
@@ -126,6 +127,7 @@ class IncidentCounts:
     authoritative_confirmations: int = 0
     duplicate_observations: int = 0
     uncertain_observations: int = 0
+    excluded_observations: int = 0
 
 
 @dataclass(frozen=True, slots=True)

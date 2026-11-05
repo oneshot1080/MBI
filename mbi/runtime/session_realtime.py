@@ -13,7 +13,10 @@ from typing import Any
 
 from mbi.adapters.publishing.telegram import TelegramNotifierConfig, create_telegram_notifier
 from mbi.adapters.state.evening_digest import PublishEveningDigestUseCase
-from mbi.adapters.state.incident_management import scan_uncertain_observations
+from mbi.adapters.state.incident_management import (
+    auto_merge_eligible_uncertain,
+    scan_uncertain_observations,
+)
 from mbi.adapters.state.morning_digest import LOCAL_TZ, PublishMorningDigestUseCase
 from mbi.application.publishing.models import EveningDigestReport, MorningDigestReport
 from mbi.composition.application import build_profile_application
@@ -139,8 +142,9 @@ class SessionRealtimeManager:
             state.reason = "connecting"
             state.task = asyncio.create_task(self._run_worker(pid))
 
-        auto_interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "0"))
-        if auto_interval > 0 and self._profile_ids and self._uncertain_radar_task is None:
+        uncertain_enabled = self._environ.get("MBI_UNCERTAIN_REVIEW_ENABLED", "1").lower() in ("1", "true", "yes")
+        auto_interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "1800"))
+        if uncertain_enabled and auto_interval > 0 and self._profile_ids and self._uncertain_radar_task is None:
             self._uncertain_radar_task = asyncio.create_task(self._run_uncertain_review_loop())
 
         morning_enabled = self._environ.get("MBI_MORNING_DIGEST_ENABLED", "1").lower() in ("1", "true", "yes")
@@ -293,6 +297,20 @@ class SessionRealtimeManager:
         interval = float(self._environ.get("MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS", "1800"))
         while self._running:
             for pid in self._profile_ids:
+                try:
+                    db_path = self._resolve_db_path(pid)
+                    merge_res = auto_merge_eligible_uncertain(
+                        db_path, profile=pid, execute=True, create_backup=False
+                    )
+                    if merge_res.get("merged_observations_count", 0) > 0:
+                        logger.info(
+                            "[%s] [AutoMerge] Automatically merged %d uncertain observations into existing incidents.",
+                            pid,
+                            merge_res["merged_observations_count"],
+                        )
+                except Exception as exc:
+                    logger.warning("[%s] [AutoMerge] Auto-merge failed: %s", pid, exc)
+
                 radar = self.refresh_uncertain_radar(pid)
                 if radar:
                     high_tier = [c for c in radar.get("candidates", []) if c.get("tier") == "HIGH"]
