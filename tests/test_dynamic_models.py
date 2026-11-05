@@ -5,13 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-
 from mbi.adapters.analysis.commandcode import load_commandcode_config
 from mbi.adapters.analysis.dynamic_models import (
     RankedModelInfo,
     generate_models_toml,
-    query_dynamic_models,
     rank_models,
 )
 

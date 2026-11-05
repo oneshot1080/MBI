@@ -18,7 +18,6 @@ from typing import Any, cast
 import aiohttp
 
 from mbi.application.analysis_pipeline import (
-    AnalysisBackend,
     AnalysisPipeline,
     ExtractionCall,
     SynthesisCall,
@@ -27,6 +26,7 @@ from mbi.application.stages import JsonObject, MessageChunk, canonical_message_j
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
+
 from .prompts import load_and_render_prompt
 
 logger = logging.getLogger(__name__)

@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+
 import requests
 
 _LOGGER = logging.getLogger(__name__)

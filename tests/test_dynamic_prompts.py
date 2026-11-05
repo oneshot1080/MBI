@@ -3,16 +3,13 @@
 from pathlib import Path
 from types import MappingProxyType
 
-import pytest
-
 from mbi.adapters.analysis.prompts import (
     format_dynamic_rules,
     format_rule_entry,
     load_and_render_prompt,
     render_stage_prompt,
-    resolve_prompt_file,
 )
-from mbi.domain.models import AnalysisPolicy, AnalysisRule
+from mbi.domain.models import AnalysisRule
 
 
 def test_format_rule_entry_includes_all_key_metadata() -> None:

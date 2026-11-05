@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -10,7 +9,6 @@ from mbi.adapters.analysis.fallback import (
     FallbackAnalysisBackend,
 )
 from mbi.application.analysis_pipeline import (
-    AnalysisBackend,
     ExtractionCall,
     SynthesisCall,
 )

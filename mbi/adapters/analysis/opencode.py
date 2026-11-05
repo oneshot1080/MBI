@@ -25,6 +25,7 @@ from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult
 from mbi.errors import AnalysisError, ConfigError
 from mbi.local_runtime import is_windows_local_artifact
+
 from .prompts import load_and_render_prompt
 
 _DEFAULT_MODEL = "opencode/mimo-v2.5-free"
@@ -86,6 +87,32 @@ def _extract_json(text: str) -> JsonObject:
     if not isinstance(value, dict):
         raise AnalysisError("invalid OpenCode result: top-level JSON must be an object")
     return cast(JsonObject, value)
+
+
+def _kill_process(process: asyncio.subprocess.Process) -> None:
+    if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+    if sys.platform == "win32":
+        try:
+            import subprocess
+
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return
+        except Exception:
+            pass
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
 
 
 class OpencodeCliAnalyzer:
@@ -198,30 +225,7 @@ class OpencodeCliAnalyzer:
                 async with asyncio.timeout(self._timeout_seconds):
                     stdout, stderr = await process.communicate()
             except TimeoutError as error:
-                if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                elif sys.platform == "win32":
-                    try:
-                        import subprocess
-                        subprocess.run(
-                            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            check=False,
-                        )
-                    except Exception:
-                        try:
-                            process.kill()
-                        except ProcessLookupError:
-                            pass
-                else:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
+                _kill_process(process)
                 await process.communicate()
                 raise AnalysisError("OpenCode invocation timed out") from error
         except OSError as error:

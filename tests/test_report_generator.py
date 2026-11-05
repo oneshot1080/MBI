@@ -15,11 +15,10 @@ from ui._lib.report_generator.ai_adapters import (
     AgyCliDraftingAdapter,
     BaseCliDraftingAdapter,
     BaseDraftingAdapter,
-    CommandCodeCliDraftingAdapter,
     CodexCliDraftingAdapter,
+    CommandCodeCliDraftingAdapter,
     DraftingAdapterRegistry,
     LocalRuleDraftingAdapter,
-    get_drafting_registry,
     resolve_drafting_adapter,
 )
 from ui._lib.report_generator.contracts import (
@@ -35,7 +34,15 @@ from ui._lib.report_generator.docx_renderer import (
     render_vulnerability_report,
     sanitize_filename,
 )
-from ui._lib.report_generator.iocs_processor import clear_vt_cache, defang, enrich_iocs_with_virustotal, extract_iocs, find_package, is_public_ip, refang
+from ui._lib.report_generator.iocs_processor import (
+    clear_vt_cache,
+    defang,
+    enrich_iocs_with_virustotal,
+    extract_iocs,
+    find_package,
+    is_public_ip,
+    refang,
+)
 from ui._lib.report_generator.sentence_builder import (
     build_vulnerability_qualifier_sentence,
 )

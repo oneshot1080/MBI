@@ -15,14 +15,14 @@ from types import MappingProxyType
 from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.application.summary_contract import SummaryContract
+from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.errors import ValidationError
 
 from .models import (
     CodexProviderConfig,
-    DedupPolicy,
     ComponentConfig,
+    DedupPolicy,
     DispatchPolicy,
     IncidentMode,
     IncidentPolicyConfig,

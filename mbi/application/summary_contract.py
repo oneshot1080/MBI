@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from string import Formatter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from string import Formatter
 
 from mbi.errors import ValidationError
 

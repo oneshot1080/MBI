@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -101,7 +99,6 @@ async def test_extract_runs_agy_with_flags_and_schema(
         seen["args"] = args
         seen["cwd"] = kwargs.get("cwd")
         seen["env"] = kwargs.get("env")
-        payload = json.dumps({"accounts": {}})
         response_json = json.dumps({
             "status": "SUCCESS",
             "structured_output": {"accounts": {}},

@@ -42,10 +42,6 @@ class PublishEventDeltaAlertUseCase:
             str(f.get("value", "") if isinstance(f, dict) else getattr(f, "value", "")).strip().lower()
             for f in previous_facts
         }
-        prev_types = {
-            str(f.get("type", "") if isinstance(f, dict) else getattr(f, "type", "")).strip().lower()
-            for f in previous_facts
-        }
 
         for nf in new_facts:
             f_type = str(nf.get("type", "") if isinstance(nf, dict) else getattr(nf, "type", "")).strip().lower()

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import aiohttp
 import pytest
 
 from mbi.adapters.analysis.commandcode import (
@@ -18,11 +17,11 @@ from mbi.adapters.analysis.commandcode import (
     _clean_json_text,
     load_commandcode_config,
 )
-from mbi.application.analysis_pipeline import ExtractionCall, SynthesisCall
+from mbi.application.analysis_pipeline import ExtractionCall
 from mbi.application.stages import MessageChunk
 from mbi.configuration.models import ResilienceConfig
 from mbi.domain.models import AnalysisPolicy, ChunkResult, Message
-from mbi.errors import AnalysisError, ConfigError
+from mbi.errors import AnalysisError
 
 
 class MockHttpResponse:

@@ -78,7 +78,7 @@ class PublishMorningDigestUseCase:
         cur = conn.cursor()
 
         query = """
-        SELECT 
+        SELECT
             i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
             (SELECT COUNT(*) FROM incident_sources s WHERE s.incident_id = i.incident_id) as src_count
         FROM incidents i

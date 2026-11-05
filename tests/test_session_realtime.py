@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+
 import pytest
 
 from mbi.runtime.session_realtime import SessionRealtimeManager
@@ -11,6 +12,7 @@ from mbi.runtime.session_realtime import SessionRealtimeManager
 @pytest.mark.parametrize("failure", ["locked", "corrupt", "permission"])
 async def test_state_failure_never_bootstraps(monkeypatch, failure):
     from unittest.mock import AsyncMock, Mock
+
     from mbi.errors import StateError
     manager = SessionRealtimeManager(["mti"], {})
     manager._running = True
@@ -109,6 +111,7 @@ def test_missing_checkpoint_has_specific_error(tmp_path):
 @pytest.mark.parametrize("missing", [True, False])
 async def test_checkpoint_bootstrap_only_when_missing(monkeypatch, missing):
     from unittest.mock import AsyncMock, Mock
+
     from mbi.errors import CheckpointNotInitialized
     manager = SessionRealtimeManager(["mti"], {})
     manager._running = True
@@ -210,7 +213,11 @@ async def test_uncertain_radar_loop(monkeypatch, tmp_path) -> None:
 def test_promote_observation_flow(tmp_path: Path) -> None:
     import json
     import sqlite3
-    from mbi.adapters.state.incident_management import promote_observation, scan_uncertain_observations
+
+    from mbi.adapters.state.incident_management import (
+        promote_observation,
+        scan_uncertain_observations,
+    )
 
     db = tmp_path / "test-state.sqlite"
     conn = sqlite3.connect(db)

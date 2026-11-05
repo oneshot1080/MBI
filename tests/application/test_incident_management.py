@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 from mbi.adapters.state.incident_management import (
     auto_merge_eligible_uncertain,
     get_incident_detail,
@@ -16,6 +15,7 @@ from mbi.adapters.state.incident_management import (
     prune_non_security_uncertain_noise,
     split_incident,
 )
+from mbi.adapters.state.sqlite_store import SQLiteOperationalStore
 from mbi.errors import StateError
 
 

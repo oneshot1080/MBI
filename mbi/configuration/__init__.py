@@ -7,6 +7,7 @@ from .loader import load_platform_inventory, load_production_config, load_profil
 from .models import (
     CodexProviderConfig,
     ComponentConfig,
+    DedupPolicy,
     IncidentMode,
     IncidentPolicyConfig,
     IncidentSummaryConfig,
@@ -18,7 +19,6 @@ from .models import (
     ResilienceConfig,
     RetentionConfig,
     RuleDefinition,
-    DedupPolicy,
     RulesConfig,
     RuntimeConfig,
     RuntimeSettings,

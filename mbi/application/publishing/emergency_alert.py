@@ -43,8 +43,8 @@ def _load_vietnam_targets() -> tuple[str, ...]:
         "agribank",
     ]
     try:
-        from pathlib import Path
         import tomllib
+        from pathlib import Path
         rules_path = Path("config/profiles/mti/rules.toml")
         if rules_path.is_file():
             with open(rules_path, "rb") as f:

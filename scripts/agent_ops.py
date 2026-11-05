@@ -37,12 +37,6 @@ from mbi.adapters.analysis.semantic_matcher import (  # noqa: E402
     cosine_similarity,
 )
 from mbi.adapters.state.incident_management import (  # noqa: E402
-    _build_incident_indexes,
-    _execute_uncertain_merges,
-    _match_by_cve,
-    _match_by_entities,
-    _match_single_observation,
-    _match_uncertain_observations,
     auto_merge_eligible_uncertain,
     get_incident_detail,
     merge_incidents,
@@ -83,7 +77,7 @@ def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
     backup_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
-    
+
     # Use SQLite online backup API for active WAL consistency
     src_conn = sqlite3.connect(db_path)
     dst_conn = sqlite3.connect(backup_path)
@@ -167,7 +161,7 @@ def cmd_health(args: argparse.Namespace) -> None:
             c = conn.cursor()
             jm = c.execute("PRAGMA journal_mode").fetchone()[0]
             health_data["database"]["journal_mode"] = jm
-            
+
             # Counts
             tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
             counts: dict[str, int] = {}
@@ -279,7 +273,7 @@ def cmd_inspect(args: argparse.Namespace) -> None:
         params.extend([f"%{args.search}%", f"%{args.search}%"])
     if conds:
         query += " WHERE " + " AND ".join(conds)
-    
+
     limit = args.limit if (not hours or args.limit != 10) else 500
     query += " GROUP BY i.incident_id ORDER BY i.last_seen_at DESC LIMIT ?"
     params.append(limit)
@@ -899,7 +893,7 @@ def cmd_promote(args: argparse.Namespace) -> None:
 
     features = json.loads(feat_str) if feat_str else {}
     audit = json.loads(audit_str) if audit_str else {}
-    
+
     # Target incident ID
     target_inc_id = args.incident_id or f"inc-{str(mid).zfill(6)}"
     if c.execute("SELECT 1 FROM incidents WHERE incident_id = ?", (target_inc_id,)).fetchone():

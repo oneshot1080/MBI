@@ -5,22 +5,22 @@ from __future__ import annotations
 import tarfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, Callable
 
 import aiohttp
 
 from mbi.adapters.analysis.agy import AgyAnalysisAdapter, AgyCliAnalyzer
-from mbi.adapters.analysis.commandcode import (
-    CommandCodeAnalysisAdapter,
-    CommandCodeAnalysisBackend,
-    load_commandcode_config,
-)
 from mbi.adapters.analysis.codex import (
     CodexAnalysisAdapter,
     CodexCliAnalyzer,
     RetryingAnalysisBackend,
+)
+from mbi.adapters.analysis.commandcode import (
+    CommandCodeAnalysisAdapter,
+    CommandCodeAnalysisBackend,
+    load_commandcode_config,
 )
 from mbi.adapters.analysis.fallback import (
     FallbackAnalysisAdapter,
@@ -30,7 +30,6 @@ from mbi.adapters.analysis.opencode import (
     OpencodeAnalysisAdapter,
     OpencodeCliAnalyzer,
 )
-from mbi.application.analysis_pipeline import AnalysisBackend
 from mbi.adapters.publishing.telegram import TelegramReportPublisher
 from mbi.adapters.report.filesystem import FilesystemReportAdapter
 from mbi.adapters.report.markdown import MarkdownReportAdapter
@@ -49,6 +48,7 @@ from mbi.adapters.state.sqlite_store import (
     SQLiteOperationalStore,
     SQLiteRunRepository,
 )
+from mbi.application.analysis_pipeline import AnalysisBackend
 from mbi.application.incident_ports import IncidentAuditReader, OperationalStore
 from mbi.application.ports import (
     Analyzer,
@@ -223,7 +223,6 @@ def resolve_analyzer_metadata(
     vendor: str, providers_data: Mapping[str, Any] | None = None
 ) -> dict[str, str]:
     """Polymorphically resolve analyzer vendor, model name, and binary path without hardcoded branching."""
-    from typing import Any
     providers = providers_data if isinstance(providers_data, Mapping) else {}
     vendor_key = str(vendor).strip().lower()
     vendor_cfg = providers.get(vendor_key, {})

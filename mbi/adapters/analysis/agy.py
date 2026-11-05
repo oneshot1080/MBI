@@ -25,6 +25,7 @@ from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
 from mbi.local_runtime import is_windows_local_artifact
+
 from .prompts import load_and_render_prompt
 
 _DEFAULT_MODEL = "gemini-3.8-flash-high"
