@@ -66,7 +66,8 @@ def _snapshot(c, ids):
         if table == "incident_redirects":
             where = f"source_id IN ({marks}) OR target_id IN ({marks})"
             values = ids + ids
-        rows = c.execute(f"SELECT * FROM {table} WHERE {where}", values).fetchall()
+        query = f"SELECT * FROM {table} WHERE {where}"  # nosec B608
+        rows = c.execute(query, values).fetchall()
         result[table] = sorted([list(row) for row in rows], key=lambda row: json.dumps(row))
     return result
 
@@ -227,8 +228,10 @@ def list_review_queue(
             query += " AND (json_extract(audit_json, '$.published_at') >= ? OR json_extract(audit_json, '$.published_at') IS NULL)"
             params.append(cutoff)
 
-        total = c.execute("SELECT COUNT(*) FROM (" + query + ")", params).fetchone()[0]
-        high_tier_total = c.execute("SELECT COUNT(*) FROM (" + query + ") WHERE is_high_tier = 1", params).fetchone()[0]
+        total_sql = "SELECT COUNT(*) FROM (" + query + ")"  # nosec B608
+        total = c.execute(total_sql, params).fetchone()[0]
+        high_sql = "SELECT COUNT(*) FROM (" + query + ") WHERE is_high_tier = 1"  # nosec B608
+        high_tier_total = c.execute(high_sql, params).fetchone()[0]
 
         is_asc = str(order).lower() == "asc"
         after_val = int(after) if after else 0
@@ -500,10 +503,13 @@ def undo_operation(db, operation_id):
             if table == "incident_redirects":
                 where = f"source_id IN ({marks}) OR target_id IN ({marks})"
                 values = ids + ids
-            c.execute(f"DELETE FROM {table} WHERE {where}", values)
+            del_query = f"DELETE FROM {table} WHERE {where}"  # nosec B608
+            c.execute(del_query, values)
         for table in _TABLES:
             for record in before[table]:
-                c.execute(f"INSERT INTO {table} VALUES({','.join('?' for _ in record)})", record)
+                insert_marks = ",".join("?" for _ in record)
+                ins_query = f"INSERT INTO {table} VALUES({insert_marks})"  # nosec B608
+                c.execute(ins_query, record)
         c.execute(
             "UPDATE incident_operations SET undone_at=? WHERE operation_id=?",
             (_now(), operation_id),

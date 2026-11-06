@@ -283,11 +283,18 @@ async def get_ops_health(request: Request) -> JSONResponse:
             jm = c.execute("PRAGMA journal_mode").fetchone()[0]
             health_data["database"]["journal_mode"] = jm
 
-            tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+            tables = set(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
             counts: dict[str, int] = {}
-            for tbl in ("incidents", "observations", "delivery_outbox", "runs", "checkpoint"):
+            safe_table_queries = {
+                "incidents": "SELECT COUNT(*) FROM incidents",
+                "observations": "SELECT COUNT(*) FROM observations",
+                "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
+                "runs": "SELECT COUNT(*) FROM runs",
+                "checkpoint": "SELECT COUNT(*) FROM checkpoint",
+            }
+            for tbl, query in safe_table_queries.items():
                 if tbl in tables:
-                    counts[tbl] = c.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+                    counts[tbl] = c.execute(query).fetchone()[0]
             health_data["database"]["table_counts"] = counts
 
             max_msg = 0
@@ -517,10 +524,8 @@ async def merge_ops_incidents(request: Request) -> JSONResponse:
     c = conn.cursor()
     all_ids = [canonical_id, *merge_ids]
     placeholders = ",".join("?" for _ in all_ids)
-    rows = c.execute(
-        f"SELECT incident_id, identity_json, current_facts_json FROM incidents WHERE incident_id IN ({placeholders})",
-        all_ids,
-    ).fetchall()
+    query = f"SELECT incident_id, identity_json, current_facts_json FROM incidents WHERE incident_id IN ({placeholders})"  # nosec B608
+    rows = c.execute(query, all_ids).fetchall()
     found_map = {r[0]: (r[1], r[2]) for r in rows}
     conn.close()
 

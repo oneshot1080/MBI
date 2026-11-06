@@ -134,7 +134,8 @@ class TelegramMessageSource:
                 await asyncio.sleep(self.reconnect_delay_seconds)
 
     def _client(self) -> Any:
-        assert self.client_factory is not None
+        if self.client_factory is None:
+            raise RuntimeError("Telegram client_factory is not configured")
         return self.client_factory(self.config)
 
     async def _resolve_entity(self, client: Any) -> Any:

@@ -30,9 +30,12 @@ class RankedModelInfo:
 
 def fetch_models_from_endpoint(url: str, timeout: float = 5.0) -> list[dict[str, Any]]:
     """Fetch model list from an OpenAI/OpenRouter compatible models endpoint."""
+    if not (url.startswith("http://") or url.startswith("https://")):
+        logger.warning("Rejected non-HTTP/HTTPS models endpoint URL: %s", url)
+        return []
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "MTI-Dynamic-Model-Resolver/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             data = json.loads(resp.read().decode("utf-8"))
             return list(data.get("data", []))
     except Exception as exc:

@@ -604,7 +604,8 @@ class RunDigest:
         because the checkpoint is already durable in the unified transaction.
         """
         store = dependencies.operational_store
-        assert store is not None
+        if store is None:
+            raise RuntimeError("operational_store is not configured")
         with store.transaction() as unit_of_work:
             snapshots: dict[str, AnalysisPolicy] = {policy.rules_hash: policy}
             snapshots.update({item.rules_hash: item for item in policies_by_message.values()})
@@ -801,7 +802,8 @@ class RunDigest:
         dependencies: RunDigestDependencies,
     ) -> DeliveryReceipt:
         """Enqueue the current report, then drain; a terminal item never blocks redelivery."""
-        assert dependencies.outbox is not None
+        if dependencies.outbox is None:
+            raise RuntimeError("outbox is not configured")
         outbox = dependencies.outbox
         existing = outbox.get(run_id)
         if existing is None:

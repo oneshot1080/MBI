@@ -43,11 +43,11 @@ def merge_incidents(
             connection.execute("BEGIN IMMEDIATE")
 
         # 1. Verify existence of canonical and merge incidents
-        rows = connection.execute(
-            f"SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json "
-            f"FROM incidents WHERE incident_id IN ({placeholders})",
-            all_ids,
-        ).fetchall()
+        query = (
+            f"SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json "  # nosec B608
+            f"FROM incidents WHERE incident_id IN ({placeholders})"
+        )
+        rows = connection.execute(query, all_ids).fetchall()
         found_ids = {r[0] for r in rows}
         if canonical_id not in found_ids:
             raise StateError(f"canonical incident {canonical_id!r} not found")
@@ -324,28 +324,20 @@ def split_incident(
 
         # 5. Repoint observations
         split_ph = ",".join("?" for _ in split_msg_ids)
-        connection.execute(
-            f"UPDATE observations SET incident_id = ? WHERE message_id IN ({split_ph})",
-            (target_new_id, *split_msg_ids),
-        )
+        q_obs = f"UPDATE observations SET incident_id = ? WHERE message_id IN ({split_ph})"  # nosec B608
+        connection.execute(q_obs, (target_new_id, *split_msg_ids))
 
         # 6. Repoint incident_sources
-        connection.execute(
-            f"UPDATE incident_sources SET incident_id = ? WHERE message_id IN ({split_ph})",
-            (target_new_id, *split_msg_ids),
-        )
+        q_src = f"UPDATE incident_sources SET incident_id = ? WHERE message_id IN ({split_ph})"  # nosec B608
+        connection.execute(q_src, (target_new_id, *split_msg_ids))
 
         # 7. Repoint observation_rule_decisions
-        connection.execute(
-            f"UPDATE observation_rule_decisions SET incident_id = ? WHERE message_id IN ({split_ph})",
-            (target_new_id, *split_msg_ids),
-        )
+        q_dec = f"UPDATE observation_rule_decisions SET incident_id = ? WHERE message_id IN ({split_ph})"  # nosec B608
+        connection.execute(q_dec, (target_new_id, *split_msg_ids))
 
         # 8. Repoint revisions originating from split messages
-        connection.execute(
-            f"UPDATE incident_revisions SET incident_id = ? WHERE source_message_id IN ({split_ph})",
-            (target_new_id, *split_msg_ids),
-        )
+        q_rev = f"UPDATE incident_revisions SET incident_id = ? WHERE source_message_id IN ({split_ph})"  # nosec B608
+        connection.execute(q_rev, (target_new_id, *split_msg_ids))
 
         # 9. Update remaining incident facts & identities
         connection.execute(
@@ -552,21 +544,22 @@ def scan_uncertain_observations(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='observation_reviews'"
         ).fetchone() is not None
 
-        review_clause = (
-            "AND NOT EXISTS (SELECT 1 FROM observation_reviews r WHERE r.message_id = observations.message_id)"
-            if has_reviews
-            else ""
-        )
-
-        rows = conn.execute(
-            f"""
+        if has_reviews:
+            query = """
             SELECT message_id, features_json, audit_json
             FROM observations
             WHERE decision = 'uncertain' AND incident_id IS NULL
-              {review_clause}
+              AND NOT EXISTS (SELECT 1 FROM observation_reviews r WHERE r.message_id = observations.message_id)
             ORDER BY message_id DESC
             """
-        ).fetchall()
+        else:
+            query = """
+            SELECT message_id, features_json, audit_json
+            FROM observations
+            WHERE decision = 'uncertain' AND incident_id IS NULL
+            ORDER BY message_id DESC
+            """
+        rows = conn.execute(query).fetchall()
     finally:
         conn.close()
 

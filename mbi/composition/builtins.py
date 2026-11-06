@@ -376,7 +376,8 @@ def open_audit_reader(database: Path) -> IncidentAuditReader:
     lazy-loading the adapter with ``importlib``.
     """
     reader = SQLiteIncidentAuditReader(database)
-    assert isinstance(reader, IncidentAuditReader)
+    if not isinstance(reader, IncidentAuditReader):
+        raise TypeError("Expected IncidentAuditReader instance")
     return reader
 
 

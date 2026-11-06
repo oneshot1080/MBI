@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from starlette.authentication import (
     AuthCredentials,
     AuthenticationBackend,
@@ -86,33 +88,42 @@ class RBACMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         method = request.method
 
-        # 1. Allow health check and login endpoint unconditionally
-        if path in self.PUBLIC_PATHS:
-            return await call_next(request)
+        # Allow disabling auth enforcement in test/dev environments via MBI_AUTH_ENABLED=0
+        if os.environ.get("MBI_AUTH_ENABLED", "1") in {"0", "false", "False", "no"}:
+            response = await call_next(request)
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            return response
 
-        # 2. Allow non-API requests (frontend assets, HTML, SPA routes)
-        if not path.startswith("/api/"):
-            return await call_next(request)
+        # 1. Allow health check and login endpoint unconditionally, as well as frontend assets
+        if path in self.PUBLIC_PATHS or not path.startswith("/api/"):
+            response = await call_next(request)
+        else:
+            # 2. Enforce authentication on all /api/* routes
+            user: BaseUser = getattr(request, "user", UnauthenticatedUser())
+            if not user.is_authenticated:
+                response = JSONResponse(
+                    {"error": "Yêu cầu xác thực tài khoản (Authentication required)"},
+                    status_code=401,
+                )
+            else:
+                # 3. Enforce Casbin RBAC authorization
+                role = getattr(user, "role", "viewer")
+                if not rbac_enforcer.is_allowed(role, path, method):
+                    response = JSONResponse(
+                        {
+                            "error": f"Từ chối truy cập (403 Forbidden): Vai trò '{role}' không có quyền thực hiện {method} trên {path}",
+                            "role": role,
+                            "path": path,
+                            "method": method,
+                        },
+                        status_code=403,
+                    )
+                else:
+                    response = await call_next(request)
 
-        # 3. Enforce authentication on all /api/* routes
-        user: BaseUser = getattr(request, "user", UnauthenticatedUser())
-        if not user.is_authenticated:
-            return JSONResponse(
-                {"error": "Yêu cầu xác thực tài khoản (Authentication required)"},
-                status_code=401,
-            )
-
-        # 4. Enforce Casbin RBAC authorization
-        role = getattr(user, "role", "viewer")
-        if not rbac_enforcer.is_allowed(role, path, method):
-            return JSONResponse(
-                {
-                    "error": f"Từ chối truy cập (403 Forbidden): Vai trò '{role}' không có quyền thực hiện {method} trên {path}",
-                    "role": role,
-                    "path": path,
-                    "method": method,
-                },
-                status_code=403,
-            )
-
-        return await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response

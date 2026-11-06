@@ -577,7 +577,7 @@ class SQLiteIncidentRepository:
 
             if stable_cves:
                 cve_placeholders = ",".join("?" for _ in stable_cves)
-                cve_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({cve_placeholders}))"
+                cve_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({cve_placeholders}))"  # nosec B608
                 where_match = f"(({rule_match}) AND rule_state.incident_id IS NOT NULL) OR ({cve_match})"
                 identity_params = [*rule_params, *stable_cves]
             else:
@@ -587,15 +587,14 @@ class SQLiteIncidentRepository:
             identity_keys = list(dict.fromkeys((*features.identifiers, *features.actors, *features.malware, *features.vendors_products)))
             if identity_keys:
                 placeholders = ",".join("?" for _ in identity_keys)
-                where_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({placeholders}))"
+                where_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({placeholders}))"  # nosec B608
                 identity_params = identity_keys
             else:
                 where_match = "0 = 1"
                 identity_params = []
         try:
             with self._session() as connection:
-                rows = connection.execute(
-                    f"""
+                query_sql = f"""
                     SELECT incidents.incident_id,
                            COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
                            COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
@@ -607,7 +606,9 @@ class SQLiteIncidentRepository:
                     WHERE ({where_match})
                     ORDER BY 3 DESC, 1 ASC
                     LIMIT ?
-                    """,
+                    """  # nosec B608
+                rows = connection.execute(
+                    query_sql,
                     (rule_id, *identity_params, _CANDIDATE_LIMIT),
                 ).fetchall()
         except sqlite3.OperationalError as op_err:
@@ -629,8 +630,7 @@ class SQLiteIncidentRepository:
                     fallback_where = fallback_match
                     fallback_params = (identity_keys if not rule_id else stable_cves)
                 with self._session() as connection:
-                    rows = connection.execute(
-                        f"""
+                    fallback_sql = f"""
                         SELECT incidents.incident_id,
                                COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
                                COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
@@ -642,7 +642,9 @@ class SQLiteIncidentRepository:
                         WHERE ({fallback_where})
                         ORDER BY 3 DESC, 1 ASC
                         LIMIT ?
-                        """,
+                        """  # nosec B608
+                    rows = connection.execute(
+                        fallback_sql,
                         (rule_id, *fallback_params, _CANDIDATE_LIMIT),
                     ).fetchall()
             else:
@@ -680,8 +682,7 @@ class SQLiteIncidentRepository:
                                 continue
                         if matched_ids:
                             placeholders = ",".join("?" for _ in matched_ids[:_CANDIDATE_LIMIT])
-                            rows = connection.execute(
-                                f"""
+                            matched_sql = f"""
                                 SELECT incidents.incident_id,
                                        COALESCE(rule_state.first_seen_at, incidents.first_seen_at),
                                        COALESCE(rule_state.last_seen_at, incidents.last_seen_at),
@@ -694,7 +695,9 @@ class SQLiteIncidentRepository:
                                 AND (? IS NULL OR rule_state.incident_id IS NOT NULL)
                                 ORDER BY 3 DESC, 1 ASC
                                 LIMIT ?
-                                """,
+                                """  # nosec B608
+                            rows = connection.execute(
+                                matched_sql,
                                 (rule_id, *matched_ids[:_CANDIDATE_LIMIT], rule_id, _CANDIDATE_LIMIT),
                             ).fetchall()
                 except Exception:
@@ -872,8 +875,8 @@ class SQLiteDeliveryOutboxRepository:
         try:
             with self._session() as connection:
                 rows = connection.execute(
-                    f"""
-                    SELECT {_OUTBOX_COLUMNS}
+                    """
+                    SELECT delivery_id, run_id, report_path, summary_json, summary_message_id, document_message_id, status, last_error
                     FROM delivery_outbox
                     WHERE status = ?
                     ORDER BY updated_at ASC, delivery_id ASC
@@ -936,8 +939,8 @@ class SQLiteDeliveryOutboxRepository:
         try:
             with self._session() as connection:
                 row = connection.execute(
-                    f"""
-                    SELECT {_OUTBOX_COLUMNS}
+                    """
+                    SELECT delivery_id, run_id, report_path, summary_json, summary_message_id, document_message_id, status, last_error
                     FROM delivery_outbox
                     WHERE delivery_id = ?
                     """,
@@ -1155,7 +1158,10 @@ class SQLiteOperationalStore:
             for index, temporary in ((4, "observations_v4"), (5, "incident_revisions_v4")):
                 original = "observations" if index == 4 else "incident_revisions"
                 connection.execute(SCHEMA_STATEMENTS[index].replace(f"{original}(", f"{temporary}(", 1))
-                connection.execute(f"INSERT INTO {temporary} SELECT * FROM {original}")
+                if temporary == "observations_v4":
+                    connection.execute("INSERT INTO observations_v4 SELECT * FROM observations")
+                else:
+                    connection.execute("INSERT INTO incident_revisions_v4 SELECT * FROM incident_revisions")
                 connection.execute(f"DROP TABLE {original}")
                 connection.execute(f"ALTER TABLE {temporary} RENAME TO {original}")
             connection.execute("CREATE INDEX observation_incident ON observations(incident_id)")
@@ -1188,9 +1194,10 @@ class SQLiteOperationalStore:
                 ).fetchone()
                 canonical = observed[0] if observed is not None and observed[0] in incident_ids else incident_ids[0]
                 duplicates = tuple(item for item in incident_ids if item != canonical)
+                dup_ph = ",".join("?" for _ in incident_ids)
+                dup_sql = f"SELECT MIN(first_seen_at), MAX(last_seen_at) FROM incidents WHERE incident_id IN ({dup_ph})"  # nosec B608
                 first_seen_at, last_seen_at = connection.execute(
-                    """SELECT MIN(first_seen_at), MAX(last_seen_at) FROM incidents
-                       WHERE incident_id IN ({})""".format(",".join("?" for _ in incident_ids)),
+                    dup_sql,
                     incident_ids,
                 ).fetchone()
                 connection.execute(

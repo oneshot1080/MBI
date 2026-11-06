@@ -434,7 +434,8 @@ class RetryingAnalysisBackend:
                 failure = error
                 if attempt + 1 < self._attempts:
                     await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
-        assert failure is not None
+        if failure is None:
+            raise AnalysisError("Codex analysis failed with unspecified error")
         raise AnalysisError(
             f"{self._label} failed after {self._attempts} attempts: {failure}"
         ) from failure

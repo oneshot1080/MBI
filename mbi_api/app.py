@@ -337,10 +337,19 @@ if (_FRONTEND_DIST / "assets").is_dir():
 # Catch-all for SPA client-side routing
 routes.append(Route("/{full_path:path}", serve_spa_index, methods=["GET"]))
 
+cors_origins = [
+    origin.strip()
+    for origin in os.environ.get(
+        "MBI_CORS_ORIGINS",
+        "http://127.0.0.1:8501,http://localhost:8501,http://127.0.0.1:5173,http://localhost:5173",
+    ).split(",")
+    if origin.strip()
+]
+
 middleware = [
     Middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=cors_origins,
         allow_methods=["*"],
         allow_headers=["*"],
         allow_credentials=True,

@@ -48,7 +48,7 @@ def select_incident_page(
             THEN COALESCE((SELECT MIN({rank}) FROM priorities WHERE incident_id=i.incident_id),
               (SELECT MIN(CASE UPPER(json_extract(features_json,'$.priority')) WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE NULL END) FROM observations WHERE incident_id=i.incident_id AND json_valid(features_json)),99)
             ELSE 99 END severity_rank FROM incidents i)
-        """
+        """  # nosec B608
         params = [json.dumps(current_priorities or {})]
         conditions = []
         if unread:
@@ -77,8 +77,9 @@ def select_incident_page(
                 )
             )""")
             params.extend([search_pat, search_pat, search_pat, search_pat, search_pat])
-        where = " WHERE " + " AND ".join(conditions) if conditions else ""
-        total = c.execute(cte + "SELECT COUNT(*) FROM ranked" + where, params).fetchone()[0]
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+        count_sql = cte + "SELECT COUNT(*) FROM ranked" + where  # nosec B608
+        total = c.execute(count_sql, params).fetchone()[0]
         if after:
             if sort == "latest":
                 if len(after) != 2 or not all(isinstance(v, str) for v in after):
@@ -96,19 +97,17 @@ def select_incident_page(
                     "(severity_rank > ? OR (severity_rank = ? AND (last_seen_at < ? OR (last_seen_at = ? AND incident_id > ?))))"
                 )
                 params.extend((after[0], after[0], after[1], after[1], after[2]))
-        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
         order = (
             "last_seen_at DESC,incident_id DESC"
             if sort == "latest"
             else "severity_rank ASC,last_seen_at DESC,incident_id ASC"
         )
-        rows = c.execute(
+        page_sql = (
             cte
-            + "SELECT incident_id,last_seen_at,severity_rank,change_sequence,read_sequence FROM ranked"
-            + where
-            + f" ORDER BY {order} LIMIT ?",
-            [*params, limit + 1],
-        ).fetchall()
+            + f"SELECT incident_id,last_seen_at,severity_rank,change_sequence,read_sequence FROM ranked{where} ORDER BY {order} LIMIT ?"  # nosec B608
+        )
+        rows = c.execute(page_sql, [*params, limit + 1]).fetchall()
         page = rows[:limit]
         key = None
         if len(rows) > limit:
