@@ -878,34 +878,45 @@ class CommandCodeCliDraftingAdapter(BaseCliDraftingAdapter):
         resolved_bin = shutil.which(self._binary) or self._binary
         cfg = load_commandcode_config(settings={"profile_id": profile_id})
 
+        model_map = {m.id: m for m in cfg.models}
         if self._model:
             candidate_models = [self._model]
         else:
             candidate_models = [m.id for m in cfg.models if m.enabled][:3]
         if not candidate_models:
-            candidate_models = ["reflection/beam:free"]
+            candidate_models = ["deepseek/deepseek-v4.1-flash"]
+
+        sub_env = dict(os.environ)
+        if cfg.api_key:
+            sub_env["COMMAND_CODE_API_KEY"] = cfg.api_key
+            sub_env["COMMANDCODE_API_KEY"] = cfg.api_key
 
         for model_id in candidate_models:
             cmd = [
                 resolved_bin,
-                "run",
-                "--format",
-                "json",
-                "--model",
+                "-p",
+                "-m",
                 model_id,
-                "--prompt",
-                prompt,
+                "--output-format",
+                "text",
+                "--skip-onboarding",
+                "--no-session",
             ]
+            model_info = model_map.get(model_id)
+            if model_info and model_info.reasoning_effort:
+                cmd.extend(["--effort", model_info.reasoning_effort])
+
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
-                    stdin=asyncio.subprocess.DEVNULL,
+                    stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=sub_env,
                 )
                 try:
                     stdout, stderr = await asyncio.wait_for(
-                        proc.communicate(),
+                        proc.communicate(input=prompt.encode("utf-8")),
                         timeout=self._timeout_seconds,
                     )
                 except TimeoutError:
@@ -923,9 +934,13 @@ class CommandCodeCliDraftingAdapter(BaseCliDraftingAdapter):
                     continue
 
                 text_out = stdout.decode("utf-8", errors="replace")
-                data = _clean_json_text(text_out)
-                if data is not None:
-                    return data
+                try:
+                    data = _clean_json_text(text_out)
+                    if isinstance(data, dict):
+                        return data
+                except Exception as parse_err:
+                    _LOGGER.warning("Command Code JSON parse error on model %s: %s", model_id, parse_err)
+                    continue
             except Exception as error:
                 _LOGGER.warning("Command Code error on model %s: %s", model_id, error)
                 continue
