@@ -190,6 +190,8 @@ def _clean_json_text(text: str) -> JsonObject:
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
     if fence_match:
         cleaned = fence_match.group(1).strip()
+    elif cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE).strip()
 
     # 2. Direct JSON parse
     try:
@@ -210,7 +212,7 @@ def _clean_json_text(text: str) -> JsonObject:
         except json.JSONDecodeError:
             pass
 
-    # 4. Fallback search
+    # 4. Fallback search for full enclosing braces
     match = re.search(r"\{[\s\S]*\}", cleaned)
     if match:
         try:
@@ -219,6 +221,21 @@ def _clean_json_text(text: str) -> JsonObject:
                 return cast(JsonObject, parsed)
         except json.JSONDecodeError:
             pass
+
+    # 5. Truncated JSON recovery (e.g. cut off at token limit or unclosed brackets)
+    if start_idx != -1:
+        tail = cleaned[start_idx:]
+        last_brace = tail.rfind("}")
+        while last_brace != -1:
+            candidate = tail[: last_brace + 1].strip()
+            for closing in ("]}", "}"):
+                try:
+                    parsed = json.loads(candidate + closing)
+                    if isinstance(parsed, dict):
+                        return cast(JsonObject, parsed)
+                except json.JSONDecodeError:
+                    pass
+            last_brace = tail.rfind("}", 0, last_brace)
 
     raise AnalysisError(f"Failed to parse valid JSON from LLM response: {text[:200]}...", retryable=False)
 

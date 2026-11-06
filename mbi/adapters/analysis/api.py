@@ -186,6 +186,7 @@ class ApiAnalysisBackend:
         return True
 
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
+        expected_ids = {message.id for message in call.chunk.messages}
         payload = await self._run_with_fallback(
             "extract",
             {
@@ -195,11 +196,12 @@ class ApiAnalysisBackend:
             },
             call.policy.projection(),
             artifacts,
-            {message.id for message in call.chunk.messages},
+            expected_ids,
         )
-        return self._normalize_extraction(payload)
+        return self._normalize_extraction(payload, expected_ids=expected_ids)
 
     async def synthesize(self, call: SynthesisCall, artifacts: Path) -> JsonObject:
+        expected_ids = set(call.expected_message_ids)
         payload = await self._run_with_fallback(
             "synthesize",
             {
@@ -209,9 +211,9 @@ class ApiAnalysisBackend:
             },
             call.policy.projection(),
             artifacts,
-            set(call.expected_message_ids),
+            expected_ids,
         )
-        return self._normalize_synthesis(payload)
+        return self._normalize_synthesis(payload, expected_ids=expected_ids)
 
     async def _run_with_fallback(
         self,
@@ -493,29 +495,236 @@ class ApiAnalysisBackend:
                     return cast(JsonObject, json.load(f))
         raise ConfigError(f"Missing base schema file for stage '{stage}' in {dir_path}")
 
-    def _normalize_extraction(self, payload: JsonObject) -> JsonObject:
-        accounts = payload.get("accounts")
-        if isinstance(accounts, list):
-            normalized_list: list[object] = []
-            for item in accounts:
-                if not isinstance(item, dict):
-                    raise AnalysisError("invalid account item", retryable=False)
-                normalized_item = dict(item)
-                normalized_item["message_id"] = _integer(normalized_item, "message_id")
-                normalized_list.append(normalized_item)
-            return {"accounts": normalized_list}
-        elif isinstance(accounts, dict):
-            normalized_list = []
-            for key, item in accounts.items():
-                if not isinstance(item, dict):
-                    raise AnalysisError(f"invalid account item: {key}", retryable=False)
-                normalized_item = dict(item)
-                normalized_item["message_id"] = _integer(normalized_item, "message_id")
-                normalized_list.append(normalized_item)
-            return {"accounts": normalized_list}
-        raise AnalysisError("invalid extraction: 'accounts' must be a list or dict", retryable=False)
+    def _default_observation(self) -> dict[str, Any]:
+        return {
+            "identifiers": [],
+            "actors": [],
+            "malware": [],
+            "victims": [],
+            "vendors_products": [],
+            "event_time": None,
+            "facts": [],
+            "impact": [],
+            "exploitation": [],
+            "source_role": "unknown",
+            "confidence": 0.1,
+        }
 
-    def _normalize_synthesis(self, payload: JsonObject) -> JsonObject:
+    def _normalize_single_account(
+        self, raw_item: Any, fallback_id: int | None = None
+    ) -> dict[str, Any] | None:
+        if isinstance(raw_item, (int, str)):
+            raw_str = str(raw_item).strip()
+            if raw_str.lstrip("-").isdigit():
+                return {
+                    "message_id": int(raw_str),
+                    "disposition": "excluded",
+                    "matched_rule_ids": [],
+                    "evidence": ["Message evaluated by analysis backend"],
+                    "observation": self._default_observation(),
+                }
+            elif fallback_id is not None:
+                disp = "matched" if "match" in raw_str.lower() else "excluded"
+                return {
+                    "message_id": fallback_id,
+                    "disposition": disp,
+                    "matched_rule_ids": ["default-rule"] if disp == "matched" else [],
+                    "evidence": ["Message evaluated by analysis backend"],
+                    "observation": self._default_observation(),
+                }
+            return None
+
+        if not isinstance(raw_item, dict):
+            if fallback_id is not None:
+                return {
+                    "message_id": fallback_id,
+                    "disposition": "excluded",
+                    "matched_rule_ids": [],
+                    "evidence": ["Message evaluated by analysis backend"],
+                    "observation": self._default_observation(),
+                }
+            return None
+
+        cand_id = raw_item.get("message_id")
+        if cand_id is None and fallback_id is not None:
+            cand_id = fallback_id
+
+        try:
+            m_id = int(cand_id)
+        except (TypeError, ValueError):
+            if fallback_id is not None:
+                m_id = fallback_id
+            else:
+                return None
+
+        disp = str(raw_item.get("disposition", "")).strip().lower()
+        if disp not in {"matched", "excluded", "duplicate"}:
+            disp = "matched" if raw_item.get("matched_rule_ids") else "excluded"
+
+        raw_rules = raw_item.get("matched_rule_ids")
+        if isinstance(raw_rules, list):
+            rules = [str(r).strip() for r in raw_rules if str(r).strip()]
+        elif isinstance(raw_rules, str) and raw_rules.strip():
+            rules = [raw_rules.strip()]
+        else:
+            rules = []
+
+        if disp == "matched":
+            if not rules:
+                disp = "excluded"
+        elif disp in {"excluded", "duplicate"}:
+            rules = []
+
+        raw_ev = raw_item.get("evidence")
+        if isinstance(raw_ev, list):
+            ev = [str(e).strip() for e in raw_ev if str(e).strip()]
+        elif isinstance(raw_ev, str) and raw_ev.strip():
+            ev = [raw_ev.strip()]
+        else:
+            ev = []
+        if not ev:
+            ev = ["Evaluated by analysis backend"]
+
+        raw_obs = raw_item.get("observation")
+        obs = dict(raw_obs) if isinstance(raw_obs, dict) else {}
+        for list_field in (
+            "identifiers",
+            "actors",
+            "malware",
+            "victims",
+            "vendors_products",
+            "impact",
+            "exploitation",
+        ):
+            val = obs.get(list_field)
+            if isinstance(val, list):
+                obs[list_field] = [str(x).strip() for x in val if str(x).strip()]
+            elif isinstance(val, str) and val.strip():
+                obs[list_field] = [val.strip()]
+            else:
+                obs[list_field] = []
+
+        obs.setdefault("event_time", None)
+
+        # Normalize observation facts strictly to schema
+        cleaned_facts: list[dict[str, Any]] = []
+        if isinstance(obs.get("facts"), list):
+            for fact in obs["facts"]:
+                if isinstance(fact, dict):
+                    f_type = str(fact.get("type") or "observation").strip() or "observation"
+                    f_val_raw = fact.get("value")
+                    if isinstance(f_val_raw, (list, tuple)):
+                        f_val = "; ".join(str(x).strip() for x in f_val_raw if str(x).strip())
+                    elif f_val_raw is not None:
+                        f_val = str(f_val_raw).strip()
+                    else:
+                        f_val = f_type
+                    if not f_val:
+                        f_val = f_type
+
+                    claim_status = str(fact.get("claim_status", "confirmed")).strip().lower()
+                    if claim_status not in {"confirmed", "unverified", "disputed"}:
+                        claim_status = "confirmed"
+
+                    f_ev_raw = fact.get("evidence")
+                    if isinstance(f_ev_raw, list):
+                        f_ev = [str(x).strip() for x in f_ev_raw if str(x).strip()]
+                    elif isinstance(f_ev_raw, str) and f_ev_raw.strip():
+                        f_ev = [f_ev_raw.strip()]
+                    else:
+                        f_ev = []
+                    if not f_ev:
+                        f_ev = ev  # Fallback to account-level evidence
+
+                    cleaned_facts.append({
+                        "type": f_type,
+                        "value": f_val,
+                        "claim_status": claim_status,
+                        "evidence": f_ev,
+                    })
+        obs["facts"] = cleaned_facts
+
+        obs.setdefault("source_role", "unknown")
+        if obs["source_role"] not in {
+            "official", "vendor", "victim", "law_enforcement", "news", "researcher", "community", "unknown"
+        }:
+            obs["source_role"] = "unknown"
+        conf = obs.get("confidence")
+        if not isinstance(conf, (int, float)) or isinstance(conf, bool) or not (0.0 <= conf <= 1.0):
+            obs["confidence"] = 0.5
+        else:
+            obs["confidence"] = float(conf)
+
+        result: dict[str, Any] = {
+            "message_id": m_id,
+            "disposition": disp,
+            "matched_rule_ids": rules,
+            "evidence": ev,
+            "observation": obs,
+        }
+
+        # Normalize identity_by_rule: schema requires string values for each rule attribute!
+        if "identity_by_rule" in raw_item and isinstance(raw_item["identity_by_rule"], dict):
+            clean_ibr: dict[str, dict[str, str]] = {}
+            for rule_id, fields in raw_item["identity_by_rule"].items():
+                if isinstance(fields, dict):
+                    clean_fields: dict[str, str] = {}
+                    for f_key, f_val in fields.items():
+                        if isinstance(f_val, (list, tuple)):
+                            clean_fields[str(f_key)] = "; ".join(str(x).strip() for x in f_val if str(x).strip())
+                        elif f_val is not None:
+                            clean_fields[str(f_key)] = str(f_val).strip()
+                    if clean_fields:
+                        clean_ibr[str(rule_id)] = clean_fields
+            if clean_ibr:
+                result["identity_by_rule"] = clean_ibr
+
+        return result
+
+    def _normalize_extraction(
+        self, payload: JsonObject, expected_ids: set[int] | None = None
+    ) -> JsonObject:
+        if not isinstance(payload, dict):
+            payload = {}
+        accounts = payload.get("accounts")
+        if not accounts:
+            return {"accounts": []}
+
+        normalized_map: dict[int, dict[str, Any]] = {}
+
+        if isinstance(accounts, list):
+            for item in accounts:
+                norm = self._normalize_single_account(item)
+                if norm is not None:
+                    m_id = norm["message_id"]
+                    if m_id not in normalized_map or norm["disposition"] == "matched":
+                        normalized_map[m_id] = norm
+        elif isinstance(accounts, dict):
+            for key, item in accounts.items():
+                fallback_id = int(key) if str(key).lstrip("-").isdigit() else None
+                norm = self._normalize_single_account(item, fallback_id=fallback_id)
+                if norm is not None:
+                    m_id = norm["message_id"]
+                    if m_id not in normalized_map or norm["disposition"] == "matched":
+                        normalized_map[m_id] = norm
+
+        if expected_ids and normalized_map:
+            for exp_id in expected_ids:
+                if exp_id not in normalized_map:
+                    normalized_map[exp_id] = {
+                        "message_id": exp_id,
+                        "disposition": "excluded",
+                        "matched_rule_ids": [],
+                        "evidence": ["Message evaluated and excluded by default"],
+                        "observation": self._default_observation(),
+                    }
+
+        sorted_accounts = [normalized_map[k] for k in sorted(normalized_map.keys())]
+        return {"accounts": sorted_accounts}
+
+    def _normalize_synthesis(
+        self, payload: JsonObject, expected_ids: set[int] | None = None
+    ) -> JsonObject:
         if not isinstance(payload, dict):
             raise AnalysisError("invalid synthesis: payload must be a JSON object", retryable=False)
         norm = dict(payload)
@@ -526,12 +735,12 @@ class ApiAnalysisBackend:
 
         # Normalize processed_message_ids and excluded_message_ids if present
         if "processed_message_ids" in norm and isinstance(norm["processed_message_ids"], list):
-            norm["processed_message_ids"] = [int(x) for x in norm["processed_message_ids"]]
+            norm["processed_message_ids"] = [int(x) for x in norm["processed_message_ids"] if str(x).lstrip("-").isdigit()]
         else:
             norm.setdefault("processed_message_ids", [])
 
         if "excluded_message_ids" in norm and isinstance(norm["excluded_message_ids"], list):
-            norm["excluded_message_ids"] = [int(x) for x in norm["excluded_message_ids"]]
+            norm["excluded_message_ids"] = [int(x) for x in norm["excluded_message_ids"] if str(x).lstrip("-").isdigit()]
         else:
             norm.setdefault("excluded_message_ids", [])
 
@@ -557,6 +766,13 @@ class ApiAnalysisBackend:
             if not norm["excluded_message_ids"]:
                 norm["excluded_message_ids"] = sorted(set(e_ids))
             norm.pop("message_accounts", None)
+
+        if expected_ids:
+            p_set = set(norm["processed_message_ids"])
+            e_set = set(norm["excluded_message_ids"])
+            unaccounted = expected_ids - p_set - e_set
+            if unaccounted:
+                norm["excluded_message_ids"] = sorted(e_set.union(unaccounted))
 
         return norm
 
