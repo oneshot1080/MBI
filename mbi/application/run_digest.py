@@ -443,6 +443,14 @@ class RunDigest:
                 snapshot = policies_by_message.get(features.message_id)
                 active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver
                 if features.matched_rule_ids:
+                    feature_stable_ids = {
+                        v.strip().upper() for v in features.identifiers
+                        if v and not v.strip().upper().endswith("XXXX")
+                    }
+                    extra_planned = tuple(
+                        inc for inc in planned_incidents.values()
+                        if any(k.strip().upper() in feature_stable_ids for k in inc.identity_keys)
+                    )
                     candidates_by_rule = {
                         rule_id: tuple({item.incident_id: item for item in (
                             *store.incidents.candidates(
@@ -450,6 +458,7 @@ class RunDigest:
                                 identity_fields=active_resolver.identity_fields(rule_id),
                             ),
                             *planned_by_rule.get(rule_id, {}).values(),
+                            *extra_planned,
                         )}.values())
                         for rule_id in dict.fromkeys(features.matched_rule_ids)
                     }
@@ -499,10 +508,11 @@ class RunDigest:
                 planned_incidents[plan.incident.incident_id] = plan.incident
             for subplan in plan.per_rule_plans or (plan,):
                 for rule_decision in subplan.rule_decisions:
-                    if subplan.incident is not None:
+                    target_inc = subplan.incident or plan.incident or planned_incidents.get(rule_decision.incident_id)
+                    if target_inc is not None:
                         planned_by_rule.setdefault(rule_decision.rule_id, {})[
-                            subplan.incident.incident_id
-                        ] = subplan.incident
+                            rule_decision.incident_id
+                        ] = target_inc
         orphans = tuple(
             (
                 item.id,
@@ -524,15 +534,26 @@ class RunDigest:
     def _combine_rule_plans(rule_plans: tuple[IncidentMutationPlan, ...]) -> IncidentMutationPlan:
         if not rule_plans:
             raise ValueError("matched rules produced no plans")
-        all_duplicate = all(item.decision.kind == "duplicate_observation" for item in rule_plans)
         rank = {
             "uncertain": 0,
             "new_incident": 1,
-            "authoritative_confirmation": 2,
-            "material_update": 3,
+            "duplicate_observation": 2,
+            "authoritative_confirmation": 3,
+            "material_update": 4,
         }
-        selected = (rule_plans[0] if all_duplicate else
-                    max(rule_plans, key=lambda item: rank.get(item.decision.kind, -1)))
+        selected = max(rule_plans, key=lambda item: rank.get(item.decision.kind, -1))
+        selected_target_id = selected.decision.incident_id
+        adjusted_rule_plans = []
+        for plan in rule_plans:
+            if plan.decision.kind == "new_incident" and selected.decision.kind != "new_incident":
+                remapped_decisions = tuple(
+                    replace(rd, incident_id=selected_target_id)
+                    for rd in plan.rule_decisions
+                )
+                adjusted_rule_plans.append(replace(plan, incident=None, rule_decisions=remapped_decisions))
+            else:
+                adjusted_rule_plans.append(plan)
+
         decision = replace(
             selected.decision,
             candidate_ids=tuple(sorted({cid for item in rule_plans for cid in item.decision.candidate_ids})),
@@ -542,8 +563,8 @@ class RunDigest:
         )
         return replace(
             selected, decision=decision,
-            rule_decisions=tuple(item for plan in rule_plans for item in plan.rule_decisions),
-            per_rule_plans=rule_plans,
+            rule_decisions=tuple(item for plan in adjusted_rule_plans for item in plan.rule_decisions),
+            per_rule_plans=tuple(adjusted_rule_plans),
         )
 
     def _stage_plan(self, unit_of_work: OperationalUnitOfWork, plan: IncidentMutationPlan) -> None:

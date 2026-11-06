@@ -110,6 +110,15 @@ def _content_hash(features: ObservationFeatures) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
+def _is_placeholder_identifier(val: str) -> bool:
+    normalized = _normalize_identifier(val)
+    if not normalized or normalized in {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A"}:
+        return True
+    if re.match(r"^CVE-(?:\d{4}|XXXX)-X+$", normalized, re.IGNORECASE):
+        return True
+    return False
+
+
 def _identity_confidence(
     features: ObservationFeatures,
     incident: Incident,
@@ -117,16 +126,15 @@ def _identity_confidence(
 ) -> tuple[float, bool]:
     """Return (confidence, has_stable_overlap) for one candidate."""
     mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
-    _placeholder_ids = {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A", ""}
     feature_ids = {
         _normalize_identifier(v)
         for v in (*features.identifiers, *mapped.values())
-        if v and _normalize_identifier(v) not in _placeholder_ids
+        if v and not _is_placeholder_identifier(v)
     }
     incident_ids = {
         _normalize_identifier(v)
         for v in incident.identity_keys
-        if v and _normalize_identifier(v) not in _placeholder_ids
+        if v and not _is_placeholder_identifier(v)
     }
     overlap = feature_ids & incident_ids
     if overlap:
