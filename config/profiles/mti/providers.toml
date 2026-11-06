@@ -22,6 +22,6 @@ bot_token = "${MTI_BOT_TOKEN}"
 # @doc: ID hoặc username nhóm chat/kênh Telegram nhận báo cáo và cảnh báo (qua biến môi trường ${MTI_DESTINATION_CHAT}).
 destination_chat = "${MTI_DESTINATION_CHAT}"
 
-[providers.commandcode]
-# @doc: Đường dẫn file cấu hình danh mục mô hình và chuỗi fallback nội bộ của Command Code CLI Runner.
+[providers.api]
+# @doc: Đường dẫn file cấu hình danh mục mô hình và chuỗi fallback nội bộ của API Analyzer.
 models_file = "config/profiles/mti/models.toml"
