@@ -80,7 +80,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
     CSP_POLICY = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' data: https://fonts.gstatic.com; "
         "img-src 'self' data: blob: https:; "
@@ -108,7 +108,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # 2. Prevent MIME type sniffing (ZAP 10021)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
 
-        # 3. Content Security Policy (ZAP 10038)
+        # 3. Content Security Policy (ZAP 10038 / Nuclei weak-csp-detect)
         response.headers.setdefault("Content-Security-Policy", self.CSP_POLICY)
 
         # 4. Permissions Policy (ZAP 10063)
@@ -122,7 +122,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("Cross-Origin-Embedder-Policy", "require-corp")
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
 
-        # 7. Cache-Control (ZAP 10049): allow caching static assets, disallow sensitive API / HTML caching
+        # 7. Strict-Transport-Security (Nuclei http-missing-security-headers:strict-transport-security)
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+        # 8. Cross-Domain Policies (Nuclei http-missing-security-headers:x-permitted-cross-domain-policies)
+        response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+
+        # 9. Legacy XSS filter disable in favor of CSP
+        response.headers.setdefault("X-XSS-Protection", "0")
+
+        # 10. Hide server banner / technology disclosure (Nuclei tech-detect:uvicorn)
+        if "server" in response.headers:
+            del response.headers["server"]
+
+        # 11. Cache-Control (ZAP 10049): allow caching static assets, disallow sensitive API / HTML caching
         if path.startswith("/assets/"):
             response.headers.setdefault("Cache-Control", "public, max-age=86400, must-revalidate")
         else:

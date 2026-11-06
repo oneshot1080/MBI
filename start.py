@@ -90,7 +90,7 @@ def main() -> int:
     import uvicorn
 
     logging.getLogger("uvicorn.access").addFilter(_AccessEndpointFilter())
-    uvicorn.run("mbi_api.app:app", **options)
+    uvicorn.run("mbi_api.app:app", server_header=False, **options)
     return 0
 
 
