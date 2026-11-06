@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import abc
-import json
 import logging
 import os
 import re
@@ -12,7 +11,6 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
-import aiohttp
 from jsonschema import ValidationError, validate
 
 from ui._lib.report_generator.contracts import (
@@ -643,6 +641,7 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         model: str | None = None,
         timeout_seconds: float = 180.0,
         fallback: BaseDraftingAdapter | None = None,
+        client: Any | None = None,
         **_kwargs: Any,
     ) -> None:
         super().__init__(fallback=fallback)
@@ -650,6 +649,7 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         self._api_key = api_key
         self._model = model
         self._timeout_seconds = timeout_seconds
+        self._client = client
 
     @property
     def adapter_name(self) -> str:
@@ -671,11 +671,25 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         return await self._run_api(prompt)
 
     async def _run_api(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        from mbi.adapters.analysis.commandcode import _clean_json_text, load_commandcode_config
+        from openai import AsyncOpenAI
+
+        from mbi.adapters.analysis.commandcode import (
+            _clean_base_url,
+            _clean_json_text,
+            _resolve_api_key,
+            _resolve_base_url,
+            load_commandcode_config,
+        )
 
         cfg = load_commandcode_config(settings={"profile_id": profile_id})
-        base_url = (self._base_url or cfg.base_url).rstrip("/")
-        api_key = self._api_key or cfg.api_key
+        base_url = _resolve_base_url(self._base_url or cfg.base_url)
+        api_key = self._api_key or cfg.api_key or _resolve_api_key()
+
+        client = self._client or AsyncOpenAI(
+            api_key=api_key or "EMPTY",
+            base_url=_clean_base_url(base_url),
+            timeout=self._timeout_seconds,
+        )
 
         model_map = {m.id: m for m in cfg.models}
         if self._model:
@@ -683,63 +697,40 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         else:
             candidate_models = [m.id for m in cfg.models if m.enabled][:3]
         if not candidate_models:
-            candidate_models = ["deepseek/deepseek-v4.1-flash"]
+            candidate_models = [os.environ.get("OPENAI_MODEL") or "deepseek/deepseek-v4.1-flash"]
 
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "MBI-ApiAnalyzer/1.0",
-            "HTTP-Referer": "https://mti-local.internal",
-            "X-Title": "MTI Local Report Generator",
-        }
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        for model_id in candidate_models:
+            model_info = model_map.get(model_id)
+            create_kwargs: dict[str, Any] = {
+                "model": model_id,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": model_info.temperature if model_info else 0.1,
+                "max_tokens": model_info.max_tokens if model_info else 4096,
+            }
+            if model_info and model_info.reasoning_effort:
+                create_kwargs["reasoning_effort"] = model_info.reasoning_effort
 
-        timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            for model_id in candidate_models:
-                model_info = model_map.get(model_id)
-                endpoint = model_info.endpoint.lstrip("/") if model_info else "chat/completions"
-                url = f"{base_url}/{endpoint}"
-
-                request_body: dict[str, Any] = {
-                    "model": model_id,
-                    "messages": [
-                        {"role": "user", "content": prompt},
-                    ],
-                    "temperature": model_info.temperature if model_info else 0.1,
-                    "max_tokens": model_info.max_tokens if model_info else 4096,
-                    "response_format": {"type": "json_object"},
-                }
-                if model_info and model_info.reasoning_effort:
-                    request_body["reasoning_effort"] = model_info.reasoning_effort
-
+            try:
                 try:
-                    async with session.post(url, json=request_body, headers=headers) as resp:
-                        resp_text = await resp.text()
-                        if resp.status == 200:
-                            try:
-                                parsed_resp = json.loads(resp_text)
-                                choices = parsed_resp.get("choices", [])
-                                if choices:
-                                    content = choices[0].get("message", {}).get("content", "")
-                                    if content:
-                                        data = _clean_json_text(content)
-                                        if isinstance(data, dict):
-                                            return data
-                            except Exception as parse_err:
-                                _LOGGER.warning("API Analyzer JSON parse error on model %s: %s", model_id, parse_err)
-                                continue
-                        else:
-                            _LOGGER.warning(
-                                "API Analyzer HTTP %s on model %s: %s",
-                                resp.status,
-                                model_id,
-                                resp_text[:300],
-                            )
-                            continue
-                except Exception as error:
-                    _LOGGER.warning("API Analyzer connection error on model %s: %s", model_id, error)
-                    continue
+                    resp = await client.chat.completions.create(
+                        **create_kwargs,
+                        response_format={"type": "json_object"},
+                    )
+                except Exception as exc:
+                    if "response_format" in str(exc).lower():
+                        resp = await client.chat.completions.create(**create_kwargs)
+                    else:
+                        raise
+
+                if resp.choices:
+                    content = resp.choices[0].message.content or ""
+                    if content:
+                        data = _clean_json_text(content)
+                        if isinstance(data, dict):
+                            return data
+            except Exception as error:
+                _LOGGER.warning("API Analyzer error on model %s: %s", model_id, error)
+                continue
 
         return None
 

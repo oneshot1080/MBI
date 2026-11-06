@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import aiohttp
+from openai import AsyncOpenAI
 
 from mbi.application.analysis_pipeline import (
     AnalysisPipeline,
@@ -60,23 +61,45 @@ class CommandCodeConfig:
     mode: str = "api"
 
 
-def _resolve_from_env_file(env_names: list[str], repo_root: Path) -> str:
-    env_file = repo_root / ".env"
-    if not env_file.is_file():
-        return ""
-    try:
-        from scripts.export_unread import load_environment
+def _clean_base_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        cleaned = cleaned[: -len("/chat/completions")].rstrip("/")
+    return cleaned
 
-        file_env: dict[str, str] = {}
-        load_environment(env_file, file_env)
-        for name in env_names:
-            if name and file_env.get(name):
-                val = file_env[name].strip()
-                if val:
-                    return val
-    except Exception:
-        pass
-    return ""
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    res: dict[str, str] = {}
+    try:
+        content = path.read_text(encoding="utf-8")
+        for line in content.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" in line:
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and v:
+                    res[k] = v
+    except Exception as exc:
+        logger.debug("Failed reading env file %s: %s", path, exc)
+    return res
+
+
+def _load_env_map(repo_root: Path) -> dict[str, str]:
+    candidate_dirs = [Path.cwd(), repo_root, repo_root.parent]
+    env_map: dict[str, str] = {}
+    for d in candidate_dirs:
+        env_file = d / ".env"
+        if env_file.is_file():
+            data = _read_env_file(env_file)
+            for k, v in data.items():
+                if k not in env_map:
+                    env_map[k] = v
+    return env_map
 
 
 def _resolve_from_secret_files(repo_root: Path) -> str:
@@ -94,19 +117,19 @@ def _resolve_from_secret_files(repo_root: Path) -> str:
             data = json.loads(home_json.read_text(encoding="utf-8"))
             if isinstance(data, Mapping) and data.get("api_key"):
                 return str(data["api_key"]).strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed reading home json %s: %s", home_json, exc)
     return ""
 
 
 def _resolve_api_key(api_key_env: str | None = None) -> str:
     env_names = [api_key_env] if api_key_env else []
     env_names.extend([
+        "OPENAI_API_KEY",
         "COMMAND_CODE_API_KEY",
         "COMMANDCODE_API_KEY",
         "OPENROUTER_API_KEY",
         "CMD_API_KEY",
-        "OPENAI_API_KEY",
         "API_KEY",
     ])
     for name in env_names:
@@ -116,9 +139,12 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
                 return val
 
     repo_root = Path(__file__).resolve().parents[3]
-    from_env = _resolve_from_env_file(env_names, repo_root)
-    if from_env:
-        return from_env
+    env_map = _load_env_map(repo_root)
+    for name in env_names:
+        if name and env_map.get(name):
+            val = env_map[name].strip()
+            if val:
+                return val
 
     # Tra cứu token từ auth.json của opencode/openrouter
     auth_json = Path.home() / ".local" / "share" / "opencode" / "auth.json"
@@ -130,10 +156,31 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
                 if isinstance(or_info, Mapping) and or_info.get("key"):
                     if not api_key_env or "OPENROUTER" in api_key_env.upper():
                         return str(or_info["key"]).strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed parsing %s: %s", auth_json, exc)
 
     return _resolve_from_secret_files(repo_root)
+
+
+def _resolve_base_url(configured_base_url: str | None = None) -> str:
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "COMMAND_CODE_BASE_URL"):
+        if os.environ.get(name):
+            val = os.environ[name].strip()
+            if val:
+                return _clean_base_url(val)
+
+    repo_root = Path(__file__).resolve().parents[3]
+    env_map = _load_env_map(repo_root)
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "COMMAND_CODE_BASE_URL"):
+        if env_map.get(name):
+            val = env_map[name].strip()
+            if val:
+                return _clean_base_url(val)
+
+    if configured_base_url and configured_base_url.strip():
+        return _clean_base_url(configured_base_url.strip())
+
+    return "https://api.openai.com/v1"
 
 
 def _resolve_models_file(
@@ -205,8 +252,9 @@ def load_commandcode_config(
     provider_table = data.get("provider", {}) if isinstance(data.get("provider"), Mapping) else {}
     strategy_table = data.get("strategy", {}) if isinstance(data.get("strategy"), Mapping) else {}
 
-    base_url = str(provider_table.get("base_url") or _DEFAULT_BASE_URL).rstrip("/")
-    api_key_env = str(provider_table.get("api_key_env") or "COMMANDCODE_API_KEY")
+    raw_base_url = str(provider_table.get("base_url") or _DEFAULT_BASE_URL)
+    base_url = _resolve_base_url(raw_base_url)
+    api_key_env = str(provider_table.get("api_key_env") or "OPENAI_API_KEY")
     api_key = _resolve_api_key(api_key_env)
 
     timeout = float(provider_table.get("timeout_seconds") or _DEFAULT_TIMEOUT)
@@ -220,7 +268,7 @@ def load_commandcode_config(
     # Allow direct settings to override models.toml if explicitly passed
     if settings:
         if "base_url" in settings and settings["base_url"]:
-            base_url = str(settings["base_url"]).rstrip("/")
+            base_url = _clean_base_url(str(settings["base_url"]))
         if "api_key" in settings and settings["api_key"]:
             api_key = str(settings["api_key"]).strip()
         if "timeout_seconds" in settings and settings["timeout_seconds"]:
@@ -380,10 +428,14 @@ class CommandCodeAnalysisBackend:
         *,
         models_path: Path | str | None = None,
         session: aiohttp.ClientSession | None = None,
+        client: AsyncOpenAI | None = None,
     ) -> None:
         self._config = config or load_commandcode_config(models_path=models_path)
+        self._custom_session = session
         self._session = session
         self._owns_session = False
+        self._custom_client = client
+        self._client: AsyncOpenAI | None = client
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
         self._active_model_index = 0
@@ -396,6 +448,8 @@ class CommandCodeAnalysisBackend:
             "commandcode_errors": 0,
             "prompt_bytes": 0,
             "bytes_out": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
         }
 
         # Context Budget & Session Lifecycle (Rotation & Compaction)
@@ -428,7 +482,21 @@ class CommandCodeAnalysisBackend:
             self._owns_session = True
         return self._session
 
+    def _get_client(self) -> AsyncOpenAI:
+        if self._client is None:
+            api_key = self._config.api_key or "EMPTY"
+            base_url = _clean_base_url(self._config.base_url)
+            self._client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=self._config.timeout_seconds,
+                max_retries=self._config.max_retries_per_model,
+            )
+        return self._client
+
     async def close(self) -> None:
+        if self._client is not None and self._custom_client is None:
+            await self._client.close()
         if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
 
@@ -585,6 +653,82 @@ class CommandCodeAnalysisBackend:
         raise AnalysisError(f"All available Command Code models failed in stage '{stage}': {summary}")
 
     async def _invoke_model(
+        self,
+        model: ModelConfig,
+        system_instruction: str,
+        user_content: str,
+    ) -> tuple[bool, JsonObject | str]:
+        if self._custom_session is not None:
+            return await self._invoke_via_session(model, system_instruction, user_content)
+
+        client = self._get_client()
+        messages = [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_content},
+        ]
+        create_kwargs: dict[str, Any] = {
+            "model": model.id,
+            "messages": messages,
+            "temperature": model.temperature,
+            "max_tokens": model.max_tokens,
+        }
+        if model.reasoning_effort:
+            create_kwargs["reasoning_effort"] = model.reasoning_effort
+
+        self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
+        retries = max(1, self._config.max_retries_per_model)
+        last_error = ""
+
+        for attempt in range(retries):
+            try:
+                try:
+                    resp = await client.chat.completions.create(
+                        **create_kwargs,
+                        response_format={"type": "json_object"},
+                    )
+                except Exception as exc:
+                    exc_str = str(exc).lower()
+                    if "response_format" in exc_str or "unsupported" in exc_str:
+                        resp = await client.chat.completions.create(**create_kwargs)
+                    else:
+                        raise
+
+                if not resp.choices:
+                    last_error = f"Empty choices in OpenAI response from {model.id}"
+                    continue
+
+                content = resp.choices[0].message.content or ""
+                if not content:
+                    last_error = f"Empty content in OpenAI response from {model.id}"
+                    continue
+
+                self._telemetry["bytes_out"] += len(content.encode("utf-8"))
+                if getattr(resp, "usage", None):
+                    self._telemetry["prompt_tokens"] = self._telemetry.get("prompt_tokens", 0) + (
+                        resp.usage.prompt_tokens or 0
+                    )
+                    self._telemetry["completion_tokens"] = self._telemetry.get("completion_tokens", 0) + (
+                        resp.usage.completion_tokens or 0
+                    )
+
+                extracted = _clean_json_text(content)
+                self._track_session_metrics(len(user_content.encode("utf-8")), len(content.encode("utf-8")))
+                return True, extracted
+            except Exception as exc:
+                last_error = f"OpenAI error on {model.id}: {exc}"
+                logger.warning(
+                    "[commandcode] OpenAI invocation error (model=%s, attempt=%s/%s): %s",
+                    model.id,
+                    attempt + 1,
+                    retries,
+                    exc,
+                )
+                if any(ind in str(exc).lower() for ind in ("429", "rate limit", "too many requests", "quota")):
+                    break
+
+        return False, last_error
+
+    async def _invoke_via_session(
         self,
         model: ModelConfig,
         system_instruction: str,
@@ -844,14 +988,15 @@ class CommandCodeAnalysisAdapter:
 
     def __init__(
         self,
-        settings: Mapping[str, JsonValue],
-        resilience: ResilienceSettings,
-        _work_directory: Path,
+        settings: Mapping[str, JsonValue] | None = None,
+        resilience: ResilienceSettings | None = None,
+        _work_directory: Path | None = None,
         *,
         session: aiohttp.ClientSession | None = None,
+        client: AsyncOpenAI | None = None,
     ) -> None:
         config = load_commandcode_config(settings=settings)
-        self._backend = CommandCodeAnalysisBackend(config, session=session)
+        self._backend = CommandCodeAnalysisBackend(config, session=session, client=client)
         self._pipeline = AnalysisPipeline(self._backend)
 
     @property
