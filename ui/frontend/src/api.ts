@@ -1,4 +1,6 @@
 import {
+  AuthUser,
+  LoginResponse,
   ConfigFileInfo,
   DocItem,
   IncidentCard,
@@ -31,6 +33,7 @@ const API_BASE = '/api';
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...options?.headers,
@@ -505,6 +508,31 @@ export const api = {
     return fetchJson<any>(`${API_BASE}/profiles/${pid}/incidents/split`, {
       method: 'POST',
       body: JSON.stringify({ incident_id: incidentId, observation_ids: observationIds, new_incident_id: newIncidentId }),
+    });
+  },
+
+  // Authentication & Session
+  async login(username: string, password: string): Promise<LoginResponse> {
+    return fetchJson<LoginResponse>(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  },
+
+  async logout(): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+    });
+  },
+
+  async getMe(): Promise<{ user: AuthUser }> {
+    return fetchJson<{ user: AuthUser }>(`${API_BASE}/auth/me`);
+  },
+
+  async changePassword(old_password: string, new_password: string): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/change-password`, {
+      method: 'POST',
+      body: JSON.stringify({ old_password, new_password }),
     });
   },
 };

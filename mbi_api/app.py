@@ -9,6 +9,7 @@ from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -16,6 +17,7 @@ from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from mbi.runtime.session_realtime import SessionRealtimeManager
+from mbi_api.auth import MbiAuthBackend, RBACMiddleware, init_auth_db
 from mbi_api.routes.agent_ops import (
     batch_merge_ops_duplicates,
     clean_ops_roundup,
@@ -23,13 +25,22 @@ from mbi_api.routes.agent_ops import (
     list_ops_observations,
     merge_ops_incidents,
     promote_ops_observation,
-    publish_ops_morning_digest,
     publish_ops_evening_digest,
+    publish_ops_morning_digest,
     reset_ops_checkpoint,
     review_ops_uncertain,
     scan_ops_duplicates,
     test_ops_alert,
     vacuum_ops_database,
+)
+from mbi_api.routes.auth import (
+    auth_change_password,
+    auth_create_api_key,
+    auth_create_user,
+    auth_list_users,
+    auth_login,
+    auth_logout,
+    auth_me,
 )
 from mbi_api.routes.config import (
     get_config_file,
@@ -139,6 +150,7 @@ async def trigger_uncertain_radar_scan(request: Request) -> JSONResponse:
 
 @asynccontextmanager
 async def lifespan(app: Starlette):
+    init_auth_db()
     manager = None
     app.state.realtime_manager = None
     console_lock = None
@@ -208,6 +220,14 @@ routes: list[BaseRoute] = [
     Route("/api/realtime/status", get_realtime_status, methods=["GET"]),
     Route("/api/realtime/uncertain-radar", get_uncertain_radar, methods=["GET"]),
     Route("/api/realtime/uncertain-radar/scan", trigger_uncertain_radar_scan, methods=["POST"]),
+    # Authentication & User Management
+    Route("/api/auth/login", auth_login, methods=["POST"]),
+    Route("/api/auth/logout", auth_logout, methods=["POST"]),
+    Route("/api/auth/me", auth_me, methods=["GET"]),
+    Route("/api/auth/change-password", auth_change_password, methods=["POST"]),
+    Route("/api/auth/users", auth_list_users, methods=["GET"]),
+    Route("/api/auth/users", auth_create_user, methods=["POST"]),
+    Route("/api/auth/api-keys", auth_create_api_key, methods=["POST"]),
     # Platform Overview / Telemetry
     Route("/api/telemetry", get_telemetry, methods=["GET"]),
     # Profiles Management
@@ -310,7 +330,9 @@ middleware = [
         allow_methods=["*"],
         allow_headers=["*"],
         allow_credentials=True,
-    )
+    ),
+    Middleware(AuthenticationMiddleware, backend=MbiAuthBackend()),
+    Middleware(RBACMiddleware),
 ]
 
 app = Starlette(debug=False, routes=routes, middleware=middleware, lifespan=lifespan)

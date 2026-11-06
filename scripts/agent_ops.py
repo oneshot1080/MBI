@@ -1352,6 +1352,56 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
             "summary": alert.summary,
         }, as_json=args.json, title="INCIDENT UPDATE PUBLISHED")
 
+
+
+def cmd_user_create(args: argparse.Namespace) -> None:
+    from mbi_api.auth.store import create_user, init_auth_db
+    init_auth_db()
+    user = create_user(args.username, args.password, args.role)
+    if args.json:
+        print(json.dumps({"status": "success", "user": user}, ensure_ascii=False))
+    else:
+        print(f"Created user '{user['username']}' with role '{user['role']}' (ID: {user['id']})")
+
+
+def cmd_user_list(args: argparse.Namespace) -> None:
+    from mbi_api.auth.store import init_auth_db, list_users
+    init_auth_db()
+    users = list_users()
+    if args.json:
+        print(json.dumps({"users": users}, ensure_ascii=False))
+    else:
+        print(f"{'ID':<4} {'Username':<20} {'Role':<12} {'Active':<8} {'Created At'}")
+        print("-" * 65)
+        for u in users:
+            print(f"{u['id']:<4} {u['username']:<20} {u['role']:<12} {bool(u['is_active'])!s:<8} {u['created_at']}")
+
+
+def cmd_user_reset_password(args: argparse.Namespace) -> None:
+    from mbi_api.auth.store import get_user_by_username, init_auth_db, update_password
+    init_auth_db()
+    user = get_user_by_username(args.username)
+    if not user:
+        raise ValueError(f"User '{args.username}' not found")
+    update_password(user["id"], args.password)
+    if args.json:
+        print(json.dumps({"status": "success", "message": f"Password reset for '{args.username}'"}, ensure_ascii=False))
+    else:
+        print(f"Password reset successfully for user '{args.username}'")
+
+
+def cmd_user_api_key(args: argparse.Namespace) -> None:
+    from mbi_api.auth.store import create_api_key, get_user_by_username, init_auth_db
+    init_auth_db()
+    user = get_user_by_username(args.username)
+    if not user:
+        raise ValueError(f"User '{args.username}' not found")
+    key = create_api_key(user["id"], args.description or f"Key for {args.username}")
+    if args.json:
+        print(json.dumps({"status": "success", "api_key": key, "username": args.username}, ensure_ascii=False))
+    else:
+        print(f"Generated API Key for '{args.username}': {key}")
+
 def main(argv: list[str] | None = None) -> int:
     base_parser = argparse.ArgumentParser(add_help=False)
     base_parser.add_argument("--profile", "-p", default="mti", help="Profile ID (default: mti)")
@@ -1446,6 +1496,23 @@ def main(argv: list[str] | None = None) -> int:
     vac_p = subparsers.add_parser("vacuum", parents=[base_parser], help="Run database vacuum and query optimization")
     vac_p.add_argument("--execute", action="store_true", help="Execute vacuum (omitting runs in dry-run mode)")
 
+
+    # User Management Commands
+    u_create_p = subparsers.add_parser("user-create", parents=[base_parser], help="Create a new user")
+    u_create_p.add_argument("username", help="Username")
+    u_create_p.add_argument("password", help="User password")
+    u_create_p.add_argument("--role", default="viewer", choices=["admin", "operator", "viewer"], help="User role")
+
+    subparsers.add_parser("user-list", parents=[base_parser], help="List all system users")
+
+    u_reset_p = subparsers.add_parser("user-reset-password", parents=[base_parser], help="Reset password for an existing user")
+    u_reset_p.add_argument("username", help="Username")
+    u_reset_p.add_argument("password", help="New password")
+
+    u_key_p = subparsers.add_parser("user-api-key", parents=[base_parser], help="Generate API key for a user")
+    u_key_p.add_argument("username", help="Username")
+    u_key_p.add_argument("--description", "-d", default="CLI API Key", help="Key description")
+
     args = parser.parse_args(argv)
 
     handlers = {
@@ -1462,6 +1529,10 @@ def main(argv: list[str] | None = None) -> int:
         "publish-morning-digest": cmd_publish_morning_digest,
         "publish-evening-digest": cmd_publish_evening_digest,
         "test-alert": cmd_test_alert,
+        "user-create": cmd_user_create,
+        "user-list": cmd_user_list,
+        "user-reset-password": cmd_user_reset_password,
+        "user-api-key": cmd_user_api_key,
     }
 
     try:

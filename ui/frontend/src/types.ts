@@ -1,3 +1,15 @@
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: 'admin' | 'operator' | 'viewer';
+}
+
+export interface LoginResponse {
+  status: string;
+  message: string;
+  user: AuthUser;
+}
+
 export interface UncertainCandidate {
   message_id: number;
   tier: 'HIGH' | 'MEDIUM';

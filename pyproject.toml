@@ -19,6 +19,7 @@ dependencies = [
     "toml>=0.10.2",
     "tzdata>=2025.2,<2027",
     "uvicorn>=0.27,<1",
+    "casbin>=1.43.0",
 ]
 
 [dependency-groups]

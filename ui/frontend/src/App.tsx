@@ -1,3 +1,6 @@
+import { AuthProvider, useAuth } from './lib/AuthContext';
+import { LoginPage } from './pages/LoginPage';
+import { Loader2 } from 'lucide-react';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Header } from './components/Header';
 import { Sidebar, ActiveTab } from './components/Sidebar';
@@ -22,7 +25,7 @@ import {
 } from './types';
 import { api } from './api';
 
-export const App: React.FC = () => {
+const DashboardApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string>('mti');
@@ -233,5 +236,33 @@ export const App: React.FC = () => {
             timezone={currentProfileObj?.timezone}
       />
     </div>
+  );
+};
+
+
+const AppContent: React.FC = () => {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400">
+        <Loader2 className="w-8 h-8 animate-spin text-sky-500 mb-3" />
+        <span className="text-sm font-medium tracking-wide">Đang khởi tạo phiên làm việc MTI...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  return <DashboardApp />;
+};
+
+export const App: React.FC = () => {
+  return (
+    <AuthProvider>
+      <AppContent />
+    </AuthProvider>
   );
 };

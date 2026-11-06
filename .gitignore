@@ -125,6 +125,8 @@ data/**/work/*
 !data/**/work/.gitkeep
 data/**/.console.lock
 data/**/*.lock
+data/admin/auth.sqlite
+data/admin/auth.sqlite*
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm

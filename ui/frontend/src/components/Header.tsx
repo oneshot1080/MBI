@@ -1,6 +1,7 @@
 import React from 'react';
-import { Shield, Activity, RefreshCw, Cpu, Layers } from 'lucide-react';
+import { Shield, Activity, RefreshCw, Cpu, Layers, User as UserIcon, LogOut } from 'lucide-react';
 import { Profile } from '../types';
+import { useAuth } from '../lib/AuthContext';
 
 interface HeaderProps {
   profiles: Profile[];
@@ -21,6 +22,19 @@ export const Header: React.FC<HeaderProps> = ({
   onRefresh,
   isRefreshing = false,
 }) => {
+  const { user, logout } = useAuth();
+
+  const getRoleBadge = (role: string) => {
+    switch (role) {
+      case 'admin':
+        return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
+      case 'operator':
+        return 'bg-sky-500/10 text-sky-400 border-sky-500/30';
+      default:
+        return 'bg-slate-500/10 text-slate-400 border-slate-500/30';
+    }
+  };
+
   return (
     <header className="h-16 border-b border-slate-800 bg-slate-900/80 backdrop-blur px-6 flex items-center justify-between sticky top-0 z-30">
       <div className="flex items-center space-x-4">
@@ -40,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center space-x-4">
+      <div className="flex items-center space-x-3">
         {/* Profile Switcher */}
         <div className="flex items-center space-x-2 bg-slate-800/80 border border-slate-700/80 rounded-lg px-3 py-1.5 shadow-sm">
           <Layers className="w-4 h-4 text-sky-400" />
@@ -86,6 +100,28 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-sky-400' : ''}`} />
         </button>
+
+        {/* User Pill & Logout */}
+        {user && (
+          <div className="flex items-center space-x-2 pl-2 border-l border-slate-800">
+            <div className="flex items-center space-x-2 bg-slate-800/60 border border-slate-700/60 rounded-lg px-2.5 py-1.5">
+              <div className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-slate-300">
+                <UserIcon className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-medium text-slate-200">{user.username}</span>
+              <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${getRoleBadge(user.role)}`}>
+                {user.role}
+              </span>
+            </div>
+            <button
+              onClick={() => logout()}
+              className="p-2 rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 transition"
+              title="Đăng xuất"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
