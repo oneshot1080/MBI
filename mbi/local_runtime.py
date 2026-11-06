@@ -120,12 +120,6 @@ def check_local_readiness(
                 load_profile_config(profile_directory, environ)
             except ConfigError as error:
                 errors.append(f"{profile_id}: invalid profile configuration: {error}")
-    binary = environ.get("MTI_CODEX_BIN", "codex")
-    if Path(binary).is_absolute() and not Path(binary).is_file():
-        errors.append(f"missing Codex executable: {binary}")
-    agy_binary = environ.get("MTI_AGY_BIN", "agy")
-    if Path(agy_binary).is_absolute() and not Path(agy_binary).is_file():
-        errors.append(f"missing Agy executable: {agy_binary}")
     return errors
 
 

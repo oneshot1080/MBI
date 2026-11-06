@@ -207,28 +207,16 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
                 "ID hoặc username nhóm chat/kênh Telegram nhận báo cáo và cảnh báo (qua biến môi trường ${MTI_DESTINATION_CHAT}).",
             ),
             (
-                "providers.codex.binary",
-                "Đường dẫn tới file thực thi nhị phân của Codex/LLM CLI runner (qua biến môi trường ${MTI_CODEX_BIN}).",
+                "providers.api.models_file",
+                "Đường dẫn file cấu hình danh mục mô hình và chuỗi fallback nội bộ của API Analyzer.",
             ),
             (
-                "providers.codex.model",
-                "Tên mô hình AI được chỉ định sử dụng để phân tích tin tức (ví dụ: 'gpt-5.6-luna').",
+                "providers.api.base_url",
+                "Base URL của endpoint API OpenAI tương thích (mặc định nạp từ models.toml hoặc OPENAI_BASE_URL).",
             ),
             (
-                "providers.codex.reasoning_effort",
-                "Mức reasoning effort của Codex ('low', 'medium', 'high'); bỏ trống để dùng mặc định của Codex.",
-            ),
-            (
-                "providers.agy.binary",
-                "Đường dẫn thực thi nhị phân của Agy CLI runner (mặc định 'agy' hoặc đường dẫn cụ thể).",
-            ),
-            (
-                "providers.agy.model",
-                "Tên mô hình AI được chỉ định sử dụng cho Agy runner (ví dụ: 'gemini-3.8-flash-high', 'claude-sonnet-4-6').",
-            ),
-            (
-                "providers.agy.reasoning_effort",
-                "Mức reasoning effort của Agy ('low', 'medium', 'high', 'max'); bỏ trống để dùng mặc định của Agy.",
+                "providers.api.api_key",
+                "API Key xác thực gọi LLM (khuyến nghị lưu trong .env dưới dạng OPENAI_API_KEY hoặc MBI_API_KEY).",
             ),
             (
                 "providers.fallback.strategy",
@@ -236,19 +224,7 @@ BUNDLE_DOCS: dict[str, dict[str, Any]] = {
             ),
             (
                 "providers.fallback.chain",
-                "Danh sách thứ tự ưu tiên các AI runner khi phân tích (ví dụ: ['agy', 'codex', 'opencode']).",
-            ),
-            (
-                "providers.opencode.binary",
-                "Đường dẫn tới file thực thi nhị phân OpenCode CLI runner.",
-            ),
-            (
-                "providers.opencode.model",
-                "Tên mô hình AI được chỉ định sử dụng cho OpenCode (ví dụ: 'opencode/mimo-v2.5-free').",
-            ),
-            (
-                "providers.opencode.reasoning_effort",
-                "Mức reasoning effort của OpenCode ('low', 'medium', 'high'); bỏ trống để dùng mặc định.",
+                "Danh sách thứ tự ưu tiên các AI runner khi phân tích (ví dụ: ['api']).",
             ),
         ],
     },
@@ -433,15 +409,11 @@ CONFIG_FIELD_SCHEMA: dict[str, dict[str, Any]] = {
     "pipeline.messages_per_batch": {"control_type": "integer", "required": True, "label": "Số tin mỗi batch"},
     "pipeline.max_characters": {"control_type": "integer", "required": True, "label": "Số ký tự tối đa"},
     "pipeline.emit_batch_report": {"control_type": "boolean", "required": False, "label": "Xuất báo cáo theo từng batch"},
-    "providers.codex.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high"], "required": False, "label": "Mức suy luận Codex"},
-    "providers.agy.binary": {"control_type": "string", "required": False, "label": "Đường dẫn Agy CLI"},
-    "providers.agy.model": {"control_type": "string", "required": False, "label": "Mô hình Agy"},
-    "providers.agy.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high", "max"], "required": False, "label": "Mức suy luận Agy"},
+    "providers.api.models_file": {"control_type": "string", "required": False, "label": "File danh mục models.toml"},
+    "providers.api.base_url": {"control_type": "string", "required": False, "label": "Base URL API OpenAI"},
+    "providers.api.api_key": {"control_type": "string", "required": False, "label": "API Key xác thực LLM"},
     "providers.fallback.strategy": {"control_type": "select", "options": ["priority", "round_robin"], "required": True, "label": "Chiến lược xoay tua"},
     "providers.fallback.chain": {"control_type": "string_list", "required": True, "label": "Chuỗi xoay tua (Fallback Chain)"},
-    "providers.opencode.binary": {"control_type": "string", "required": False, "label": "Đường dẫn OpenCode CLI"},
-    "providers.opencode.model": {"control_type": "string", "required": False, "label": "Mô hình OpenCode"},
-    "providers.opencode.reasoning_effort": {"control_type": "select", "options": ["", "low", "medium", "high"], "required": False, "label": "Mức suy luận OpenCode"},
     "resilience.codex_timeout_seconds": {"control_type": "integer", "required": True, "label": "Thời gian chờ AI (giây)"},
     "resilience.codex_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử lại AI tối đa"},
     "resilience.delivery_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử gửi tối đa"},
@@ -812,7 +784,7 @@ _CONFIG_ENVIRONMENT_NAMES = (
     "MTI_SOURCE_CHANNEL",
     "MTI_BOT_TOKEN",
     "MTI_DESTINATION_CHAT",
-    "MTI_CODEX_BIN",
+    "OPENAI_API_KEY",
 )
 
 

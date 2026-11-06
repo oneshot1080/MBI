@@ -788,18 +788,19 @@ def _validate_runtime(config: ProductionConfig | ProfileConfig) -> None:
         )
     if not session.exists():
         raise ConfigError("Telegram session file is missing")
-    executable = _resolve_executable(config.providers.codex.binary)
-    if executable is None:
-        raise ConfigError("Codex executable is missing or not executable")
-    schema = Path(__file__).with_name("schemas") / "extraction.schema.json"
-    try:
-        json.loads(schema.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ConfigError("Codex output schema cannot be loaded") from error
-    _check_codex_version(executable, config.resilience.codex_timeout_seconds)
-    _check_codex_auth(
-        executable, config.providers.codex.model, schema, config.resilience.codex_timeout_seconds
-    )
+    if getattr(config.providers, "codex", None) is not None:
+        executable = _resolve_executable(config.providers.codex.binary)
+        if executable is None:
+            raise ConfigError("Codex executable is missing or not executable")
+        schema = Path(__file__).with_name("schemas") / "extraction.schema.json"
+        try:
+            json.loads(schema.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ConfigError("Codex output schema cannot be loaded") from error
+        _check_codex_version(executable, config.resilience.codex_timeout_seconds)
+        _check_codex_auth(
+            executable, config.providers.codex.model, schema, config.resilience.codex_timeout_seconds
+        )
 
 
 def _resolve_executable(binary: Path) -> str | None:

@@ -486,9 +486,7 @@ export interface OpsHealthData {
     is_up_to_date?: boolean;
   };
   tools: {
-    agy: boolean;
-    codex: boolean;
-    opencode: boolean;
+    api_analyzer?: boolean;
   };
 }
 

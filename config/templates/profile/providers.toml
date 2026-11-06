@@ -6,12 +6,5 @@ source_channel = "${EXAMPLE_SOURCE_CHANNEL}"
 bot_token = "${MBI_TELEGRAM_BOT_TOKEN}"
 destination_chat = "${EXAMPLE_DESTINATION_CHAT}"
 
-[providers.codex]
-binary = "${MBI_CODEX_BIN}"
-model = "gpt-5.6-luna"
-reasoning_effort = "high"
-runtime_directory = "/var/lib/mbi/providers/codex"
-
-[providers.opencode]
-binary = "${MTI_OPENCODE_BIN}"
-model = "opencode/mimo-v2.5-free"
+[providers.api]
+models_file = "config/models.toml"

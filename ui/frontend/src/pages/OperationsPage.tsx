@@ -858,32 +858,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       <Activity className="w-4 h-4 text-emerald-400" />
                     </div>
                     <div className="flex items-center space-x-2 pt-1">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
-                          healthData.tools.agy
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        AGY
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
-                          healthData.tools.codex
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        CODEX
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
-                          healthData.tools.opencode
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        OPENCODE
+                      <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        API ANALYZER
                       </span>
                     </div>
                     <div className="text-xs text-slate-400 pt-1 border-t border-slate-800/80 truncate">

@@ -401,11 +401,9 @@ class ProfileConfigTransaction:
                     provider_path = staged_profile / "providers.toml"
                     if provider_path.is_file():
                         provider_content = provider_path.read_text(encoding="utf-8")
-                        provider_root = data_root.parent / "providers" / "codex"
                         provider_content = provider_content.replace(
-                            'runtime_directory = "/var/lib/mbi/providers/codex"',
-                            f"runtime_directory = {_toml_string(provider_root.as_posix())}",
-                        ).replace("${EXAMPLE_", "${" + norm_id.upper().replace("-", "_") + "_")
+                            "${EXAMPLE_", "${" + norm_id.upper().replace("-", "_") + "_"
+                        )
                         provider_path.write_text(provider_content, encoding="utf-8")
 
             # Apply custom files if provided

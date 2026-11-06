@@ -20,7 +20,6 @@ from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.errors import ValidationError
 
 from .models import (
-    CodexProviderConfig,
     ComponentConfig,
     DedupPolicy,
     DispatchPolicy,
@@ -65,9 +64,7 @@ _ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
     "providers.telegram.source_channel": ("MTI_SOURCE_CHANNEL", "SNI_SOURCE_CHANNEL"),
     "providers.telegram.bot_token": ("MTI_BOT_TOKEN",),
     "providers.telegram.destination_chat": ("MTI_DESTINATION_CHAT", "SNI_DESTINATION_CHAT"),
-    "providers.codex.binary": ("MTI_CODEX_BIN",),
-    "providers.opencode.binary": ("MTI_OPENCODE_BIN",),
-    "providers.commandcode.api_key": ("COMMANDCODE_API_KEY", "CMD_API_KEY"),
+    "providers.api.api_key": ("OPENAI_API_KEY", "MBI_API_KEY"),
 }
 _DAYS = {
     name: index
@@ -437,7 +434,7 @@ def _profile_runtime(raw: Mapping[str, Any]) -> RuntimeSettings:
 
 SUPPORTED_COMPONENTS: dict[str, set[str]] = {
     "source": {"telegram"},
-    "analyzer": {"api", "codex", "opencode", "agy", "commandcode", "fallback", "composite"},
+    "analyzer": {"api", "fallback", "composite"},
     "renderer": {"markdown"},
     "publisher": {"telegram"},
     "state_store": {"filesystem", "sqlite"},
@@ -445,7 +442,7 @@ SUPPORTED_COMPONENTS: dict[str, set[str]] = {
 }
 
 SUPPORTED_PROVIDERS: set[str] = {
-    "api", "telegram", "codex", "agy", "opencode", "commandcode", "fallback", "composite"
+    "api", "telegram", "fallback", "composite"
 }
 
 
@@ -494,32 +491,12 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
         telegram,
         {"api_id", "api_hash", "session", "source_channel", "bot_token", "destination_chat"},
     )
-    if "codex" in raw:
-        codex = _table(raw, "codex", "providers.codex")
-        _unknown("providers.codex", codex, {"binary", "model", "reasoning_effort"})
-        codex_config = CodexProviderConfig(
-            Path(_string(codex, "binary", "providers.codex.binary")),
-            _string(codex, "model", "providers.codex.model"),
-            _optional_string(codex, "reasoning_effort", "providers.codex.reasoning_effort"),
-        )
-    else:
-        codex_config = CodexProviderConfig(
-            Path("codex"),
-            "default",
-            None,
-        )
-    if "agy" in raw:
-        agy = _table(raw, "agy", "providers.agy")
-        _unknown("providers.agy", agy, {"binary", "model", "reasoning_effort"})
-    if "opencode" in raw:
-        opencode = _table(raw, "opencode", "providers.opencode")
-        _unknown("providers.opencode", opencode, {"binary", "model"})
-    if "commandcode" in raw:
-        commandcode = _table(raw, "commandcode", "providers.commandcode")
+    if "api" in raw:
+        api = _table(raw, "api", "providers.api")
         _unknown(
-            "providers.commandcode",
-            commandcode,
-            {"models_file", "base_url", "api_key", "timeout_seconds", "cooldown_seconds"},
+            "providers.api",
+            api,
+            {"models_file", "base_url", "api_key", "timeout_seconds", "cooldown_seconds", "model"},
         )
     if "fallback" in raw:
         fallback = _table(raw, "fallback", "providers.fallback")
@@ -536,7 +513,6 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
             _string(telegram, "bot_token", "providers.telegram.bot_token"),
             _integer(telegram, "destination_chat", "providers.telegram.destination_chat"),
         ),
-        codex_config,
     )
 
 

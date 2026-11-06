@@ -58,9 +58,6 @@ class OpenAIConfig:
     mode: str = "api"
 
 
-# Backwards compatibility alias
-CommandCodeConfig = OpenAIConfig
-
 
 def _clean_base_url(url: str) -> str:
     """Normalize base URL by stripping trailing slashes and redundant endpoint suffixes."""
@@ -111,8 +108,7 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
     env_names = [api_key_env] if api_key_env else []
     env_names.extend([
         "OPENAI_API_KEY",
-        "COMMAND_CODE_API_KEY",
-        "COMMANDCODE_API_KEY",
+        "MBI_API_KEY",
         "OPENROUTER_API_KEY",
         "CMD_API_KEY",
         "API_KEY",
@@ -136,7 +132,6 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
         repo_root / "secrets" / "openai.key",
         repo_root / "data" / "secrets" / "openai.key",
         Path.home() / ".config" / "openai" / "api_key",
-        repo_root / "data" / "secrets" / "commandcode.key",
     ):
         if p.is_file():
             try:
@@ -286,7 +281,6 @@ def load_openai_config(
     if models_path or (
         raw_base_url
         and not raw_base_url.startswith("https://api.openai.com")
-        and not raw_base_url.startswith("https://api.commandcode.ai")
     ):
         base_url = _clean_base_url(raw_base_url)
     else:
@@ -359,9 +353,6 @@ def load_openai_config(
         mode=mode,
     )
 
-
-# Backwards compatibility alias
-load_commandcode_config = load_openai_config
 
 
 class OpenAIClientWrapper:

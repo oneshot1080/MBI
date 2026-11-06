@@ -1,7 +1,7 @@
 """Report generator package for MBI Admin Console."""
 
 from ui._lib.report_generator.ai_adapters import (
-    BaseCliDraftingAdapter,
+    BaseAiDraftingAdapter,
     BaseDraftingAdapter,
     ReportDraftingPort,
 )
@@ -16,7 +16,7 @@ from ui._lib.report_generator.contracts import (
 )
 
 __all__ = [
-    "BaseCliDraftingAdapter",
+    "BaseAiDraftingAdapter",
     "BaseDraftingAdapter",
     "CveItem",
     "ExtractedImage",

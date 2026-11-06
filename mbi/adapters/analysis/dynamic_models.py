@@ -10,7 +10,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_COMMANDCODE_MODELS_URL = "https://api.commandcode.ai/provider/v1/models"
+_DEFAULT_API_MODELS_URL = "https://openrouter.ai/api/v1/models"
 _DEFAULT_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
 
@@ -133,10 +133,10 @@ def query_dynamic_models(
     top_n: int = 15,
     probe_healthy: bool = False,
 ) -> list[RankedModelInfo]:
-    """Query live models from Command Code API and OpenRouter, returning top ranked candidates."""
-    # 1. Query Command Code API models
-    cc_url = f"{base_url.rstrip('/')}/models" if base_url else _DEFAULT_COMMANDCODE_MODELS_URL
-    cc_models = fetch_models_from_endpoint(cc_url)
+    """Query live models from API endpoint and OpenRouter, returning top ranked candidates."""
+    # 1. Query configured API models
+    api_url = f"{base_url.rstrip('/')}/models" if base_url else _DEFAULT_API_MODELS_URL
+    api_models = fetch_models_from_endpoint(api_url)
 
     # 2. Query OpenRouter API models for pricing reference
     or_models = fetch_models_from_endpoint(_DEFAULT_OPENROUTER_MODELS_URL)
@@ -150,8 +150,8 @@ def query_dynamic_models(
         except (ValueError, TypeError):
             continue
 
-    # Merge models: if Command Code returned models, prioritize them; otherwise use OpenRouter
-    source_models = cc_models if cc_models else or_models
+    # Merge models: prioritize configured API models; otherwise use OpenRouter
+    source_models = api_models if api_models else or_models
     ranked = rank_models(source_models, pricing_map, min_context=min_context)
 
     if not probe_healthy:
@@ -172,8 +172,8 @@ def query_dynamic_models(
 def generate_models_toml(
     ranked_models: list[RankedModelInfo],
     *,
-    provider_name: str = "commandcode",
-    mode: str = "cli",
+    provider_name: str = "api",
+    mode: str = "api",
     strategy: str = "round_robin",
     timeout_seconds: float = 300.0,
     sticky: bool = False,
@@ -189,8 +189,8 @@ def generate_models_toml(
         "[provider]",
         f'name = "{provider_name}"',
         f'mode = "{mode}"',
-        'base_url = "https://api.commandcode.ai/provider/v1"',
-        'api_key_env = "COMMAND_CODE_API_KEY"',
+        'base_url = "https://api.openai.com/v1"',
+        'api_key_env = "OPENAI_API_KEY"',
         f"timeout_seconds = {timeout_seconds:.1f}",
         "max_retries_per_model = 2",
         "cooldown_seconds = 300.0",

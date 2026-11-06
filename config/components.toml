@@ -7,7 +7,7 @@
 # @doc: Plugin lấy dữ liệu nguồn vào (ví dụ: 'telegram' qua MTProto, 'discord', 'rss').
 source = "telegram"
 
-# @doc: Plugin động cơ trí tuệ nhân tạo dùng để phân tích trích xuất và tổng hợp tin (ví dụ: 'codex' CLI, 'opencode', 'claude', 'openai').
+# @doc: Plugin động cơ trí tuệ nhân tạo dùng để phân tích trích xuất và tổng hợp tin (ví dụ: 'api' (OpenAI Convention REST API)).
 analyzer = "api"
 
 # @doc: Module định dạng và kết xuất nội dung báo cáo đầu ra (ví dụ: 'markdown').

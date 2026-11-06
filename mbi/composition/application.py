@@ -383,7 +383,7 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
 def _provider_settings(config: ProfileConfig, name: str) -> Mapping[str, JsonValue]:
     if name in {"fallback", "composite"} and name not in config.providers:
         return MappingProxyType({
-            "chain": ("agy", "codex", "opencode"),
+            "chain": ("api",),
             "strategy": "priority",
             "_all_providers": config.providers,
         })

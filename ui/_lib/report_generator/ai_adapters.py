@@ -6,8 +6,6 @@ import abc
 import logging
 import os
 import re
-import signal
-import sys
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
@@ -175,31 +173,7 @@ def load_prompt_file(filename: str, default: str, profile_id: str = "mti") -> st
     return default
 
 
-def _kill_process_group(process: Any) -> None:
-    """Kill the process and its subprocess tree cleanly on timeout."""
-    if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-            return
-        except ProcessLookupError:
-            return
-    if sys.platform == "win32":
-        try:
-            import subprocess
 
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            return
-        except Exception:
-            pass
-    try:
-        process.kill()
-    except ProcessLookupError:
-        pass
 
 
 
@@ -265,7 +239,7 @@ def _valid_draft_payload(payload: dict[str, Any] | None, schema: dict[str, Any])
     try:
         validate(payload, schema)
     except ValidationError as error:
-        _LOGGER.warning("Codex draft failed schema validation: %s", error.message)
+        _LOGGER.warning("Draft failed schema validation: %s", error.message)
         return False
     return True
 
@@ -467,8 +441,8 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
 
 
 
-class BaseCliDraftingAdapter(BaseDraftingAdapter):
-    """Abstract base class for CLI-driven AI drafting adapters."""
+class BaseAiDraftingAdapter(BaseDraftingAdapter):
+    """Abstract base class for AI drafting adapters calling LLM models."""
 
     def __init__(self, fallback: BaseDraftingAdapter | None = None) -> None:
         self._fallback = fallback or LocalRuleDraftingAdapter()
@@ -480,8 +454,8 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         ...
 
     @abc.abstractmethod
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        """Execute the specific CLI runner with the prompt and return parsed JSON or None."""
+    async def _execute_prompt(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        """Execute model invocation with the prompt and return parsed JSON or None."""
         ...
 
     async def draft_vulnerability(
@@ -497,7 +471,7 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
         if not self.is_available():
-            _LOGGER.warning("%s binary is unavailable; using local vulnerability fallback", self.adapter_name)
+            _LOGGER.warning("%s is unavailable; using local vulnerability fallback", self.adapter_name)
             return await self._fallback.draft_vulnerability(
                 article,
                 severity=severity,
@@ -510,9 +484,9 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         safe_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
         vuln_prompt = load_prompt_file("vulnerability_report.md", _VULN_SYSTEM_PROMPT, profile_id=profile_id)
         prompt_input = f"{vuln_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_text}"
-        raw_result = await self._execute_cli(prompt_input, profile_id=profile_id)
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
         if raw_result is None:
-            _LOGGER.warning("%s CLI returned no result; falling back to local rule drafting", self.adapter_name)
+            _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
             return await self._fallback.draft_vulnerability(
                 article,
                 severity=severity,
@@ -570,7 +544,7 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         if not article.raw_text.strip():
             raise ValueError("Không có nội dung nguồn để phân tích")
         if not self.is_available():
-            _LOGGER.warning("%s binary is unavailable; using local malware fallback", self.adapter_name)
+            _LOGGER.warning("%s is unavailable; using local malware fallback", self.adapter_name)
             return await self._fallback.draft_malware(
                 article,
                 severity=severity,
@@ -582,9 +556,9 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         safe_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
         malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
         prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_text}"
-        raw_result = await self._execute_cli(prompt_input, profile_id=profile_id)
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
         if raw_result is None:
-            _LOGGER.warning("%s CLI returned no result; falling back to local rule drafting", self.adapter_name)
+            _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
             return await self._fallback.draft_malware(
                 article,
                 severity=severity,
@@ -631,8 +605,8 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         )
 
 
-class ApiDraftingAdapter(BaseCliDraftingAdapter):
-    """Invokes AI Analysis via HTTP REST API (baseURL + endpoint + API key) with structured output JSON parsing."""
+class ApiDraftingAdapter(BaseAiDraftingAdapter):
+    """Production AI report drafting adapter invoking LLM models via OpenAI-compatible API."""
 
     def __init__(
         self,
@@ -658,17 +632,8 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
     def is_available(self) -> bool:
         return True
 
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+    async def _execute_prompt(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
         return await self._run_api(prompt, profile_id=profile_id)
-
-    async def _run_cmdc(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_api(prompt, profile_id=profile_id)
-
-    async def _run_codex(self, prompt: str) -> dict[str, Any] | None:
-        return await self._run_api(prompt)
-
-    async def _run_agy(self, prompt: str) -> dict[str, Any] | None:
-        return await self._run_api(prompt)
 
     async def _run_api(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
         from mbi.adapters.analysis.openai_client import (
@@ -725,39 +690,6 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         return None
 
 
-class CommandCodeCliDraftingAdapter(ApiDraftingAdapter):
-    """Adapter for CommandCode API analyzer."""
-
-    @property
-    def adapter_name(self) -> str:
-        return "CommandCode"
-
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_cmdc(prompt, profile_id=profile_id)
-
-
-class CodexCliDraftingAdapter(ApiDraftingAdapter):
-    """Legacy alias adapter for Codex drafting, backed by API analyzer."""
-
-    @property
-    def adapter_name(self) -> str:
-        return "Codex"
-
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_codex(prompt)
-
-
-class AgyCliDraftingAdapter(ApiDraftingAdapter):
-    """Legacy alias adapter for Agy drafting, backed by API analyzer."""
-
-    @property
-    def adapter_name(self) -> str:
-        return "Agy"
-
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_agy(prompt)
-
-
 DraftingAdapterFactory = Callable[[], BaseDraftingAdapter]
 
 
@@ -785,11 +717,7 @@ class DraftingAdapterRegistry:
 
 def create_default_drafting_registry() -> DraftingAdapterRegistry:
     registry = DraftingAdapterRegistry()
-    registry.register("api", lambda: CommandCodeCliDraftingAdapter())
-    registry.register("commandcode", lambda: CommandCodeCliDraftingAdapter())
-    registry.register("cmdc", lambda: CommandCodeCliDraftingAdapter())
-    registry.register("codex", lambda: CodexCliDraftingAdapter())
-    registry.register("agy", lambda: AgyCliDraftingAdapter())
+    registry.register("api", lambda: ApiDraftingAdapter())
     registry.register("local_rules", lambda: LocalRuleDraftingAdapter())
     registry.register("fallback", lambda: LocalRuleDraftingAdapter())
     return registry
@@ -880,18 +808,12 @@ def resolve_drafting_adapter(
             )
 
     # 3. Dynamic fallback resolution across registered AI drafting adapters
-    registered_names = [name for name in reg.available_names() if name not in {"local_rules", "fallback", "cmdc"}]
-    # Prioritize api/commandcode first if available, followed by remaining registered adapters
-    ordered_candidates = (
-        ["api", "commandcode"] + [n for n in registered_names if n not in {"api", "commandcode"}]
-        if ("api" in registered_names or "commandcode" in registered_names)
-        else registered_names
-    )
-    for fallback_name in ordered_candidates:
+    registered_names = [name for name in reg.available_names() if name not in {"local_rules", "fallback"}]
+    for fallback_name in registered_names:
         try:
             cand = reg.resolve(fallback_name)
             if _is_adapter_available(cand):
-                _LOGGER.info("Falling back to available drafting adapter: %s", fallback_name)
+                _LOGGER.info("Using drafting adapter: %s", fallback_name)
                 return cand
         except KeyError:
             continue

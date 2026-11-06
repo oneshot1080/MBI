@@ -1056,7 +1056,7 @@ def _error_category(error: Exception) -> str:
     if isinstance(error, SourceError):
         return "source"
     if isinstance(error, AnalysisError):
-        return "codex"
+        return "analysis"
     if isinstance(error, ValidationError):
         return "validation"
     if isinstance(error, DeliveryError):

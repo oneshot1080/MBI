@@ -1,0 +1,627 @@
+"""API Analyzer Backend and Adapter for LLM invocation following the OpenAI Convention.
+
+Provides direct HTTP REST API transport wrapped with OpenAIClientWrapper,
+completely free of local binary CLI dependencies and proprietary vendor coupling.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Mapping
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, cast
+
+import aiohttp
+from openai import AsyncOpenAI
+
+from mbi.adapters.analysis.openai_client import (
+    ModelConfig,
+    OpenAIClientWrapper,
+    OpenAIConfig,
+    _clean_json_text,
+    load_openai_config,
+)
+from mbi.application.analysis_pipeline import (
+    AnalysisPipeline,
+    ExtractionCall,
+    SynthesisCall,
+)
+from mbi.application.stages import JsonObject, MessageChunk, canonical_message_json
+from mbi.configuration.models import ResilienceSettings
+from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
+from mbi.errors import AnalysisError, ConfigError
+
+from .prompts import load_and_render_prompt
+
+logger = logging.getLogger(__name__)
+
+ApiConfig = OpenAIConfig
+load_api_config = load_openai_config
+
+
+def _plain_json(value: object) -> object:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): _plain_json(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain_json(item) for item in value]
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
+def _account_map(
+    account: JsonObject, expected_ids: set[int], disposition_key: str, allowed: tuple[str, ...]
+) -> JsonObject:
+    properties: dict[str, object] = {}
+    for message_id in sorted(expected_ids):
+        value = deepcopy(dict(account))
+        item_properties = cast(dict[str, object], value["properties"])
+        item_properties["message_id"] = {"type": "integer", "const": message_id}
+        item_properties[disposition_key] = {"type": "string", "enum": list(allowed)}
+        if "identity_by_rule" in item_properties:
+            item_properties["identity_by_rule"] = {
+                "type": "array",
+                "description": "Danh sách các trường định danh theo từng quy tắc",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["rule_id", "key", "value"],
+                    "properties": {
+                        "rule_id": {"type": "string"},
+                        "key": {"type": "string"},
+                        "value": {"type": "string"},
+                    },
+                },
+            }
+        value["required"] = sorted(set(value.get("required", [])).union(item_properties.keys()))
+        properties[str(message_id)] = value
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [str(item) for item in sorted(expected_ids)],
+        "properties": properties,
+    }
+
+
+def _integer(value: JsonObject, key: str) -> int:
+    candidate = value.get(key)
+    if isinstance(candidate, bool) or not isinstance(candidate, int):
+        raise AnalysisError(f"invalid analyzer result: {key} must be an integer", retryable=False)
+    return candidate
+
+
+class ApiAnalysisBackend:
+    """Invokes OpenAI-compatible LLM APIs directly via OpenAIClientWrapper."""
+
+    def __init__(
+        self,
+        config: ApiConfig | None = None,
+        *,
+        models_path: Path | str | None = None,
+        session: aiohttp.ClientSession | None = None,
+        client: AsyncOpenAI | None = None,
+        client_wrapper: OpenAIClientWrapper | None = None,
+    ) -> None:
+        self._config = config or load_api_config(models_path=models_path)
+        self._custom_session = session
+        self._session = session
+        self._owns_session = False
+        self._custom_client = client
+
+        if client_wrapper is not None:
+            self._client_wrapper = client_wrapper
+        else:
+            self._client_wrapper = OpenAIClientWrapper(
+                client=client,
+                api_key=self._config.api_key,
+                base_url=self._config.base_url,
+                timeout=self._config.timeout_seconds,
+                max_retries=self._config.max_retries_per_model,
+            )
+
+        self._schemas = Path(__file__).parents[2] / "schemas"
+        self._prompts = Path(__file__).parents[2] / "prompts"
+        self._active_model_index = 0
+        self._cooldowns: dict[str, float] = {}
+
+        self._telemetry: dict[str, int] = {
+            "api_invocations": 0,
+            "api_successes": 0,
+            "api_failovers": 0,
+            "api_errors": 0,
+            "prompt_bytes": 0,
+            "bytes_out": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
+
+        # Context Budget & Session Lifecycle (Rotation & Compaction)
+        self._session_tokens: int = 0
+        self._session_events: int = 0
+        self._session_started_at: float = time.monotonic()
+        self._session_max_tokens: int = 64000
+        self._session_max_age_hours: float = 4.0
+        self._session_max_events: int = 100
+        self._active_context_digest: str | None = None
+
+    @property
+    def config(self) -> ApiConfig:
+        return self._config
+
+    @property
+    def client_wrapper(self) -> OpenAIClientWrapper:
+        """Return the underlying OpenAIClientWrapper instance."""
+        return self._client_wrapper
+
+    @property
+    def active_model(self) -> ModelConfig:
+        enabled_models = [m for m in self._config.models if m.enabled]
+        if not enabled_models:
+            raise ConfigError("No enabled models configured for API analyzer")
+        return enabled_models[self._active_model_index % len(enabled_models)]
+
+    def telemetry(self) -> dict[str, int]:
+        return dict(self._telemetry)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            timeout_setting = aiohttp.ClientTimeout(total=self._config.timeout_seconds)
+            self._session = aiohttp.ClientSession(timeout=timeout_setting)
+            self._owns_session = True
+        return self._session
+
+    def _get_client(self) -> AsyncOpenAI:
+        return self._client_wrapper.raw_client
+
+    async def close(self) -> None:
+        await self._client_wrapper.close()
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()
+
+    async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
+        return True
+
+    async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
+        payload = await self._run_with_fallback(
+            "extract",
+            {
+                "messages": [
+                    json.loads(canonical_message_json(message)) for message in call.chunk.messages
+                ],
+            },
+            call.policy.projection(),
+            artifacts,
+            {message.id for message in call.chunk.messages},
+        )
+        return self._normalize_extraction(payload)
+
+    async def synthesize(self, call: SynthesisCall, artifacts: Path) -> JsonObject:
+        payload = await self._run_with_fallback(
+            "synthesize",
+            {
+                "chunk_results": [json.loads(chunk.content) for chunk in call.chunks],
+                "expected_message_ids": list(call.expected_message_ids),
+                "source_links": {str(k): v for k, v in call.source_links.items()},
+            },
+            call.policy.projection(),
+            artifacts,
+            set(call.expected_message_ids),
+        )
+        return self._normalize_synthesis(payload)
+
+    async def _run_with_fallback(
+        self,
+        stage: str,
+        payload: Mapping[str, object],
+        policy: Mapping[str, object],
+        artifacts: Path,
+        expected_ids: set[int],
+    ) -> JsonObject:
+        enabled_models = [m for m in self._config.models if m.enabled]
+        if not enabled_models:
+            raise ConfigError("No enabled models found in models configuration")
+
+        artifacts = artifacts.resolve()
+        artifacts.mkdir(parents=True, exist_ok=True)
+        input_path = artifacts / "input.json"
+        rules_path = artifacts / "rules.json"
+        schema_path = artifacts / "output.schema.json"
+        result_path = artifacts / "result.json"
+
+        self._write_json(input_path, payload)
+        self._write_json(rules_path, policy)
+        schema_dict = self._generic_schema(stage, policy.get("schema_directory"))
+        self._write_json(schema_path, schema_dict)
+
+        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=True)
+        system_instruction = (
+            "You are an expert cybersecurity threat intelligence analyst for financial institutions.\n"
+            "Analyze input messages against provided policy rules strictly.\n"
+            "You MUST output valid, pure JSON adhering to the specified output schema.\n"
+            "Do NOT include markdown formatting (like ```json), explanations, or preamble."
+        )
+
+        static_blocks = [
+            f"[INSTRUCTIONS & RULES]\n{prompt}",
+            f"[OUTPUT SCHEMA]\n{json.dumps(schema_dict, ensure_ascii=False, sort_keys=True)}",
+        ]
+        if self._active_context_digest:
+            static_blocks.append(f"[PREVIOUS ACTIVE CONTEXT SNAPSHOT]\n{self._active_context_digest}")
+        static_prefix = "\n\n".join(static_blocks)
+
+        dynamic_tail = (
+            f"[TARGET MESSAGES & INPUT DATA]\n"
+            f"Target Message IDs to evaluate: {sorted(expected_ids)}\n\n"
+            f"{json.dumps(_plain_json(payload), ensure_ascii=False, sort_keys=True)}"
+        )
+
+        user_content = f"{static_prefix}\n\n{dynamic_tail}"
+
+        num_models = len(enabled_models)
+        start_idx = self._active_model_index % num_models
+        now = time.monotonic()
+        errors: list[tuple[str, str]] = []
+
+        active_candidates: list[int] = []
+        for i in range(num_models):
+            idx = (start_idx + i) % num_models
+            m_id = enabled_models[idx].id
+            cooldown_expiry = self._cooldowns.get(m_id, 0.0)
+            if cooldown_expiry <= now:
+                active_candidates.append(idx)
+
+        if not active_candidates:
+            logger.info("[api-analyzer] All models are in cooldown. Resetting cooldown timers.")
+            self._cooldowns.clear()
+            active_candidates = [(start_idx + i) % num_models for i in range(num_models)]
+
+        for model_idx in active_candidates:
+            model = enabled_models[model_idx]
+            self._telemetry["api_invocations"] += 1
+
+            success, result_or_err = await self._invoke_model(
+                model=model,
+                system_instruction=system_instruction,
+                user_content=user_content,
+            )
+
+            if success:
+                self._telemetry["api_successes"] += 1
+                if self._config.strategy == "round_robin":
+                    self._active_model_index = (model_idx + 1) % num_models
+                elif self._config.sticky and model_idx != self._active_model_index:
+                    logger.info(
+                        "[api-analyzer] Promoting healthy model '%s' to active model (previously '%s')",
+                        model.id,
+                        enabled_models[self._active_model_index].id,
+                    )
+                    self._active_model_index = model_idx
+
+                self._write_json(result_path, result_or_err)
+                return cast(JsonObject, result_or_err)
+
+            error_msg = str(result_or_err)
+            errors.append((model.id, error_msg))
+            self._telemetry["api_failovers"] += 1
+
+            is_quota_exhausted = any(
+                ind in error_msg.lower()
+                for ind in ("429", "too many requests", "usage limit", "quota", "rate limit")
+            )
+            if is_quota_exhausted:
+                logger.warning(
+                    "[api-analyzer] Model '%s' hit rate limit / quota exhaustion. Entering cooldown for %ss.",
+                    model.id,
+                    self._config.cooldown_seconds,
+                )
+                self._cooldowns[model.id] = time.monotonic() + self._config.cooldown_seconds
+            else:
+                logger.warning(
+                    "[api-analyzer] Model '%s' failed in stage '%s': %s. Failing over...",
+                    model.id,
+                    stage,
+                    error_msg,
+                )
+
+        self._telemetry["api_errors"] += 1
+        summary = "; ".join(f"[{m}: {err}]" for m, err in errors)
+        raise AnalysisError(f"All available API models failed in stage '{stage}': {summary}")
+
+    async def _invoke_model(
+        self,
+        model: ModelConfig,
+        system_instruction: str,
+        user_content: str,
+    ) -> tuple[bool, JsonObject | str]:
+        if self._custom_session is not None:
+            return await self._invoke_via_session(model, system_instruction, user_content)
+
+        messages = [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_content},
+        ]
+        self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
+        retries = max(1, self._config.max_retries_per_model)
+        last_error = ""
+
+        for attempt in range(retries):
+            try:
+                content, usage = await self._client_wrapper.chat_completion(
+                    model=model.id,
+                    messages=messages,
+                    temperature=model.temperature,
+                    max_tokens=model.max_tokens,
+                    response_format={"type": "json_object"},
+                    reasoning_effort=model.reasoning_effort,
+                )
+                if not content:
+                    last_error = f"Empty content in OpenAI response from {model.id}"
+                    continue
+
+                self._telemetry["bytes_out"] += len(content.encode("utf-8"))
+                if usage:
+                    self._telemetry["prompt_tokens"] = self._telemetry.get("prompt_tokens", 0) + usage.get("prompt_tokens", 0)
+                    self._telemetry["completion_tokens"] = self._telemetry.get("completion_tokens", 0) + usage.get("completion_tokens", 0)
+
+                extracted = _clean_json_text(content)
+                self._track_session_metrics(len(user_content.encode("utf-8")), len(content.encode("utf-8")))
+                return True, extracted
+            except Exception as exc:
+                last_error = f"OpenAI error on {model.id}: {exc}"
+                logger.warning(
+                    "[api-analyzer] OpenAI invocation error (model=%s, attempt=%s/%s): %s",
+                    model.id,
+                    attempt + 1,
+                    retries,
+                    exc,
+                )
+                if any(ind in str(exc).lower() for ind in ("429", "rate limit", "too many requests", "quota")):
+                    break
+
+        return False, last_error
+
+    async def _invoke_via_session(
+        self,
+        model: ModelConfig,
+        system_instruction: str,
+        user_content: str,
+    ) -> tuple[bool, JsonObject | str]:
+        """Fallback HTTP transport using aiohttp.ClientSession for mock test fixtures."""
+        clean_url = self._config.base_url.rstrip("/")
+        if not clean_url.endswith("/chat/completions"):
+            endpoint_url = f"{clean_url}/{model.endpoint.lstrip('/')}"
+        else:
+            endpoint_url = clean_url
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._config.api_key}",
+        }
+        body: dict[str, Any] = {
+            "model": model.id,
+            "messages": [
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": model.temperature,
+            "max_tokens": model.max_tokens,
+        }
+        if model.reasoning_effort:
+            body["reasoning_effort"] = model.reasoning_effort
+
+        session = await self._get_session()
+        self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
+        retries = max(1, self._config.max_retries_per_model)
+        last_error = ""
+
+        for attempt in range(retries):
+            try:
+                async with session.post(
+                    endpoint_url,
+                    json=body,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=self._config.timeout_seconds),
+                ) as response:
+                    status = response.status
+                    text_resp = await response.text()
+                    if status == 200:
+                        try:
+                            parsed_json = json.loads(text_resp)
+                            choices = parsed_json.get("choices", [])
+                            if not choices:
+                                last_error = f"Empty choices in response from {model.id}"
+                                continue
+                            raw_content = choices[0].get("message", {}).get("content", "")
+                            self._telemetry["bytes_out"] += len(raw_content.encode("utf-8"))
+                            self._track_session_metrics(
+                                len(user_content.encode("utf-8")), len(raw_content.encode("utf-8"))
+                            )
+                            extracted = _clean_json_text(raw_content)
+                            return True, extracted
+                        except Exception as parse_err:
+                            last_error = f"Failed to parse content from {model.id}: {parse_err}"
+                            continue
+                    else:
+                        last_error = f"HTTP {status}: {text_resp[:200]}"
+                        if status == 429:
+                            break
+            except Exception as exc:
+                last_error = f"Network exception on {model.id}: {exc}"
+                if attempt < retries - 1:
+                    await asyncio.sleep(0.5 * (attempt + 1))
+
+        return False, last_error
+
+    def _track_session_metrics(self, prompt_bytes: int, completion_bytes: int) -> None:
+        approx_tokens = (prompt_bytes + completion_bytes) // 4
+        self._session_tokens += approx_tokens
+        self._session_events += 1
+
+        now = time.monotonic()
+        age_hours = (now - self._session_started_at) / 3600.0
+
+        if (
+            self._session_tokens >= self._session_max_tokens
+            or self._session_events >= self._session_max_events
+            or age_hours >= self._session_max_age_hours
+        ):
+            logger.info(
+                "[api-analyzer] Rotating context budget: %d tokens, %d events, %.2f hours elapsed.",
+                self._session_tokens,
+                self._session_events,
+                age_hours,
+            )
+            self._session_tokens = 0
+            self._session_events = 0
+            self._session_started_at = now
+            self._active_context_digest = None
+
+    def _generic_schema(self, stage: str, schema_dir: object) -> JsonObject:
+        dir_path = Path(str(schema_dir)) if schema_dir else self._schemas
+        candidates = [
+            dir_path / f"{stage}.output.schema.json",
+            dir_path / ("extraction.schema.json" if stage == "extract" else "synthesis.schema.json"),
+            dir_path / f"{stage}.schema.json",
+        ]
+        for c in candidates:
+            if c.is_file():
+                with open(c, encoding="utf-8") as f:
+                    return cast(JsonObject, json.load(f))
+        raise ConfigError(f"Missing base schema file for stage '{stage}' in {dir_path}")
+
+    def _normalize_extraction(self, payload: JsonObject) -> JsonObject:
+        accounts = payload.get("accounts")
+        if isinstance(accounts, list):
+            normalized_list: list[object] = []
+            for item in accounts:
+                if not isinstance(item, dict):
+                    raise AnalysisError("invalid account item", retryable=False)
+                normalized_item = dict(item)
+                normalized_item["message_id"] = _integer(normalized_item, "message_id")
+                normalized_list.append(normalized_item)
+            return {"accounts": normalized_list}
+        elif isinstance(accounts, dict):
+            normalized_list = []
+            for key, item in accounts.items():
+                if not isinstance(item, dict):
+                    raise AnalysisError(f"invalid account item: {key}", retryable=False)
+                normalized_item = dict(item)
+                normalized_item["message_id"] = _integer(normalized_item, "message_id")
+                normalized_list.append(normalized_item)
+            return {"accounts": normalized_list}
+        raise AnalysisError("invalid extraction: 'accounts' must be a list or dict", retryable=False)
+
+    def _normalize_synthesis(self, payload: JsonObject) -> JsonObject:
+        if not isinstance(payload, dict):
+            raise AnalysisError("invalid synthesis: payload must be a JSON object", retryable=False)
+        norm = dict(payload)
+        norm.setdefault("contract_version", "v1")
+        norm.setdefault("overview", "")
+        norm.setdefault("findings", [])
+        norm.setdefault("duplicate_groups", [])
+
+        # Normalize processed_message_ids and excluded_message_ids if present
+        if "processed_message_ids" in norm and isinstance(norm["processed_message_ids"], list):
+            norm["processed_message_ids"] = [int(x) for x in norm["processed_message_ids"]]
+        else:
+            norm.setdefault("processed_message_ids", [])
+
+        if "excluded_message_ids" in norm and isinstance(norm["excluded_message_ids"], list):
+            norm["excluded_message_ids"] = [int(x) for x in norm["excluded_message_ids"]]
+        else:
+            norm.setdefault("excluded_message_ids", [])
+
+        # If model returned message_accounts map or list instead of list of ids
+        if "message_accounts" in norm and isinstance(norm["message_accounts"], (dict, list)):
+            acc_items = (
+                norm["message_accounts"].values()
+                if isinstance(norm["message_accounts"], dict)
+                else norm["message_accounts"]
+            )
+            p_ids = []
+            e_ids = []
+            for acc in acc_items:
+                if isinstance(acc, dict):
+                    m_id = int(acc.get("message_id") or 0)
+                    disp = str(acc.get("disposition", "")).lower()
+                    if disp == "excluded":
+                        e_ids.append(m_id)
+                    else:
+                        p_ids.append(m_id)
+            if not norm["processed_message_ids"]:
+                norm["processed_message_ids"] = sorted(set(p_ids))
+            if not norm["excluded_message_ids"]:
+                norm["excluded_message_ids"] = sorted(set(e_ids))
+            norm.pop("message_accounts", None)
+
+        return norm
+
+    def _write_json(self, target: Path, payload: object) -> None:
+        target.write_text(
+            json.dumps(_plain_json(payload), indent=2, ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+
+
+class ApiAnalysisAdapter:
+    """Analyzer port implementation assembled from ApiAnalysisBackend and AnalysisPipeline."""
+
+    def __init__(
+        self,
+        settings: Mapping[str, JsonValue] | None = None,
+        resilience: ResilienceSettings | None = None,
+        _work_directory: Path | None = None,
+        *,
+        session: aiohttp.ClientSession | None = None,
+        client: AsyncOpenAI | None = None,
+        client_wrapper: OpenAIClientWrapper | None = None,
+    ) -> None:
+        config = load_api_config(settings=settings)
+        self._backend = ApiAnalysisBackend(
+            config,
+            session=session,
+            client=client,
+            client_wrapper=client_wrapper,
+        )
+        self._pipeline = AnalysisPipeline(self._backend)
+
+    @property
+    def backend(self) -> ApiAnalysisBackend:
+        return self._backend
+
+    def telemetry(self) -> dict[str, int]:
+        return self._backend.telemetry()
+
+    async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
+        return True
+
+    async def extract(
+        self, chunk: MessageChunk, policy: AnalysisPolicy, run_dir: Path
+    ) -> ChunkResult:
+        return await self._pipeline.extract(chunk, policy, run_dir)
+
+    async def synthesize(
+        self,
+        chunks: tuple[ChunkResult, ...],
+        policy: AnalysisPolicy,
+        expected_message_ids: frozenset[int],
+        run_dir: Path,
+        *,
+        source_links: Mapping[int, str | None],
+    ) -> AnalysisResult:
+        return await self._pipeline.synthesize(
+            chunks, policy, expected_message_ids, run_dir, source_links=source_links
+        )
+
+
+__all__ = [
+    "ApiAnalysisAdapter",
+    "ApiAnalysisBackend",
+    "ApiConfig",
+    "ModelConfig",
+    "load_api_config",
+]

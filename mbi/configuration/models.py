@@ -110,7 +110,7 @@ class AgyProviderConfig:
 @dataclass(frozen=True, slots=True)
 class ProvidersConfig:
     telegram: TelegramProviderConfig
-    codex: CodexProviderConfig
+    codex: CodexProviderConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)

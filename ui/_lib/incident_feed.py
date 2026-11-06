@@ -674,8 +674,8 @@ def get_source_and_vendor_status(
         "source_channel": "Not configured",
         "source_checkpoint": "None",
         "source_checkpoint_time": "None",
-        "analyzer_vendor": "codex",
-        "analyzer_model": "gpt-6-luna",
+        "analyzer_vendor": "api",
+        "analyzer_model": "deepseek-v4.1-flash",
         "analyzer_binary": "",
         "total_incidents": 0,
         "total_observations": 0,
@@ -689,7 +689,7 @@ def get_source_and_vendor_status(
             comp_data = tomllib.loads(comp_file.read_text(encoding="utf-8"))
             components = comp_data.get("components", {})
             result["source_type"] = components.get("source", "telegram")
-            result["analyzer_vendor"] = components.get("analyzer", "codex")
+            result["analyzer_vendor"] = components.get("analyzer", "api")
 
         from ui._lib.profiles_manager import get_profile, resolve_channel_value
 

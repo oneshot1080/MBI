@@ -11,13 +11,10 @@ from typing import Any, Callable
 
 import aiohttp
 
-from mbi.adapters.analysis.agy import AgyAnalysisAdapter
-from mbi.adapters.analysis.commandcode import (
-    CodexAnalysisAdapter,
-    CommandCodeAnalysisAdapter,
-    CommandCodeAnalysisBackend,
-    OpencodeAnalysisAdapter,
-    load_commandcode_config,
+from mbi.adapters.analysis.api import (
+    ApiAnalysisAdapter,
+    ApiAnalysisBackend,
+    load_api_config,
 )
 from mbi.adapters.analysis.fallback import (
     FallbackAnalysisAdapter,
@@ -82,10 +79,6 @@ def create_builtin_registry() -> ComponentRegistry:
     registry = ComponentRegistry()
     registry.sources.register("telegram", _telegram_source)
     registry.analyzers.register("api", _api_analyzer)
-    registry.analyzers.register("commandcode", _api_analyzer)
-    registry.analyzers.register("codex", _codex_analyzer)
-    registry.analyzers.register("opencode", _opencode_analyzer)
-    registry.analyzers.register("agy", _agy_analyzer)
     registry.analyzers.register("fallback", _fallback_analyzer)
     registry.analyzers.register("composite", _fallback_analyzer)
     registry.renderers.register("markdown", MarkdownReportAdapter)
@@ -120,28 +113,7 @@ def _telegram_source(settings: Mapping[str, JsonValue]) -> TelegramMessageSource
 def _api_analyzer(
     settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
 ) -> Analyzer:
-    return CommandCodeAnalysisAdapter(settings, resilience, work_directory)
-
-
-def _codex_analyzer(
-    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
-) -> Analyzer:
-    return CodexAnalysisAdapter(settings, resilience, work_directory)
-
-
-def _agy_analyzer(
-    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
-) -> Analyzer:
-    return AgyAnalysisAdapter(settings, resilience, work_directory)
-
-
-def _opencode_analyzer(
-    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
-) -> Analyzer:
-    return OpencodeAnalysisAdapter(settings, resilience, work_directory)
-
-
-_commandcode_analyzer = _api_analyzer
+    return ApiAnalysisAdapter(settings, resilience, work_directory)
 
 
 
@@ -181,16 +153,12 @@ class AnalysisBackendRegistry:
 def _build_api_backend(
     settings: Mapping[str, JsonValue], _resilience: ResilienceSettings, _work: Path
 ) -> AnalysisBackend:
-    return CommandCodeAnalysisBackend(load_commandcode_config(settings=settings))
+    return ApiAnalysisBackend(load_api_config(settings=settings))
 
 
 def create_builtin_backend_registry() -> AnalysisBackendRegistry:
     registry = AnalysisBackendRegistry()
     registry.register("api", _build_api_backend)
-    registry.register("commandcode", _build_api_backend)
-    registry.register("agy", _build_api_backend)
-    registry.register("codex", _build_api_backend)
-    registry.register("opencode", _build_api_backend)
     return registry
 
 
@@ -222,13 +190,9 @@ def resolve_analyzer_metadata(
 
     # Dynamic provider descriptor defaults
     descriptors: dict[str, tuple[str, str]] = {
-        "api": ("API Analyzer (HTTP REST)", ""),
-        "commandcode": ("API Analyzer (HTTP REST)", ""),
-        "codex": ("API Analyzer (HTTP REST)", ""),
-        "agy": ("API Analyzer (HTTP REST)", ""),
-        "opencode": ("API Analyzer (HTTP REST)", ""),
-        "fallback": ("API Analyzer (HTTP REST)", ""),
-        "composite": ("API Analyzer (HTTP REST)", ""),
+        "api": ("API Analyzer (HTTP REST / OpenAI SDK)", ""),
+        "fallback": ("API Analyzer (HTTP REST / OpenAI SDK)", ""),
+        "composite": ("API Analyzer (HTTP REST / OpenAI SDK)", ""),
     }
 
     default_model, default_binary = descriptors.get(vendor_key, (vendor_key, ""))
