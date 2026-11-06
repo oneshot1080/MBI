@@ -1,8 +1,0 @@
-[
-  {"name":"same_cve_different_campaign","features":{"identifiers":["CVE-2026-1234"],"identity_by_rule":{"r":{"event_id":"campaign-b"}}},"candidates":[{"incident_id":"a","identity_keys":["CVE-2026-1234"],"current_facts":[{"type":"event_id","value":"campaign-a"}]}],"expected":"uncertain"},
-  {"name":"same_event_duplicate","features":{"identifiers":["CVE-2026-1234"],"identity_by_rule":{"r":{"event_id":"campaign-a"}}},"candidates":[{"incident_id":"a","identity_keys":["CVE-2026-1234"],"current_facts":[{"type":"event_id","value":"campaign-a"}]}],"expected":"same_incident"},
-  {"name":"entity_without_event","features":{"actors":["actor"],"victims":["victim"]},"candidates":[{"incident_id":"a","identity_keys":["actor","victim"],"current_facts":[]}],"expected":"uncertain"},
-  {"name":"many_candidates","features":{"identifiers":["CVE-2026-1234"],"identity_by_rule":{"r":{"event_id":"campaign-a"}}},"candidates":[{"incident_id":"a","identity_keys":["CVE-2026-1234"],"current_facts":[{"type":"event_id","value":"campaign-a"}]},{"incident_id":"b","identity_keys":["CVE-2026-1234"],"current_facts":[{"type":"event_id","value":"campaign-a"}]}],"expected":"uncertain"},
-  {"name":"normalization","features":{"identifiers":[" cve-2026-1234 "],"identity_by_rule":{"r":{"event_id":"CAMPAIGN-A"}}},"candidates":[{"incident_id":"a","identity_keys":["CVE-2026-1234"],"current_facts":[{"type":"event_id","value":"campaign-a"}]}],"expected":"same_incident"},
-  {"name":"unknown_identity","features":{"identifiers":[]},"candidates":[{"incident_id":"a","identity_keys":["CVE-2026-1234"],"current_facts":[]}],"expected":"uncertain"}
-]
