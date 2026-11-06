@@ -108,6 +108,7 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
     env_names = [api_key_env] if api_key_env else []
     env_names.extend([
         "OPENAI_API_KEY",
+        "MISTRAL_API_KEY",
         "MBI_API_KEY",
         "OPENROUTER_API_KEY",
         "CMD_API_KEY",
@@ -160,6 +161,8 @@ def _resolve_base_url(
             return clean
         if api_key and api_key.startswith("sk-or-v1"):
             return "https://openrouter.ai/api/v1"
+        if api_key and api_key.startswith("mstrl_"):
+            return "https://api.mistral.ai/v1"
         return clean
 
     repo_root = Path(__file__).resolve().parents[3]
@@ -169,6 +172,9 @@ def _resolve_base_url(
             val = env_map[env_name].strip()
             if val:
                 return _clean_base_url(val)
+
+    if api_key and api_key.startswith("mstrl_"):
+        return "https://api.mistral.ai/v1"
 
     if api_key and api_key.startswith("sk-or-v1"):
         return "https://openrouter.ai/api/v1"
