@@ -4,6 +4,22 @@ export interface AuthUser {
   role: 'admin' | 'operator' | 'viewer';
 }
 
+export interface UserRecord {
+  id: number;
+  username: string;
+  role: 'admin' | 'operator' | 'viewer';
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserApiKey {
+  key: string;
+  description: string;
+  is_active: number;
+  created_at: string;
+}
+
 export interface LoginResponse {
   status: string;
   message: string;

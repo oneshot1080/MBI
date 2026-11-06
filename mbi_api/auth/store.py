@@ -7,7 +7,7 @@ import hmac
 import os
 import secrets
 import sqlite3
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -327,3 +327,89 @@ def validate_api_key(key: str, db_path: Path | None = None) -> dict[str, Any] | 
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def update_user_role(user_id: int, role: str, db_path: Path | None = None) -> bool:
+    """Update role for a user."""
+    valid_roles = {"admin", "operator", "viewer"}
+    if role not in valid_roles:
+        raise ValueError(f"Invalid role '{role}'. Must be one of {valid_roles}")
+    conn = _get_connection(db_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        with conn:
+            cursor = conn.execute(
+                "UPDATE users SET role = ?, updated_at = ? WHERE id = ?;",
+                (role, now_iso, user_id),
+            )
+            return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def update_user_status(user_id: int, is_active: bool, current_admin_id: int | None = None, db_path: Path | None = None) -> bool:
+    """Activate or deactivate a user."""
+    if current_admin_id is not None and user_id == current_admin_id and not is_active:
+        raise ValueError("Không thể tự vô hiệu hóa tài khoản quản trị viên đang đăng nhập")
+    conn = _get_connection(db_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        with conn:
+            cursor = conn.execute(
+                "UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?;",
+                (1 if is_active else 0, now_iso, user_id),
+            )
+            return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def delete_user(user_id: int, current_admin_id: int | None = None, db_path: Path | None = None) -> bool:
+    """Delete a user and cascade their sessions and keys."""
+    if current_admin_id is not None and user_id == current_admin_id:
+        raise ValueError("Không thể xóa tài khoản quản trị viên đang đăng nhập")
+
+    conn = _get_connection(db_path)
+    try:
+        with conn:
+            # Check if this is the last admin
+            cursor = conn.execute("SELECT role FROM users WHERE id = ?;", (user_id,))
+            target_user = cursor.fetchone()
+            if not target_user:
+                return False
+            if target_user["role"] == "admin":
+                admin_count_row = conn.execute("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1;").fetchone()
+                if admin_count_row and admin_count_row["cnt"] <= 1:
+                    raise ValueError("Không thể xóa tài khoản Admin duy nhất trong hệ thống")
+
+            conn.execute("DELETE FROM sessions WHERE user_id = ?;", (user_id,))
+            conn.execute("DELETE FROM api_keys WHERE user_id = ?;", (user_id,))
+            cursor = conn.execute("DELETE FROM users WHERE id = ?;", (user_id,))
+            return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def list_user_api_keys(user_id: int, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """List all API keys belonging to a user."""
+    conn = _get_connection(db_path)
+    try:
+        cursor = conn.execute(
+            "SELECT key, description, is_active, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC;",
+            (user_id,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def revoke_api_key(key: str, db_path: Path | None = None) -> bool:
+    """Revoke (delete) an API key."""
+    conn = _get_connection(db_path)
+    try:
+        with conn:
+            cursor = conn.execute("DELETE FROM api_keys WHERE key = ?;", (key,))
+            return cursor.rowcount > 0
+    finally:
+        conn.close()
+

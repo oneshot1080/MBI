@@ -34,13 +34,20 @@ from mbi_api.routes.agent_ops import (
     vacuum_ops_database,
 )
 from mbi_api.routes.auth import (
+    auth_admin_reset_password,
     auth_change_password,
     auth_create_api_key,
     auth_create_user,
+    auth_create_user_api_key,
+    auth_delete_user,
+    auth_list_user_api_keys,
     auth_list_users,
     auth_login,
     auth_logout,
     auth_me,
+    auth_revoke_api_key,
+    auth_update_user_role,
+    auth_update_user_status,
 )
 from mbi_api.routes.config import (
     get_config_file,
@@ -227,7 +234,14 @@ routes: list[BaseRoute] = [
     Route("/api/auth/change-password", auth_change_password, methods=["POST"]),
     Route("/api/auth/users", auth_list_users, methods=["GET"]),
     Route("/api/auth/users", auth_create_user, methods=["POST"]),
+    Route("/api/auth/users/{user_id:int}/role", auth_update_user_role, methods=["PUT"]),
+    Route("/api/auth/users/{user_id:int}/status", auth_update_user_status, methods=["PUT"]),
+    Route("/api/auth/users/{user_id:int}/reset-password", auth_admin_reset_password, methods=["POST"]),
+    Route("/api/auth/users/{user_id:int}", auth_delete_user, methods=["DELETE"]),
+    Route("/api/auth/users/{user_id:int}/api-keys", auth_list_user_api_keys, methods=["GET"]),
+    Route("/api/auth/users/{user_id:int}/api-keys", auth_create_user_api_key, methods=["POST"]),
     Route("/api/auth/api-keys", auth_create_api_key, methods=["POST"]),
+    Route("/api/auth/api-keys/{key:str}", auth_revoke_api_key, methods=["DELETE"]),
     # Platform Overview / Telemetry
     Route("/api/telemetry", get_telemetry, methods=["GET"]),
     # Profiles Management

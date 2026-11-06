@@ -12,6 +12,7 @@ import { RulesPage } from './pages/RulesPage';
 import { ReportGeneratorPage } from './pages/ReportGeneratorPage';
 import { ConfigPage } from './pages/ConfigPage';
 import { DocsPage } from './pages/DocsPage';
+import { UsersAdminPage } from './pages/UsersAdminPage';
 import { ProfilesPage } from './pages/ProfilesPage';
 import {
   IncidentPage,
@@ -26,6 +27,7 @@ import {
 import { api } from './api';
 
 const DashboardApp: React.FC = () => {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string>('mti');
@@ -224,6 +226,8 @@ const DashboardApp: React.FC = () => {
           )}
 
           {activeTab === 'docs' && <DocsPage />}
+
+          {activeTab === 'users' && user?.role === 'admin' && <UsersAdminPage />}
         </main>
       </div>
 

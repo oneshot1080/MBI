@@ -9,7 +9,9 @@ import {
   BookOpen,
   Radio,
   Layers,
+  Users,
 } from 'lucide-react';
+import { useAuth } from '../lib/AuthContext';
 
 export type ActiveTab =
   | 'overview'
@@ -19,7 +21,8 @@ export type ActiveTab =
   | 'reports'
   | 'config'
   | 'profiles'
-  | 'docs';
+  | 'docs'
+  | 'users';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -32,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   unreadIncidentsCount = 0,
 }) => {
+  const { user } = useAuth();
   const navItems = [
     {
       id: 'overview' as ActiveTab,
@@ -69,6 +73,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Quản lý Profiles',
       icon: Layers,
     },
+    ...(user?.role === 'admin'
+      ? [
+          {
+            id: 'users' as ActiveTab,
+            label: 'Quản trị Người dùng',
+            icon: Users,
+          },
+        ]
+      : []),
     {
       id: 'docs' as ActiveTab,
       label: 'Tài liệu kiến trúc',

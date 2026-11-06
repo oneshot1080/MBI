@@ -11,9 +11,14 @@ from mbi_api.auth.store import (
     create_session,
     create_user,
     delete_session,
+    delete_user,
     get_user_by_username,
+    list_user_api_keys,
     list_users,
+    revoke_api_key,
     update_password,
+    update_user_role,
+    update_user_status,
     verify_password,
 )
 
@@ -158,3 +163,109 @@ async def auth_create_api_key(request: Request) -> Response:
     description = str(body.get("description", "CLI API Key")).strip()
     key = create_api_key(user.id, description)
     return JSONResponse({"status": "success", "api_key": key, "description": description}, status_code=201)
+
+
+async def auth_update_user_role(request: Request) -> Response:
+    """Update role of an existing user (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    role = str(body.get("role", "")).strip().lower()
+    try:
+        ok = update_user_role(user_id, role)
+        if not ok:
+            return JSONResponse({"error": "Không tìm thấy người dùng"}, status_code=404)
+        return JSONResponse({"status": "success", "message": f"Đã cập nhật vai trò thành '{role}'"})
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, status_code=400)
+
+
+async def auth_update_user_status(request: Request) -> Response:
+    """Toggle user active status (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    is_active = bool(body.get("is_active", True))
+    current_admin = getattr(request, "user", None)
+    admin_id = getattr(current_admin, "id", None) if current_admin else None
+
+    try:
+        ok = update_user_status(user_id, is_active, current_admin_id=admin_id)
+        if not ok:
+            return JSONResponse({"error": "Không tìm thấy người dùng"}, status_code=404)
+        status_text = "kích hoạt" if is_active else "vô hiệu hóa"
+        return JSONResponse({"status": "success", "message": f"Tài khoản đã được {status_text}"})
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, status_code=400)
+
+
+async def auth_admin_reset_password(request: Request) -> Response:
+    """Reset password for a user without old password (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    new_password = str(body.get("new_password", ""))
+    if len(new_password) < 6:
+        return JSONResponse({"error": "Mật khẩu mới phải có ít nhất 6 ký tự"}, status_code=400)
+
+    try:
+        ok = update_password(user_id, new_password)
+        if not ok:
+            return JSONResponse({"error": "Không tìm thấy người dùng"}, status_code=404)
+        return JSONResponse({"status": "success", "message": "Đặt lại mật khẩu thành công"})
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, status_code=400)
+
+
+async def auth_delete_user(request: Request) -> Response:
+    """Delete a user (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    current_admin = getattr(request, "user", None)
+    admin_id = getattr(current_admin, "id", None) if current_admin else None
+
+    try:
+        ok = delete_user(user_id, current_admin_id=admin_id)
+        if not ok:
+            return JSONResponse({"error": "Không tìm thấy người dùng"}, status_code=404)
+        return JSONResponse({"status": "success", "message": "Đã xóa người dùng thành công"})
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, status_code=400)
+
+
+async def auth_list_user_api_keys(request: Request) -> Response:
+    """List API keys of a user (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    keys = list_user_api_keys(user_id)
+    return JSONResponse({"api_keys": keys})
+
+
+async def auth_create_user_api_key(request: Request) -> Response:
+    """Create API key for a specified user (Admin only)."""
+    user_id = int(request.path_params["user_id"])
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    description = str(body.get("description", "User API Key")).strip()
+    key = create_api_key(user_id, description)
+    return JSONResponse({"status": "success", "api_key": key, "description": description}, status_code=201)
+
+
+async def auth_revoke_api_key(request: Request) -> Response:
+    """Revoke an API key (Admin only)."""
+    key = request.path_params["key"]
+    ok = revoke_api_key(key)
+    if not ok:
+        return JSONResponse({"error": "Không tìm thấy API Key"}, status_code=404)
+    return JSONResponse({"status": "success", "message": "Đã thu hồi API Key thành công"})
+

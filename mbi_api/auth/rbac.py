@@ -24,19 +24,31 @@ m = g(r.sub, p.sub) && keyMatch2(r.obj, p.obj) && regexMatch(r.act, p.act)
 _DEFAULT_POLICIES = [
     # Admin has unrestricted access to everything
     ("admin", "/api/*", "(GET)|(POST)|(PUT)|(DELETE)"),
-    
+
     # Authenticated user self-management (available to all roles)
     ("viewer", "/api/auth/me", "GET"),
     ("viewer", "/api/auth/change-password", "POST"),
+    ("viewer", "/api/auth/api-keys", "POST"),
     ("operator", "/api/auth/me", "GET"),
     ("operator", "/api/auth/change-password", "POST"),
+    ("operator", "/api/auth/api-keys", "POST"),
 
-    # Viewer: Read-only access to all GET endpoints
-    ("viewer", "/api/*", "GET"),
+    # Viewer: Read-only access to operational & intelligence endpoints (EXCLUDES user management)
+    ("viewer", "/api/realtime/*", "GET"),
+    ("viewer", "/api/telemetry", "GET"),
+    ("viewer", "/api/profiles", "GET"),
+    ("viewer", "/api/profiles/*", "GET"),
+    ("viewer", "/api/reports/*", "GET"),
+    ("viewer", "/api/operations/*", "GET"),
+    ("viewer", "/api/docs/*", "GET"),
+    ("viewer", "/api/rules/*", "GET"),
+    ("viewer", "/api/config/*", "GET"),
 
     # Operator: Full operational access (incidents, rules, ops, reports, operations, config viewing)
-    ("operator", "/api/*", "GET"),
     ("operator", "/api/realtime/*", "(GET)|(POST)"),
+    ("operator", "/api/telemetry", "GET"),
+    ("operator", "/api/profiles", "GET"),
+    ("operator", "/api/profiles/*", "GET"),
     ("operator", "/api/profiles/:profile_id/config", "GET"),
     ("operator", "/api/profiles/:profile_id/prompts", "(GET)|(PUT)"),
     ("operator", "/api/profiles/:profile_id/rules/*", "(GET)|(POST)|(PUT)|(DELETE)"),
@@ -50,6 +62,8 @@ _DEFAULT_POLICIES = [
     ("operator", "/api/reports/*", "(GET)|(POST)"),
     ("operator", "/api/operations/*", "(GET)|(POST)"),
     ("operator", "/api/rules/*", "(GET)|(POST)|(PUT)|(DELETE)"),
+    ("operator", "/api/docs/*", "GET"),
+    ("operator", "/api/config/*", "(GET)|(PUT)"),
 ]
 
 

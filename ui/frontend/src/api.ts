@@ -1,6 +1,8 @@
 import {
   AuthUser,
   LoginResponse,
+  UserRecord,
+  UserApiKey,
   ConfigFileInfo,
   DocItem,
   IncidentCard,
@@ -533,6 +535,62 @@ export const api = {
     return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/change-password`, {
       method: 'POST',
       body: JSON.stringify({ old_password, new_password }),
+    });
+  },
+
+  // User Management (Admin Only)
+  async getUsers(): Promise<{ users: UserRecord[] }> {
+    return fetchJson<{ users: UserRecord[] }>(`${API_BASE}/auth/users`);
+  },
+
+  async createUser(username: string, password: string, role: string): Promise<{ status: string; user: UserRecord }> {
+    return fetchJson<{ status: string; user: UserRecord }>(`${API_BASE}/auth/users`, {
+      method: 'POST',
+      body: JSON.stringify({ username, password, role }),
+    });
+  },
+
+  async updateUserRole(userId: number, role: string): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/users/${userId}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    });
+  },
+
+  async updateUserStatus(userId: number, isActive: boolean): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/users/${userId}/status`, {
+      method: 'PUT',
+      body: JSON.stringify({ is_active: isActive }),
+    });
+  },
+
+  async adminResetPassword(userId: number, newPassword: string): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/users/${userId}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ new_password: newPassword }),
+    });
+  },
+
+  async deleteUser(userId: number): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/users/${userId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getUserApiKeys(userId: number): Promise<{ api_keys: UserApiKey[] }> {
+    return fetchJson<{ api_keys: UserApiKey[] }>(`${API_BASE}/auth/users/${userId}/api-keys`);
+  },
+
+  async createUserApiKey(userId: number, description?: string): Promise<{ status: string; api_key: string; description: string }> {
+    return fetchJson<{ status: string; api_key: string; description: string }>(`${API_BASE}/auth/users/${userId}/api-keys`, {
+      method: 'POST',
+      body: JSON.stringify({ description: description || 'User API Key' }),
+    });
+  },
+
+  async revokeApiKey(key: string): Promise<{ status: string; message: string }> {
+    return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/api-keys/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
     });
   },
 };
