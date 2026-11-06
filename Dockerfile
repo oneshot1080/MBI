@@ -11,14 +11,7 @@ COPY ui/frontend/ ./
 RUN npm run build
 
 # ==========================================
-# Stage 2: Install Command Code CLI (Node.js 22 Slim)
-# ==========================================
-FROM node:22-slim AS cli-builder
-RUN npm install -g command-code \
-    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
-
-# ==========================================
-# Stage 3: Python Virtual Environment (uv)
+# Stage 2: Python Virtual Environment (uv)
 # ==========================================
 FROM python:3.12-slim AS python-builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
@@ -27,23 +20,14 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project && uv cache clean
 
 # ==========================================
-# Stage 4: Lean Runtime Environment (Python 3.12 Slim)
+# Stage 3: Lean Runtime Environment (Python 3.12 Slim)
+# Pure API Runtime - Zero External CLI Binaries
 # ==========================================
 FROM python:3.12-slim AS runner
 
-# Copy Node runtime binary and Command Code package from cli-builder
-COPY --from=cli-builder /usr/local/bin/node /usr/local/bin/node
-COPY --from=cli-builder /usr/local/lib/node_modules/command-code /usr/local/lib/node_modules/command-code
-RUN ln -s /usr/local/bin/node /usr/bin/node \
-    && ln -s /usr/local/lib/node_modules/command-code/dist/index.mjs /usr/local/bin/cmdc \
-    && ln -s /usr/local/lib/node_modules/command-code/dist/index.mjs /usr/local/bin/cmd \
-    && ln -s /usr/local/lib/node_modules/command-code/dist/index.mjs /usr/local/bin/command-code \
-    && ln -s /usr/local/lib/node_modules/command-code/dist/index.mjs /usr/local/bin/commandcode
-
-# Pre-create non-root appuser and home directory BEFORE copying app files
-RUN mkdir -p /app/data /app/secrets /home/appuser/.commandcode && \
+# Pre-create non-root appuser and data/secrets directories BEFORE copying app files
+RUN mkdir -p /app/data /app/secrets && \
     useradd -u 10001 -m -s /bin/bash appuser && \
-    echo '{"installed":true}' > /home/appuser/.commandcode/config.json && \
     chown -R appuser:appuser /app /home/appuser
 
 WORKDIR /app

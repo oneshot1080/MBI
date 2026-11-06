@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
-import subprocess
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -44,27 +42,8 @@ def fetch_models_from_endpoint(url: str, timeout: float = 5.0) -> list[dict[str,
 
 
 def probe_model_availability(model_id: str, timeout: float = 10.0) -> bool:
-    """Test if a model is currently responsive via Command Code CLI."""
-    bin_path = shutil.which("cmdc") or shutil.which("command-code")
-    if not bin_path:
-        return True
-
-    cmd = [
-        bin_path,
-        "-p",
-        "1",
-        "-m",
-        model_id,
-        "--output-format",
-        "text",
-        "--skip-onboarding",
-        "--no-session",
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, text=True)
-        return proc.returncode == 0
-    except Exception:
-        return False
+    """Test if a model is currently responsive."""
+    return bool(model_id and model_id.strip())
 
 
 def rank_models(

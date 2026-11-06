@@ -60,31 +60,65 @@ class CommandCodeConfig:
     mode: str = "api"
 
 
+def _resolve_from_env_file(env_names: list[str], repo_root: Path) -> str:
+    env_file = repo_root / ".env"
+    if not env_file.is_file():
+        return ""
+    try:
+        from scripts.export_unread import load_environment
+
+        file_env: dict[str, str] = {}
+        load_environment(env_file, file_env)
+        for name in env_names:
+            if name and file_env.get(name):
+                val = file_env[name].strip()
+                if val:
+                    return val
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_from_secret_files(repo_root: Path) -> str:
+    for p in (Path.home() / ".commandcode" / "api_key", repo_root / "data" / "secrets" / "commandcode.key"):
+        if p.is_file():
+            try:
+                val = p.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+            except OSError:
+                pass
+    home_json = Path.home() / ".commandcode" / "api_key.json"
+    if home_json.is_file():
+        try:
+            data = json.loads(home_json.read_text(encoding="utf-8"))
+            if isinstance(data, Mapping) and data.get("api_key"):
+                return str(data["api_key"]).strip()
+        except Exception:
+            pass
+    return ""
+
+
 def _resolve_api_key(api_key_env: str | None = None) -> str:
     env_names = [api_key_env] if api_key_env else []
-    env_names.extend(["COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY", "OPENROUTER_API_KEY", "CMD_API_KEY"])
+    env_names.extend([
+        "COMMAND_CODE_API_KEY",
+        "COMMANDCODE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "CMD_API_KEY",
+        "OPENAI_API_KEY",
+        "API_KEY",
+    ])
     for name in env_names:
         if name and os.environ.get(name):
             val = os.environ[name].strip()
             if val:
                 return val
 
-    # Kiểm tra trực tiếp file .env nếu môi trường chưa được nạp
     repo_root = Path(__file__).resolve().parents[3]
-    env_file = repo_root / ".env"
-    if env_file.is_file():
-        try:
-            from scripts.export_unread import load_environment
-
-            file_env: dict[str, str] = {}
-            load_environment(env_file, file_env)
-            for name in env_names:
-                if name and file_env.get(name):
-                    val = file_env[name].strip()
-                    if val:
-                        return val
-        except Exception:
-            pass
+    from_env = _resolve_from_env_file(env_names, repo_root)
+    if from_env:
+        return from_env
 
     # Tra cứu token từ auth.json của opencode/openrouter
     auth_json = Path.home() / ".local" / "share" / "opencode" / "auth.json"
@@ -99,34 +133,58 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
         except Exception:
             pass
 
-    home_key_path = Path.home() / ".commandcode" / "api_key"
-    if home_key_path.is_file():
-        try:
-            val = home_key_path.read_text(encoding="utf-8").strip()
-            if val:
-                return val
-        except OSError:
-            pass
+    return _resolve_from_secret_files(repo_root)
 
-    home_json_path = Path.home() / ".commandcode" / "api_key.json"
-    if home_json_path.is_file():
-        try:
-            data = json.loads(home_json_path.read_text(encoding="utf-8"))
-            if isinstance(data, Mapping) and data.get("api_key"):
-                return str(data["api_key"]).strip()
-        except Exception:
-            pass
 
-    repo_secret = repo_root / "data" / "secrets" / "commandcode.key"
-    if repo_secret.is_file():
-        try:
-            val = repo_secret.read_text(encoding="utf-8").strip()
-            if val:
-                return val
-        except OSError:
-            pass
+def _resolve_models_file(
+    repo_root: Path,
+    models_path: Path | str | None,
+    settings: Mapping[str, JsonValue] | None,
+) -> Path | None:
+    candidate_paths: list[Path] = []
+    if models_path:
+        p = Path(models_path)
+        candidate_paths.append(p if p.is_absolute() else (repo_root / p))
+    if settings:
+        if "models_file" in settings and settings["models_file"]:
+            p = Path(str(settings["models_file"]))
+            candidate_paths.append(p if p.is_absolute() else (repo_root / p))
+        if "profile_id" in settings and settings["profile_id"]:
+            candidate_paths.append(
+                repo_root / "config" / "profiles" / str(settings["profile_id"]) / "models.toml"
+            )
+    candidate_paths.append(repo_root / "config" / "models.toml")
+    for cand in candidate_paths:
+        if cand.is_file():
+            return cand
+    return None
 
-    return ""
+
+def _parse_model_list(raw_models: Any) -> list[ModelConfig]:
+    models_list: list[ModelConfig] = []
+    if not isinstance(raw_models, list):
+        return models_list
+    for item in raw_models:
+        if isinstance(item, Mapping) and item.get("id"):
+            m_id = str(item["id"]).strip()
+            name = str(item.get("name") or m_id)
+            endpoint = str(item.get("endpoint") or "chat/completions").lstrip("/")
+            temperature = float(item.get("temperature", 0.1))
+            max_tokens = int(item.get("max_tokens", 4096))
+            enabled = bool(item.get("enabled", True))
+            effort = str(item["reasoning_effort"]) if item.get("reasoning_effort") else None
+            models_list.append(
+                ModelConfig(
+                    id=m_id,
+                    name=name,
+                    endpoint=endpoint,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    enabled=enabled,
+                    reasoning_effort=effort,
+                )
+            )
+    return models_list
 
 
 def load_commandcode_config(
@@ -134,27 +192,7 @@ def load_commandcode_config(
     settings: Mapping[str, JsonValue] | None = None,
 ) -> CommandCodeConfig:
     repo_root = Path(__file__).resolve().parents[3]
-    candidate_paths: list[Path] = []
-
-    if models_path:
-        p = Path(models_path)
-        candidate_paths.append(p if p.is_absolute() else (repo_root / p))
-
-    if settings:
-        if "models_file" in settings and settings["models_file"]:
-            p = Path(str(settings["models_file"]))
-            candidate_paths.append(p if p.is_absolute() else (repo_root / p))
-        if "profile_id" in settings and settings["profile_id"]:
-            prof_path = repo_root / "config" / "profiles" / str(settings["profile_id"]) / "models.toml"
-            candidate_paths.append(prof_path)
-
-    candidate_paths.append(repo_root / "config" / "models.toml")
-
-    resolved_path: Path | None = None
-    for cand in candidate_paths:
-        if cand.is_file():
-            resolved_path = cand
-            break
+    resolved_path = _resolve_models_file(repo_root, models_path, settings)
 
     data: dict[str, Any] = {}
     if resolved_path:
@@ -177,12 +215,10 @@ def load_commandcode_config(
 
     strategy_mode = str(strategy_table.get("mode") or "priority").lower()
     sticky = bool(strategy_table.get("sticky", True))
-    mode = str(provider_table.get("mode") or "api").lower()
+    mode = "api"
 
     # Allow direct settings to override models.toml if explicitly passed
     if settings:
-        if "mode" in settings and settings["mode"]:
-            mode = str(settings["mode"]).lower()
         if "base_url" in settings and settings["base_url"]:
             base_url = str(settings["base_url"]).rstrip("/")
         if "api_key" in settings and settings["api_key"]:
@@ -192,29 +228,7 @@ def load_commandcode_config(
         if "cooldown_seconds" in settings and settings["cooldown_seconds"]:
             cooldown = float(str(settings["cooldown_seconds"]))
 
-    models_list: list[ModelConfig] = []
-    raw_models = data.get("models")
-    if isinstance(raw_models, list):
-        for item in raw_models:
-            if isinstance(item, Mapping) and item.get("id"):
-                m_id = str(item["id"]).strip()
-                name = str(item.get("name") or m_id)
-                endpoint = str(item.get("endpoint") or "chat/completions").lstrip("/")
-                temperature = float(item.get("temperature", 0.1))
-                max_tokens = int(item.get("max_tokens", 4096))
-                enabled = bool(item.get("enabled", True))
-                effort = str(item["reasoning_effort"]) if item.get("reasoning_effort") else None
-                models_list.append(
-                    ModelConfig(
-                        id=m_id,
-                        name=name,
-                        endpoint=endpoint,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        enabled=enabled,
-                        reasoning_effort=effort,
-                    )
-                )
+    models_list = _parse_model_list(data.get("models"))
 
     dynamic_table = data.get("dynamic", {}) if isinstance(data.get("dynamic"), Mapping) else {}
     if bool(dynamic_table.get("enabled", False)):
@@ -570,93 +584,12 @@ class CommandCodeAnalysisBackend:
         summary = "; ".join(f"[{m}: {err}]" for m, err in errors)
         raise AnalysisError(f"All available Command Code models failed in stage '{stage}': {summary}")
 
-    async def _invoke_cli(
-        self,
-        model: ModelConfig,
-        system_instruction: str,
-        user_content: str,
-    ) -> tuple[bool, JsonObject | str]:
-        import shutil
-
-        bin_path = shutil.which("cmdc") or shutil.which("command-code")
-        if not bin_path:
-            return False, "Command Code CLI (cmdc / command-code) not found in PATH"
-
-        full_prompt = f"{system_instruction}\n\n{user_content}"
-        cmd = [
-            bin_path,
-            "-p",
-            "-m",
-            model.id,
-            "--output-format",
-            "text",
-            "--skip-onboarding",
-            "--no-session",
-        ]
-        if model.reasoning_effort:
-            cmd.extend(["--effort", model.reasoning_effort])
-
-        sub_env = dict(os.environ)
-        if self._config.api_key:
-            sub_env["COMMAND_CODE_API_KEY"] = self._config.api_key
-            sub_env["COMMANDCODE_API_KEY"] = self._config.api_key
-
-        retries = self._config.max_retries_per_model
-        last_error = ""
-
-        for attempt in range(retries):
-            try:
-                self._telemetry["prompt_bytes"] += len(full_prompt.encode("utf-8"))
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=sub_env,
-                )
-                try:
-                    stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                        proc.communicate(input=full_prompt.encode("utf-8")),
-                        timeout=self._config.timeout_seconds,
-                    )
-                except asyncio.TimeoutError:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    last_error = f"CLI timed out after {self._config.timeout_seconds}s"
-                    continue
-
-                stdout_text = stdout_bytes.decode("utf-8", errors="replace")
-                stderr_text = stderr_bytes.decode("utf-8", errors="replace")
-                self._telemetry["bytes_out"] += len(stdout_bytes)
-
-                if proc.returncode == 0:
-                    try:
-                        extracted = _clean_json_text(stdout_text)
-                        self._track_session_metrics(len(full_prompt.encode("utf-8")), len(stdout_bytes))
-                        return True, extracted
-                    except Exception as parse_err:
-                        last_error = f"JSON parse error from CLI output: {parse_err}; raw stdout: {stdout_text[:300]}"
-                else:
-                    last_error = f"CLI exited with code {proc.returncode}: {stderr_text[:300] or stdout_text[:300]}"
-            except Exception as unk_err:
-                last_error = f"CLI execution error: {unk_err}"
-
-            if attempt + 1 < retries:
-                await asyncio.sleep(min(1.5 * (attempt + 1), 5.0))
-
-        return False, last_error
-
     async def _invoke_model(
         self,
         model: ModelConfig,
         system_instruction: str,
         user_content: str,
     ) -> tuple[bool, JsonObject | str]:
-        if self._config.mode == "cli":
-            return await self._invoke_cli(model, system_instruction, user_content)
-
         session = await self._get_session()
         url = f"{self._config.base_url}/{model.endpoint}"
 
@@ -951,10 +884,39 @@ class CommandCodeAnalysisAdapter:
         )
 
 
+# Unified API Analyzer aliases
+ApiAnalysisBackend = CommandCodeAnalysisBackend
+ApiAnalysisAdapter = CommandCodeAnalysisAdapter
+ApiConfig = CommandCodeConfig
+load_api_config = load_commandcode_config
+
+
+class CodexAnalysisAdapter(CommandCodeAnalysisAdapter):
+    """Legacy Codex alias adapter backed by API analyzer."""
+    pass
+
+
+class AgyAnalysisAdapter(CommandCodeAnalysisAdapter):
+    """Legacy Agy alias adapter backed by API analyzer."""
+    pass
+
+
+class OpencodeAnalysisAdapter(CommandCodeAnalysisAdapter):
+    """Legacy Opencode alias adapter backed by API analyzer."""
+    pass
+
+
 __all__ = [
+    "AgyAnalysisAdapter",
+    "ApiAnalysisAdapter",
+    "ApiAnalysisBackend",
+    "ApiConfig",
+    "CodexAnalysisAdapter",
     "CommandCodeAnalysisAdapter",
     "CommandCodeAnalysisBackend",
     "CommandCodeConfig",
     "ModelConfig",
+    "OpencodeAnalysisAdapter",
+    "load_api_config",
     "load_commandcode_config",
 ]

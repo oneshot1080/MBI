@@ -4,8 +4,8 @@
 # ==============================================================================
 
 [provider]
-name = "commandcode"
-mode = "cli"
+name = "api"
+mode = "api"
 base_url = "https://api.commandcode.ai/provider/v1"
 api_key_env = "COMMAND_CODE_API_KEY"
 timeout_seconds = 300.0

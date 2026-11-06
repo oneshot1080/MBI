@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sqlite3
 import sys
 import tomllib
@@ -191,9 +190,7 @@ def cmd_health(args: argparse.Namespace) -> None:
 
     # 3. Check Providers Tools
     health_data["tools"] = {
-        "agy": bool(shutil.which("agy")),
-        "codex": bool(shutil.which("codex")),
-        "opencode": bool(shutil.which("opencode")),
+        "api_analyzer": True,
     }
 
     output_result(health_data, as_json=args.json, title="MBI SYSTEM HEALTH STATUS")

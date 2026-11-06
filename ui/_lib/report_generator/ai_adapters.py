@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import abc
-import asyncio
 import json
 import logging
 import os
 import re
-import shutil
 import signal
 import sys
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
+import aiohttp
 from jsonschema import ValidationError, validate
 
 from ui._lib.report_generator.contracts import (
@@ -634,249 +633,49 @@ class BaseCliDraftingAdapter(BaseDraftingAdapter):
         )
 
 
-class CodexCliDraftingAdapter(BaseCliDraftingAdapter):
-    """Invokes the system Codex CLI runner with structured output JSON schemas."""
+class ApiDraftingAdapter(BaseCliDraftingAdapter):
+    """Invokes AI Analysis via HTTP REST API (baseURL + endpoint + API key) with structured output JSON parsing."""
 
     def __init__(
         self,
-        binary_path: Path | str | None = None,
-        model: str = "gpt-5.6-luna",
-        fallback: BaseDraftingAdapter | None = None,
-    ) -> None:
-        super().__init__(fallback=fallback)
-        self._binary = str(
-            binary_path
-            or os.environ.get("MBI_CODEX_BIN")
-            or os.environ.get("MTI_CODEX_BIN")
-            or shutil.which("codex")
-            or "codex"
-        )
-        self._model = model
-
-    @property
-    def adapter_name(self) -> str:
-        return "Codex"
-
-    def is_available(self) -> bool:
-        return bool(shutil.which(self._binary) or os.path.isfile(self._binary))
-
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_codex(prompt)
-
-    async def _run_codex(self, prompt: str) -> dict[str, Any] | None:
-        resolved_bin = shutil.which(self._binary) or self._binary
-        cmd = [
-            resolved_bin,
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--sandbox",
-            "read-only",
-            "--model",
-            self._model,
-            "-",
-        ]
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(
-                    proc.communicate(input=prompt.encode("utf-8")),
-                    timeout=180.0,
-                )
-            except TimeoutError:
-                _LOGGER.warning("Codex CLI timed out after 180 seconds")
-                _kill_process_group(proc)
-                return None
-
-            if proc.returncode != 0:
-                _LOGGER.warning(
-                    "Codex exited with status %s: %s",
-                    proc.returncode,
-                    stderr.decode("utf-8", errors="replace")[-500:],
-                )
-                return None
-            text_out = stdout.decode("utf-8", errors="replace")
-            decoder = json.JSONDecoder()
-            for match in re.finditer(r"\{", text_out):
-                try:
-                    parsed, _ = decoder.raw_decode(text_out[match.start() :])
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(parsed, dict):
-                    return parsed
-            _LOGGER.warning("Codex returned no JSON object")
-        except Exception as error:
-            _LOGGER.warning("Codex invocation failed: %s", error)
-            return None
-        return None
-
-
-class AgyCliDraftingAdapter(BaseCliDraftingAdapter):
-    """Invokes the system Agy CLI runner with structured output JSON schemas."""
-
-    def __init__(
-        self,
-        binary_path: Path | str | None = None,
-        model: str | None = None,
-        fallback: BaseDraftingAdapter | None = None,
-    ) -> None:
-        super().__init__(fallback=fallback)
-        configured_bin = binary_path
-        configured_model = model
-        if not configured_model or not configured_bin:
-            try:
-                import tomllib
-                providers_file = Path(__file__).resolve().parents[3] / "config" / "profiles" / "mti" / "providers.toml"
-                if providers_file.is_file():
-                    cfg = tomllib.loads(providers_file.read_text(encoding="utf-8"))
-                    prov_agy = cfg.get("providers", {}).get("agy", {})
-                    if not configured_bin and "binary" in prov_agy:
-                        configured_bin = prov_agy["binary"]
-                    if not configured_model and "model" in prov_agy:
-                        configured_model = prov_agy["model"]
-            except Exception:
-                pass
-
-        self._binary = str(
-            configured_bin
-            or os.environ.get("MTI_AGY_BIN")
-            or os.environ.get("AGY_BIN")
-            or shutil.which("agy")
-            or "agy"
-        )
-        self._model = str(configured_model or "gemini-3.8-flash-high")
-
-    @property
-    def adapter_name(self) -> str:
-        return "Agy"
-
-    def is_available(self) -> bool:
-        return bool(shutil.which(self._binary) or os.path.isfile(self._binary))
-
-    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_agy(prompt)
-
-    async def _run_agy(self, prompt: str) -> dict[str, Any] | None:
-        resolved_bin = shutil.which(self._binary) or self._binary
-        safe_prompt = prompt if len(prompt) <= 6500 else prompt[:6500]
-        cmd = [
-            resolved_bin,
-            "-p",
-            safe_prompt,
-            "--dangerously-skip-permissions",
-            "--disable-slash-commands",
-            "--output-format",
-            "json",
-            "--model",
-            self._model,
-        ]
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(
-                    proc.communicate(),
-                    timeout=180.0,
-                )
-            except TimeoutError:
-                _LOGGER.warning("Agy CLI timed out after 180 seconds")
-                _kill_process_group(proc)
-                return None
-
-            if proc.returncode != 0:
-                _LOGGER.warning(
-                    "Agy exited with status %s: %s",
-                    proc.returncode,
-                    stderr.decode("utf-8", errors="replace")[-500:],
-                )
-                return None
-
-            text_out = stdout.decode("utf-8", errors="replace")
-            try:
-                data = json.loads(text_out)
-                if isinstance(data, dict):
-                    if "structured_output" in data and isinstance(data["structured_output"], dict):
-                        return data["structured_output"]
-                    if "response" in data and isinstance(data["response"], str):
-                        resp_str = data["response"]
-                        decoder = json.JSONDecoder()
-                        for match in re.finditer(r"\{", resp_str):
-                            try:
-                                parsed, _ = decoder.raw_decode(resp_str[match.start() :])
-                                if isinstance(parsed, dict):
-                                    return parsed
-                            except json.JSONDecodeError:
-                                continue
-            except json.JSONDecodeError:
-                pass
-
-            decoder = json.JSONDecoder()
-            for match in re.finditer(r"\{", text_out):
-                try:
-                    parsed, _ = decoder.raw_decode(text_out[match.start() :])
-                    if isinstance(parsed, dict):
-                        if "structured_output" in parsed and isinstance(
-                            parsed["structured_output"], dict
-                        ):
-                            return parsed["structured_output"]
-                        return parsed
-                except json.JSONDecodeError:
-                    continue
-            _LOGGER.warning("Agy returned no JSON object")
-        except Exception as error:
-            _LOGGER.warning("Agy invocation failed: %s", error)
-            return None
-        return None
-
-
-class CommandCodeCliDraftingAdapter(BaseCliDraftingAdapter):
-    """Invokes Command Code CLI (cmdc) with structured output JSON parsing."""
-
-    def __init__(
-        self,
-        binary_path: Path | str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
         model: str | None = None,
         timeout_seconds: float = 180.0,
         fallback: BaseDraftingAdapter | None = None,
+        **_kwargs: Any,
     ) -> None:
         super().__init__(fallback=fallback)
-        self._binary = str(
-            binary_path
-            or os.environ.get("MBI_COMMANDCODE_BIN")
-            or os.environ.get("MTI_COMMANDCODE_BIN")
-            or shutil.which("cmdc")
-            or shutil.which("command-code")
-            or "cmdc"
-        )
+        self._base_url = base_url
+        self._api_key = api_key
         self._model = model
         self._timeout_seconds = timeout_seconds
 
     @property
     def adapter_name(self) -> str:
-        return "Command Code"
+        return "API Analyzer"
 
     def is_available(self) -> bool:
-        return bool(shutil.which(self._binary) or os.path.isfile(self._binary))
+        return True
 
     async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        return await self._run_cmdc(prompt, profile_id=profile_id)
+        return await self._run_api(prompt, profile_id=profile_id)
 
     async def _run_cmdc(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        return await self._run_api(prompt, profile_id=profile_id)
+
+    async def _run_codex(self, prompt: str) -> dict[str, Any] | None:
+        return await self._run_api(prompt)
+
+    async def _run_agy(self, prompt: str) -> dict[str, Any] | None:
+        return await self._run_api(prompt)
+
+    async def _run_api(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
         from mbi.adapters.analysis.commandcode import _clean_json_text, load_commandcode_config
 
-        resolved_bin = shutil.which(self._binary) or self._binary
         cfg = load_commandcode_config(settings={"profile_id": profile_id})
+        base_url = (self._base_url or cfg.base_url).rstrip("/")
+        api_key = self._api_key or cfg.api_key
 
         model_map = {m.id: m for m in cfg.models}
         if self._model:
@@ -886,66 +685,96 @@ class CommandCodeCliDraftingAdapter(BaseCliDraftingAdapter):
         if not candidate_models:
             candidate_models = ["deepseek/deepseek-v4.1-flash"]
 
-        sub_env = dict(os.environ)
-        if cfg.api_key:
-            sub_env["COMMAND_CODE_API_KEY"] = cfg.api_key
-            sub_env["COMMANDCODE_API_KEY"] = cfg.api_key
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "MBI-ApiAnalyzer/1.0",
+            "HTTP-Referer": "https://mti-local.internal",
+            "X-Title": "MTI Local Report Generator",
+        }
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
 
-        for model_id in candidate_models:
-            cmd = [
-                resolved_bin,
-                "-p",
-                "-m",
-                model_id,
-                "--output-format",
-                "text",
-                "--skip-onboarding",
-                "--no-session",
-            ]
-            model_info = model_map.get(model_id)
-            if model_info and model_info.reasoning_effort:
-                cmd.extend(["--effort", model_info.reasoning_effort])
+        timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for model_id in candidate_models:
+                model_info = model_map.get(model_id)
+                endpoint = model_info.endpoint.lstrip("/") if model_info else "chat/completions"
+                url = f"{base_url}/{endpoint}"
 
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=sub_env,
-                )
+                request_body: dict[str, Any] = {
+                    "model": model_id,
+                    "messages": [
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": model_info.temperature if model_info else 0.1,
+                    "max_tokens": model_info.max_tokens if model_info else 4096,
+                    "response_format": {"type": "json_object"},
+                }
+                if model_info and model_info.reasoning_effort:
+                    request_body["reasoning_effort"] = model_info.reasoning_effort
+
                 try:
-                    stdout, stderr = await asyncio.wait_for(
-                        proc.communicate(input=prompt.encode("utf-8")),
-                        timeout=self._timeout_seconds,
-                    )
-                except TimeoutError:
-                    _LOGGER.warning("Command Code timed out on model %s", model_id)
-                    _kill_process_group(proc)
+                    async with session.post(url, json=request_body, headers=headers) as resp:
+                        resp_text = await resp.text()
+                        if resp.status == 200:
+                            try:
+                                parsed_resp = json.loads(resp_text)
+                                choices = parsed_resp.get("choices", [])
+                                if choices:
+                                    content = choices[0].get("message", {}).get("content", "")
+                                    if content:
+                                        data = _clean_json_text(content)
+                                        if isinstance(data, dict):
+                                            return data
+                            except Exception as parse_err:
+                                _LOGGER.warning("API Analyzer JSON parse error on model %s: %s", model_id, parse_err)
+                                continue
+                        else:
+                            _LOGGER.warning(
+                                "API Analyzer HTTP %s on model %s: %s",
+                                resp.status,
+                                model_id,
+                                resp_text[:300],
+                            )
+                            continue
+                except Exception as error:
+                    _LOGGER.warning("API Analyzer connection error on model %s: %s", model_id, error)
                     continue
-
-                if proc.returncode != 0:
-                    _LOGGER.warning(
-                        "Command Code exited %s on model %s: %s",
-                        proc.returncode,
-                        model_id,
-                        stderr.decode("utf-8", errors="replace")[-500:],
-                    )
-                    continue
-
-                text_out = stdout.decode("utf-8", errors="replace")
-                try:
-                    data = _clean_json_text(text_out)
-                    if isinstance(data, dict):
-                        return data
-                except Exception as parse_err:
-                    _LOGGER.warning("Command Code JSON parse error on model %s: %s", model_id, parse_err)
-                    continue
-            except Exception as error:
-                _LOGGER.warning("Command Code error on model %s: %s", model_id, error)
-                continue
 
         return None
+
+
+class CommandCodeCliDraftingAdapter(ApiDraftingAdapter):
+    """Adapter for CommandCode API analyzer."""
+
+    @property
+    def adapter_name(self) -> str:
+        return "CommandCode"
+
+    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        return await self._run_cmdc(prompt, profile_id=profile_id)
+
+
+class CodexCliDraftingAdapter(ApiDraftingAdapter):
+    """Legacy alias adapter for Codex drafting, backed by API analyzer."""
+
+    @property
+    def adapter_name(self) -> str:
+        return "Codex"
+
+    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        return await self._run_codex(prompt)
+
+
+class AgyCliDraftingAdapter(ApiDraftingAdapter):
+    """Legacy alias adapter for Agy drafting, backed by API analyzer."""
+
+    @property
+    def adapter_name(self) -> str:
+        return "Agy"
+
+    async def _execute_cli(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
+        return await self._run_agy(prompt)
 
 
 DraftingAdapterFactory = Callable[[], BaseDraftingAdapter]
@@ -975,6 +804,7 @@ class DraftingAdapterRegistry:
 
 def create_default_drafting_registry() -> DraftingAdapterRegistry:
     registry = DraftingAdapterRegistry()
+    registry.register("api", lambda: CommandCodeCliDraftingAdapter())
     registry.register("commandcode", lambda: CommandCodeCliDraftingAdapter())
     registry.register("cmdc", lambda: CommandCodeCliDraftingAdapter())
     registry.register("codex", lambda: CodexCliDraftingAdapter())
@@ -1017,7 +847,7 @@ def get_configured_analyzer_for_profile(profile_id: str = "mti") -> str:
                     return str(comp["analyzer"]).strip().lower()
         except Exception:
             pass
-    return "commandcode"
+    return "api"
 
 
 def _is_adapter_available(adapter: Any) -> bool:
@@ -1070,10 +900,10 @@ def resolve_drafting_adapter(
 
     # 3. Dynamic fallback resolution across registered AI drafting adapters
     registered_names = [name for name in reg.available_names() if name not in {"local_rules", "fallback", "cmdc"}]
-    # Prioritize commandcode first if available, followed by remaining registered adapters
+    # Prioritize api/commandcode first if available, followed by remaining registered adapters
     ordered_candidates = (
-        ["commandcode"] + [n for n in registered_names if n != "commandcode"]
-        if "commandcode" in registered_names
+        ["api", "commandcode"] + [n for n in registered_names if n not in {"api", "commandcode"}]
+        if ("api" in registered_names or "commandcode" in registered_names)
         else registered_names
     )
     for fallback_name in ordered_candidates:

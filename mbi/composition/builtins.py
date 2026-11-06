@@ -11,24 +11,17 @@ from typing import Any, Callable
 
 import aiohttp
 
-from mbi.adapters.analysis.agy import AgyAnalysisAdapter, AgyCliAnalyzer
-from mbi.adapters.analysis.codex import (
-    CodexAnalysisAdapter,
-    CodexCliAnalyzer,
-    RetryingAnalysisBackend,
-)
+from mbi.adapters.analysis.agy import AgyAnalysisAdapter
 from mbi.adapters.analysis.commandcode import (
+    CodexAnalysisAdapter,
     CommandCodeAnalysisAdapter,
     CommandCodeAnalysisBackend,
+    OpencodeAnalysisAdapter,
     load_commandcode_config,
 )
 from mbi.adapters.analysis.fallback import (
     FallbackAnalysisAdapter,
     FallbackAnalysisBackend,
-)
-from mbi.adapters.analysis.opencode import (
-    OpencodeAnalysisAdapter,
-    OpencodeCliAnalyzer,
 )
 from mbi.adapters.publishing.telegram import TelegramReportPublisher
 from mbi.adapters.report.filesystem import FilesystemReportAdapter
@@ -88,10 +81,11 @@ def create_builtin_registry() -> ComponentRegistry:
     """Create a fresh registry; it is safe to customize per application instance."""
     registry = ComponentRegistry()
     registry.sources.register("telegram", _telegram_source)
+    registry.analyzers.register("api", _api_analyzer)
+    registry.analyzers.register("commandcode", _api_analyzer)
     registry.analyzers.register("codex", _codex_analyzer)
     registry.analyzers.register("opencode", _opencode_analyzer)
     registry.analyzers.register("agy", _agy_analyzer)
-    registry.analyzers.register("commandcode", _commandcode_analyzer)
     registry.analyzers.register("fallback", _fallback_analyzer)
     registry.analyzers.register("composite", _fallback_analyzer)
     registry.renderers.register("markdown", MarkdownReportAdapter)
@@ -123,16 +117,16 @@ def _telegram_source(settings: Mapping[str, JsonValue]) -> TelegramMessageSource
     return TelegramMessageSource(_telegram_settings(settings))
 
 
+def _api_analyzer(
+    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
+) -> Analyzer:
+    return CommandCodeAnalysisAdapter(settings, resilience, work_directory)
+
+
 def _codex_analyzer(
     settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
 ) -> Analyzer:
     return CodexAnalysisAdapter(settings, resilience, work_directory)
-
-
-def _opencode_analyzer(
-    settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
-) -> Analyzer:
-    return OpencodeAnalysisAdapter(settings, resilience, work_directory)
 
 
 def _agy_analyzer(
@@ -141,10 +135,13 @@ def _agy_analyzer(
     return AgyAnalysisAdapter(settings, resilience, work_directory)
 
 
-def _commandcode_analyzer(
+def _opencode_analyzer(
     settings: Mapping[str, JsonValue], resilience: ResilienceSettings, work_directory: Path
 ) -> Analyzer:
-    return CommandCodeAnalysisAdapter(settings, resilience, work_directory)
+    return OpencodeAnalysisAdapter(settings, resilience, work_directory)
+
+
+_commandcode_analyzer = _api_analyzer
 
 
 
@@ -181,28 +178,19 @@ class AnalysisBackendRegistry:
         return tuple(sorted(self._builders.keys()))
 
 
+def _build_api_backend(
+    settings: Mapping[str, JsonValue], _resilience: ResilienceSettings, _work: Path
+) -> AnalysisBackend:
+    return CommandCodeAnalysisBackend(load_commandcode_config(settings=settings))
+
+
 def create_builtin_backend_registry() -> AnalysisBackendRegistry:
     registry = AnalysisBackendRegistry()
-    registry.register(
-        "agy",
-        lambda s, r, _: RetryingAnalysisBackend(AgyCliAnalyzer(s, r), r.codex_max_attempts, label="Agy"),
-    )
-    registry.register(
-        "codex",
-        lambda s, r, _: RetryingAnalysisBackend(CodexCliAnalyzer(s, r), r.codex_max_attempts, label="Codex"),
-    )
-    registry.register(
-        "commandcode",
-        lambda s, _, w: CommandCodeAnalysisBackend(load_commandcode_config(settings=s)),
-    )
-    registry.register(
-        "opencode",
-        lambda s, r, _: RetryingAnalysisBackend(
-            OpencodeCliAnalyzer({"binary": s.get("binary", "opencode"), **s}, r),
-            r.codex_max_attempts,
-            label="OpenCode",
-        ),
-    )
+    registry.register("api", _build_api_backend)
+    registry.register("commandcode", _build_api_backend)
+    registry.register("agy", _build_api_backend)
+    registry.register("codex", _build_api_backend)
+    registry.register("opencode", _build_api_backend)
     return registry
 
 
@@ -234,12 +222,13 @@ def resolve_analyzer_metadata(
 
     # Dynamic provider descriptor defaults
     descriptors: dict[str, tuple[str, str]] = {
-        "commandcode": ("Command Code CLI", "cmdc"),
-        "codex": ("Codex CLI", "codex"),
-        "agy": ("Agy CLI", "agy"),
-        "opencode": ("OpenCode CLI", "opencode"),
-        "fallback": ("Fallback Chain", ""),
-        "composite": ("Composite Analyzer", ""),
+        "api": ("API Analyzer (HTTP REST)", ""),
+        "commandcode": ("API Analyzer (HTTP REST)", ""),
+        "codex": ("API Analyzer (HTTP REST)", ""),
+        "agy": ("API Analyzer (HTTP REST)", ""),
+        "opencode": ("API Analyzer (HTTP REST)", ""),
+        "fallback": ("API Analyzer (HTTP REST)", ""),
+        "composite": ("API Analyzer (HTTP REST)", ""),
     }
 
     default_model, default_binary = descriptors.get(vendor_key, (vendor_key, ""))

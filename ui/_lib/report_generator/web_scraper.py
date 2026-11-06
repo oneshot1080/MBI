@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import socket
+import tempfile
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -283,7 +284,7 @@ def scrape_article(
 
     paragraphs = [block.strip() for block in re.split(r"\n\s*\n", raw_text) if block.strip()]
 
-    effective_cache_dir = cache_dir or Path("/tmp/mti-report-images")
+    effective_cache_dir = cache_dir or (Path(tempfile.gettempdir()) / "mti-report-images")
     effective_cache_dir.mkdir(parents=True, exist_ok=True)
     images = _cache_markdown_images(raw_text, final_url, effective_cache_dir)
 

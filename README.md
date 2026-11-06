@@ -32,9 +32,9 @@ Cấu hình các profile đang hoạt động trong hệ thống:
 
 | Profile | Enabled | Analyzer | Mode | SQLite local |
 | --- | --- | --- | --- | --- |
-| `mti` — MTI Threat Intelligence | `true` | `commandcode` | `realtime` | `data/mti/state.sqlite` |
-| `sni` — Service Intelligence | `false` | `agy` | `realtime` | `data/sni/state.sqlite` |
-| `x-mti-news` — MTI X Channel | `false` | `agy` | `realtime` | `data/x-mti-news/state.sqlite` |
+| `mti` — MTI Threat Intelligence | `true` | `api` | `realtime` | `data/mti/state.sqlite` |
+| `sni` — Service Intelligence | `false` | `api` | `realtime` | `data/sni/state.sqlite` |
+| `x-mti-news` — MTI X Channel | `false` | `api` | `realtime` | `data/x-mti-news/state.sqlite` |
 
 Khi khởi động máy chủ quản trị (`python start.py` hoặc `Start-MBI.ps1`), Web Console lắng nghe tại `http://127.0.0.1:8501`. Bộ quản lý phiên `SessionRealtimeManager` sẽ tự động khởi tạo luồng xử lý realtime cho các profile được bật (`enabled = true`, mặc định là `mti`). Các profile bị tắt sẽ được tự động bỏ qua.
 

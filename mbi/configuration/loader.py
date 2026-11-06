@@ -437,7 +437,7 @@ def _profile_runtime(raw: Mapping[str, Any]) -> RuntimeSettings:
 
 SUPPORTED_COMPONENTS: dict[str, set[str]] = {
     "source": {"telegram"},
-    "analyzer": {"codex", "opencode", "agy", "commandcode", "fallback", "composite"},
+    "analyzer": {"api", "codex", "opencode", "agy", "commandcode", "fallback", "composite"},
     "renderer": {"markdown"},
     "publisher": {"telegram"},
     "state_store": {"filesystem", "sqlite"},
@@ -445,7 +445,7 @@ SUPPORTED_COMPONENTS: dict[str, set[str]] = {
 }
 
 SUPPORTED_PROVIDERS: set[str] = {
-    "telegram", "codex", "agy", "opencode", "commandcode", "fallback", "composite"
+    "api", "telegram", "codex", "agy", "opencode", "commandcode", "fallback", "composite"
 }
 
 

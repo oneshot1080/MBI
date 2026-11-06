@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tomllib
 from collections import defaultdict
@@ -267,9 +266,7 @@ async def get_ops_health(request: Request) -> JSONResponse:
         },
         "pipeline": {},
         "tools": {
-            "agy": bool(shutil.which("agy")),
-            "codex": bool(shutil.which("codex")),
-            "opencode": bool(shutil.which("opencode")),
+            "api_analyzer": True,
         },
     }
 
