@@ -32,7 +32,7 @@ id = "mistral-small-latest"
 name = "Mistral Small"
 endpoint = "chat/completions"
 temperature = 0.1
-max_tokens = 2048
+max_tokens = 8192
 enabled = true
 
 # [FALLBACK 1 - Dự phòng cấp 1] Khả năng reasoning cao, tổng hợp sâu
@@ -41,7 +41,7 @@ id = "mistral-large-latest"
 name = "Mistral Large"
 endpoint = "chat/completions"
 temperature = 0.1
-max_tokens = 2048
+max_tokens = 8192
 enabled = true
 
 # [FALLBACK 2 - Dự phòng cấp 2] Chuyên môn hóa code và dữ liệu có cấu trúc JSON
@@ -50,7 +50,7 @@ id = "codestral-latest"
 name = "Codestral"
 endpoint = "chat/completions"
 temperature = 0.1
-max_tokens = 2048
+max_tokens = 8192
 enabled = true
 
 # [FALLBACK 3 - Dự phòng cấp 3] Nhẹ, tốc độ cao
@@ -59,5 +59,5 @@ id = "open-mistral-nemo"
 name = "Mistral Nemo"
 endpoint = "chat/completions"
 temperature = 0.1
-max_tokens = 2048
+max_tokens = 8192
 enabled = true
