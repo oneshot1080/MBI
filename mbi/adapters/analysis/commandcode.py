@@ -18,6 +18,11 @@ from typing import Any, cast
 import aiohttp
 from openai import AsyncOpenAI
 
+from mbi.adapters.analysis.openai_client import (
+    OpenAIClientWrapper,
+    OpenAIConfig,
+    load_openai_config,
+)
 from mbi.application.analysis_pipeline import (
     AnalysisPipeline,
     ExtractionCall,
@@ -32,7 +37,7 @@ from .prompts import load_and_render_prompt
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1"
+_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 _DEFAULT_TIMEOUT = 300.0
 _DEFAULT_COOLDOWN = 300.0
 
@@ -429,12 +434,23 @@ class CommandCodeAnalysisBackend:
         models_path: Path | str | None = None,
         session: aiohttp.ClientSession | None = None,
         client: AsyncOpenAI | None = None,
+        client_wrapper: OpenAIClientWrapper | None = None,
     ) -> None:
         self._config = config or load_commandcode_config(models_path=models_path)
         self._custom_session = session
         self._session = session
         self._owns_session = False
         self._custom_client = client
+        if client_wrapper is not None:
+            self._client_wrapper = client_wrapper
+        else:
+            self._client_wrapper = OpenAIClientWrapper(
+                client=client,
+                api_key=self._config.api_key,
+                base_url=self._config.base_url,
+                timeout=self._config.timeout_seconds,
+                max_retries=self._config.max_retries_per_model,
+            )
         self._client: AsyncOpenAI | None = client
         self._schemas = Path(__file__).parents[2] / "schemas"
         self._prompts = Path(__file__).parents[2] / "prompts"
@@ -482,21 +498,16 @@ class CommandCodeAnalysisBackend:
             self._owns_session = True
         return self._session
 
+    @property
+    def client_wrapper(self) -> OpenAIClientWrapper:
+        """Return the abstraction wrapper instance adhering to OpenAI API conventions."""
+        return self._client_wrapper
+
     def _get_client(self) -> AsyncOpenAI:
-        if self._client is None:
-            api_key = self._config.api_key or "EMPTY"
-            base_url = _clean_base_url(self._config.base_url)
-            self._client = AsyncOpenAI(
-                api_key=api_key,
-                base_url=base_url,
-                timeout=self._config.timeout_seconds,
-                max_retries=self._config.max_retries_per_model,
-            )
-        return self._client
+        return self._client_wrapper.raw_client
 
     async def close(self) -> None:
-        if self._client is not None and self._custom_client is None:
-            await self._client.close()
+        await self._client_wrapper.close()
         if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
 
@@ -661,55 +672,32 @@ class CommandCodeAnalysisBackend:
         if self._custom_session is not None:
             return await self._invoke_via_session(model, system_instruction, user_content)
 
-        client = self._get_client()
         messages = [
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": user_content},
         ]
-        create_kwargs: dict[str, Any] = {
-            "model": model.id,
-            "messages": messages,
-            "temperature": model.temperature,
-            "max_tokens": model.max_tokens,
-        }
-        if model.reasoning_effort:
-            create_kwargs["reasoning_effort"] = model.reasoning_effort
-
         self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
         retries = max(1, self._config.max_retries_per_model)
         last_error = ""
 
         for attempt in range(retries):
             try:
-                try:
-                    resp = await client.chat.completions.create(
-                        **create_kwargs,
-                        response_format={"type": "json_object"},
-                    )
-                except Exception as exc:
-                    exc_str = str(exc).lower()
-                    if "response_format" in exc_str or "unsupported" in exc_str:
-                        resp = await client.chat.completions.create(**create_kwargs)
-                    else:
-                        raise
-
-                if not resp.choices:
-                    last_error = f"Empty choices in OpenAI response from {model.id}"
-                    continue
-
-                content = resp.choices[0].message.content or ""
+                content, usage = await self._client_wrapper.chat_completion(
+                    model=model.id,
+                    messages=messages,
+                    temperature=model.temperature,
+                    max_tokens=model.max_tokens,
+                    response_format={"type": "json_object"},
+                    reasoning_effort=model.reasoning_effort,
+                )
                 if not content:
                     last_error = f"Empty content in OpenAI response from {model.id}"
                     continue
 
                 self._telemetry["bytes_out"] += len(content.encode("utf-8"))
-                if getattr(resp, "usage", None):
-                    self._telemetry["prompt_tokens"] = self._telemetry.get("prompt_tokens", 0) + (
-                        resp.usage.prompt_tokens or 0
-                    )
-                    self._telemetry["completion_tokens"] = self._telemetry.get("completion_tokens", 0) + (
-                        resp.usage.completion_tokens or 0
-                    )
+                if usage:
+                    self._telemetry["prompt_tokens"] = self._telemetry.get("prompt_tokens", 0) + usage.get("prompt_tokens", 0)
+                    self._telemetry["completion_tokens"] = self._telemetry.get("completion_tokens", 0) + usage.get("completion_tokens", 0)
 
                 extracted = _clean_json_text(content)
                 self._track_session_metrics(len(user_content.encode("utf-8")), len(content.encode("utf-8")))
@@ -717,7 +705,7 @@ class CommandCodeAnalysisBackend:
             except Exception as exc:
                 last_error = f"OpenAI error on {model.id}: {exc}"
                 logger.warning(
-                    "[commandcode] OpenAI invocation error (model=%s, attempt=%s/%s): %s",
+                    "[api-analyzer] OpenAI invocation error (model=%s, attempt=%s/%s): %s",
                     model.id,
                     attempt + 1,
                     retries,
@@ -1029,7 +1017,9 @@ class CommandCodeAnalysisAdapter:
         )
 
 
-# Unified API Analyzer aliases
+# Unified API / OpenAI Analyzer aliases
+OpenAIAnalysisBackend = CommandCodeAnalysisBackend
+OpenAIAnalysisAdapter = CommandCodeAnalysisAdapter
 ApiAnalysisBackend = CommandCodeAnalysisBackend
 ApiAnalysisAdapter = CommandCodeAnalysisAdapter
 ApiConfig = CommandCodeConfig
@@ -1062,6 +1052,11 @@ __all__ = [
     "CommandCodeConfig",
     "ModelConfig",
     "OpencodeAnalysisAdapter",
+    "OpenAIAnalysisAdapter",
+    "OpenAIAnalysisBackend",
+    "OpenAIClientWrapper",
+    "OpenAIConfig",
     "load_api_config",
     "load_commandcode_config",
+    "load_openai_config",
 ]

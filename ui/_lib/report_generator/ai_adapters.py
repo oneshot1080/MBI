@@ -671,21 +671,21 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
         return await self._run_api(prompt)
 
     async def _run_api(self, prompt: str, profile_id: str = "mti") -> dict[str, Any] | None:
-        from openai import AsyncOpenAI
-
-        from mbi.adapters.analysis.commandcode import (
+        from mbi.adapters.analysis.openai_client import (
+            OpenAIClientWrapper,
             _clean_base_url,
             _clean_json_text,
             _resolve_api_key,
             _resolve_base_url,
-            load_commandcode_config,
+            load_openai_config,
         )
 
-        cfg = load_commandcode_config(settings={"profile_id": profile_id})
+        cfg = load_openai_config(settings={"profile_id": profile_id})
         base_url = _resolve_base_url(self._base_url or cfg.base_url)
         api_key = self._api_key or cfg.api_key or _resolve_api_key()
 
-        client = self._client or AsyncOpenAI(
+        wrapper = OpenAIClientWrapper(
+            client=self._client,
             api_key=api_key or "EMPTY",
             base_url=_clean_base_url(base_url),
             timeout=self._timeout_seconds,
@@ -701,33 +701,23 @@ class ApiDraftingAdapter(BaseCliDraftingAdapter):
 
         for model_id in candidate_models:
             model_info = model_map.get(model_id)
-            create_kwargs: dict[str, Any] = {
-                "model": model_id,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": model_info.temperature if model_info else 0.1,
-                "max_tokens": model_info.max_tokens if model_info else 4096,
-            }
-            if model_info and model_info.reasoning_effort:
-                create_kwargs["reasoning_effort"] = model_info.reasoning_effort
+            temperature = model_info.temperature if model_info else 0.1
+            max_tokens = model_info.max_tokens if model_info else 4096
+            effort = model_info.reasoning_effort if model_info else None
 
             try:
-                try:
-                    resp = await client.chat.completions.create(
-                        **create_kwargs,
-                        response_format={"type": "json_object"},
-                    )
-                except Exception as exc:
-                    if "response_format" in str(exc).lower():
-                        resp = await client.chat.completions.create(**create_kwargs)
-                    else:
-                        raise
-
-                if resp.choices:
-                    content = resp.choices[0].message.content or ""
-                    if content:
-                        data = _clean_json_text(content)
-                        if isinstance(data, dict):
-                            return data
+                content, _ = await wrapper.chat_completion(
+                    model=model_id,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format={"type": "json_object"},
+                    reasoning_effort=effort,
+                )
+                if content:
+                    data = _clean_json_text(content)
+                    if isinstance(data, dict):
+                        return data
             except Exception as error:
                 _LOGGER.warning("API Analyzer error on model %s: %s", model_id, error)
                 continue
