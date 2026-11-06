@@ -439,20 +439,42 @@ class OpenAIClientWrapper:
             create_kwargs["reasoning_effort"] = reasoning_effort
 
         client = self.raw_client
-        if response_format is not None:
-            try:
-                resp = await client.chat.completions.create(
-                    **create_kwargs,
-                    response_format=response_format,
-                )
-            except Exception as exc:
-                exc_str = str(exc).lower()
-                if "response_format" in exc_str or "unsupported" in exc_str:
-                    resp = await client.chat.completions.create(**create_kwargs)
+
+        async def _execute_create(kwargs_to_use: dict[str, Any]) -> Any:
+            if response_format is not None:
+                try:
+                    return await client.chat.completions.create(
+                        **kwargs_to_use,
+                        response_format=response_format,
+                    )
+                except Exception as exc:
+                    exc_str = str(exc).lower()
+                    if "response_format" in exc_str or "unsupported" in exc_str:
+                        return await client.chat.completions.create(**kwargs_to_use)
+                    raise
+            return await client.chat.completions.create(**kwargs_to_use)
+
+        try:
+            resp = await _execute_create(create_kwargs)
+        except Exception as exc:
+            exc_str = str(exc)
+            afford_match = re.search(r"can only afford (\d+)", exc_str)
+            if afford_match and "402" in exc_str:
+                afford_tokens = int(afford_match.group(1))
+                current_max = int(create_kwargs.get("max_tokens", 4096))
+                if afford_tokens >= 200 and afford_tokens < current_max:
+                    logger.info(
+                        "OpenRouter credit limit reached; retrying %s with max_tokens=%d",
+                        model,
+                        afford_tokens,
+                    )
+                    retry_kwargs = dict(create_kwargs)
+                    retry_kwargs["max_tokens"] = afford_tokens
+                    resp = await _execute_create(retry_kwargs)
                 else:
                     raise
-        else:
-            resp = await client.chat.completions.create(**create_kwargs)
+            else:
+                raise
 
         if not resp.choices:
             raise ValueError(f"Empty choices in OpenAI chat completion response for model {model}")
