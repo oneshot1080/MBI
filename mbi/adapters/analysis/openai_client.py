@@ -144,24 +144,34 @@ def _resolve_api_key(api_key_env: str | None = None) -> str:
     return ""
 
 
-def _resolve_base_url(configured_base_url: str | None = None) -> str:
-    """Resolve OpenAI-compatible base URL dynamically from environment or .env."""
-    for env_name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+def _resolve_base_url(
+    configured_base_url: str | None = None, api_key: str | None = None
+) -> str:
+    """Resolve OpenAI-compatible base URL dynamically from environment, .env, or api key heuristics."""
+    for env_name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENROUTER_BASE_URL"):
         if os.environ.get(env_name):
             val = os.environ[env_name].strip()
             if val:
                 return _clean_base_url(val)
 
+    if configured_base_url and configured_base_url.strip():
+        clean = _clean_base_url(configured_base_url.strip())
+        if clean != "https://api.openai.com/v1":
+            return clean
+        if api_key and api_key.startswith("sk-or-v1"):
+            return "https://openrouter.ai/api/v1"
+        return clean
+
     repo_root = Path(__file__).resolve().parents[3]
     env_map = _load_env_map(repo_root)
-    for env_name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+    for env_name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENROUTER_BASE_URL"):
         if env_map.get(env_name):
             val = env_map[env_name].strip()
             if val:
                 return _clean_base_url(val)
 
-    if configured_base_url and configured_base_url.strip():
-        return _clean_base_url(configured_base_url.strip())
+    if api_key and api_key.startswith("sk-or-v1"):
+        return "https://openrouter.ai/api/v1"
 
     return _DEFAULT_OPENAI_BASE_URL
 
@@ -277,16 +287,11 @@ def load_openai_config(
     provider_table = data.get("provider", {}) if isinstance(data.get("provider"), Mapping) else {}
     strategy_table = data.get("strategy", {}) if isinstance(data.get("strategy"), Mapping) else {}
 
-    raw_base_url = str(provider_table.get("base_url") or "")
-    if models_path or (
-        raw_base_url
-        and not raw_base_url.startswith("https://api.openai.com")
-    ):
-        base_url = _clean_base_url(raw_base_url)
-    else:
-        base_url = _resolve_base_url(raw_base_url or _DEFAULT_OPENAI_BASE_URL)
     api_key_env = str(provider_table.get("api_key_env") or "OPENAI_API_KEY")
     api_key = _resolve_api_key(api_key_env)
+
+    raw_base_url = str(provider_table.get("base_url") or "")
+    base_url = _resolve_base_url(raw_base_url or None, api_key=api_key)
 
     timeout = float(provider_table.get("timeout_seconds") or _DEFAULT_TIMEOUT)
     max_retries = int(provider_table.get("max_retries_per_model") or 2)
@@ -379,12 +384,17 @@ class OpenAIClientWrapper:
         """Return the underlying AsyncOpenAI instance, initializing lazily if not provided."""
         if self._client is None:
             resolved_key = self._api_key or _resolve_api_key() or "EMPTY"
-            resolved_url = _clean_base_url(_resolve_base_url(self._base_url))
+            resolved_url = _clean_base_url(_resolve_base_url(self._base_url, api_key=resolved_key))
+            default_headers = {
+                "HTTP-Referer": "https://mti.local",
+                "X-Title": "MTI Platform",
+            }
             self._client = AsyncOpenAI(
                 api_key=resolved_key,
                 base_url=resolved_url,
                 timeout=self._timeout,
                 max_retries=self._max_retries,
+                default_headers=default_headers,
             )
         return self._client
 
@@ -447,7 +457,10 @@ class OpenAIClientWrapper:
         if not resp.choices:
             raise ValueError(f"Empty choices in OpenAI chat completion response for model {model}")
 
-        content = resp.choices[0].message.content or ""
+        message = resp.choices[0].message
+        content = message.content or ""
+        if not content and getattr(message, "reasoning", None):
+            content = str(getattr(message, "reasoning"))
         usage_dict: dict[str, int] = {}
         if getattr(resp, "usage", None):
             usage_dict["prompt_tokens"] = getattr(resp.usage, "prompt_tokens", 0) or 0

@@ -6,7 +6,7 @@
 [provider]
 name = "api"
 mode = "api"
-base_url = "https://api.openai.com/v1"
+base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENAI_API_KEY"
 timeout_seconds = 300.0
 max_retries_per_model = 2
