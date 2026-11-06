@@ -75,12 +75,71 @@ class MbiAuthBackend(AuthenticationBackend):
         return AuthCredentials(["unauthenticated"]), UnauthenticatedUser()
 
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Enforce defense-in-depth security headers across all HTTP responses."""
+
+    CSP_POLICY = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' data: https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https:; "
+        "connect-src 'self' ws: wss:; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self';"
+    )
+
+    PERMISSIONS_POLICY = (
+        "accelerometer=(), autoplay=(), camera=(), cross-origin-isolated=(), "
+        "display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), "
+        "gyroscope=(), keyboard-map=(), magnetometer=(), microphone=(), midi=(), "
+        "payment=(), picture-in-picture=(), publickey-credentials-get=(), "
+        "screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
+    )
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        response = await call_next(request)
+        path = request.url.path
+
+        # 1. Anti-clickjacking (ZAP 10020)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+
+        # 2. Prevent MIME type sniffing (ZAP 10021)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+
+        # 3. Content Security Policy (ZAP 10038)
+        response.headers.setdefault("Content-Security-Policy", self.CSP_POLICY)
+
+        # 4. Permissions Policy (ZAP 10063)
+        response.headers.setdefault("Permissions-Policy", self.PERMISSIONS_POLICY)
+
+        # 5. Referrer Policy
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+
+        # 6. Cross-Origin Embedder, Opener, and Resource Policies (ZAP 90004)
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Embedder-Policy", "require-corp")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+
+        # 7. Cache-Control (ZAP 10049): allow caching static assets, disallow sensitive API / HTML caching
+        if path.startswith("/assets/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=86400, must-revalidate")
+        else:
+            response.headers.setdefault("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            response.headers.setdefault("Pragma", "no-cache")
+
+        return response
+
+
 class RBACMiddleware(BaseHTTPMiddleware):
     """Enforce PyCasbin Role-Based Access Control on API routes."""
 
     # Paths that do not require authentication or authorization
     PUBLIC_PATHS = {
         "/health",
+        "/robots.txt",
+        "/sitemap.xml",
         "/api/auth/login",
     }
 
@@ -90,40 +149,31 @@ class RBACMiddleware(BaseHTTPMiddleware):
 
         # Allow disabling auth enforcement in test/dev environments via MBI_AUTH_ENABLED=0
         if os.environ.get("MBI_AUTH_ENABLED", "1") in {"0", "false", "False", "no"}:
-            response = await call_next(request)
-            response.headers.setdefault("X-Content-Type-Options", "nosniff")
-            response.headers.setdefault("X-Frame-Options", "DENY")
-            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-            return response
+            return await call_next(request)
 
         # 1. Allow health check and login endpoint unconditionally, as well as frontend assets
         if path in self.PUBLIC_PATHS or not path.startswith("/api/"):
-            response = await call_next(request)
-        else:
-            # 2. Enforce authentication on all /api/* routes
-            user: BaseUser = getattr(request, "user", UnauthenticatedUser())
-            if not user.is_authenticated:
-                response = JSONResponse(
-                    {"error": "Yêu cầu xác thực tài khoản (Authentication required)"},
-                    status_code=401,
-                )
-            else:
-                # 3. Enforce Casbin RBAC authorization
-                role = getattr(user, "role", "viewer")
-                if not rbac_enforcer.is_allowed(role, path, method):
-                    response = JSONResponse(
-                        {
-                            "error": f"Từ chối truy cập (403 Forbidden): Vai trò '{role}' không có quyền thực hiện {method} trên {path}",
-                            "role": role,
-                            "path": path,
-                            "method": method,
-                        },
-                        status_code=403,
-                    )
-                else:
-                    response = await call_next(request)
+            return await call_next(request)
 
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        return response
+        # 2. Enforce authentication on all /api/* routes
+        user: BaseUser = getattr(request, "user", UnauthenticatedUser())
+        if not user.is_authenticated:
+            return JSONResponse(
+                {"error": "Yêu cầu xác thực tài khoản (Authentication required)"},
+                status_code=401,
+            )
+
+        # 3. Enforce Casbin RBAC authorization
+        role = getattr(user, "role", "viewer")
+        if not rbac_enforcer.is_allowed(role, path, method):
+            return JSONResponse(
+                {
+                    "error": f"Từ chối truy cập (403 Forbidden): Vai trò '{role}' không có quyền thực hiện {method} trên {path}",
+                    "role": role,
+                    "path": path,
+                    "method": method,
+                },
+                status_code=403,
+            )
+
+        return await call_next(request)

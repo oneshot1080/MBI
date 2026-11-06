@@ -12,12 +12,12 @@ from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from mbi.runtime.session_realtime import SessionRealtimeManager
-from mbi_api.auth import MbiAuthBackend, RBACMiddleware, init_auth_db
+from mbi_api.auth import MbiAuthBackend, RBACMiddleware, SecurityHeadersMiddleware, init_auth_db
 from mbi_api.routes.agent_ops import (
     batch_merge_ops_duplicates,
     clean_ops_roundup,
@@ -200,10 +200,34 @@ async def health_check(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "mbi-admin-api"})
 
 
+async def robots_txt(request: Request) -> Response:
+    """Disallow all web crawlers from indexing the admin console."""
+    return PlainTextResponse("User-agent: *\nDisallow: /\n", media_type="text/plain")
+
+
+async def sitemap_xml(request: Request) -> Response:
+    """Admin console has no public sitemap."""
+    return PlainTextResponse("Not Found", status_code=404)
+
+
 async def serve_spa_index(request: Request) -> Response:
     """Serve the Single Page Application index.html or fallback."""
-    if request.url.path.startswith("/api"):
+    path = request.url.path
+    if path.startswith("/api"):
         return JSONResponse({"error": "Not Found"}, status_code=404)
+
+    # Check if a static file exists directly in dist (e.g. /vite.svg, /favicon.ico)
+    if _FRONTEND_DIST.is_dir():
+        rel_path = path.lstrip("/")
+        target_file = (_FRONTEND_DIST / rel_path).resolve()
+        if target_file.is_file() and str(target_file).startswith(str(_FRONTEND_DIST.resolve())):
+            return FileResponse(target_file)
+
+    # Missing static resources with file extensions return 404 instead of falling back to SPA HTML
+    last_segment = path.rsplit("/", 1)[-1]
+    if "." in last_segment:
+        return PlainTextResponse("Not Found", status_code=404)
+
     index_file = _FRONTEND_DIST / "index.html"
     if index_file.is_file():
         return HTMLResponse(index_file.read_text(encoding="utf-8"))
@@ -222,8 +246,10 @@ async def serve_spa_index(request: Request) -> Response:
 
 
 routes: list[BaseRoute] = [
-    # Health check
+    # Health check & Crawlers
     Route("/health", health_check, methods=["GET"]),
+    Route("/robots.txt", robots_txt, methods=["GET"]),
+    Route("/sitemap.xml", sitemap_xml, methods=["GET"]),
     Route("/api/realtime/status", get_realtime_status, methods=["GET"]),
     Route("/api/realtime/uncertain-radar", get_uncertain_radar, methods=["GET"]),
     Route("/api/realtime/uncertain-radar/scan", trigger_uncertain_radar_scan, methods=["POST"]),
@@ -347,6 +373,7 @@ cors_origins = [
 ]
 
 middleware = [
+    Middleware(SecurityHeadersMiddleware),
     Middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
