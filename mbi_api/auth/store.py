@@ -15,6 +15,11 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_DB_PATH = _PROJECT_ROOT / "data" / "admin" / "auth.sqlite"
 
 
+def _hash_api_key(key: str) -> str:
+    """Store only the SHA-256 of an API key; the raw value exists once at creation."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
 def get_auth_db_path() -> Path:
     """Return path to auth sqlite database."""
     env_root = os.environ.get("MBI_LOCAL_ROOT")
@@ -97,6 +102,11 @@ def init_auth_db(db_path: Path | None = None) -> dict[str, Any] | None:
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);")
+
+        # Migrate legacy plaintext keys to hashed storage, in place.
+        legacy_keys = conn.execute("SELECT key FROM api_keys WHERE key LIKE 'mbi_%';").fetchall()
+        for (key,) in legacy_keys:
+            conn.execute("UPDATE api_keys SET key = ? WHERE key = ?;", (_hash_api_key(key), key))
 
         cursor = conn.execute("SELECT COUNT(*) AS cnt FROM users;")
         count = cursor.fetchone()["cnt"]
@@ -297,7 +307,7 @@ def delete_session(token: str, db_path: Path | None = None) -> None:
 
 
 def create_api_key(user_id: int, description: str = "", db_path: Path | None = None) -> str:
-    """Generate an API key for CLI/automation."""
+    """Generate an API key for CLI/automation. Only its hash is stored."""
     key = "mbi_" + secrets.token_urlsafe(32)
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _get_connection(db_path)
@@ -308,7 +318,7 @@ def create_api_key(user_id: int, description: str = "", db_path: Path | None = N
                 INSERT INTO api_keys (key, user_id, description, is_active, created_at)
                 VALUES (?, ?, ?, 1, ?);
                 """,
-                (key, user_id, description, now_iso),
+                (_hash_api_key(key), user_id, description, now_iso),
             )
         return key
     finally:
@@ -328,7 +338,7 @@ def validate_api_key(key: str, db_path: Path | None = None) -> dict[str, Any] | 
             JOIN users u ON k.user_id = u.id
             WHERE k.key = ? AND k.is_active = 1 AND u.is_active = 1;
             """,
-            (key,),
+            (_hash_api_key(key),),
         )
         row = cursor.fetchone()
         return dict(row) if row else None
@@ -411,11 +421,14 @@ def list_user_api_keys(user_id: int, db_path: Path | None = None) -> list[dict[s
 
 
 def revoke_api_key(key: str, db_path: Path | None = None) -> bool:
-    """Revoke (delete) an API key."""
+    """Revoke (delete) an API key, given its raw form or stored hash."""
     conn = _get_connection(db_path)
     try:
         with conn:
-            cursor = conn.execute("DELETE FROM api_keys WHERE key = ?;", (key,))
+            cursor = conn.execute(
+                "DELETE FROM api_keys WHERE key = ? OR key = ?;",
+                (key, _hash_api_key(key)),
+            )
             return cursor.rowcount > 0
     finally:
         conn.close()

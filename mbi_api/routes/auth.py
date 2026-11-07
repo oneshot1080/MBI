@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -22,9 +24,32 @@ from mbi_api.auth.store import (
     verify_password,
 )
 
+_LOGIN_MAX_FAILURES = 5
+_LOGIN_LOCKOUT_SECONDS = 300.0
+_login_failures: dict[str, tuple[int, float]] = {}
+
+
+def _login_blocked(client_id: str, now: float) -> bool:
+    record = _login_failures.get(client_id)
+    if record is None:
+        return False
+    failures, locked_until = record
+    if failures < _LOGIN_MAX_FAILURES:
+        return False
+    if now >= locked_until:
+        del _login_failures[client_id]
+        return False
+    return True
+
+
+def _record_login_failure(client_id: str, now: float) -> None:
+    failures, _ = _login_failures.get(client_id, (0, 0.0))
+    _login_failures[client_id] = (failures + 1, now + _LOGIN_LOCKOUT_SECONDS)
+
 
 async def auth_login(request: Request) -> Response:
     """Handle user login with session cookie set."""
+    host = request.client.host if request.client else "?"
     try:
         body = await request.json()
     except Exception:
@@ -36,9 +61,20 @@ async def auth_login(request: Request) -> Response:
     if not username or not password:
         return JSONResponse({"error": "Vui lòng nhập tên đăng nhập và mật khẩu"}, status_code=400)
 
+    client_id = f"{host}:{username}"
+    now = time.monotonic()
+    if _login_blocked(client_id, now):
+        return JSONResponse(
+            {"error": "Quá nhiều lần đăng nhập sai; thử lại sau ít phút (Too many attempts)"},
+            status_code=429,
+        )
+
     user = authenticate_user(username, password)
     if not user:
+        _record_login_failure(client_id, now)
         return JSONResponse({"error": "Tên đăng nhập hoặc mật khẩu không chính xác"}, status_code=401)
+
+    _login_failures.pop(client_id, None)
 
     session_token = create_session(user["id"])
     response = JSONResponse(
