@@ -1,0 +1,3 @@
+# Normalize line endings to LF in the repo and on checkout for text files.
+# Binary files (sqlite, sessions, images) are auto-detected and left untouched.
+* text=auto eol=lf

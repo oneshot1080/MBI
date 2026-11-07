@@ -1,6 +1,6 @@
 # Cơ chế kiểm soát và kích hoạt (System Control and Activation Mechanisms)
 
-## 1. Trạng thái Windows hiện tại (Current Windows Environment Status)
+## 1. Trạng thái hiện tại (Current Environment Status)
 
 MTI_LOCAL executes on a Windows development workstation (default repository root `<repo-root>`, e.g., `<repo-root>`), with the management console available at `http://127.0.0.1:8501`. `start.py` initiates in-process realtime message processing for profile `mti` by default. In the repository configuration, `mti` is enabled while `sni` and `x-mti-news` are disabled, and all three define `service.mode = "realtime"`. Configuration files represent deployment intent; actual worker operational status must be inspected via the runtime API.
 

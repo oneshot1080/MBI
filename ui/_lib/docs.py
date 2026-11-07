@@ -57,7 +57,7 @@ DOCS: dict[str, DocEntry] = {
     ),
     "overview.mode": DocEntry(
         path=Path("docs/control-and-activation.md"),
-        heading="## 1. Trạng thái Windows hiện tại",
+        heading="## 1. Trạng thái hiện tại",
         summary="Service activation and execution mode: triggered or realtime.",
         explanation="Mode cấu hình profile: triggered (batch) hoặc realtime (listener trong phiên Windows).",
         valid_values="'triggered', 'realtime'",

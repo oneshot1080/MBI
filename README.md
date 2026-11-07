@@ -1,5 +1,5 @@
 # MTI / MBI — Modular Threat Intelligence & Incident Platform
-*(MTI_LOCAL — MBI trên Windows)*
+*(MTI_LOCAL — MBI chạy Linux native hoặc Docker; Windows chỉ còn là nền tảng cũ)*
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://www.python.org/)
 [![FastAPI/Starlette](https://img.shields.io/badge/ASGI-Starlette-009688.svg)](https://www.starlette.io/)
@@ -26,7 +26,7 @@ Hệ thống hoạt động độc lập và tự chủ: toàn bộ trạng thá
 
 ---
 
-## Trạng thái Windows hiện tại (Current Runtime Status)
+## Trạng thái hiện tại (Current Runtime Status — Linux native / Docker)
 
 Cấu hình các profile đang hoạt động trong hệ thống:
 
