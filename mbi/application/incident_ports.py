@@ -85,6 +85,8 @@ class DeliveryOutboxRepository(Protocol):
 
     def record_error(self, delivery_id: str, detail: str, *, ambiguous: bool) -> None: ...
 
+    def requeue_ambiguous(self) -> None: ...
+
 
 @runtime_checkable
 class OperationalUnitOfWork(Protocol):

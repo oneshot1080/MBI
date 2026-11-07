@@ -8,7 +8,8 @@ the next drain sends only the missing part.
 The store has no explicit ``summary_sent`` status: an item that is still
 ``pending`` but already carries a summary receipt is exactly that state.
 A missing report file means nothing was dispatched (``failed``); any send
-error after dispatch may have reached Telegram (``ambiguous``).
+error after dispatch may have reached Telegram (``ambiguous``) and is
+returned to pending by the next drain, so delivery is at-least-once.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ class OutboxDispatcher:
         self._sender = sender
 
     async def drain(self, batch_limit: int = 50) -> tuple[DeliveryOutboxItem, ...]:
+        self._outbox.requeue_ambiguous()
         drained: list[DeliveryOutboxItem] = []
         while True:
             batch = self._outbox.pending(limit=batch_limit)

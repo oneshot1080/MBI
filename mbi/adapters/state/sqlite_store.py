@@ -935,6 +935,27 @@ class SQLiteDeliveryOutboxRepository:
             "error record",
         )
 
+    def requeue_ambiguous(self) -> None:
+        """Return ambiguous deliveries to the pending set so the next drain retries them.
+
+        A transport error may have reached Telegram before the receipt was
+        recorded, so retry is at-least-once: expect a possible duplicate
+        summary or document, never a silently lost alert. Client errors stay
+        failed: they never succeed on retry.
+        """
+        try:
+            with self._session() as connection:
+                connection.execute(
+                    """
+                    UPDATE delivery_outbox
+                    SET status = ?, updated_at = ?
+                    WHERE status = ?
+                    """,
+                    (_PENDING_STATUS, _utc_now(), _AMBIGUOUS_STATUS),
+                )
+        except sqlite3.Error as error:
+            raise _raise_state_error("ambiguous delivery requeue", error) from error
+
     def _fetch_delivery(self, delivery_id: str) -> tuple[Any, ...] | None:
         try:
             with self._session() as connection:
