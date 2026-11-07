@@ -1,0 +1,875 @@
+"""Tests for Report Generator (sentence builder, IOC processor, renderer, adapters)."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import docx
+import pytest
+from docx.oxml.ns import qn
+
+from ui._lib.report_generator import web_scraper
+from ui._lib.report_generator.ai_adapters import (
+    ApiDraftingAdapter,
+    BaseAiDraftingAdapter,
+    BaseDraftingAdapter,
+    DraftingAdapterRegistry,
+    LocalRuleDraftingAdapter,
+    resolve_drafting_adapter,
+)
+from ui._lib.report_generator.contracts import (
+    CveItem,
+    MalwareReportData,
+    ScrapedArticle,
+    Severity,
+    VersionGroup,
+    VulnerabilityReportData,
+)
+from ui._lib.report_generator.docx_renderer import (
+    render_malware_report,
+    render_vulnerability_report,
+    sanitize_filename,
+)
+from ui._lib.report_generator.iocs_processor import (
+    clear_vt_cache,
+    defang,
+    enrich_iocs_with_virustotal,
+    extract_iocs,
+    find_package,
+    is_public_ip,
+    refang,
+)
+from ui._lib.report_generator.sentence_builder import (
+    build_vulnerability_qualifier_sentence,
+)
+from ui._lib.report_generator.web_scraper import scrape_article
+
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates" / "reports"
+
+
+def _numbering(paragraph: docx.text.paragraph.Paragraph) -> tuple[str, str] | None:
+    num_pr = paragraph._p.pPr.numPr if paragraph._p.pPr is not None else None
+    if num_pr is None:
+        return None
+    return (
+        num_pr.numId.get(qn("w:val")),
+        num_pr.ilvl.get(qn("w:val")),
+    )
+
+
+def test_sentence_builder_all_combinations() -> None:
+    # 1. All three
+    s_all = build_vulnerability_qualifier_sentence(
+        actively_exploited=True, has_poc=True, no_patch=True
+    )
+    assert "chưa có bản vá từ nhà phát hành" in s_all
+    assert "đã có mã khai thác được công bố" in s_all
+    assert "đang được khai thác ngoài thực tế bởi tin tặc" in s_all
+
+    # 2. PoC + Exploited
+    s_poc_exp = build_vulnerability_qualifier_sentence(
+        actively_exploited=True, has_poc=True, no_patch=False
+    )
+    assert "đã có mã khai thác được công bố" in s_poc_exp
+    assert "đang được khai thác ngoài thực tế bởi tin tặc" in s_poc_exp
+    assert "chưa có bản vá" not in s_poc_exp
+
+    # 3. No patch + PoC
+    s_np_poc = build_vulnerability_qualifier_sentence(
+        actively_exploited=False, has_poc=True, no_patch=True
+    )
+    assert "chưa có bản vá từ nhà phát hành" in s_np_poc
+    assert "đã có mã khai thác được công bố" in s_np_poc
+
+    # 4. Exploited only
+    s_exp = build_vulnerability_qualifier_sentence(actively_exploited=True)
+    assert s_exp == "Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc."
+
+    # 5. PoC only
+    s_poc = build_vulnerability_qualifier_sentence(has_poc=True)
+    assert s_poc == "Lỗ hổng đã có mã khai thác được công bố trên không gian mạng."
+
+    # 6. No patch only
+    s_np = build_vulnerability_qualifier_sentence(no_patch=True)
+    assert s_np == "Lỗ hổng hiện chưa có bản vá từ nhà phát hành."
+
+    # 7. None
+    assert build_vulnerability_qualifier_sentence() == ""
+
+
+def test_iocs_processor_defanging() -> None:
+    assert defang("192.168.1.1") == "192[.]168[.]1[.]1"
+    assert defang("192[.]168[.]1[.]1") == "192[.]168[.]1[.]1"
+    assert defang("evil.example.com") == "evil[.]example[.]com"
+    assert refang("evil[.]example[.]com") == "evil.example.com"
+
+
+def test_iocs_processor_extraction() -> None:
+    text = """
+    Found malware hash: d41d8cd98f00b204e9800998ecf8427e (MD5)
+    SHA1: da39a3ee5e6b4b0d3255bfef95601890afd80709
+    SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    C2 server: 45.131.66.106 and domain evil-tracker.top
+    Ignored site: https://github.com/torvalds/linux
+    """
+    iocs = extract_iocs(text)
+    assert "d41d8cd98f00b204e9800998ecf8427e" in iocs["md5"]
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in iocs["sha1"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in iocs["sha256"]
+    assert "45[.]131[.]66[.]106" in iocs["ips"]
+    assert "evil-tracker[.]top" in iocs["domains"]
+    # Verify ignored domains are not in IOCs
+    assert not any("github" in d for d in iocs["domains"])
+
+
+class _FakeHttpResponse:
+    def __init__(self, html: str) -> None:
+        self.status_code = 200
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.text = html
+        self.content = html.encode("utf-8")
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield self.content
+
+    def close(self) -> None:
+        return None
+
+
+def test_scrape_article_uses_readable_content_not_first_unrelated_article() -> None:
+    html = """
+    <html><head><title>Fallback title</title></head><body>
+      <article class="latest cf"><a href="/other">Related story</a></article>
+      <article class="latest cf"><p>Another related story.</p></article>
+      <main><div class="post-body">
+        <h1>Actual security advisory</h1>
+        <p>The vulnerable service accepts a crafted request from an unauthenticated network client.</p>
+        <p>Read the <a href="/advisory">vendor advisory</a> for remediation details.</p>
+      </div></main>
+    </body></html>
+    """
+    with patch(
+        "ui._lib.report_generator.web_scraper.requests.get",
+        return_value=_FakeHttpResponse(html),
+    ):
+        article = scrape_article("https://example.com/advisory")
+
+    assert article.error is None
+    assert "crafted request" in article.raw_text
+    assert "vendor advisory" in article.raw_text
+    assert article.raw_text != ""
+
+
+def test_image_download_rejects_oversized_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class OversizedImageResponse:
+        status_code = 200
+        headers: dict[str, str] = {}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int = 65536):
+            yield b"x" * 3_000_000
+            yield b"x" * 3_000_000
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", lambda *args, **kwargs: OversizedImageResponse())
+
+    result = web_scraper._download_and_validate_image("https://example.com/photo.png", tmp_path)
+
+    assert result is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_scrape_article_rejects_private_url_before_fetching() -> None:
+    with patch("ui._lib.report_generator.web_scraper.requests.get") as get:
+        article = scrape_article("http://127.0.0.1:8501/")
+
+    get.assert_not_called()
+    assert article.error is not None
+    assert article.raw_text == ""
+
+
+def test_scrape_article_reports_empty_extraction() -> None:
+    html = "<html><body><nav>Navigation only</nav></body></html>"
+    with patch(
+        "ui._lib.report_generator.web_scraper.requests.get",
+        return_value=_FakeHttpResponse(html),
+    ):
+        article = scrape_article("https://example.com/empty")
+
+    assert article.error is not None
+    assert article.raw_text == ""
+
+
+async def test_local_rule_drafting_adapter() -> None:
+    adapter = LocalRuleDraftingAdapter()
+    sample_text = """
+    Critical RCE in Apache Tomcat CVE-2026-99999 with CVSS 9.8.
+    An unauthenticated attacker can execute arbitrary code by sending crafted requests.
+    """
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Apache Tomcat Vulnerability",
+        raw_text=sample_text,
+        paragraphs=[sample_text.strip()],
+    )
+
+    vuln_data = await adapter.draft_vulnerability(
+        article,
+        severity=Severity.CRITICAL,
+        qualifier_sentence="Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc.",
+        date_str="0509202601",
+    )
+    assert vuln_data.date_str == "0509202601"
+    assert vuln_data.severity == Severity.CRITICAL
+    assert len(vuln_data.cve_list) >= 1
+    assert vuln_data.cve_list[0].cve_id == "CVE-2026-99999"
+    assert vuln_data.cve_list[0].cvss == "9.8"
+
+    mal_data = await adapter.draft_malware(
+        article,
+        severity=Severity.HIGH,
+        date_str="0509202601",
+    )
+    assert mal_data.date_str == "0509202601"
+    assert mal_data.severity == Severity.HIGH
+    assert len(mal_data.analysis_paragraphs) >= 1
+
+
+async def test_api_adapter_rejects_invalid_structured_output() -> None:
+    adapter = ApiDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Advisory",
+        raw_text="Non-empty Markdown source content.",
+    )
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value={"title": "incomplete"})),
+    ):
+        with pytest.raises(RuntimeError, match="không đúng schema"):
+            await adapter.draft_vulnerability(
+                article,
+                severity=Severity.CRITICAL,
+                qualifier_sentence="",
+                date_str="0709202601",
+            )
+
+
+async def test_api_adapter_uses_canonical_privilege_escalation_term() -> None:
+    adapter = ApiDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/advisory",
+        title="Advisory",
+        raw_text="Non-empty Markdown source content.",
+    )
+    payload = {
+        "title": "Lỗ hổng nâng quyền trên sản phẩm",
+        "products": "Sản phẩm",
+        "summary": "Tin tặc nâng quyền thành công.",
+        "cve_list": [
+            {
+                "cve_id": "CVE-2026-0001",
+                "name": "nâng quyền",
+                "product": "Sản phẩm",
+                "cvss": "9.0",
+                "detail_paragraphs": ["Chi tiết nâng quyền."],
+                "attack_scenarios": ["Tin tặc nâng quyền."],
+            }
+        ],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0709202601",
+        )
+
+    assert "nâng quyền" not in result.title
+    assert "leo thang đặc quyền" in result.title
+    assert "leo thang đặc quyền" in result.cve_list[0].name
+
+
+async def test_api_adapter_composes_standard_vulnerability_summary() -> None:
+    """Drafted reports always use the TT.ATTT summary sentence structure."""
+    adapter = ApiDraftingAdapter()
+    payload = {
+        "title": "Lỗ hổng vượt qua xác thực",
+        "products": "CheckPoint VPN",
+        "summary": "Khai thác lỗ hổng thành công cho phép tin tặc không cần xác thực vượt qua cơ chế xác thực.",
+        "cve_list": [],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            ScrapedArticle(url="https://example.com", title="CheckPoint", raw_text="Nguồn kỹ thuật."),
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0906202601",
+        )
+
+    assert result.summary == (
+        "Khai thác lỗ hổng thành công, tin tặc không cần xác thực có thể "
+        "vượt qua cơ chế xác thực trên hệ thống nạn nhân."
+    )
+
+
+async def test_api_adapter_keeps_later_source_in_multi_url_prompt() -> None:
+    adapter = ApiDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://vendor.example/CVE-2026-1001",
+        title="September advisories",
+        raw_text=("A" * 15_000) + "\n--- NGUỒN 2 ---\nCVE-2026-1002 detail",
+    )
+    payload = {
+        "title": "September advisory",
+        "products": "Product",
+        "summary": "Summary",
+        "cve_list": [],
+        "conditions_list": [],
+        "versions_list": [],
+        "recommendations_list": [],
+        "reference_urls": [],
+    }
+    captured: list[str] = []
+
+    async def fake_run(prompt: str, profile_id: str = "mti") -> dict[str, object]:
+        captured.append(prompt)
+        return payload
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=fake_run),
+    ):
+        await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0709202601",
+        )
+
+    assert "CVE-2026-1002 detail" in captured[0]
+
+
+def test_sanitize_filename() -> None:
+    assert sanitize_filename('test/file:name*with?bad"chars|') == "test_file_name_with_bad_chars_"
+
+
+def test_render_vulnerability_report() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    assert template_path.is_file(), f"Template missing: {template_path}"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_file = Path(tmp_dir) / "output_vuln.docx"
+        data = VulnerabilityReportData(
+            report_id="MTI-0509202601",
+            date_str="ngày 05 tháng 09 năm 2026",
+            title="lỗ hổng nâng quyền và thực thi mã từ xa trên Langflow",
+            severity=Severity.CRITICAL,
+            products="Langflow",
+            summary="Khai thác lỗ hổng thành công cho phép tin tặc thực thi mã từ xa.",
+            qualifier_sentence="Lỗ hổng đã có mã khai thác được công bố trên không gian mạng.",
+            cve_list=[
+                CveItem(
+                    cve_id="CVE-2026-33017",
+                    name="nâng quyền và thực thi mã từ xa",
+                    product="Langflow",
+                    cvss="9.3",
+                    detail_paragraphs=["Chi tiết kỹ thuật 1.", "Chi tiết kỹ thuật 2."],
+                    attack_scenarios=["Bước 1: Khai thác.", "Bước 2: RCE."],
+                )
+            ],
+            conditions_list=["Điều kiện 1: Có public flow."],
+            versions_list=["Langflow từ 1.8.2 trở xuống."],
+            recommendations_list=["Cập nhật lên 1.9.0 trở lên."],
+            reference_urls=["https://nvd.nist.gov/vuln/detail/CVE-2026-33017"],
+        )
+        res = render_vulnerability_report(data, template_path, out_file)
+        assert res.exists()
+        assert res.stat().st_size > 10_000
+
+        # Check that document contains expected texts
+        doc = docx.Document(str(res))
+        full_text = "\n".join(p.text for p in doc.paragraphs)
+        assert "[MTI-0509202601]" in full_text
+        assert "CVE-2026-33017" in full_text
+        assert "Langflow" in full_text
+        assert "Nghiêm trọng" in full_text
+        assert "leo thang đặc quyền" in full_text
+        assert "nâng quyền" not in full_text
+        # Assert no leftover jinja tags
+        assert "{{" not in full_text
+        assert "{%" not in full_text
+
+        rendered = {p.text: p for p in doc.paragraphs}
+        assert _numbering(
+            rendered["CVE-2026-33017: Lỗ hổng leo thang đặc quyền và thực thi mã từ xa trên Langflow"]
+        ) == (
+            "1",
+            "0",
+        )
+        assert rendered["Chi tiết kỹ thuật 1."]._p.pPr.ind.get(qn("w:left")) == "924"
+
+        empty_out = Path(tmp_dir) / "output_vuln_without_qualifier.docx"
+        data.qualifier_sentence = ""
+        render_vulnerability_report(data, template_path, empty_out)
+        empty_doc = docx.Document(str(empty_out))
+        assert "Lỗ hổng đã có mã khai thác được công bố trên không gian mạng." not in (
+            "\n".join(p.text for p in empty_doc.paragraphs)
+        )
+
+
+def test_vulnerability_report_formats_cvss_and_version_groups() -> None:
+    """A report preserves the red CVSS convention and nested version structure."""
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        output = Path(tmp_dir) / "versions.docx"
+        render_vulnerability_report(
+            VulnerabilityReportData(
+                report_id="MTI-0906202601",
+                date_str="ngày 09 tháng 06 năm 2026",
+                title="lỗ hổng vượt qua xác thực trên CheckPoint VPN",
+                severity=Severity.CRITICAL,
+                products="CheckPoint VPN",
+                summary=(
+                    "Khai thác lỗ hổng thành công, tin tặc không cần xác thực có thể "
+                    "vượt qua cơ chế xác thực trên hệ thống nạn nhân."
+                ),
+                qualifier_sentence="",
+                cve_list=[CveItem(cve_id="CVE-2026-50751", name="vượt qua xác thực", product="CheckPoint VPN", cvss="9.3")],
+                affected_versions=[
+                    VersionGroup("Security Gateways", ["R82.10 Jumbo Hotfix Take 19 trở xuống", "R82 Jumbo Hotfix Take 103 trở xuống"]),
+                    VersionGroup("Spark Firewalls", ["R80.20.X", "R81.10.X"]),
+                ],
+                fixed_versions=[VersionGroup("Security Gateways", ["Bản hotfix do Check Point công bố"])],
+                conditions_list=[],
+                versions_list=[],
+                recommendations_list=[],
+                reference_urls=[],
+            ),
+            template_path,
+            output,
+        )
+
+        document = docx.Document(str(output))
+        cvss = next(paragraph for paragraph in document.paragraphs if paragraph.text == "Điểm CVSS: 9.3")
+        assert all(str(run.font.color.rgb) == "FF0000" for run in cvss.runs if run.text.strip())
+        assert "Security Gateways:" in [paragraph.text for paragraph in document.paragraphs]
+        assert "Bản hotfix do Check Point công bố" in [paragraph.text for paragraph in document.paragraphs]
+
+
+def test_vulnerability_template_keeps_reference_list_format() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    doc = docx.Document(str(template_path))
+
+    paragraphs = {p.text: p for p in doc.paragraphs}
+    summary = paragraphs[
+        "TT.ATTT cảnh báo lỗ hổng mức {{ severity }} trên {{ products }}. {{ summary }}"
+    ]
+    assert summary.style.style_id == "NormalWeb"
+    assert summary._p.pPr.ind.get(qn("w:firstLine")) == "567"
+    assert paragraphs["{{ p }}"]._p.pPr.ind.get(qn("w:left")) == "924"
+    cve = paragraphs["{{ cve.cve_id }}: Lỗ hổng {{ cve.name }} trên {{ cve.product }}"]
+    assert _numbering(cve) == ("1", "0")
+    cvss = paragraphs["Điểm CVSS: {{ cve.cvss }}"]
+    assert _numbering(cvss) == ("1", "0")
+
+    dynamic_lists = [
+        p
+        for p in doc.paragraphs
+        if any(token in p.text for token in ("{{ c }}", "{{ v }}", "{{ r }}", "{{ s }}"))
+    ]
+    assert dynamic_lists
+    assert all(_numbering(p) == ("1", "0") for p in dynamic_lists)
+    assert all("•" not in p.text for p in dynamic_lists)
+
+
+def test_render_malware_report() -> None:
+    template_path = _TEMPLATES_DIR / "malware_template.docx"
+    assert template_path.is_file(), f"Template missing: {template_path}"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_file = Path(tmp_dir) / "output_malware.docx"
+        data = MalwareReportData(
+            report_id="MTI-0509202601",
+            date_str="ngày 05 tháng 09 năm 2026",
+            name="chiến dịch phát tán mã độc JADEPUFFER",
+            severity=Severity.HIGH,
+            summary="Mã độc tấn công tống tiền tự động.",
+            default_malware_sentence="Sau khi xâm nhập, mã độc thu thập dữ liệu nhạy cảm.",
+            region="Toàn cầu",
+            analysis_paragraphs=[
+                "Đoạn văn phân tích thứ nhất.",
+                "Đoạn văn phân tích thứ hai.",
+            ],
+            md5_list=["d41d8cd98f00b204e9800998ecf8427e"],
+            sha1_list=["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+            sha256_list=["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+            domains_list=["c2-malicious[.]org"],
+            ips_list=["45[.]131[.]66[.]106"],
+            recommendations="Khuyến cáo cách ly máy nhiễm.",
+        )
+        res = render_malware_report(data, template_path, out_file)
+        assert res.exists()
+        assert res.stat().st_size > 10_000
+
+        doc = docx.Document(str(res))
+        full_text = "\n".join(p.text for p in doc.paragraphs)
+        assert "[MTI-0509202601]" in full_text
+        assert "JADEPUFFER" in full_text
+        assert "Cao" in full_text
+        assert "45[.]131[.]66[.]106" in full_text
+        assert "{{" not in full_text
+        assert "{%" not in full_text
+
+
+
+def test_drafting_adapter_registry() -> None:
+    reg = DraftingAdapterRegistry()
+    fake_adapter = LocalRuleDraftingAdapter()
+    reg.register("custom", lambda: fake_adapter)
+
+    assert "custom" in reg.available_names()
+    assert reg.resolve("custom") is fake_adapter
+
+    with pytest.raises(KeyError):
+        reg.resolve("non_existent")
+
+
+def test_resolve_drafting_adapter() -> None:
+    # 1. Explicit adapter resolution
+    local = resolve_drafting_adapter(profile_id="mti", adapter_name="local_rules")
+    assert isinstance(local, LocalRuleDraftingAdapter)
+
+    # 2. Configured resolution for mti profile (configured analyzer is api)
+    mti_adapter = resolve_drafting_adapter(profile_id="mti")
+    assert isinstance(mti_adapter, ApiDraftingAdapter)
+
+
+@pytest.mark.asyncio
+async def test_api_adapter_drafts_vulnerability() -> None:
+    adapter = ApiDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/cve-2026-33017",
+        title="Flaw in Widget",
+        raw_text="Tin tặc khai thác CVE-2026-33017 để thực thi mã từ xa. CVSS: 9.8.",
+    )
+    mock_payload = {
+        "title": "lỗ hổng thực thi mã từ xa trên Widget",
+        "products": "Widget Core",
+        "summary": "Khai thác lỗ hổng thành công, tin tặc có thể thực thi mã tùy ý trên hệ thống nạn nhân.",
+        "cve_list": [
+            {
+                "cve_id": "CVE-2026-33017",
+                "name": "thực thi mã từ xa",
+                "product": "Widget Core",
+                "cvss": "9.8",
+                "detail_paragraphs": ["Nguyên nhân gốc rễ là lỗi tràn bộ đệm heap."],
+                "attack_scenarios": ["Bước 1: Gửi gói tin giả mạo đến cổng 8080."],
+            }
+        ],
+        "conditions_list": ["Dịch vụ web đang mở."],
+        "affected_versions": [{"product": "Widget Core", "versions": ["1.0", "1.1"]}],
+        "fixed_versions": [{"product": "Widget Core", "versions": ["1.2"]}],
+        "versions_list": [],
+        "recommendations_list": ["Nâng cấp lên phiên bản 1.2."],
+        "reference_urls": ["https://example.com/cve-2026-33017"],
+    }
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=mock_payload)),
+    ):
+        result = await adapter.draft_vulnerability(
+            article,
+            severity=Severity.CRITICAL,
+            qualifier_sentence="",
+            date_str="0211202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert result.report_id == "MTI-0211202601"
+    assert result.title == "lỗ hổng thực thi mã từ xa trên Widget"
+    assert len(result.cve_list) == 1
+    assert result.cve_list[0].cve_id == "CVE-2026-33017"
+    assert result.cve_list[0].cvss == "9.8"
+    assert "thực thi mã" in result.summary
+
+
+@pytest.mark.asyncio
+async def test_api_adapter_drafts_malware() -> None:
+    adapter = ApiDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/malware-analysis",
+        title="New Malware RedHook",
+        raw_text="Phân tích mã độc RedHook liên quan đến C2 198.51.100.1 và MD5 44d88612fea8a8f36de82e1278abb02f.",
+    )
+    mock_payload = {
+        "name": "chiến dịch mã độc RedHook",
+        "summary": "Mã độc nhắm mục tiêu vào các tổ chức tài chính.",
+        "region": "Việt Nam",
+        "analysis_paragraphs": ["Mã độc lây nhiễm thông qua email lừa đảo chứa tệp đính kèm độc hại."],
+        "recommendations": "Chặn IP C2 và cập nhật chữ ký EDR.",
+    }
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=mock_payload)),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.HIGH,
+            date_str="0211202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert result.name == "chiến dịch mã độc RedHook"
+    assert result.region == "Việt Nam"
+    assert "44d88612fea8a8f36de82e1278abb02f" in result.md5_list
+
+
+@pytest.mark.asyncio
+async def test_api_run_api_invokes_correct_arguments() -> None:
+    adapter = ApiDraftingAdapter(model="deepseek/deepseek-v4.1-flash")
+
+    mock_resp = MagicMock()
+    mock_resp.choices = [
+        MagicMock(message=MagicMock(content='```json\n{"title": "Test Title", "products": "Test Product"}\n```'))
+    ]
+
+    with patch("openai.resources.chat.completions.AsyncCompletions.create", new=AsyncMock(return_value=mock_resp)) as mock_create:
+        result = await adapter._run_api("Test Prompt", profile_id="mti")
+
+    assert result == {"title": "Test Title", "products": "Test Product"}
+    mock_create.assert_called_once()
+    _args, kwargs = mock_create.call_args
+    assert kwargs.get("model") == "deepseek/deepseek-v4.1-flash"
+    assert kwargs.get("messages", [])[0]["content"] == "Test Prompt"
+
+
+@pytest.mark.asyncio
+async def test_api_run_api_fails_over_to_next_candidate() -> None:
+    adapter = ApiDraftingAdapter()
+
+    mock_success_resp = MagicMock()
+    mock_success_resp.choices = [
+        MagicMock(message=MagicMock(content='{"title": "Fallback Model Output"}'))
+    ]
+
+    calls: list[int] = []
+
+    async def fake_create(*args: Any, **kwargs: Any) -> Any:
+        if len(calls) == 0:
+            calls.append(1)
+            raise RuntimeError("Model 1 Server Error")
+        return mock_success_resp
+
+    with patch(
+        "openai.resources.chat.completions.AsyncCompletions.create",
+        new=fake_create,
+    ):
+        result = await adapter._run_api("Prompt for failover", profile_id="mti")
+
+    assert result == {"title": "Fallback Model Output"}
+    assert len(calls) == 1
+
+
+
+def test_is_public_ip_filtering() -> None:
+    # Valid public IPs
+    assert is_public_ip("45.131.66.106") is True
+    assert is_public_ip("185.220.101.5") is True
+
+    # Test-Net documentation IPs (RFC 5737) are reserved
+    assert is_public_ip("198.51.100.1") is False
+
+    # Private RFC 1918 IPs
+    assert is_public_ip("10.0.0.1") is False
+    assert is_public_ip("172.16.0.1") is False
+    assert is_public_ip("172.31.255.254") is False
+    assert is_public_ip("192.168.1.1") is False
+
+    # Special / Loopback / Invalid
+    assert is_public_ip("127.0.0.1") is False
+    assert is_public_ip("0.0.0.0") is False
+    assert is_public_ip("224.0.0.1") is False
+    assert is_public_ip("169.254.1.1") is False
+    assert is_public_ip("invalid_ip") is False
+
+    # Common resolvers
+    assert is_public_ip("8.8.8.8") is False
+    assert is_public_ip("1.1.1.1") is False
+    assert is_public_ip("9.9.9.9") is False
+
+
+def test_find_package_recursive() -> None:
+    attrs = {
+        "androguard": {
+            "Package": "com.target.banking.fake",
+            "activities": ["MainActivity"]
+        },
+        "names": ["sample.apk"]
+    }
+    assert find_package(attrs) == "com.target.banking.fake"
+
+    nested_list = [{"info": {"packagename": "org.evil.dropper"}}]
+    assert find_package(nested_list) == "org.evil.dropper"
+
+    no_pkg = {"info": "clean"}
+    assert find_package(no_pkg) is None
+
+
+def test_enrich_iocs_with_virustotal_completes_hashes_and_finds_package() -> None:
+    clear_vt_cache()
+    raw_iocs = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": [],
+        "md5": [],
+        "domains": [],
+        "ips": ["45.131.66.106"],
+    }
+
+    mock_file_response = {
+        "data": {
+            "attributes": {
+                "md5": "d41d8cd98f00b204e9800998ecf8427e",
+                "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "last_analysis_stats": {"malicious": 42},
+                "androguard": {"PackageName": "com.fraud.bankapp"},
+            }
+        }
+    }
+    mock_ip_response = {
+        "data": {
+            "attributes": {
+                "last_analysis_stats": {"malicious": 12}
+            }
+        }
+    }
+
+    class MockResp:
+        def __init__(self, data, status_code=200):
+            self._data = data
+            self.status_code = status_code
+
+        def json(self):
+            return self._data
+
+    def mock_get(url, *args, **kwargs):
+        if "files" in url:
+            return MockResp(mock_file_response)
+        if "ip_addresses" in url:
+            return MockResp(mock_ip_response)
+        return MockResp({}, status_code=404)
+
+    with patch("requests.Session.get", side_effect=mock_get):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key="test_api_key")
+
+    assert "d41d8cd98f00b204e9800998ecf8427e" in enriched["md5"]
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in enriched["sha1"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in enriched["sha256"]
+    assert meta["vt_verified"] is True
+    assert "com.fraud.bankapp" in meta["android_packages"]
+    assert meta["vt_stats"]["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]["malicious"] == 42
+    assert meta["vt_stats"]["45.131.66.106"]["malicious"] == 12
+
+
+def test_enrich_iocs_without_api_key_returns_gracefully() -> None:
+    clear_vt_cache()
+    raw_iocs = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": [],
+        "md5": [],
+        "domains": [],
+        "ips": [],
+    }
+    with patch("ui._lib.report_generator.iocs_processor.get_vt_api_key", return_value=None):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key=None)
+
+    assert enriched == raw_iocs
+    assert meta["vt_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_local_adapter_draft_malware_enriches_android_package() -> None:
+    clear_vt_cache()
+    adapter = LocalRuleDraftingAdapter()
+    article = ScrapedArticle(
+        url="https://example.com/android-rat",
+        title="Chiến dịch phát tán mã độc FakeToken trên hệ điều hành Android",
+        raw_text="Phát hiện mã độc tấn công ngân hàng với mã băm e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
+    )
+
+    mock_enriched = {
+        "sha256": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "sha1": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+        "md5": ["d41d8cd98f00b204e9800998ecf8427e"],
+        "domains": [],
+        "ips": [],
+    }
+    mock_meta = {
+        "vt_verified": True,
+        "android_packages": ["com.faketoken.bankbot"],
+        "vt_stats": {},
+    }
+
+    with patch(
+        "ui._lib.report_generator.ai_adapters.enrich_iocs_with_virustotal",
+        return_value=(mock_enriched, mock_meta),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.CRITICAL,
+            date_str="0411202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert "d41d8cd98f00b204e9800998ecf8427e" in result.md5_list
+    assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in result.sha1_list
+    assert any("com.faketoken.bankbot" in p for p in result.analysis_paragraphs)
+
+
+def test_drafting_adapter_inheritance_and_protocol_conformance() -> None:
+    assert issubclass(LocalRuleDraftingAdapter, BaseDraftingAdapter)
+    assert issubclass(BaseAiDraftingAdapter, BaseDraftingAdapter)
+    assert issubclass(ApiDraftingAdapter, BaseAiDraftingAdapter)
+
+    for cls in (
+        LocalRuleDraftingAdapter,
+        ApiDraftingAdapter,
+    ):
+        inst = cls()
+        assert isinstance(inst, BaseDraftingAdapter)
+        assert hasattr(inst, "is_available")
+        assert hasattr(inst, "draft_vulnerability")
+        assert hasattr(inst, "draft_malware")

@@ -35,7 +35,6 @@ ui/frontend/yarn-error.log*
 !ui/frontend/dist/**
 
 # Linters, Typecheckers & Test Caches
-tests/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
@@ -54,6 +53,7 @@ htmlcov/
 # ==============================================================================
 .vscode/
 .claude/
+.codegraph/
 .qoder/
 .superpowers/
 CLAUDE.md
