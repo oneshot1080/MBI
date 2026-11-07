@@ -101,8 +101,15 @@ def init_auth_db(db_path: Path | None = None) -> dict[str, Any] | None:
         cursor = conn.execute("SELECT COUNT(*) AS cnt FROM users;")
         count = cursor.fetchone()["cnt"]
         if count == 0:
-            # Seed initial admin user
-            initial_password = os.environ.get("MBI_ADMIN_PASSWORD", "admin123")
+            # Seed initial admin user. Never a fixed default password: without
+            # MBI_ADMIN_PASSWORD the password is generated and printed once.
+            initial_password = os.environ.get("MBI_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
+            if "MBI_ADMIN_PASSWORD" not in os.environ:
+                print(
+                    "MBI: created default admin user 'admin'\n"
+                    f"MBI: generated admin password: {initial_password}\n"
+                    "MBI: change it after first login, or set MBI_ADMIN_PASSWORD before first run."
+                )
             now_iso = datetime.now(timezone.utc).isoformat()
             p_hash, p_salt = hash_password(initial_password)
             conn.execute(
