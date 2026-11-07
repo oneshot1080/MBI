@@ -9,6 +9,15 @@ from mbi.errors import ConfigError
 LOCAL_PROFILES = ("mti", "sni", "x-mti-news")
 
 
+def is_local_bundle(environ: Mapping[str, str]) -> bool:
+    """True when running from the local bundle (start.py), as opposed to a container.
+
+    MBI_LOCAL_WINDOWS is the legacy name from the Windows-only era and stays
+    readable so existing environments keep working.
+    """
+    return environ.get("MBI_LOCAL_BUNDLE") == "1" or environ.get("MBI_LOCAL_WINDOWS") == "1"
+
+
 @dataclass(frozen=True, slots=True)
 class LocalLayout:
     root: Path
@@ -81,7 +90,7 @@ def prepare_local_environment(root: Path, environ: MutableMapping[str, str]) -> 
             "MBI_CONFIG_ROOT": str(profiles),
             "MBI_CONFIG_SOURCE": str(root),
             "MBI_LOCAL_ROOT": str(root),
-            "MBI_LOCAL_WINDOWS": "1",
+            "MBI_LOCAL_BUNDLE": "1",
             "MBI_LOCAL_MANUAL_ONLY": "1",
             "MBI_ADMIN_STATE_DIR": str(layout.job_store.parent),
             "MBI_JOB_STORE": str(layout.job_store),
@@ -132,7 +141,7 @@ def is_windows_local_artifact(
     environ: Mapping[str, str],
     platform: str,
 ) -> bool:
-    if platform != "nt" or environ.get("MBI_LOCAL_WINDOWS") != "1":
+    if platform != "nt" or not is_local_bundle(environ):
         return False
     configured_root = environ.get("MBI_LOCAL_ROOT")
     if not configured_root:

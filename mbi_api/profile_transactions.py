@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from mbi.configuration.loader import load_profile_config
+from mbi.local_runtime import is_local_bundle
 from ui._lib.audit import AuditEvent, append_audit_event
 
 _PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -384,7 +385,7 @@ class ProfileConfigTransaction:
             # Update runtime.toml with sensible isolated defaults
             runtime_path = staged_profile / "runtime.toml"
             if runtime_path.exists():
-                local = self._environment.get("MBI_LOCAL_WINDOWS") == "1"
+                local = is_local_bundle(self._environment)
                 data_root = Path(self._environment.get("MBI_LOCAL_ROOT", str(self._root))) / "data" / norm_id
                 base = data_root.as_posix() if local else f"/var/lib/mbi/{norm_id}"
                 database = "state.sqlite" if local else f"{norm_id}-state.sqlite"

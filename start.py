@@ -62,25 +62,12 @@ def main() -> int:
     if fatal_errors:
         print("MBI_local is not ready:\n- " + "\n- ".join(errors), file=sys.stderr)
         return 2
-    if os.environ.get("MBI_LOCAL_WINDOWS") == "1":
-        from filelock import FileLock, Timeout
-
-        lock_path = layout.data_root / "admin" / ".console.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with FileLock(lock_path, timeout=0):
-                pass
-        except Timeout:
-            print(
-                f"MBI_local is not ready:\n- active MBI Console already running (locked: {lock_path})",
-                file=sys.stderr,
-            )
-            return 2
+    # Single-instance guard is held by the ASGI lifespan (mbi_api/app.py).
     if errors:
         print("MBI_local readiness warnings:\n- " + "\n- ".join(errors), file=sys.stderr)
 
     print("\n=======================================================")
-    print(f"  MBI Windows Console: http://{options['host']}:{options['port']}")
+    print(f"  MBI Local Console: http://{options['host']}:{options['port']}")
     print(
         f"  Session Realtime Engine: {'Active for [' + active_profiles + ']' if os.environ['MBI_SESSION_REALTIME'] == '1' else 'OFF'}"
     )

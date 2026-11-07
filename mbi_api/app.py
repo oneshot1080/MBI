@@ -16,6 +16,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainT
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from mbi.local_runtime import is_local_bundle
 from mbi.runtime.session_realtime import SessionRealtimeManager
 from mbi_api.auth import MbiAuthBackend, RBACMiddleware, SecurityHeadersMiddleware, init_auth_db
 from mbi_api.routes.agent_ops import (
@@ -161,7 +162,7 @@ async def lifespan(app: Starlette):
     manager = None
     app.state.realtime_manager = None
     console_lock = None
-    if os.environ.get("MBI_LOCAL_WINDOWS") == "1":
+    if is_local_bundle(os.environ):
         from filelock import FileLock, Timeout
 
         lock_path = Path(os.environ.get("MBI_LOCAL_ROOT", str(_PROJECT_ROOT))) / "data/admin/.console.lock"
