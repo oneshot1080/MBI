@@ -87,8 +87,15 @@ class SessionRealtimeManager:
             if p.is_absolute():
                 return p
             return Path.cwd() / p
-        except Exception:
-            return Path.cwd() / f"data/{profile_id}/{profile_id}-state.sqlite"
+        except Exception as exc:
+            # A broken profile config must be loud, not silently redirected to
+            # a fallback path that matches no real database.
+            logger.error(
+                "[%s] Resolving database path failed: profile config is unreadable: %s",
+                profile_id,
+                exc,
+            )
+            raise
 
     def status_summary(self) -> dict[str, dict[str, str | None]]:
         return {
