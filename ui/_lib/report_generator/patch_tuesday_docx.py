@@ -192,6 +192,7 @@ def _alert_paragraph(doc: Document, prefix: str, cves: list[str]) -> object:
     paragraph = doc.add_paragraph(style="Normal")
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     paragraph.paragraph_format.line_spacing = _LINE_TIGHT
+    paragraph.paragraph_format.left_indent = Pt(567 / 20)  # w:ind left=567 twips của bản gốc
     paragraph.add_run(prefix)
     for index, cve in enumerate(cves):
         cve_run = paragraph.add_run(cve)

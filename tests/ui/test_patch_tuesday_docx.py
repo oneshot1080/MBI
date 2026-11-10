@@ -161,6 +161,8 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert line.text.startswith("Có 02 lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ")
     assert "CVE-2026-108398" in line.text and "CVE-2026-96951" in line.text
     assert all(_rgb(r) != RGB["alert"] for r in line.runs[:1])
+    # thụt lề trái 567 twips (28.35pt) như gốc
+    assert abs(line.paragraph_format.left_indent.pt - 28.35) < 0.2
     # CVE là plain run đỏ đậm, KHÔNG hyperlink ngoài bảng
     assert len(line._p.xpath(".//w:hyperlink")) == 0
     red_cve_runs = [r for r in line.runs if r.text.startswith("CVE-")]
