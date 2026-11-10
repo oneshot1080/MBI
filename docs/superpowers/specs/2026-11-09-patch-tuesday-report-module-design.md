@@ -48,3 +48,7 @@ Vòng nghiệm thu là **tái tạo chính báo cáo 04/2026** từ CVRF `2026-A
 - Không làm lại 2 module cũ; không đổi template vulnerability/malware.
 - Không scrape website báo chí; không thêm dependency runtime mới.
 - Không tích hợp realtime pipeline — module chạy theo yêu cầu (route) như 2 module hiện có.
+
+## Hồ sơ lịch sử/đề xuất
+
+Tài liệu này thuộc Hồ sơ lịch sử/đề xuất: kế hoạch và đặc tả của đợt phát triển module báo cáo Patch Tuesday (đã hoàn tất, mã hiện hành xem trong `ui/_lib/report_generator/`).

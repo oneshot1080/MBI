@@ -201,3 +201,7 @@ git commit -m "feat(report): MSRC CVRF client and patch tuesday report data"
 - **Type consistency:** `PatchTuesdayReportData`/`CveEvidence`/`draft_patch_tuesday`/`render_patch_tuesday_report` dùng thống nhất xuyên suốt các task.
 - **Review Focus:** mỗi dòng focus có test tương ứng trong Task sở hữu (1-4 → T1; 5 → T3/T6).
 - **Proportion:** plan đúng cỡ — script hẹp, quyết định dựng sẵn, không transcribe code.
+
+## Hồ sơ lịch sử/đề xuất
+
+Tài liệu này thuộc Hồ sơ lịch sử/đề xuất: kế hoạch và đặc tả của đợt phát triển module báo cáo Patch Tuesday (đã hoàn tất, mã hiện hành xem trong `ui/_lib/report_generator/`).
