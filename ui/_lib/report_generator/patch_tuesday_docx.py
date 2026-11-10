@@ -244,14 +244,14 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     for condition in dive.get("dieu_kien", []):
         _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_DIEU_KIEN)
 
-    _add_paragraph(doc, "Phiên bản bị ảnh hưởng", bold=True)
+    _add_paragraph(doc, "Phiên bản bị ảnh hưởng", style="List Paragraph", bold=True)
     for version in dive.get("phien_ban", []):
         _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
 
-    _add_paragraph(doc, "Khuyến cáo thực hiện:", bold=True)
+    _add_paragraph(doc, "Khuyến cáo thực hiện:", style="List Paragraph", bold=True)
     _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph", num_id=_NUMID_KHUYEN_CAO)
 
-    _add_paragraph(doc, "Thông tin tham khảo:", bold=True)
+    _add_paragraph(doc, "Thông tin tham khảo:", style="List Paragraph", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
     _add_hyperlink(doc, link, num_id=_NUMID_KHUYEN_CAO)
     _add_paragraph(doc, "", style="Normal")

@@ -207,6 +207,12 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     mo_ta = next(p for p in doc.paragraphs if p.text == "Mô tả về lỗ hổng")
     assert mo_ta.alignment is None  # gốc căn trái, không justify
 
+    # các label heading cùng cấp List Paragraph (khác "Phân tích lỗ hổng" không lệch lề)
+    for label in ("Phiên bản bị ảnh hưởng", "Khuyến cáo thực hiện:", "Thông tin tham khảo:"):
+        l_para = next(p for p in doc.paragraphs if p.text.strip() == label)
+        phan_tich = next(p for p in doc.paragraphs if p.text.strip() == "Phân tích lỗ hổng:")
+        assert l_para.style.name == phan_tich.style.name
+
     # 7b. nội dung bảng
     assert len(doc.tables) == 1
     table = doc.tables[0]
