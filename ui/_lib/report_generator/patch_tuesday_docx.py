@@ -1,8 +1,9 @@
 """Renderer .docx cho báo cáo Patch Tuesday Microsoft.
 
 Khuôn layout đo bằng `wordcraft-cli inspect` từ báo cáo gốc:
-- Title bold 14pt màu vàng BF9000, câu dẫn nhập xanh 00B0F0, dòng disclosed/
-  exploited đỏ EE0000, link MSRC màu 0563C1.
+- Chuẩn layout 04/2026: title bold 14pt màu vàng BF9000, câu dẫn nhập xanh
+  Office 4472C4, dòng cảnh báo và điểm CVSSv3 đỏ FF0000, link MSRC văn bản
+  thường, dòng đỏ "Danh sách tổng hợp ..." dẫn vào bảng cuối.
 - Khối tóm tắt và các heading bằng style `Normal`; khối mô tả lỗ hổng bằng
   style `List Paragraph` (definition kế thừa từ template gốc 04/2026).
 - Bảng 4 cột `Tag | CVE ID | CVE Title | Severity` cuối tài liệu.
@@ -20,9 +21,9 @@ from docx.shared import Pt, RGBColor
 from ui._lib.report_generator.patch_tuesday import PatchTuesdayReportData
 
 _COLOR_TITLE = RGBColor(0xBF, 0x90, 0x00)
-_COLOR_SUMMARY_INTRO = RGBColor(0x00, 0xB0, 0xF0)
-_COLOR_ALERT = RGBColor(0xEE, 0x00, 0x00)
-_COLOR_LINK = RGBColor(0x05, 0x63, 0xC1)
+_COLOR_SUMMARY_INTRO = RGBColor(0x44, 0x72, 0xC4)
+_COLOR_ALERT = RGBColor(0xFF, 0x00, 0x00)
+_COLOR_CVSS = RGBColor(0xFF, 0x00, 0x00)
 
 _TABLE_HEADER = ("Tag", "CVE ID", "CVE Title", "Severity")
 
@@ -64,9 +65,10 @@ def _alert_sentences(data: PatchTuesdayReportData) -> list[str]:
             + ", ".join(data.disclosed) + "."
         )
     if data.exploited:
+        # khuôn câu của bản gốc 04/2026
         sentences.append(
-            f"Có {len(data.exploited):02d} lỗ hổng đã bị khai thác trong thực tế bao gồm: "
-            + ", ".join(data.exploited) + "."
+            f"Có {len(data.exploited):02d} lỗ hổng được công bố đang được khai thác tích cực "
+            "ngoài thực tế là: " + ", ".join(data.exploited) + "."
         )
     return sentences
 
@@ -81,7 +83,7 @@ def _render_deep_dive(doc: Document, dive: dict) -> None:
 
     _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True)
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
-    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True)
+    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_CVSS)
     _add_paragraph(doc, khai_thac, style="List Paragraph")
     for paragraph in dive.get("nguyen_nhan", []):
         _add_paragraph(doc, str(paragraph), style="List Paragraph")
@@ -98,7 +100,7 @@ def _render_deep_dive(doc: Document, dive: dict) -> None:
 
     _add_paragraph(doc, "Thông tin tham khảo:", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
-    _add_paragraph(doc, link, style="List Paragraph", color=_COLOR_LINK)
+    _add_paragraph(doc, link, style="List Paragraph")
     _add_paragraph(doc, "", style="Normal")
 
 
@@ -128,14 +130,22 @@ def render_patch_tuesday_report(
     _add_paragraph(doc, "Tóm tắt cảnh báo", bold=True)
     _add_paragraph(doc, _summary_intro(data), color=_COLOR_SUMMARY_INTRO)
     for label, count in data.breakdown:
-        _add_paragraph(doc, f"{count} lỗ hổng {label}")
+        if count:
+            _add_paragraph(doc, f"{count} lỗ hổng {label}")
     for sentence in _alert_sentences(data):
-        _add_paragraph(doc, sentence, color=_COLOR_ALERT)
+        _add_paragraph(doc, sentence, color=_COLOR_ALERT, bold=True)
 
     _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True)
     for dive in deep_dives:
         _render_deep_dive(doc, dive)
 
+    _add_paragraph(
+        doc,
+        f"Danh sách tổng hợp {data.total_count} lỗ hổng của Microsoft và các lỗ hổng "
+        f"của bên thứ ba được công bố trong Patch Tuesday tháng {data.month_label}:",
+        bold=True,
+        color=_COLOR_ALERT,
+    )
     _render_table(doc, data)
 
     doc.save(str(out_path))

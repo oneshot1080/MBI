@@ -48,9 +48,9 @@ from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_rep
 
 RGB = {
     "title": (191, 144, 0),
-    "summary_intro": (0, 176, 240),
-    "alert": (238, 0, 0),
-    "link": (5, 99, 193),
+    "summary_intro": (68, 114, 196),   # chuẩn 04/2026: xanh Office 4472C4
+    "alert": (255, 0, 0),
+    "cvss": (255, 0, 0),
 }
 
 
@@ -135,11 +135,17 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert _rgb(intro.runs[0]) == RGB["summary_intro"]
     assert "2 lỗ hổng" in intro.text
 
-    # 4. dòng đỏ disclosed / exploited
+    # 4. dòng đỏ dẫn bảng tổng hợp (khuôn 04/2026)
+    assert any(p.text.startswith("Danh sách tổng hợp 2 lỗ hổng của Microsoft và các lỗ hổng")
+               for p in doc.paragraphs)
+
+    # 4b. dòng đỏ disclosed / exploited
     red = [p for p in doc.paragraphs if p.text.startswith("Có ")]
     assert len(red) == 2
     assert _rgb(red[0].runs[0]) == RGB["alert"] and red[0].text.startswith("Có 01 lỗ hổng được tiết lộ công khai")
-    assert any(p.text.startswith("Có 01 lỗ hổng đã bị khai thác") for p in red)
+    assert any(p.text.startswith("Có 01 lỗ hổng được công bố đang được khai thác tích cực") for p in red)
+    for p in red:
+        assert p.runs[0].bold  # câu đỏ của bản gốc luôn đậm
 
     # 5. khối deep-dive theo khuôn ListParagraph
     assert "CVE-2026-96951: Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in texts
@@ -151,10 +157,12 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert "Windows Server 2019" in texts  # phiên bản
     assert "Thực hiện bản vá Patch Tuesday tháng 10/2026" in " ".join(texts)
 
-    # 6. link MSRC màu riêng
+    # 6. link MSRC là văn bản thường (chuẩn 04/2026) + điểm CVSS đỏ đậm
     link_p = next(p for p in doc.paragraphs
-                  if p.text == "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951")
-    assert _rgb(link_p.runs[0]) == RGB["link"]
+                  if p.text.strip() == "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951")
+    assert link_p.runs[0].bold is not True
+    cvss_p = next(p for p in doc.paragraphs if p.text.startswith("Điểm CVSSv3:"))
+    assert _rgb(cvss_p.runs[0]) == RGB["cvss"] and cvss_p.runs[0].bold
 
     # 7. bảng cuối: 4 cột, header + rows
     assert len(doc.tables) == 1
