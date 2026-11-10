@@ -1,0 +1,364 @@
+[
+ {
+  "cveNumber": "CVE-2026-96951",
+  "cveTitle": "Windows Shell Security Feature Bypass Vulnerability",
+  "tag": "Windows Shell",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Security Feature Bypass",
+  "impactId": 100000007,
+  "exploited": "Yes",
+  "publiclyDisclosed": "No",
+  "baseScore": "8.8",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H/E:F/RL:O/RC:C",
+  "description": "<p>Improper neutralization of special elements used in a command ('command injection') in Windows Shell allows an unauthorized attacker to bypass a security feature over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What kind of security feature could be bypassed by successfully exploiting this vulnerability?</strong></p>\n<p>An attacker who successfully exploited the vulnerability could evade Mark of the Web (MOTW) defenses.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>How could an attacker exploit the vulnerability?</strong></p>\n<p>In an email or instant message attack scenario, the attacker could send the targeted user a specially crafted file that is designed to exploit the vulnerability.</p>\n<p>In any case an attacker would have no way to force a user to view attacker-controlled content. Instead, an attacker would have to convince a user to take action. For example, an attacker could entice a user to either click a link that directs the user to the attacker's site or send a malicious attachment.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-13T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-92707",
+  "cveTitle": "MessagePack-CSharp Denial of Service Vulnerability",
+  "tag": ".NET",
+  "severity": "Moderate",
+  "severityId": 100000002,
+  "impact": "Denial of Service",
+  "impactId": 100000001,
+  "exploited": "No",
+  "publiclyDisclosed": "Yes",
+  "baseScore": "5.3",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+  "description": "<p>Improperly controlled sequential memory allocation in .NET allows an unauthorized attacker to deny service over a network.</p>\n",
+  "articles": [],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-13T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "GitHub_M"
+ },
+ {
+  "cveNumber": "CVE-2026-108398",
+  "cveTitle": ".NET Framework Security Feature Bypass Vulnerability",
+  "tag": ".NET Framework",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Security Feature Bypass",
+  "impactId": 100000007,
+  "exploited": "No",
+  "publiclyDisclosed": "Yes",
+  "baseScore": "8.8",
+  "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Untrusted search path in .NET Framework allows an authorized attacker to bypass a security feature locally.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What kind of security feature could be bypassed by successfully exploiting this vulnerability?</strong></p>\n<p>An attacker who successfully exploits this vulnerability could bypass Windows Defender Application Control (WDAC) enforcement. This could lead to the ability to run unauthorized applications on target systems.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An authenticated attacker could place a specially crafted .NET assembly on an affected system and register it for loading by a protected process. Successful exploitation could bypass Windows Defender Application Control restrictions and allow the attacker to execute code within the protected process. User interaction is not required.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-13T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-118147",
+  "cveTitle": "Visual Studio Spoofing Vulnerability",
+  "tag": "Visual Studio",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Spoofing",
+  "impactId": 100000008,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "7.4",
+  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N/E:U/RL:O/RC:C",
+  "description": "<p>Improper certificate validation in Visual Studio allows an unauthorized attacker to perform spoofing over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, the attack complexity is high (AC:H). What does that mean for this vulnerability?</strong></p>\n<p>The attacker must inject themselves into the logical network path between the target and the resource requested by the victim to read or modify network communications. This is called a machine-in-the-middle (MITM) attack.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metrics, successful exploitation of this vulnerability could lead to major loss of confidentiality (C:H), and integrity (I:H), but could lead to no loss of availability (A:N). What does that mean for this vulnerability?</strong></p>\n<p>Exploiting this vulnerability allows an attacker to view highly sensitive resource information (C:H) and results in a total loss of protection for that data (I:H), but does not provide the capability to impact resource availability.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-30T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-62765",
+  "cveTitle": "Microsoft Edge (Chromium-based) Remote Code Execution Vulnerability",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Remote Code Execution",
+  "impactId": 100000005,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "7.5",
+  "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Access of resource using incompatible type ('type confusion') in Microsoft Edge (Chromium-based) allows an unauthorized attacker to execute code over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, the attack complexity is high (AC:H). What does that mean for this vulnerability?</strong></p>\n<p>Successful exploitation of this vulnerability requires an attacker to have a deep understanding of the system and the ability to manipulate its components to trigger a specific condition. Successful exploitation is not guaranteed and depends on a combination of factors that may include the environment, system configuration, and the presence of additional security measures.</p>\n",
+    "ordinal": 10001
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-27T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-96196",
+  "cveTitle": "Microsoft Edge (Chromium-based) Security Feature Bypass Vulnerability",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Security Feature Bypass",
+  "impactId": 100000007,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "8.8",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Incomplete list of disallowed inputs in Microsoft Edge (Chromium-based) allows an unauthorized attacker to bypass a security feature over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What kind of security feature could be bypassed by successfully exploiting this vulnerability?</strong></p>\n<p>Successful exploitation could bypass the path validation safeguards that check which files may be changed and require user approval for sensitive locations, allowing changes to protected files without the user’s knowledge or consent.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, user interaction is required (UI:R). What interaction would the user have to do?</strong></p>\n<p>The user must open or load attacker‑controlled content—such as importing a malicious WSDL or opening a file—so the application processes it and triggers the vulnerability.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-27T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-88077",
+  "cveTitle": "Microsoft Edge (Chromium-based) Elevation of Privilege Vulnerability",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Elevation of Privilege",
+  "impactId": 100000002,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "8.8",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Integer overflow or wraparound in Microsoft Edge (Chromium-based) allows an unauthorized attacker to elevate privileges over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What privileges could be gained by an attacker who successfully exploited this vulnerability?</strong></p>\n<p>An attacker who successfully exploited this vulnerability could gain SYSTEM privileges.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>How could an attacker exploit this vulnerability via the Network?</strong></p>\n<p>An attacker could host a specially crafted website designed to exploit the vulnerability through Microsoft Edge and then convince a user to view the website. However, in all cases an attacker would have no way to force a user to view the attacker-controlled content. Instead, an attacker would have to convince a user to take action, typically by an enticement in an email or instant message, or by getting the user to open an attachment sent through email.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-26T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-96187",
+  "cveTitle": "Microsoft Edge (Chromium-based) Information Disclosure Vulnerability",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Information Disclosure",
+  "impactId": 100000003,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "7.4",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N/E:U/RL:O/RC:C",
+  "description": "<p>Access of resource using incompatible type ('type confusion') in Microsoft Edge (Chromium-based) allows an unauthorized attacker to disclose information over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What type of information could be disclosed by this vulnerability?</strong></p>\n<p>An attacker who successfully exploited this vulnerability could potentially read portions of process memory.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, a successful exploitation could lead to a scope change (S:C). What does this mean for this vulnerability?</strong></p>\n<p>This vulnerability could lead to a browser sandbox escape.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, user interaction is required (UI:R). What interaction would the user have to do?</strong></p>\n<p>The user would have to click on a specially crafted URL to be compromised by the attacker, and navigate to a malicious site where malicious code would execute a series of specially crafted queries.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-26T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-109468",
+  "cveTitle": "ASP.NET Core Denial of Service Vulnerability",
+  "tag": "ASP.NET Core",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Denial of Service",
+  "impactId": 100000001,
+  "exploited": "No",
+  "publiclyDisclosed": "No",
+  "baseScore": "7.5",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Allocation of resources without limits or throttling in ASP.NET Core allows an unauthorized attacker to deny service over a network.</p>\n",
+  "articles": [],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-15T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ },
+ {
+  "cveNumber": "CVE-2026-118359",
+  "cveTitle": "Chromium: CVE-2026-118359 Memory corruption in V8",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": null,
+  "severityId": 0,
+  "impact": null,
+  "impactId": 0,
+  "exploited": null,
+  "publiclyDisclosed": null,
+  "baseScore": null,
+  "vectorString": null,
+  "description": "<p>This CVE was assigned by Chrome. Microsoft Edge (Chromium-based) ingests Chromium, which addresses this vulnerability. Please see <a href=\"https://chromereleases.googleblog.com/2026\">Google Chrome Releases</a> for more information.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>Why is this Chrome CVE included in the Security Update Guide?</strong></p>\n<p>The vulnerability assigned to this CVE is in Chromium Open Source Software (OSS) which is consumed by Microsoft Edge (Chromium-based). It is being documented in the Security Update Guide to announce that the latest version of Microsoft Edge (Chromium-based) is no longer vulnerable.</p>\n<p><strong>How can I see the version of the browser?</strong></p>\n<ol>\n<li>In your Microsoft Edge browser, click on the 3 dots (...) on the very right-hand side of the window</li>\n<li>Click on <strong>Help and Feedback</strong></li>\n<li>Click on <strong>About Microsoft Edge</strong></li>\n</ol>\n",
+    "ordinal": 100
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-31T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Chrome"
+ },
+ {
+  "cveNumber": "CVE-2026-118358",
+  "cveTitle": "Chromium: CVE-2026-118358 Memory corruption in WebAudio",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": null,
+  "severityId": 0,
+  "impact": null,
+  "impactId": 0,
+  "exploited": null,
+  "publiclyDisclosed": null,
+  "baseScore": null,
+  "vectorString": null,
+  "description": "<p>This CVE was assigned by Chrome. Microsoft Edge (Chromium-based) ingests Chromium, which addresses this vulnerability. Please see <a href=\"https://chromereleases.googleblog.com/2026\">Google Chrome Releases</a> for more information.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>Why is this Chrome CVE included in the Security Update Guide?</strong></p>\n<p>The vulnerability assigned to this CVE is in Chromium Open Source Software (OSS) which is consumed by Microsoft Edge (Chromium-based). It is being documented in the Security Update Guide to announce that the latest version of Microsoft Edge (Chromium-based) is no longer vulnerable.</p>\n<p><strong>How can I see the version of the browser?</strong></p>\n<ol>\n<li>In your Microsoft Edge browser, click on the 3 dots (...) on the very right-hand side of the window</li>\n<li>Click on <strong>Help and Feedback</strong></li>\n<li>Click on <strong>About Microsoft Edge</strong></li>\n</ol>\n",
+    "ordinal": 100
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-31T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Chrome"
+ },
+ {
+  "cveNumber": "CVE-2026-96196",
+  "cveTitle": "Microsoft Edge (Chromium-based) Security Feature Bypass Vulnerability",
+  "tag": "Microsoft Edge (Chromium-based)",
+  "severity": "Important",
+  "severityId": 100000001,
+  "impact": "Security Feature Bypass",
+  "impactId": 100000007,
+  "baseScore": "8.8",
+  "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+  "description": "<p>Incomplete list of disallowed inputs in Microsoft Edge (Chromium-based) allows an unauthorized attacker to bypass a security feature over a network.</p>\n",
+  "articles": [
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>What kind of security feature could be bypassed by successfully exploiting this vulnerability?</strong></p>\n<p>Successful exploitation could bypass the path validation safeguards that check which files may be changed and require user approval for sensitive locations, allowing changes to protected files without the user’s knowledge or consent.</p>\n",
+    "ordinal": 10000
+   },
+   {
+    "articleType": "FAQ",
+    "description": "<p><strong>According to the CVSS metric, user interaction is required (UI:R). What interaction would the user have to do?</strong></p>\n<p>The user must open or load attacker‑controlled content—such as importing a malicious WSDL or opening a file—so the application processes it and triggers the vulnerability.</p>\n",
+    "ordinal": 10000
+   }
+  ],
+  "customerActionRequired": true,
+  "customerActionRequiredId": 1,
+  "isMariner": false,
+  "releaseNumber": "2026-Oct",
+  "releaseDate": "2026-10-27T07:00:00-07:00",
+  "vulnType": "Security Vulnerability",
+  "issuingCna": "Microsoft"
+ }
+]
