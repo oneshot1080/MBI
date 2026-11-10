@@ -15,7 +15,7 @@ Khuôn riêng Patch Tuesday:
 - `title_vi`: dịch dạng "Lỗ hổng [loại lỗ hổng theo impact] trên [tên sản phẩm/khu vực kỹ thuật]" (ví dụ: "Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell", "Lỗ hổng từ chối dịch vụ trên MessagePack-CSharp").
 - `nguyen_nhan`: 1-2 đoạn văn liền mạch giải thích nguyên nhân gốc rễ theo Description; nếu có FAQ nêu cơ chế (MOTW, WDAC, path resolution...) thì đưa cơ chế đó vào phân tích.
 - `dieu_kien`: liệt kê các điều kiện khai thác theo FAQ (bước lừa nạn nhân, yêu cầu xác thực, đặc quyền tối thiểu...).
-- `phien_ban`: giữ nguyên danh sách phiên bản sản phẩm bị ảnh hưởng từ bằng chứng, không dịch, không rút gọn.
+- `phien_ban`: nhóm các phiên bản bị ảnh hưởng theo hệ điều hành/sản phẩm, mỗi dòng một nhóm, các phiên bản cách nhau bằng " | " — ví dụ: "Windows Server 2012 | 2012 R2 (bao gồm Server Core installation)", "Windows 10 Version 1607 | 21H2 | 22H2 | 1809". Không tách từng phiên bản thành từng dòng riêng.
 - `khuyen_cao`: dung khuôn "Thực hiện bản vá Patch Tuesday tháng {MONTH} hoặc bản vá trực tiếp cho lỗ hổng từ trang chủ Microsoft." với {MONTH} là "tháng MM/2026" cho trước trong đầu vào.
 - `link`: giữ nguyên link MSRC của bằng chứng, tuyệt đối không thay đổi.
 - `cvss`: trả về nguyên văn điểm baseScore từ bằng chứng (dạng chuỗi, ví dụ "8.8"); nếu bằng chứng không có, để null.
