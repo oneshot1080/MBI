@@ -169,7 +169,7 @@ _PATCH_TUESDAY_DIVE_SCHEMA = {
         "title_vi": {"type": "string"},
         "cvss": {"type": ["string", "null"]},
         "khai_thac_thanh_cong": {"type": "string"},
-        "nguyen_nhan": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "nguyen_nhan": {"type": "array", "items": {"type": "string"}},
         "dieu_kien": {"type": "array", "items": {"type": "string"}},
         "phien_ban": {"type": "array", "items": {"type": "string"}},
         "khuyen_cao": {"type": "string"},
