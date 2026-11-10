@@ -54,8 +54,11 @@ RGB = {
 }
 
 
-def _rgb(run) -> tuple:
-    return (run.font.color.rgb[0], run.font.color.rgb[1], run.font.color.rgb[2])
+def _rgb(run) -> tuple | None:
+    rgb = run.font.color.rgb
+    if rgb is None:
+        return None
+    return (rgb[0], rgb[1], rgb[2])
 
 
 def _report_data(total: int = 2) -> PatchTuesdayReportData:
@@ -130,14 +133,22 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
                   "Khuyến cáo thực hiện:", "Thông tin tham khảo:"):
         assert label in texts, f"thiếu {label}"
 
-    # 3. câu dẫn nhập xanh: NBSP sau số + đuôi dẫn nhập danh sách nhóm (khuôn gốc)
+    # 3. câu dẫn nhập: chỉ "TT.ATTT" xanh, Patch Tuesday đậm, số tổng đỏ đậm,
+    #    đuôi dẫn nhập danh sách nhóm, NBSP sau số, line 1.5 (không 1.15 nữa)
     intro = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT thông tin"))
-    assert _rgb(intro.runs[0]) == RGB["summary_intro"]
-    assert "2\u00a0lỗ hổng của Microsoft được liệt kê trong danh sách này." in intro.text
+    runs = intro.runs
+    assert runs[0].text == "TT.ATTT" and _rgb(runs[0]) == RGB["summary_intro"]
+    assert runs[2].text == "Patch Tuesday" and runs[2].bold
+    total_run = runs[4]
+    assert total_run.text == "2" and total_run.bold and _rgb(total_run) == RGB["alert"]
+    intro_line_ok = "2\u00a0lỗ hổng của Microsoft được liệt kê trong danh sách này." in intro.text
+    assert intro_line_ok
     assert intro.text.rstrip().endswith("Số lượng lỗ hổng của các nhóm như sau:")
+    assert intro.runs[-1].bold  # đuôi dẫn nhập đậm
+    assert intro.paragraph_format.line_spacing == 1.5
     # dòng đỏ trạng thái khai thác cho CVE nằm trong exploited
     status = next(p for p in doc.paragraphs if p.text.strip() == "Lỗ hổng đã được khai thác tích cực ngoài thực tế.")
-    assert _rgb(status.runs[0]) == RGB["cvss"]
+    assert _rgb(status.runs[0]) == (238, 0, 0)
 
     # 4. dòng đỏ dẫn bảng tổng hợp (khuôn 04/2026)
     assert any(p.text.startswith("Danh sách tổng hợp 2 lỗ hổng của Microsoft và các lỗ hổng")
@@ -146,10 +157,13 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     # 4b. dòng đỏ disclosed / exploited
     red = [p for p in doc.paragraphs if p.text.startswith("Có ")]
     assert len(red) == 2
-    assert _rgb(red[0].runs[0]) == RGB["alert"] and red[0].text.startswith("Có 01 lỗ hổng được tiết lộ công khai")
-    assert any(p.text.startswith("Có 01 lỗ hổng được công bố đang được khai thác tích cực") for p in red)
-    for p in red:
-        assert p.runs[0].bold  # câu đỏ của bản gốc luôn đậm
+    # chỉ CVE đỏ đậm; phần chữ đen
+    assert red[0].text.startswith("Có 01 lỗ hổng được tiết lộ công khai bao gồm: ")
+    assert all(_rgb(r) != RGB["alert"] for r in red[0].runs[:-2])
+    cve_run = red[0].runs[-2]
+    assert cve_run.text == "CVE-2026-108398" and _rgb(cve_run) == RGB["alert"] and cve_run.bold
+    exploited_line = next(p for p in red if p.text.startswith("Có 01 lỗ hổng được công bố đang được khai thác tích cực"))
+    assert _rgb(exploited_line.runs[-2]) == RGB["alert"]
 
     # 5. khối deep-dive theo khuôn ListParagraph
     assert "CVE-2026-96951: Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in texts
@@ -161,10 +175,13 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert "Windows Server 2019" in texts  # phiên bản
     assert "Thực hiện bản vá Patch Tuesday tháng 10/2026" in " ".join(texts)
 
-    # 6. link MSRC là văn bản thường (chuẩn 04/2026) + điểm CVSS đỏ đậm
+    # 6. link MSRC là hyperlink thật (w:hyperlink + external rel)
     link_p = next(p for p in doc.paragraphs
                   if p.text.strip() == "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951")
-    assert link_p.runs[0].bold is not True
+    assert link_p._p.xpath(".//w:hyperlink"), "link phải là w:hyperlink"
+    assert link_p._p.xpath(".//w:u")  # gạch chân
+    rels = [rel for rel in doc.part.rels.values() if rel.reltype.endswith("hyperlink")]
+    assert any("CVE-2026-96951" in str(rel.target_ref) for rel in rels)
     cvss_p = next(p for p in doc.paragraphs if p.text.startswith("Điểm CVSSv3:"))
     assert _rgb(cvss_p.runs[0]) == RGB["cvss"] and cvss_p.runs[0].bold
 
@@ -179,8 +196,8 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert _num_id(breakdown_p) == 1
     assert breakdown_p.paragraph_format.line_spacing == 1.15
     assert _num_id(dive_head) == 2
-    intro_p = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT"))
-    assert intro_p.paragraph_format.line_spacing == 1.15
+    intro_p = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT") and p.paragraph_format.line_spacing == 1.5)
+    assert intro_p is not None  # câu dẫn nhập là 1.5, toàn block tóm tắt khác 1.15
     mo_ta = next(p for p in doc.paragraphs if p.text == "Mô tả về lỗ hổng")
     assert mo_ta.alignment is None  # gốc căn trái, không justify
 

@@ -1,12 +1,16 @@
 """Renderer .docx cho báo cáo Patch Tuesday Microsoft.
 
-Khuôn layout đo bằng `wordcraft-cli inspect` từ báo cáo gốc:
-- Chuẩn layout 04/2026: title bold 14pt màu vàng BF9000, câu dẫn nhập xanh
-  Office 4472C4, dòng cảnh báo và điểm CVSSv3 đỏ FF0000, link MSRC văn bản
-  thường, dòng đỏ "Danh sách tổng hợp ..." dẫn vào bảng cuối.
-- Khối tóm tắt và các heading bằng style `Normal`; khối mô tả lỗ hổng bằng
-  style `List Paragraph` (definition kế thừa từ template gốc 04/2026).
-- Bảng 4 cột `Tag | CVE ID | CVE Title | Severity` cuối tài liệu.
+Khuôn layout đo bằng `wordcraft-cli inspect` từ báo cáo gốc 04/2026:
+- Title bold 14pt màu vàng BF9000; câu dẫn nhập: chỉ chữ "TT.ATTT" xanh
+  Office 4472C4, cụm "Patch Tuesday" đậm, tổng số lỗ hổng đậm màu đỏ FF0000,
+  dòng 1.5.
+- Block tóm tắt (breakdown + câu cảnh báo) dòng 1.15; câu cảnh báo chỉ bôi đỏ
+  mã CVE (phần chữ đen).
+- Deep-dive: bullet theo numbering kế thừa từ template (numId: 2 tên CVE,
+  3 CVSS/điều-kiện, 4 khai-thác + mục, 6 khuyến cáo, 5 link).
+- Link MSRC là hyperlink thật (ngoại tuyến + gạch chân).
+- Bảng 4 cột `Tag | CVE ID | CVE Title | Severity` cuối tài liệu, dẫn đầu bằng
+  dòng đỏ "Danh sách tổng hợp ...".
 """
 
 from __future__ import annotations
@@ -16,35 +20,34 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from ui._lib.report_generator.patch_tuesday import PatchTuesdayReportData
 
 _COLOR_TITLE = RGBColor(0xBF, 0x90, 0x00)
-_COLOR_SUMMARY_INTRO = RGBColor(0x44, 0x72, 0xC4)
+_COLOR_INTRO_TAG = RGBColor(0x44, 0x72, 0xC4)
 _COLOR_ALERT = RGBColor(0xFF, 0x00, 0x00)
-_COLOR_CVSS = RGBColor(0xFF, 0x00, 0x00)
+_COLOR_STATUS = RGBColor(0xEE, 0x00, 0x00)
+_COLOR_HYPERLINK = RGBColor(0x05, 0x63, 0xC1)
+
+_LINE_1_5 = 1.5
+_LINE_TIGHT = 1.15
+
+# numId trong numbering.xml của template gốc: mỗi vai trò một kiểu bullet
+_NUMID_BREAKDOWN = 1
+_NUMID_CVE_HEADER = 2
+_NUMID_CVSS = 3
+_NUMID_ITEMS = 4
+_NUMID_LINK = 5
+_NUMID_KHUYEN_CAO = 6
 
 _TABLE_HEADER = ("Tag", "CVE ID", "CVE Title", "Severity")
 
 
-_LINE_1_5 = 1.5
-_LINE_TIGHT = 1.15  # breakdown và câu cảnh báo của bản gốc dùng 1.15 (multiple)
-
-# numId trong numbering.xml của template gốc: mỗi vai trò một kiểu bullet
-_NUMID_BREAKDOWN = 1   # bullet ô vuông Wingdings
-_NUMID_CVE_HEADER = 2  # bullet gạch ngang
-_NUMID_CVSS = 3        # bullet tròn
-_NUMID_ITEMS = 4       # điều kiện + phiên bản items
-_NUMID_LINK = 5
-_NUMID_KHUYEN_CAO = 6
-
-
 def _set_numbering(paragraph: object, num_id: int, ilvl: int = 0) -> None:
     """Gắn numPr (bullet) theo numbering.xml kế thừa từ template gốc."""
-    from docx.oxml.ns import qn
-    from docx.oxml import OxmlElement
-
     p_pr = paragraph._p.get_or_add_pPr()
     num_pr = OxmlElement("w:numPr")
     ilvl_el = OxmlElement("w:ilvl")
@@ -82,28 +85,101 @@ def _add_paragraph(
     return paragraph
 
 
-def _summary_intro(data: PatchTuesdayReportData) -> str:
-    # bản gốc dùng NBSP ngay sau con số và kết câu bằng dẫn nhập danh sách nhóm
-    return (
-        "TT.ATTT thông tin về các bản vá lỗi – Patch Tuesday từ hãng Microsoft "
-        f"công bố tháng {data.month_label}, {data.total_count}\u00a0lỗ hổng của Microsoft "
-        "được liệt kê trong danh sách này. Số lượng lỗ hổng của các nhóm như sau: "
+def _add_runs_paragraph(
+    doc: Document,
+    parts: list[dict],
+    *,
+    style: str = "Normal",
+    line: float = _LINE_1_5,
+    justify: bool = True,
+    num_id: int | None = None,
+) -> object:
+    """Paragraph dựng từ nhiều run: mỗi part = {"text", "bold"?, "color"?}."""
+    paragraph = doc.add_paragraph(style=style)
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else None
+    paragraph.paragraph_format.line_spacing = line
+    for part in parts:
+        run = paragraph.add_run(part["text"])
+        run.bold = part.get("bold") or None
+        color = part.get("color")
+        if color is not None:
+            run.font.color.rgb = color
+    if num_id is not None:
+        _set_numbering(paragraph, num_id)
+    return paragraph
+
+
+def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: int | None = None) -> object:
+    """Link MSRC là hyperlink thật: quan hệ external + run gạch chân."""
+    paragraph = doc.add_paragraph(style="List Paragraph")
+    paragraph.paragraph_format.line_spacing = line
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+
+    part = doc.part
+    r_id = part.relate_to(
+        url,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        is_external=True,
     )
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), r_id)
+
+    run_el = OxmlElement("w:r")
+    r_pr = OxmlElement("w:rPr")
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), "0563C1")
+    underline = OxmlElement("w:u")
+    underline.set(qn("w:val"), "single")
+    r_pr.append(color)
+    r_pr.append(underline)
+    run_el.append(r_pr)
+    text_el = OxmlElement("w:t")
+    text_el.text = url
+    run_el.append(text_el)
+    hyperlink.append(run_el)
+    paragraph._p.append(hyperlink)
+
+    if num_id is not None:
+        _set_numbering(paragraph, num_id)
+    return paragraph
 
 
-def _alert_sentences(data: PatchTuesdayReportData) -> list[str]:
-    """Số lượng "05." — báo cáo gốc đếm đủ hai chữ số (01, 02, ...)."""
+def _summary_intro_parts(data: PatchTuesdayReportData) -> list[dict]:
+    """Câu dẫn nhập như bản gốc: TT.ATTT xanh, Patch Tuesday đậm, số tổng đỏ đậm."""
+    return [
+        {"text": "TT.ATTT", "color": _COLOR_INTRO_TAG},
+        {"text": " thông tin về các bản vá lỗi – "},
+        {"text": "Patch Tuesday", "bold": True},
+        {"text": " từ hãng Microsoft công bố tháng " + data.month_label + ", "},
+        {"text": str(data.total_count), "bold": True, "color": _COLOR_ALERT},
+        {"text": "\u00a0lỗ hổng của Microsoft được liệt kê trong danh sách này. "},
+        {"text": "Số lượng lỗ hổng của các nhóm như sau: ", "bold": True},
+    ]
+
+
+def _alert_paragraph(doc: Document, prefix: str, cves: list[str]) -> object:
+    """Câu cảnh báo: phần chữ đen, chỉ mã CVE đỏ đậm (template mới)."""
+    parts: list[dict] = [{"text": prefix}]
+    for index, cve in enumerate(cves):
+        parts.append({"text": cve, "bold": True, "color": _COLOR_ALERT})
+        if index < len(cves) - 1:
+            parts.append({"text": ", "})
+    parts.append({"text": "."})
+    return _add_runs_paragraph(doc, parts, line=_LINE_TIGHT)
+
+
+def _alert_sentences(data: PatchTuesdayReportData) -> list[tuple[str, list[str]]]:
     sentences = []
     if data.disclosed:
         sentences.append(
-            f"Có {len(data.disclosed):02d} lỗ hổng được tiết lộ công khai bao gồm: "
-            + ", ".join(data.disclosed) + "."
+            (f"Có {len(data.disclosed):02d} lỗ hổng được tiết lộ công khai bao gồm: ", data.disclosed)
         )
     if data.exploited:
-        # khuôn câu của bản gốc 04/2026
         sentences.append(
-            f"Có {len(data.exploited):02d} lỗ hổng được công bố đang được khai thác tích cực "
-            "ngoài thực tế là: " + ", ".join(data.exploited) + "."
+            (
+                f"Có {len(data.exploited):02d} lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ",
+                data.exploited,
+            )
         )
     return sentences
 
@@ -118,18 +194,18 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
 
     _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
-    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_CVSS, num_id=_NUMID_CVSS)
-    _add_paragraph(doc, khai_thac, style="List Paragraph")
-    if str(dive.get("cve_id")) in exploited:
+    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_ALERT, num_id=_NUMID_CVSS)
+    _add_paragraph(doc, khai_thac, style="List Paragraph", num_id=_NUMID_ITEMS)
+    if cve_id in exploited:
         _add_paragraph(
             doc,
             "Lỗ hổng đã được khai thác tích cực ngoài thực tế.",
             style="List Paragraph",
-            color=_COLOR_CVSS,
+            color=_COLOR_STATUS,
         )
     for paragraph in dive.get("nguyen_nhan", []):
-        _add_paragraph(doc, str(paragraph), style="List Paragraph")
-    _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph", num_id=_NUMID_CVSS)
+        _add_paragraph(doc, str(paragraph), style="List Paragraph", num_id=_NUMID_ITEMS)
+    _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph", bold=True, num_id=_NUMID_CVSS)
     for condition in dive.get("dieu_kien", []):
         _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_ITEMS)
 
@@ -142,7 +218,7 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
 
     _add_paragraph(doc, "Thông tin tham khảo:", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
-    _add_paragraph(doc, link, style="List Paragraph", num_id=_NUMID_LINK)
+    _add_hyperlink(doc, link, num_id=_NUMID_LINK)
     _add_paragraph(doc, "", style="Normal")
 
 
@@ -170,12 +246,12 @@ def render_patch_tuesday_report(
 
     _add_paragraph(doc, data.title, bold=True, color=_COLOR_TITLE, size_pt=14.0)
     _add_paragraph(doc, "Tóm tắt cảnh báo", bold=True)
-    _add_paragraph(doc, _summary_intro(data), color=_COLOR_SUMMARY_INTRO, line=_LINE_TIGHT)
+    _add_runs_paragraph(doc, _summary_intro_parts(data), line=_LINE_1_5)
     for label, count in data.breakdown:
         if count:
             _add_paragraph(doc, f"{count} lỗ hổng {label}", line=_LINE_TIGHT, num_id=_NUMID_BREAKDOWN)
-    for sentence in _alert_sentences(data):
-        _add_paragraph(doc, sentence, color=_COLOR_ALERT, bold=True, line=_LINE_TIGHT)
+    for prefix, cves in _alert_sentences(data):
+        _alert_paragraph(doc, prefix, cves)
 
     _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True, justify=False)
     for dive in deep_dives:
