@@ -111,7 +111,15 @@ def _add_runs_paragraph(
     return paragraph
 
 
-def _append_hyperlink(paragraph: object, text: str, url: str, *, color: str = "0563C1", bold: bool = False) -> object:
+def _append_hyperlink(
+    paragraph: object,
+    text: str,
+    url: str,
+    *,
+    color: str = "0563C1",
+    bold: bool = False,
+    use_hyperlink_style: bool = False,
+) -> object:
     """Gắn một hyperlink (external rel + underline) vào cuối paragraph."""
     part = paragraph.part
     r_id = part.relate_to(
@@ -121,9 +129,16 @@ def _append_hyperlink(paragraph: object, text: str, url: str, *, color: str = "0
     )
     hyperlink = OxmlElement("w:hyperlink")
     hyperlink.set(qn("r:id"), r_id)
+    if use_hyperlink_style:
+        hyperlink.set(qn("w:tgtFrame"), "_blank")
+        hyperlink.set(qn("w:history"), "1")
 
     run_el = OxmlElement("w:r")
     r_pr = OxmlElement("w:rPr")
+    if use_hyperlink_style:
+        r_style = OxmlElement("w:rStyle")
+        r_style.set(qn("w:val"), "Hyperlink")
+        r_pr.append(r_style)
     if bold:
         r_pr.append(OxmlElement("w:b"))
     color_el = OxmlElement("w:color")
@@ -176,7 +191,9 @@ def _alert_paragraph(doc: Document, prefix: str, cves: list[str]) -> object:
     paragraph.paragraph_format.line_spacing = _LINE_TIGHT
     paragraph.add_run(prefix)
     for index, cve in enumerate(cves):
-        _append_hyperlink(paragraph, cve, _msrc_url(cve), color="FF0000", bold=True)
+        cve_run = paragraph.add_run(cve)
+        cve_run.bold = True
+        cve_run.font.color.rgb = _COLOR_ALERT
         if index < len(cves) - 1:
             paragraph.add_run(", ")
     paragraph.add_run(".")
@@ -208,9 +225,9 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     if not khai_thac:
         khai_thac = "Khai thác lỗ hổng thành công: cần cập nhật hậu quả kỹ thuật."
 
-    header = _add_paragraph(doc, "", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
-    _append_hyperlink(header, cve_id, _msrc_url(cve_id), color="000000", bold=True)
-    header.add_run(f": {dive.get('title_vi', '')}").bold = True
+    _add_paragraph(
+        doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER
+    )
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
     _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_ALERT, num_id=_NUMID_CVSS)
     _add_paragraph(doc, khai_thac, style="List Paragraph", num_id=_NUMID_CVSS)
@@ -306,6 +323,12 @@ def _render_table(doc: Document, data: PatchTuesdayReportData) -> None:
         for index, value in enumerate(row):
             cell = table.rows[offset].cells[index]
             cell.text = str(value)
+            if index == 1 and str(value).startswith("CVE-"):
+                # cột CVE ID: hyperlink theo rStyle Hyperlink như bảng gốc
+                para = cell.paragraphs[0]
+                for run in list(para.runs):
+                    run._r.getparent().remove(run._r)
+                _append_hyperlink(para, str(value), _msrc_url(str(value)), use_hyperlink_style=True)
             _style_table_cell(cell, bold=False, width_twips=_TABLE_COL_WIDTHS[index], text=str(value))
 
 

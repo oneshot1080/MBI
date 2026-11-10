@@ -161,15 +161,14 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert line.text.startswith("Có 02 lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ")
     assert "CVE-2026-108398" in line.text and "CVE-2026-96951" in line.text
     assert all(_rgb(r) != RGB["alert"] for r in line.runs[:1])
-    # CVE là hyperlink đỏ đậm tới MSRC (nằm trong w:hyperlink, không trong runs)
-    links_in_alert = line._p.xpath(".//w:hyperlink")
-    assert len(links_in_alert) == 2
-    alert_xml = line._p.xml
-    assert alert_xml.count('w:color w:val="FF0000"') >= 2
-    assert 'w:val="single"' in alert_xml  # gạch chân
-    # header deep-dive cũng hyperlink CVE
-    cve_header = next(p for p in doc.paragraphs if "Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in p.text)
-    assert len(cve_header._p.xpath(".//w:hyperlink")) == 1
+    # CVE là plain run đỏ đậm, KHÔNG hyperlink ngoài bảng
+    assert len(line._p.xpath(".//w:hyperlink")) == 0
+    red_cve_runs = [r for r in line.runs if r.text.startswith("CVE-")]
+    assert len(red_cve_runs) == 2
+    assert all(_rgb(r) == RGB["alert"] and r.bold for r in red_cve_runs)
+    # header deep-dive KHÔNG hyperlink (hyperlink chỉ nằm trong bảng)
+    cve_header = next(p for p in doc.paragraphs if p.text.startswith("CVE-2026-96951:"))
+    assert len(cve_header._p.xpath(".//w:hyperlink")) == 0
 
     # 5. khối deep-dive theo khuôn ListParagraph
     assert "CVE-2026-96951: Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in texts
