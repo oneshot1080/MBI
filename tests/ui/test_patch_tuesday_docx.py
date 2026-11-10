@@ -154,16 +154,16 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     assert any(p.text.startswith("Danh sách tổng hợp 2 lỗ hổng của Microsoft và các lỗ hổng")
                for p in doc.paragraphs)
 
-    # 4b. dòng đỏ disclosed / exploited
+    # 4b. MỘT câu cảnh báo duy nhất (khuôn gốc), chỉ CVE đỏ đậm, chữ đen
     red = [p for p in doc.paragraphs if p.text.startswith("Có ")]
-    assert len(red) == 2
-    # chỉ CVE đỏ đậm; phần chữ đen
-    assert red[0].text.startswith("Có 01 lỗ hổng được tiết lộ công khai bao gồm: ")
-    assert all(_rgb(r) != RGB["alert"] for r in red[0].runs[:-2])
-    cve_run = red[0].runs[-2]
-    assert cve_run.text == "CVE-2026-108398" and _rgb(cve_run) == RGB["alert"] and cve_run.bold
-    exploited_line = next(p for p in red if p.text.startswith("Có 01 lỗ hổng được công bố đang được khai thác tích cực"))
-    assert _rgb(exploited_line.runs[-2]) == RGB["alert"]
+    assert len(red) == 1
+    line = red[0]
+    assert line.text.startswith("Có 02 lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ")
+    assert "CVE-2026-108398" in line.text and "CVE-2026-96951" in line.text
+    assert all(_rgb(r) != RGB["alert"] for r in line.runs[:1])
+    red_cve_runs = [r for r in line.runs if r.text.startswith("CVE-")]
+    assert len(red_cve_runs) == 2
+    assert all(_rgb(r) == RGB["alert"] and r.bold for r in red_cve_runs)
 
     # 5. khối deep-dive theo khuôn ListParagraph
     assert "CVE-2026-96951: Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in texts

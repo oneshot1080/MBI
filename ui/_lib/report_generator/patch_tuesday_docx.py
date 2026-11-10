@@ -171,19 +171,16 @@ def _alert_paragraph(doc: Document, prefix: str, cves: list[str]) -> object:
 
 
 def _alert_sentences(data: PatchTuesdayReportData) -> list[tuple[str, list[str]]]:
-    sentences = []
-    if data.disclosed:
-        sentences.append(
-            (f"Có {len(data.disclosed):02d} lỗ hổng được tiết lộ công khai bao gồm: ", data.disclosed)
+    """Khuôn gốc 04/2026: MỘT câu duy nhất cho toàn bộ zero-day của chu kỳ."""
+    zero_days = sorted(set(data.disclosed) | set(data.exploited))
+    if not zero_days:
+        return []
+    return [
+        (
+            f"Có {len(zero_days):02d} lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ",
+            zero_days,
         )
-    if data.exploited:
-        sentences.append(
-            (
-                f"Có {len(data.exploited):02d} lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: ",
-                data.exploited,
-            )
-        )
-    return sentences
+    ]
 
 
 def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
@@ -254,7 +251,7 @@ def render_patch_tuesday_report(
     _add_paragraph(doc, "Tóm tắt cảnh báo", bold=True)
     _add_runs_paragraph(doc, _summary_intro_parts(data), line=_LINE_1_5)
     for label, count in data.breakdown:
-        if count:
+        if count and label != "Các loại khác":
             _add_paragraph(doc, f"{count} lỗ hổng {label}", line=_LINE_TIGHT, num_id=_NUMID_BREAKDOWN)
     for prefix, cves in _alert_sentences(data):
         _alert_paragraph(doc, prefix, cves)
