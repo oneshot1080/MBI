@@ -111,13 +111,9 @@ def _add_runs_paragraph(
     return paragraph
 
 
-def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: int | None = None) -> object:
-    """Link MSRC là hyperlink thật: quan hệ external + run gạch chân."""
-    paragraph = doc.add_paragraph(style="List Paragraph")
-    paragraph.paragraph_format.line_spacing = line
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-    part = doc.part
+def _append_hyperlink(paragraph: object, text: str, url: str, *, color: str = "0563C1", bold: bool = False) -> object:
+    """Gắn một hyperlink (external rel + underline) vào cuối paragraph."""
+    part = paragraph.part
     r_id = part.relate_to(
         url,
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
@@ -128,19 +124,33 @@ def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: 
 
     run_el = OxmlElement("w:r")
     r_pr = OxmlElement("w:rPr")
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "0563C1")
+    if bold:
+        r_pr.append(OxmlElement("w:b"))
+    color_el = OxmlElement("w:color")
+    color_el.set(qn("w:val"), color)
+    r_pr.append(color_el)
     underline = OxmlElement("w:u")
     underline.set(qn("w:val"), "single")
-    r_pr.append(color)
     r_pr.append(underline)
     run_el.append(r_pr)
     text_el = OxmlElement("w:t")
-    text_el.text = url
+    text_el.text = text
     run_el.append(text_el)
     hyperlink.append(run_el)
     paragraph._p.append(hyperlink)
+    return hyperlink
 
+
+def _msrc_url(cve_id: str) -> str:
+    return f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}"
+
+
+def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: int | None = None) -> object:
+    """Link MSRC là hyperlink thật: quan hệ external + run gạch chân."""
+    paragraph = doc.add_paragraph(style="List Paragraph")
+    paragraph.paragraph_format.line_spacing = line
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    _append_hyperlink(paragraph, url, url)
     if num_id is not None:
         _set_numbering(paragraph, num_id)
     return paragraph
@@ -160,14 +170,17 @@ def _summary_intro_parts(data: PatchTuesdayReportData) -> list[dict]:
 
 
 def _alert_paragraph(doc: Document, prefix: str, cves: list[str]) -> object:
-    """Câu cảnh báo: phần chữ đen, chỉ mã CVE đỏ đậm (template mới)."""
-    parts: list[dict] = [{"text": prefix}]
+    """Câu cảnh báo: chữ đen, mã CVE là hyperlink đỏ đậm tới MSRC."""
+    paragraph = doc.add_paragraph(style="Normal")
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    paragraph.paragraph_format.line_spacing = _LINE_TIGHT
+    paragraph.add_run(prefix)
     for index, cve in enumerate(cves):
-        parts.append({"text": cve, "bold": True, "color": _COLOR_ALERT})
+        _append_hyperlink(paragraph, cve, _msrc_url(cve), color="FF0000", bold=True)
         if index < len(cves) - 1:
-            parts.append({"text": ", "})
-    parts.append({"text": "."})
-    return _add_runs_paragraph(doc, parts, line=_LINE_TIGHT)
+            paragraph.add_run(", ")
+    paragraph.add_run(".")
+    return paragraph
 
 
 def _alert_sentences(data: PatchTuesdayReportData) -> list[tuple[str, list[str]]]:
@@ -195,7 +208,9 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     if not khai_thac:
         khai_thac = "Khai thác lỗ hổng thành công: cần cập nhật hậu quả kỹ thuật."
 
-    _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
+    header = _add_paragraph(doc, "", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
+    _append_hyperlink(header, cve_id, _msrc_url(cve_id), color="000000", bold=True)
+    header.add_run(f": {dive.get('title_vi', '')}").bold = True
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
     _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_ALERT, num_id=_NUMID_CVSS)
     _add_paragraph(doc, khai_thac, style="List Paragraph", num_id=_NUMID_CVSS)
@@ -229,7 +244,7 @@ _TABLE_COL_WIDTHS = (2865, 856, 4149, 1140)  # twips, theo tblGrid bản gốc
 _TABLE_BORDER = "1D3652"  # viền navy của bảng gốc
 
 
-def _style_table_cell(cell: object, *, bold: bool, width_twips: int) -> None:
+def _style_table_cell(cell: object, *, bold: bool, width_twips: int, text: str = "") -> None:
     """Viền từng ô + nền + độ rộng cột theo bảng gốc (tcBorders single 1D3652)."""
     tc_pr = cell._tc.get_or_add_tcPr()
 
@@ -258,6 +273,11 @@ def _style_table_cell(cell: object, *, bold: bool, width_twips: int) -> None:
         for paragraph in cell.paragraphs:
             for run in paragraph.runs:
                 run.bold = True
+    if text.strip() == "Critical":
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                run.bold = True
+                run.font.color.rgb = _COLOR_STATUS
 
 
 def _render_table(doc: Document, data: PatchTuesdayReportData) -> None:
@@ -286,7 +306,7 @@ def _render_table(doc: Document, data: PatchTuesdayReportData) -> None:
         for index, value in enumerate(row):
             cell = table.rows[offset].cells[index]
             cell.text = str(value)
-            _style_table_cell(cell, bold=False, width_twips=_TABLE_COL_WIDTHS[index])
+            _style_table_cell(cell, bold=False, width_twips=_TABLE_COL_WIDTHS[index], text=str(value))
 
 
 def render_patch_tuesday_report(
