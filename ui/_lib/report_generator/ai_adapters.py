@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import json
 import logging
 import os
 import re
@@ -145,6 +146,59 @@ _MALWARE_DRAFT_SCHEMA = {
     },
 }
 
+_PATCH_TUESDAY_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
+Biên tập phần mô tả lỗ hổng cho báo cáo Patch Tuesday Microsoft từ dữ liệu bằng chứng MSRC.
+Trả về JSON {"deep_dives": [...]} cho toàn bộ CVE đầu vào, mỗi mục gồm cve_id, title_vi,
+cvss, khai_thac_thanh_cong, nguyen_nhan, dieu_kien, phien_ban, khuyen_cao, link."""
+
+_PATCH_TUESDAY_DIVE_SCHEMA = {
+    "type": "object",
+    "required": [
+        "cve_id",
+        "title_vi",
+        "cvss",
+        "khai_thac_thanh_cong",
+        "nguyen_nhan",
+        "dieu_kien",
+        "phien_ban",
+        "khuyen_cao",
+        "link",
+    ],
+    "properties": {
+        "cve_id": {"type": "string"},
+        "title_vi": {"type": "string"},
+        "cvss": {"type": ["string", "null"]},
+        "khai_thac_thanh_cong": {"type": "string"},
+        "nguyen_nhan": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "dieu_kien": {"type": "array", "items": {"type": "string"}},
+        "phien_ban": {"type": "array", "items": {"type": "string"}},
+        "khuyen_cao": {"type": "string"},
+        "link": {"type": "string"},
+    },
+}
+
+_PATCH_TUESDAY_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": ["deep_dives"],
+    "properties": {
+        "deep_dives": {
+            "type": "array",
+            "minItems": 1,
+            "items": _PATCH_TUESDAY_DIVE_SCHEMA,
+        }
+    },
+}
+
+_PATCH_TUESDAY_IMPACT_VI = {
+    "Elevation of Privilege": "leo thang đặc quyền",
+    "Remote Code Execution": "thực thi mã từ xa",
+    "Information Disclosure": "tiết lộ thông tin",
+    "Security Feature Bypass": "vượt qua biện pháp bảo mật",
+    "Denial of Service": "từ chối dịch vụ",
+    "Spoofing": "giả mạo",
+    "Tampering": "sửa đổi dữ liệu",
+}
+
 _LOGGER = logging.getLogger(__name__)
 
 _SUMMARY_PREFIX = "Khai thác lỗ hổng thành công"
@@ -277,6 +331,16 @@ class BaseDraftingAdapter(abc.ABC):
         profile_id: str = "mti",
     ) -> MalwareReportData:
         """Draft a structured malware report."""
+        ...
+
+    @abc.abstractmethod
+    async def draft_patch_tuesday(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Draft the deep-dive section of a patch tuesday report."""
         ...
 
 
@@ -437,6 +501,42 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             recommendations="Cách ly các máy trạm có dấu hiệu nhiễm mã độc và cập nhật chữ ký nhận diện cho hệ thống giám sát.",
             image_assignments={},
         )
+
+    async def draft_patch_tuesday(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Deterministic deep-dive drafting from MSRC evidence, no model call."""
+        dives: list[dict] = []
+        for evidence in evidences:
+            impact_vi = _PATCH_TUESDAY_IMPACT_VI.get(evidence.impact, "bảo mật")
+            dives.append(
+                {
+                    "cve_id": evidence.cve_id,
+                    "title_vi": f"Lỗ hổng {impact_vi} trên {evidence.title_en}",
+                    "cvss": evidence.cvss3,
+                    "khai_thac_thanh_cong": (
+                        "Khai thác lỗ hổng thành công, tin tặc có thể "
+                        f"{impact_vi} trên hệ thống nạn nhân."
+                    ),
+                    "nguyen_nhan": [
+                        "Cần cập nhật chi tiết phân tích kỹ thuật của lỗ hổng "
+                        "(dự phòng không có mô hình phân tích)."
+                    ],
+                    "dieu_kien": [
+                        "Hệ thống đang sử dụng phiên bản sản phẩm bị ảnh hưởng trong danh sách phiên bản."
+                    ],
+                    "phien_ban": list(evidence.affected_products),
+                    "khuyen_cao": (
+                        "Thực hiện bản vá Patch Tuesday hoặc bản vá trực tiếp "
+                        "cho lỗ hổng từ trang chủ Microsoft."
+                    ),
+                    "link": evidence.msrc_url,
+                }
+            )
+        return dives
 
 
 
@@ -603,6 +703,60 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             ),
             image_assignments={},
         )
+
+    async def draft_patch_tuesday(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Draft the patch tuesday deep-dive section for the selected CVEs."""
+        if not evidences:
+            return []
+        if not self.is_available():
+            _LOGGER.warning("%s is unavailable; using local patch tuesday fallback", self.adapter_name)
+            return await self._fallback.draft_patch_tuesday(evidences, profile_id=profile_id)
+
+        patch_prompt = load_prompt_file("patch_tuesday_report.md", _PATCH_TUESDAY_SYSTEM_PROMPT, profile_id=profile_id)
+        evidence_payload = [
+            {
+                "cve_id": ev.cve_id,
+                "title_en": ev.title_en,
+                "severity": ev.severity,
+                "impact": ev.impact,
+                "cvss3": ev.cvss3,
+                "description_html": ev.description_html,
+                "faq_html": ev.faq_html,
+                "affected_products": ev.affected_products,
+                "msrc_url": ev.msrc_url,
+            }
+            for ev in evidences
+        ]
+        prompt_input = (
+            f"{patch_prompt}\n\n"
+            f"DANH SÁCH CVE CẦN BIÊN TẬP (thứ tự bắt buộc):\n"
+            f"{json.dumps(evidence_payload, ensure_ascii=False)}"
+        )
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
+            return await self._fallback.draft_patch_tuesday(evidences, profile_id=profile_id)
+
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _PATCH_TUESDAY_DRAFT_SCHEMA):
+            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu patch tuesday không đúng schema")
+
+        dives = [dict(item) for item in parsed_json.get("deep_dives", [])]
+        expected_ids = [ev.cve_id for ev in evidences]
+        returned_ids = [str(d.get("cve_id") or "") for d in dives]
+        if sorted(returned_ids) != sorted(expected_ids):
+            raise RuntimeError(
+                f"{self.adapter_name} trả về danh sách CVE không khớp với danh sách được chọn: "
+                f"cần {expected_ids}, nhận được {returned_ids}"
+            )
+        order = {cve: index for index, cve in enumerate(expected_ids)}
+        dives.sort(key=lambda d: order[str(d.get("cve_id"))])
+        return dives
 
 
 class ApiDraftingAdapter(BaseAiDraftingAdapter):

@@ -206,3 +206,135 @@ def test_fetch_pages_via_nextlink_and_caches(tmp_path: Path) -> None:
 
     # return type là contract cho task sau
     assert isinstance(rows, list)
+
+
+# ---------------------------------------------------------------- Task 2: LLM adapter
+
+
+from unittest.mock import AsyncMock  # noqa: E402
+
+from ui._lib.report_generator.ai_adapters import ApiDraftingAdapter  # noqa: E402
+from ui._lib.report_generator.patch_tuesday import CveEvidence as E2  # noqa: E402
+
+
+def _ev(cve: str, impact: str = "Security Feature Bypass", title: str = "Windows Shell Security Feature Bypass Vulnerability") -> E2:
+    return E2(
+        cve_id=cve,
+        title_en=title,
+        description_html=f"<p>Command injection in {cve} allows an unauthorized attacker to bypass a security feature.</p>",
+        faq_html=["<p>An attacker who successfully exploited the vulnerability could evade Mark of the Web (MOTW) defenses.</p>"],
+        cvss3="8.8",
+        severity="Important",
+        impact=impact,
+        affected_products=["Windows Server 2022", "Windows 11"],
+        msrc_url=f"https://msrc.microsoft.com/update-guide/vulnerability/{cve}",
+    )
+
+
+def _payload(cve: str, title_vi: str = "Lỗ hổng nâng quyền trên Windows Shell") -> dict:
+    return {
+        "deep_dives": [
+            {
+                "cve_id": cve,
+                "title_vi": title_vi,
+                "cvss": "8.8",
+                "khai_thac_thanh_cong": "Khai thác lỗ hổng thành công, tin tặc có thể nâng quyền trên hệ thống nạn nhân.",
+                "nguyen_nhan": ["Lỗ hổng nằm trong Windows Shell do xử lý không đúng các phần tử đặc biệt."],
+                "dieu_kien": ["Tin tặc cần lừa nạn nhân thao tác với nội dung độc hại."],
+                "phien_ban": ["Windows Server 2022", "Windows 11"],
+                "khuyen_cao": "Thực hiện bản vá Patch Tuesday tháng 10/2026 hoặc bản vá trực tiếp cho lỗ hổng từ trang chủ Microsoft.",
+                "link": f"https://msrc.microsoft.com/update-guide/vulnerability/{cve}",
+            }
+        ]
+    }
+
+
+async def test_draft_patch_tuesday_builds_prompt_and_maps_deep_dives() -> None:
+    adapter = ApiDraftingAdapter()
+    evidence = _ev("CVE-2026-96951")
+    mock = AsyncMock(return_value=_payload("CVE-2026-96951"))
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=mock),
+    ):
+        result = await adapter.draft_patch_tuesday([evidence], profile_id="mti")
+
+    prompt = mock.call_args.args[0]
+    assert "CVE-2026-96951" in prompt
+    assert "Windows Shell Security Feature Bypass Vulnerability" in prompt
+    assert "Mark of the Web" in prompt  # FAQ là nguyên liệu câu khai thác
+    assert "Patch Tuesday" in prompt  # prompt file riêng của module
+
+    assert len(result) == 1
+    dive = result[0]
+    assert dive["cve_id"] == "CVE-2026-96951"
+    assert "leo thang đặc quyền" in dive["title_vi"]  # canonicalize "nâng quyền"
+    assert "leo thang đặc quyền" in dive["khai_thac_thanh_cong"]
+    assert dive["cvss"] == "8.8"
+    assert dive["phien_ban"] == ["Windows Server 2022", "Windows 11"]
+
+
+async def test_draft_patch_tuesday_keeps_evidence_order_for_multiple_cves() -> None:
+    adapter = ApiDraftingAdapter()
+    evidences = [_ev("CVE-2026-92707", impact="Denial of Service"), _ev("CVE-2026-96951")]
+    payload = {"deep_dives": [_payload("CVE-2026-92707")["deep_dives"][0], _payload("CVE-2026-96951")["deep_dives"][0]]}
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=payload)),
+    ):
+        result = await adapter.draft_patch_tuesday(evidences, profile_id="mti")
+
+    assert [d["cve_id"] for d in result] == ["CVE-2026-92707", "CVE-2026-96951"]
+    assert result[0]["dieu_kien"]
+
+
+async def test_draft_patch_tuesday_rejects_schema_violation() -> None:
+    adapter = ApiDraftingAdapter()
+    bad = _payload("CVE-2026-96951")
+    del bad["deep_dives"][0]["nguyen_nhan"]
+
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=bad)),
+    ):
+        with pytest.raises(RuntimeError, match="không đúng schema"):
+            await adapter.draft_patch_tuesday([_ev("CVE-2026-96951")])
+
+
+async def test_draft_patch_tuesday_rejects_cve_drift() -> None:
+    adapter = ApiDraftingAdapter()
+
+    # model trả về CVE không nằm trong danh sách chọn
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=_payload("CVE-2026-999999"))),
+    ):
+        with pytest.raises(RuntimeError, match="không khớp"):
+            await adapter.draft_patch_tuesday([_ev("CVE-2026-96951")])
+
+    # model bỏ quên một CVE được chọn
+    partial = {"deep_dives": [_payload("CVE-2026-92707")["deep_dives"][0]]}
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=partial)),
+    ):
+        with pytest.raises(RuntimeError, match="không khớp"):
+            await adapter.draft_patch_tuesday(
+                [_ev("CVE-2026-92707"), _ev("CVE-2026-96951")]
+            )
+
+
+async def test_draft_patch_tuesday_falls_back_when_unavailable() -> None:
+    adapter = ApiDraftingAdapter()
+
+    with patch.object(adapter, "is_available", return_value=False):
+        result = await adapter.draft_patch_tuesday([_ev("CVE-2026-96951")])
+
+    assert len(result) == 1
+    dive = result[0]
+    assert dive["cve_id"] == "CVE-2026-96951"
+    assert "vượt qua biện pháp bảo mật" in dive["title_vi"]  # mapping impact SFB của fallback
+    assert dive["link"] == "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951"
+    assert dive["khuyen_cao"].startswith("Thực hiện bản vá Patch Tuesday")
