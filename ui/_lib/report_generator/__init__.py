@@ -5,6 +5,12 @@ from ui._lib.report_generator.ai_adapters import (
     BaseDraftingAdapter,
     ReportDraftingPort,
 )
+from ui._lib.report_generator.patch_tuesday import (
+    CveEvidence,
+    PatchTuesdayError,
+    PatchTuesdayReportData,
+)
+from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.contracts import (
     CveItem,
     ExtractedImage,
@@ -17,6 +23,10 @@ from ui._lib.report_generator.contracts import (
 
 __all__ = [
     "BaseAiDraftingAdapter",
+    "CveEvidence",
+    "PatchTuesdayError",
+    "PatchTuesdayReportData",
+    "render_patch_tuesday_report",
     "BaseDraftingAdapter",
     "CveItem",
     "ExtractedImage",

@@ -36,3 +36,142 @@ def test_template_preserves_original_styles() -> None:
     # 2 style của báo cáo gốc phải còn nguyên (ListParagraph hiển thị với tên builtin "List Paragraph")
     assert "Normal" in style_names
     assert any(name in style_names for name in ("ListParagraph", "List Paragraph"))
+
+
+# ---------------------------------------------------------------- Task 4: renderer
+
+from ui._lib.report_generator.patch_tuesday import (  # noqa: E402
+    CveEvidence,
+    PatchTuesdayReportData,
+)
+from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report  # noqa: E402
+
+RGB = {
+    "title": (191, 144, 0),
+    "summary_intro": (0, 176, 240),
+    "alert": (238, 0, 0),
+    "link": (5, 99, 193),
+}
+
+
+def _rgb(run) -> tuple:
+    return (run.font.color.rgb[0], run.font.color.rgb[1], run.font.color.rgb[2])
+
+
+def _report_data(total: int = 2) -> PatchTuesdayReportData:
+    return PatchTuesdayReportData(
+        month_id="2026-Oct",
+        month_label="10/2026",
+        report_code="MTI-1410202601",
+        title="[MTI-1410202601] Thông tin về các bản vá lỗi Patch Tuesday Microsoft tháng 10/2026",
+        total_count=total,
+        breakdown=[("Leo thang đặc quyền", 1), ("Remote Code Execution", 1)],
+        disclosed=["CVE-2026-108398"],
+        exploited=["CVE-2026-96951"],
+        deep_dive_evidence=[
+            CveEvidence(
+                cve_id="CVE-2026-96951",
+                title_en="Windows Shell Security Feature Bypass Vulnerability",
+                description_html="<p>Command injection</p>",
+                faq_html=["<p>MOTW</p>"],
+                cvss3="8.8",
+                severity="Important",
+                impact="Security Feature Bypass",
+                affected_products=["Windows Server 2022"],
+                msrc_url="https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951",
+            )
+        ],
+        table_rows=[
+            ("Windows Shell", "CVE-2026-96951", "Windows Shell Security Feature Bypass Vulnerability", "Important"),
+            ("Microsoft Office", "CVE-2026-70161", ".NET Elevation of Privilege Vulnerability", "Important"),
+        ],
+    )
+
+
+def _deep_dives() -> list[dict]:
+    return [
+        {
+            "cve_id": "CVE-2026-96951",
+            "title_vi": "Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell",
+            "cvss": "8.8",
+            "khai_thac_thanh_cong": "Khai thác lỗ hổng thành công, tin tặc không cần xác thực có thể vượt qua cơ chế Mark of the Web trên hệ thống nạn nhân.",
+            "nguyen_nhan": ["Lỗ hổng nằm trong Windows Shell do xử lý không đúng các phần tử đặc biệt trong lệnh."],
+            "dieu_kien": ["Tin tặc cần lừa nạn nhân thao tác với nội dung độc hại."],
+            "phien_ban": ["Windows Server 2019", "Windows 11"],
+            "khuyen_cao": "Thực hiện bản vá Patch Tuesday tháng 10/2026 hoặc bản vá trực tiếp cho lỗ hổng từ trang chủ Microsoft.",
+            "link": "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951",
+        }
+    ]
+
+
+def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
+    out = render_patch_tuesday_report(
+        _report_data(), _deep_dives(), TEMPLATE, tmp_path / "bao_cao.docx"
+    )
+    assert isinstance(out, Path) and out.is_file()
+
+    from docx import Document
+
+    doc = Document(str(out))
+
+    # 1. title: bold 14pt vàng BF9000
+    first, *rest = doc.paragraphs
+    assert first.text == "[MTI-1410202601] Thông tin về các bản vá lỗi Patch Tuesday Microsoft tháng 10/2026"
+    title_run = first.runs[0]
+    assert title_run.bold
+    assert title_run.font.size.pt == 14.0
+    assert _rgb(title_run) == RGB["title"]
+
+    texts = [p.text for p in doc.paragraphs]
+    styles = [p.style.name for p in doc.paragraphs]
+
+    # 2. các heading bold
+    for label in ("Tóm tắt cảnh báo", "Mô tả về lỗ hổng", "Phiên bản bị ảnh hưởng",
+                  "Khuyến cáo thực hiện:", "Thông tin tham khảo:"):
+        assert label in texts, f"thiếu {label}"
+
+    # 3. câu dẫn nhập xanh
+    intro = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT thông tin"))
+    assert _rgb(intro.runs[0]) == RGB["summary_intro"]
+    assert "2 lỗ hổng" in intro.text
+
+    # 4. dòng đỏ disclosed / exploited
+    red = [p for p in doc.paragraphs if p.text.startswith("Có ")]
+    assert len(red) == 2
+    assert _rgb(red[0].runs[0]) == RGB["alert"] and red[0].text.startswith("Có 01 lỗ hổng được tiết lộ công khai")
+    assert any(p.text.startswith("Có 01 lỗ hổng đã bị khai thác") for p in red)
+
+    # 5. khối deep-dive theo khuôn ListParagraph
+    assert "CVE-2026-96951: Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell" in texts
+    dive_head = next(p for p in doc.paragraphs if p.text.startswith("CVE-2026-96951:"))
+    assert dive_head.runs[0].bold
+    assert "List Paragraph" in styles
+    assert "Điểm CVSSv3: 8.8" in texts and "Phân tích lỗ hổng:" in texts
+    assert "Lỗ hổng nằm trong Windows Shell do xử lý không đúng" in " ".join(texts)
+    assert "Windows Server 2019" in texts  # phiên bản
+    assert "Thực hiện bản vá Patch Tuesday tháng 10/2026" in " ".join(texts)
+
+    # 6. link MSRC màu riêng
+    link_p = next(p for p in doc.paragraphs
+                  if p.text == "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-96951")
+    assert _rgb(link_p.runs[0]) == RGB["link"]
+
+    # 7. bảng cuối: 4 cột, header + rows
+    assert len(doc.tables) == 1
+    table = doc.tables[0]
+    assert [c.text for c in table.rows[0].cells] == ["Tag", "CVE ID", "CVE Title", "Severity"]
+    assert len(table.rows) == 3
+    assert table.rows[1].cells[1].text == "CVE-2026-96951"
+    assert table.rows[2].cells[0].text == "Microsoft Office"
+
+
+def test_render_skips_alert_lines_when_empty(tmp_path: Path) -> None:
+    data = _report_data()
+    data.disclosed = []
+    data.exploited = []
+    out = render_patch_tuesday_report(data, _deep_dives(), TEMPLATE, tmp_path / "khong_doc.docx")
+
+    from docx import Document
+
+    doc = Document(str(out))
+    assert not [p for p in doc.paragraphs if p.text.startswith("Có ")]
