@@ -15,6 +15,7 @@ Khuôn layout đo bằng `wordcraft-cli inspect` từ báo cáo gốc 04/2026:
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -35,13 +36,14 @@ _COLOR_HYPERLINK = RGBColor(0x05, 0x63, 0xC1)
 _LINE_1_5 = 1.5
 _LINE_TIGHT = 1.15
 
-# numId trong numbering.xml của template gốc: mỗi vai trò một kiểu bullet
-_NUMID_BREAKDOWN = 1
-_NUMID_CVE_HEADER = 2
-_NUMID_CVSS = 3
-_NUMID_ITEMS = 4
-_NUMID_LINK = 5
-_NUMID_KHUYEN_CAO = 6
+# numId trong numbering.xml của template gốc: mỗi vai trò một độ thụt riêng
+# (numId -> left indent: 927, 720, 1440, 1440, 1083, 2160)
+_NUMID_BREAKDOWN = 1    # 927
+_NUMID_CVE_HEADER = 2   # 720
+_NUMID_CVSS = 3         # 1440 -- CVSS, câu khai thác + nguyên nhân, label điều kiện
+_NUMID_PHIEN_BAN = 4    # 1440 -- mục phiên bản bị ảnh hưởng
+_NUMID_KHUYEN_CAO = 5   # 1083 -- thân khuyến cáo + link MSRC
+_NUMID_DIEU_KIEN = 6    # 2160 -- mục điều kiện khai thác (thụt sâu nhất)
 
 _TABLE_HEADER = ("Tag", "CVE ID", "CVE Title", "Severity")
 
@@ -187,7 +189,11 @@ def _alert_sentences(data: PatchTuesdayReportData) -> list[tuple[str, list[str]]
 def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     cve_id = str(dive.get("cve_id") or "")
     khai_thac = str(dive.get("khai_thac_thanh_cong") or "").strip()
-    if khai_thac and not khai_thac.lower().startswith("khai thác"):
+    m = re.match(r"^(khai thác lỗ hổng thành công)\s*[,，:]\s*(.+)$", khai_thac, re.IGNORECASE)
+    if m:
+        rest = m.group(2)
+        khai_thac = f"Khai thác lỗ hổng thành công: {rest[0].upper()}{rest[1:]}"
+    elif khai_thac and not khai_thac.lower().startswith("khai thác"):
         khai_thac = f"Khai thác lỗ hổng thành công: {khai_thac}"
     if not khai_thac:
         khai_thac = "Khai thác lỗ hổng thành công: cần cập nhật hậu quả kỹ thuật."
@@ -195,7 +201,7 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
     _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_ALERT, num_id=_NUMID_CVSS)
-    _add_paragraph(doc, khai_thac, style="List Paragraph", num_id=_NUMID_ITEMS)
+    _add_paragraph(doc, khai_thac, style="List Paragraph", num_id=_NUMID_CVSS)
     if cve_id in exploited:
         _add_paragraph(
             doc,
@@ -204,21 +210,21 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
             color=_COLOR_STATUS,
         )
     for paragraph in dive.get("nguyen_nhan", []):
-        _add_paragraph(doc, str(paragraph), style="List Paragraph", num_id=_NUMID_ITEMS)
+        _add_paragraph(doc, str(paragraph), style="List Paragraph", num_id=_NUMID_CVSS)
     _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph", bold=True, num_id=_NUMID_CVSS)
     for condition in dive.get("dieu_kien", []):
-        _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_ITEMS)
+        _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_DIEU_KIEN)
 
     _add_paragraph(doc, "Phiên bản bị ảnh hưởng", bold=True)
     for version in dive.get("phien_ban", []):
-        _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_ITEMS)
+        _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
 
     _add_paragraph(doc, "Khuyến cáo thực hiện:", bold=True)
     _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph", num_id=_NUMID_KHUYEN_CAO)
 
     _add_paragraph(doc, "Thông tin tham khảo:", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
-    _add_hyperlink(doc, link, num_id=_NUMID_LINK)
+    _add_hyperlink(doc, link, num_id=_NUMID_KHUYEN_CAO)
     _add_paragraph(doc, "", style="Normal")
 
 

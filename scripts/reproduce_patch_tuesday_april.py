@@ -266,8 +266,15 @@ def main() -> int:
     )
     print(f"      cohort: {report.total_count} | disclosed: {report.disclosed} | exploited: {report.exploited}")
 
-    print("[4/7] LLM biên tập deep-dive ...")
-    deep_dives = asyncio.run(_draft_deep_dives(report.deep_dive_evidence))
+    dives_cache = OUT_DIR / "deep_dives.json"
+    import os
+    if dives_cache.is_file() and os.environ.get("REPRO_REUSE_DIVES") == "1":
+        deep_dives = json.loads(dives_cache.read_text(encoding="utf-8"))
+        print("[4/7] tái dùng deep_dives.json (REPRO_REUSE_DIVES=1)")
+    else:
+        print("[4/7] LLM biên tập deep-dive ...")
+        deep_dives = asyncio.run(_draft_deep_dives(report.deep_dive_evidence))
+        dives_cache.write_text(json.dumps(deep_dives, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"      {len(deep_dives)} deep-dive")
 
     print("[5/7] render docx tái tạo ...")
