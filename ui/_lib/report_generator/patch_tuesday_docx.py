@@ -265,7 +265,7 @@ def render_patch_tuesday_report(
         f"Danh sách tổng hợp {data.total_count} lỗ hổng của Microsoft và các lỗ hổng "
         f"của bên thứ ba được công bố trong Patch Tuesday tháng {data.month_label}:",
         bold=True,
-        color=_COLOR_ALERT,
+        color=_COLOR_STATUS,  # gốc dùng EE0000 cho dòng dẫn bảng
     )
     _render_table(doc, data)
 
