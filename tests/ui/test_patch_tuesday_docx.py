@@ -130,10 +130,14 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
                   "Khuyến cáo thực hiện:", "Thông tin tham khảo:"):
         assert label in texts, f"thiếu {label}"
 
-    # 3. câu dẫn nhập xanh
+    # 3. câu dẫn nhập xanh: NBSP sau số + đuôi dẫn nhập danh sách nhóm (khuôn gốc)
     intro = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT thông tin"))
     assert _rgb(intro.runs[0]) == RGB["summary_intro"]
-    assert "2 lỗ hổng" in intro.text
+    assert "2\u00a0lỗ hổng của Microsoft được liệt kê trong danh sách này." in intro.text
+    assert intro.text.rstrip().endswith("Số lượng lỗ hổng của các nhóm như sau:")
+    # dòng đỏ trạng thái khai thác cho CVE nằm trong exploited
+    status = next(p for p in doc.paragraphs if p.text.strip() == "Lỗ hổng đã được khai thác tích cực ngoài thực tế.")
+    assert _rgb(status.runs[0]) == RGB["cvss"]
 
     # 4. dòng đỏ dẫn bảng tổng hợp (khuôn 04/2026)
     assert any(p.text.startswith("Danh sách tổng hợp 2 lỗ hổng của Microsoft và các lỗ hổng")

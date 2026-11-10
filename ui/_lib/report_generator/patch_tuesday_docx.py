@@ -83,10 +83,11 @@ def _add_paragraph(
 
 
 def _summary_intro(data: PatchTuesdayReportData) -> str:
+    # bản gốc dùng NBSP ngay sau con số và kết câu bằng dẫn nhập danh sách nhóm
     return (
         "TT.ATTT thông tin về các bản vá lỗi – Patch Tuesday từ hãng Microsoft "
-        f"công bố tháng {data.month_label}, {data.total_count} lỗ hổng của Microsoft "
-        "được liệt kê trong danh sách các bản vá đợt này."
+        f"công bố tháng {data.month_label}, {data.total_count}\u00a0lỗ hổng của Microsoft "
+        "được liệt kê trong danh sách này. Số lượng lỗ hổng của các nhóm như sau: "
     )
 
 
@@ -107,7 +108,7 @@ def _alert_sentences(data: PatchTuesdayReportData) -> list[str]:
     return sentences
 
 
-def _render_deep_dive(doc: Document, dive: dict) -> None:
+def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     cve_id = str(dive.get("cve_id") or "")
     khai_thac = str(dive.get("khai_thac_thanh_cong") or "").strip()
     if khai_thac and not khai_thac.lower().startswith("khai thác"):
@@ -119,6 +120,13 @@ def _render_deep_dive(doc: Document, dive: dict) -> None:
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
     _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_CVSS, num_id=_NUMID_CVSS)
     _add_paragraph(doc, khai_thac, style="List Paragraph")
+    if str(dive.get("cve_id")) in exploited:
+        _add_paragraph(
+            doc,
+            "Lỗ hổng đã được khai thác tích cực ngoài thực tế.",
+            style="List Paragraph",
+            color=_COLOR_CVSS,
+        )
     for paragraph in dive.get("nguyen_nhan", []):
         _add_paragraph(doc, str(paragraph), style="List Paragraph")
     _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph", num_id=_NUMID_CVSS)
@@ -171,7 +179,7 @@ def render_patch_tuesday_report(
 
     _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True, justify=False)
     for dive in deep_dives:
-        _render_deep_dive(doc, dive)
+        _render_deep_dive(doc, dive, exploited=data.exploited)
 
     _add_paragraph(
         doc,
