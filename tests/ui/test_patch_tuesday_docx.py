@@ -164,6 +164,22 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     cvss_p = next(p for p in doc.paragraphs if p.text.startswith("Điểm CVSSv3:"))
     assert _rgb(cvss_p.runs[0]) == RGB["cvss"] and cvss_p.runs[0].bold
 
+    # 6b. numbering bullet + khoảng cách dòng theo khuôn gốc
+    def _num_id(paragraph) -> int | None:
+        import re as _re
+
+        m = _re.search(r'<w:numId w:val="(\d+)"', paragraph._p.xml)
+        return int(m.group(1)) if m else None
+
+    breakdown_p = next(p for p in doc.paragraphs if p.text.startswith("1 lỗ hổng"))
+    assert _num_id(breakdown_p) == 1
+    assert breakdown_p.paragraph_format.line_spacing == 1.15
+    assert _num_id(dive_head) == 2
+    intro_p = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT"))
+    assert intro_p.paragraph_format.line_spacing == 1.15
+    mo_ta = next(p for p in doc.paragraphs if p.text == "Mô tả về lỗ hổng")
+    assert mo_ta.alignment is None  # gốc căn trái, không justify
+
     # 7. bảng cuối: 4 cột, header + rows
     assert len(doc.tables) == 1
     table = doc.tables[0]

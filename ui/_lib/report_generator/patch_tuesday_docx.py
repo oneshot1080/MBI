@@ -28,6 +28,34 @@ _COLOR_CVSS = RGBColor(0xFF, 0x00, 0x00)
 _TABLE_HEADER = ("Tag", "CVE ID", "CVE Title", "Severity")
 
 
+_LINE_1_5 = 1.5
+_LINE_TIGHT = 1.15  # breakdown và câu cảnh báo của bản gốc dùng 1.15 (multiple)
+
+# numId trong numbering.xml của template gốc: mỗi vai trò một kiểu bullet
+_NUMID_BREAKDOWN = 1   # bullet ô vuông Wingdings
+_NUMID_CVE_HEADER = 2  # bullet gạch ngang
+_NUMID_CVSS = 3        # bullet tròn
+_NUMID_ITEMS = 4       # điều kiện + phiên bản items
+_NUMID_LINK = 5
+_NUMID_KHUYEN_CAO = 6
+
+
+def _set_numbering(paragraph: object, num_id: int, ilvl: int = 0) -> None:
+    """Gắn numPr (bullet) theo numbering.xml kế thừa từ template gốc."""
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
+
+    p_pr = paragraph._p.get_or_add_pPr()
+    num_pr = OxmlElement("w:numPr")
+    ilvl_el = OxmlElement("w:ilvl")
+    ilvl_el.set(qn("w:val"), str(ilvl))
+    num_id_el = OxmlElement("w:numId")
+    num_id_el.set(qn("w:val"), str(num_id))
+    num_pr.append(ilvl_el)
+    num_pr.append(num_id_el)
+    p_pr.append(num_pr)
+
+
 def _add_paragraph(
     doc: Document,
     text: str,
@@ -36,15 +64,21 @@ def _add_paragraph(
     bold: bool = False,
     color: RGBColor | None = None,
     size_pt: float | None = None,
+    line: float = _LINE_1_5,
+    justify: bool = True,
+    num_id: int | None = None,
 ) -> object:
     paragraph = doc.add_paragraph(text, style=style)
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else None
+    paragraph.paragraph_format.line_spacing = line
     for run in paragraph.runs:
         run.bold = bold or None
         if color is not None:
             run.font.color.rgb = color
         if size_pt is not None:
             run.font.size = Pt(size_pt)
+    if num_id is not None:
+        _set_numbering(paragraph, num_id)
     return paragraph
 
 
@@ -81,26 +115,26 @@ def _render_deep_dive(doc: Document, dive: dict) -> None:
     if not khai_thac:
         khai_thac = "Khai thác lỗ hổng thành công: cần cập nhật hậu quả kỹ thuật."
 
-    _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True)
+    _add_paragraph(doc, f"{cve_id}: {dive.get('title_vi', '')}", style="List Paragraph", bold=True, num_id=_NUMID_CVE_HEADER)
     _add_paragraph(doc, "Phân tích lỗ hổng:", style="List Paragraph", bold=True)
-    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_CVSS)
+    _add_paragraph(doc, f"Điểm CVSSv3: {dive.get('cvss') or 'chưa rõ'}", style="List Paragraph", bold=True, color=_COLOR_CVSS, num_id=_NUMID_CVSS)
     _add_paragraph(doc, khai_thac, style="List Paragraph")
     for paragraph in dive.get("nguyen_nhan", []):
         _add_paragraph(doc, str(paragraph), style="List Paragraph")
-    _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph")
+    _add_paragraph(doc, "Điều kiện khai thác:", style="List Paragraph", num_id=_NUMID_CVSS)
     for condition in dive.get("dieu_kien", []):
-        _add_paragraph(doc, str(condition), style="List Paragraph")
+        _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_ITEMS)
 
     _add_paragraph(doc, "Phiên bản bị ảnh hưởng", bold=True)
     for version in dive.get("phien_ban", []):
-        _add_paragraph(doc, str(version), style="List Paragraph")
+        _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_ITEMS)
 
     _add_paragraph(doc, "Khuyến cáo thực hiện:", bold=True)
-    _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph")
+    _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph", num_id=_NUMID_KHUYEN_CAO)
 
     _add_paragraph(doc, "Thông tin tham khảo:", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
-    _add_paragraph(doc, link, style="List Paragraph")
+    _add_paragraph(doc, link, style="List Paragraph", num_id=_NUMID_LINK)
     _add_paragraph(doc, "", style="Normal")
 
 
@@ -128,14 +162,14 @@ def render_patch_tuesday_report(
 
     _add_paragraph(doc, data.title, bold=True, color=_COLOR_TITLE, size_pt=14.0)
     _add_paragraph(doc, "Tóm tắt cảnh báo", bold=True)
-    _add_paragraph(doc, _summary_intro(data), color=_COLOR_SUMMARY_INTRO)
+    _add_paragraph(doc, _summary_intro(data), color=_COLOR_SUMMARY_INTRO, line=_LINE_TIGHT)
     for label, count in data.breakdown:
         if count:
-            _add_paragraph(doc, f"{count} lỗ hổng {label}")
+            _add_paragraph(doc, f"{count} lỗ hổng {label}", line=_LINE_TIGHT, num_id=_NUMID_BREAKDOWN)
     for sentence in _alert_sentences(data):
-        _add_paragraph(doc, sentence, color=_COLOR_ALERT, bold=True)
+        _add_paragraph(doc, sentence, color=_COLOR_ALERT, bold=True, line=_LINE_TIGHT)
 
-    _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True)
+    _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True, justify=False)
     for dive in deep_dives:
         _render_deep_dive(doc, dive)
 
