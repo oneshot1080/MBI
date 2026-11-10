@@ -18,11 +18,12 @@ import subprocess
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ORIGINAL = PROJECT_ROOT / "examples" / "MTI_1504202601_Thông_tin_về_các_bản_vá_lỗi_Patch_Tuesday_Microsoft.docx"
-OUT_DIR = PROJECT_ROOT / "data" / "mti" / "reports" / "patch-tuesday" / "2026-Apr"
-SUG_CACHE = PROJECT_ROOT / "data" / "mti" / "sug-cache"
 TEMPLATE = PROJECT_ROOT / "templates" / "reports" / "patch_tuesday_template.docx"
+SUG_CACHE = PROJECT_ROOT / "data" / "mti" / "sug-cache"
+_DEFAULT_ORIGINAL = "MTI_1504202601_Thông_tin_về_các_bản_vá_lỗi_Patch_Tuesday_Microsoft.docx"
+ORIGINAL = PROJECT_ROOT / "examples" / _DEFAULT_ORIGINAL
 MONTH_ID = "2026-Apr"
+OUT_DIR = PROJECT_ROOT / "data" / "mti" / "reports" / "patch-tuesday" / MONTH_ID
 
 _RED = (255, 0, 0)
 _RED_ALTERNATE = (238, 0, 0)
@@ -208,15 +209,25 @@ async def _draft_deep_dives(evidence, profile_id: str = "mti") -> list[dict]:
     return await adapter.draft_patch_tuesday(evidence, profile_id=profile_id)
 
 
-def _render_side_by_side(original_pdf_pages: int, reproduced_pages: int, work_dir: Path) -> int:
+def _configure(month_id: str, original_name: str) -> None:
+    """Tham số hoá cho nhiều tháng (mặc định April)."""
+    global MONTH_ID, ORIGINAL, OUT_DIR
+    MONTH_ID = month_id
+    ORIGINAL = PROJECT_ROOT / "examples" / original_name
+    OUT_DIR = PROJECT_ROOT / "data" / "mti" / "reports" / "patch-tuesday" / month_id
+    return
+
+
+def _render_side_by_side(original_pdf_pages: int, reproduced_pages: int, work_dir: Path, reproduced_docx: str | None = None) -> int:
     from PIL import Image
 
+    docx_name = reproduced_docx or "MTI_1504202601_reproduced.docx"
     pages = min(original_pdf_pages, reproduced_pages)
     for page in range(1, pages + 1):
         o_png = work_dir / f"orig_{page:03d}.png"
         r_png = work_dir / f"repr_{page:03d}.png"
         _wordcraft("render", str(ORIGINAL), str(o_png), "--page", str(page))
-        _wordcraft("render", str(work_dir / "MTI_1504202601_reproduced.docx"), str(r_png), "--page", str(page))
+        _wordcraft("render", str(work_dir / docx_name), str(r_png), "--page", str(page))
         left, right = Image.open(o_png), Image.open(r_png)
         height = max(left.height, right.height)
         combined = Image.new("RGB", (left.width + right.width, height), "white")
@@ -234,6 +245,9 @@ def main() -> int:
 
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
+
+    if len(sys.argv) > 1:
+        _configure(month_id=sys.argv[1], original_name=sys.argv[2] if len(sys.argv) > 2 else _DEFAULT_ORIGINAL)
 
     from ui._lib.report_generator.patch_tuesday import build_report_data, fetch_sug_vulnerabilities
     from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
@@ -279,7 +293,7 @@ def main() -> int:
 
     print("[5/7] render docx tái tạo ...")
     out_docx = render_patch_tuesday_report(
-        report, deep_dives, TEMPLATE, OUT_DIR / "MTI_1504202601_reproduced.docx"
+        report, deep_dives, TEMPLATE, OUT_DIR / f"{blueprint['report_code']}_reproduced.docx"
     )
 
     print("[6/7] so sánh máy ...")
@@ -292,7 +306,8 @@ def main() -> int:
         print(f"      DIFF {diff['check']}: {diff['note']}")
 
     print("[7/7] render side-by-side PNG ...")
-    pages = _render_side_by_side(original_inspect.get("pages", 1), reproduced_inspect.get("pages", 1), OUT_DIR)
+    pages = _render_side_by_side(original_inspect.get("pages", 1), reproduced_inspect.get("pages", 1), OUT_DIR,
+                                  reproduced_docx=f"{blueprint['report_code']}_reproduced.docx")
     print(f"      {pages} trang")
 
     print(f"\nHoàn tất: {OUT_DIR}")

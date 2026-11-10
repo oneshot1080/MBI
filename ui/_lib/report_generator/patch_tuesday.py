@@ -47,7 +47,7 @@ _IMPACT_TO_VIETNAMESE = {
     "Denial of Service": "Denial of Service",
     "Spoofing": "Spoofing",
 }
-_OTHER_IMPACT_LABEL = "Các loại khác"
+_OTHER_IMPACT_LABEL = "các loại khác"
 
 
 class PatchTuesdayError(ValueError):

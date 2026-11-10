@@ -352,7 +352,7 @@ def render_patch_tuesday_report(
     _add_paragraph(doc, "Tóm tắt cảnh báo", bold=True)
     _add_runs_paragraph(doc, _summary_intro_parts(data), line=_LINE_1_5)
     for label, count in data.breakdown:
-        if count and label != "Các loại khác":
+        if count:
             _add_paragraph(
                 doc,
                 f"{count} lỗ hổng {label}",

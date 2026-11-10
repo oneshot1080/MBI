@@ -56,7 +56,7 @@ def test_summary_counts_and_breakdown_order() -> None:
         ("Security Feature Bypass", 4),
         ("Denial of Service", 2),
         ("Spoofing", 1),
-        ("Các loại khác", 0),
+        ("các loại khác", 0),
     ]
     assert sum(count for _, count in data.breakdown) == data.total_count
 
