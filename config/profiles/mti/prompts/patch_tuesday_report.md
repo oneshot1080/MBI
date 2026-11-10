@@ -13,8 +13,8 @@ Quy tắc biên tập (giữ nguyên như báo cáo Lỗ hổng chuẩn của TT
 
 Khuôn riêng Patch Tuesday:
 - `title_vi`: dịch dạng "Lỗ hổng [loại lỗ hổng theo impact] trên [tên sản phẩm/khu vực kỹ thuật]" (ví dụ: "Lỗ hổng vượt qua biện pháp bảo mật trên Windows Shell", "Lỗ hổng từ chối dịch vụ trên MessagePack-CSharp").
-- `nguyen_nhan`: 1-2 đoạn văn liền mạch giải thích nguyên nhân gốc rễ theo Description; nếu có FAQ nêu cơ chế (MOTW, WDAC, path resolution...) thì đưa cơ chế đó vào phân tích.
-- `dieu_kien`: liệt kê các điều kiện khai thác theo FAQ (bước lừa nạn nhân, yêu cầu xác thực, đặc quyền tối thiểu...).
+- `nguyen_nhan`: TỐI ĐA 1 câu ngắn mô tả cách tin tặc kích hoạt lỗ hổng khi FAQ nêu cơ chế rõ ràng (ví dụ: "Tin tặc gửi tệp tin độc hại được tạo đặc biệt và dụ dỗ nạn nhân mở tệp. Khi nạn nhân thực hiện hành động này, lỗ hổng được kích hoạt, cho phép tin tặc thực thi mã từ xa trên hệ thống bị ảnh hưởng."). KHÔNG viết phân tích dài, KHÔNG trích lại Description hay CVSS vector; nếu bằng chứng không nêu cơ chế khai thác cụ thể thì trả về mảng rỗng []. Không suy đoán, không bịa.
+- `dieu_kien`: tối đa 2-4 gạch, mỗi gạch MỘT câu ngắn. Gạch đầu tiên LUÔN LÀ: "Hệ thống sử dụng các sản phẩm trong phiên bản bị ảnh hưởng." Các gạch tiếp theo chỉ nêu yêu cầu then chốt đã xác nhận (tương tác của nạn nhân, quyền xác thực với đặc quyền thấp, cùng phân đoạn mạng, vai trò domain controller...). KHÔNG giảng giải dài.
 - `phien_ban`: nhóm các phiên bản bị ảnh hưởng theo hệ điều hành/sản phẩm, mỗi dòng một nhóm, các phiên bản cách nhau bằng " | " — ví dụ: "Windows Server 2012 | 2012 R2 (bao gồm Server Core installation)", "Windows 10 Version 1607 | 21H2 | 22H2 | 1809". Không tách từng phiên bản thành từng dòng riêng.
 - `khuyen_cao`: dung khuôn "Thực hiện bản vá Patch Tuesday tháng {MONTH} hoặc bản vá trực tiếp cho lỗ hổng từ trang chủ Microsoft." với {MONTH} là "tháng MM/2026" cho trước trong đầu vào.
 - `link`: giữ nguyên link MSRC của bằng chứng, tuyệt đối không thay đổi.
@@ -30,7 +30,7 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT:
       "title_vi": "Lỗ hổng ... trên ...",
       "cvss": "8.8",
       "khai_thac_thanh_cong": "Khai thác lỗ hổng thành công, tin tặc ...",
-      "nguyen_nhan": ["Đoạn phân tích 1.", "Đoạn phân tích 2."],
+      "nguyen_nhan": ["Tin tặc cần lừa nạn nhân mở tệp độc hại (chỉ khi FAQ xác nhận; nếu không thì mảng rỗng [])."],
       "dieu_kien": ["Điều kiện 1.", "Điều kiện 2."],
       "phien_ban": ["Windows Server 2022", "Windows 11 ..."],
       "khuyen_cao": "Thực hiện bản vá Patch Tuesday tháng MM/2026 hoặc bản vá trực tiếp cho lỗ hổng từ trang chủ Microsoft.",
