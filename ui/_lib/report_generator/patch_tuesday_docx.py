@@ -43,7 +43,8 @@ _NUMID_CVE_HEADER = 2   # 720
 _NUMID_CVSS = 3         # 1440 -- CVSS, câu khai thác + nguyên nhân, label điều kiện
 _NUMID_PHIEN_BAN = 4    # 1440 -- mục phiên bản bị ảnh hưởng
 _NUMID_KHUYEN_CAO = 5   # 1083 -- thân khuyến cáo + link MSRC
-_NUMID_DIEU_KIEN = 6    # 2160 -- mục điều kiện khai thác (thụt sâu nhất)
+_NUMID_DIEU_KIEN = 15   # 1800 -- mục điều kiện khai thác (biến thể đa số bản gốc
+                         # numId=6 left=1843 là biến thể thiểu số, chỉ 2.2pt khác)
 
 # Bản gốc 04/2026 ghi đè trực tiếp ind left=1418 trên thân khuyến cáo và
 # left=1418 + hanging=425 trên dòng link (kể cả link trong bảng dùng numId khác);
