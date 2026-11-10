@@ -23,7 +23,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor
+from docx.shared import Pt, RGBColor, Twips
 
 from ui._lib.report_generator.patch_tuesday import PatchTuesdayReportData
 
@@ -44,6 +44,11 @@ _NUMID_CVSS = 3         # 1440 -- CVSS, câu khai thác + nguyên nhân, label �
 _NUMID_PHIEN_BAN = 4    # 1440 -- mục phiên bản bị ảnh hưởng
 _NUMID_KHUYEN_CAO = 5   # 1083 -- thân khuyến cáo + link MSRC
 _NUMID_DIEU_KIEN = 6    # 2160 -- mục điều kiện khai thác (thụt sâu nhất)
+
+# Bản gốc 04/2026 ghi đè trực tiếp ind left=1418 trên thân khuyến cáo và
+# left=1418 + hanging=425 trên dòng link (kể cả link trong bảng dùng numId khác);
+# nếu bỏ qua, hai dòng này rơi về 1083 twips của numbering def và lệch trái 16.7pt.
+_INDENT_KHUYEN_CAO = 1418
 
 _TABLE_HEADER = ("Tag", "CVE ID", "CVE Title", "Severity")
 
@@ -73,12 +78,18 @@ def _add_paragraph(
     justify: bool = True,
     num_id: int | None = None,
     space_after_pt: float | None = None,
+    left_twips: int | None = None,
+    hanging_twips: int | None = None,
 ) -> object:
     paragraph = doc.add_paragraph(text, style=style)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else None
     paragraph.paragraph_format.line_spacing = line
     if space_after_pt is not None:
         paragraph.paragraph_format.space_after = Pt(space_after_pt)
+    if left_twips is not None:
+        paragraph.paragraph_format.left_indent = Twips(left_twips)
+    if hanging_twips is not None:
+        paragraph.paragraph_format.first_line_indent = -Twips(hanging_twips)
     for run in paragraph.runs:
         run.bold = bold or None
         if color is not None:
@@ -163,11 +174,16 @@ def _msrc_url(cve_id: str) -> str:
     return f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}"
 
 
-def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: int | None = None) -> object:
+def _add_hyperlink(doc: Document, url: str, *, line: float = _LINE_1_5, num_id: int | None = None,
+                   left_twips: int | None = None, hanging_twips: int | None = None) -> object:
     """Link MSRC là hyperlink thật: quan hệ external + run gạch chân."""
     paragraph = doc.add_paragraph(style="List Paragraph")
     paragraph.paragraph_format.line_spacing = line
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    if left_twips is not None:
+        paragraph.paragraph_format.left_indent = Twips(left_twips)
+    if hanging_twips is not None:
+        paragraph.paragraph_format.first_line_indent = -Twips(hanging_twips)
     _append_hyperlink(paragraph, url, url)
     if num_id is not None:
         _set_numbering(paragraph, num_id)
@@ -253,11 +269,12 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
         _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
 
     _add_paragraph(doc, "Khuyến cáo thực hiện:", style="List Paragraph", bold=True)
-    _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph", num_id=_NUMID_KHUYEN_CAO)
+    _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph",
+                   num_id=_NUMID_KHUYEN_CAO, left_twips=_INDENT_KHUYEN_CAO)
 
     _add_paragraph(doc, "Thông tin tham khảo:", style="List Paragraph", bold=True)
     link = str(dive.get("link") or f"https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}")
-    _add_hyperlink(doc, link, num_id=_NUMID_KHUYEN_CAO)
+    _add_hyperlink(doc, link, num_id=_NUMID_KHUYEN_CAO, left_twips=_INDENT_KHUYEN_CAO, hanging_twips=425)
     _add_paragraph(doc, "", style="Normal")
 
 
