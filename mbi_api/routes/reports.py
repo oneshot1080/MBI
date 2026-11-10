@@ -28,6 +28,13 @@ from ui._lib.report_generator.docx_renderer import (
     render_vulnerability_report,
     sanitize_filename,
 )
+from ui._lib.report_generator.patch_tuesday import (
+    PatchTuesdayError,
+    PatchTuesdayReportData,
+    build_report_data,
+    fetch_sug_vulnerabilities,
+)
+from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
 from ui._lib.report_generator.web_scraper import scrape_article
 
@@ -166,6 +173,35 @@ def register_draft_handler(report_type: str, handler: Any) -> None:
     DRAFT_DISPATCH[report_type.lower()] = handler
 
 
+def _render_patch_tuesday_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "patch_tuesday_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Patch Tuesday template not found"}, status_code=500)
+
+    data = PatchTuesdayReportData(
+        month_id=_text_value(data_dict.get("month_id")) or "2026-Unknown",
+        month_label=_text_value(data_dict.get("month_label")) or "",
+        report_code=_text_value(data_dict.get("report_code")) or "",
+        title=_text_value(data_dict.get("title")) or "",
+        total_count=int(data_dict.get("total_count") or 0),
+        breakdown=[(str(label), int(count)) for label, count in data_dict.get("breakdown", [])],
+        disclosed=[str(c) for c in data_dict.get("disclosed", [])],
+        exploited=[str(c) for c in data_dict.get("exploited", [])],
+        table_rows=[tuple(str(cell) for cell in row) for row in data_dict.get("table_rows", [])],
+    )
+    deep_dives = [d for d in data_dict.get("deep_dives", []) if isinstance(d, dict)]
+
+    out_file = temp_dir / sanitize_filename(
+        f"{data.report_code}_Patch_Tuesday_thang_{data.month_label.replace('/', '-')}".strip("_")
+        or "patch_tuesday_report"
+    )
+    out_file = out_file.with_suffix(".docx")
+    render_patch_tuesday_report(data, deep_dives, template_path, out_file)
+    return out_file, out_file.stem, None
+
 def _render_vulnerability_report_file(
     data_dict: dict[str, Any],
     temp_dir: Path,
@@ -281,12 +317,44 @@ def _render_malware_report_file(
 RENDER_DISPATCH: dict[str, Any] = {
     "vulnerability": _render_vulnerability_report_file,
     "malware": _render_malware_report_file,
+    "patch_tuesday": _render_patch_tuesday_report_file,
 }
 
 
 def register_render_handler(report_type: str, handler: Any) -> None:
     """Allow registering new report rendering handlers dynamically."""
     RENDER_DISPATCH[report_type.lower()] = handler
+
+
+async def _draft_patch_tuesday_report(body: dict[str, Any], *, profile_id: str) -> JSONResponse:
+    """Draft report patch tuesday: MSRC SUG -> dữ liệu chu kỳ -> LLM deep-dive."""
+    from datetime import datetime
+
+    month_id = _text_value(body.get("month_id"))
+    if not month_id:
+        return JSONResponse({"error": "patch_tuesday cần 'month_id' (dạng YYYY-Mon, ví dụ 2026-Oct)"}, status_code=400)
+
+    deep_dive_ids = _text_list(body.get("deep_dive_ids"))
+    now = datetime.now()
+    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+
+    try:
+        rows = await asyncio.to_thread(fetch_sug_vulnerabilities, month_id)
+        report = build_report_data(rows, month_id=month_id, report_code=report_code, deep_dive_ids=deep_dive_ids)
+    except PatchTuesdayError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+    adapter = get_available_drafting_adapter(profile_id=profile_id)
+    try:
+        deep_dives = await adapter.draft_patch_tuesday(report.deep_dive_evidence, profile_id=profile_id)
+    except Exception as exc:
+        return JSONResponse({"error": f"Drafting failed: {exc}"}, status_code=500)
+
+    payload = asdict(report)
+    payload["deep_dives"] = deep_dives
+    return JSONResponse({"type": "patch_tuesday", "report": payload})
+
+
 
 
 async def draft_report(request: Request) -> JSONResponse:
@@ -304,6 +372,9 @@ async def draft_report(request: Request) -> JSONResponse:
     title = _text_value(body.get("title"))
     profile_id = _text_value(body.get("profile_id")) or "mti"
     source_urls = _text_list(body.get("source_urls"))
+
+    if report_type == "patch_tuesday":
+        return await _draft_patch_tuesday_report(body, profile_id=profile_id)
 
     if raw_text:
         article = ScrapedArticle(
