@@ -201,6 +201,7 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     breakdown_p = next(p for p in doc.paragraphs if p.text.startswith("1 lỗ hổng"))
     assert _num_id(breakdown_p) == 1
     assert breakdown_p.paragraph_format.line_spacing == 1.15
+    assert breakdown_p.paragraph_format.space_after.pt == 8.0  # spacing gốc giữa các dòng nhóm
     assert _num_id(dive_head) == 2
     intro_p = next(p for p in doc.paragraphs if p.text.startswith("TT.ATTT") and p.paragraph_format.line_spacing == 1.5)
     assert intro_p is not None  # câu dẫn nhập là 1.5, toàn block tóm tắt khác 1.15

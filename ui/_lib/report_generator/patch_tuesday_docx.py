@@ -72,10 +72,13 @@ def _add_paragraph(
     line: float = _LINE_1_5,
     justify: bool = True,
     num_id: int | None = None,
+    space_after_pt: float | None = None,
 ) -> object:
     paragraph = doc.add_paragraph(text, style=style)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else None
     paragraph.paragraph_format.line_spacing = line
+    if space_after_pt is not None:
+        paragraph.paragraph_format.space_after = Pt(space_after_pt)
     for run in paragraph.runs:
         run.bold = bold or None
         if color is not None:
@@ -349,7 +352,13 @@ def render_patch_tuesday_report(
     _add_runs_paragraph(doc, _summary_intro_parts(data), line=_LINE_1_5)
     for label, count in data.breakdown:
         if count and label != "Các loại khác":
-            _add_paragraph(doc, f"{count} lỗ hổng {label}", line=_LINE_TIGHT, num_id=_NUMID_BREAKDOWN)
+            _add_paragraph(
+                doc,
+                f"{count} lỗ hổng {label}",
+                line=_LINE_TIGHT,
+                num_id=_NUMID_BREAKDOWN,
+                space_after_pt=8.0,  # bản gốc để space_after 8pt giữa các dòng nhóm
+            )
     for prefix, cves in _alert_sentences(data):
         _alert_paragraph(doc, prefix, cves)
 
