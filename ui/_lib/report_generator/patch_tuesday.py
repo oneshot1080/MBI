@@ -147,6 +147,44 @@ def fetch_sug_vulnerabilities(month_id: str, *, cache_dir: Path | None = None) -
     return rows
 
 
+def fetch_affected_products(month_id: str, cve_ids: list[str]) -> dict[str, list[str]]:
+    """Lấy tên sản phẩm bị ảnh hưởng của từng CVE deep-dive trong release.
+
+    Row vulnerability của byMonth không chứa sản phẩm; phải запрос riêng
+    ``byMonth/affectedProduct`` cho mỗi CVE. Trả về {cve: [tên sản phẩm unique]}.
+    """
+    out: dict[str, list[str]] = {}
+    for cve in cve_ids:
+        rows: list[dict] = []
+        url: str | None = (
+            f"{SUG_ODATA_BASE}/affectedProduct"
+            f"?$filter=releaseNumber%20eq%20'{month_id}'%20and%20cveNumber%20eq%20'{cve}'"
+            f"&$top={_PAGE_SIZE}"
+        )
+        while url:
+            response = requests.get(
+                url,
+                headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+            )
+            if response.status_code != 200:
+                raise PatchTuesdayError(
+                    f"Không lấy được sản phẩm bị ảnh hưởng của {cve} trên SUG:"
+                    f" HTTP {response.status_code}"
+                )
+            payload = response.json()
+            rows.extend(payload.get("value") or [])
+            url = payload.get("@odata.nextLink")
+        out[cve] = sorted(
+            {
+                str(row.get("baseProductName") or row.get("product") or "")
+                for row in rows
+                if (row.get("baseProductName") or row.get("product"))
+            }
+        )
+    return out
+
+
 def _is_cycle_row(row: Mapping) -> bool:
     return bool(row.get("severityId"))
 

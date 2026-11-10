@@ -46,6 +46,12 @@ async def test_draft_patch_tuesday_route(client: AsgiClient, monkeypatch: pytest
         reports_module, "fetch_sug_vulnerabilities", lambda month_id, **kw: rows, raising=False
     )
     monkeypatch.setattr(
+        reports_module,
+        "fetch_affected_products",
+        lambda month_id, cve_ids: {cve: ["Windows Server 2022", "Windows 11 24H2"] for cve in cve_ids},
+        raising=False,
+    )
+    monkeypatch.setattr(
         reports_module, "get_available_drafting_adapter", lambda **kw: _StubAdapter()
     )
 
@@ -65,6 +71,7 @@ async def test_draft_patch_tuesday_route(client: AsgiClient, monkeypatch: pytest
     assert report["total_count"] == 10
     assert report["disclosed"] == ["CVE-2026-108398", "CVE-2026-92707"]
     assert report["deep_dives"][0]["cve_id"] == "CVE-2026-96951"
+    assert report["deep_dives"][0]["phien_ban"] == ["Windows Server 2022", "Windows 11 24H2"]
     assert len(report["table_rows"]) == 10
 
 

@@ -182,26 +182,6 @@ def _extract_blueprint(original_inspect: dict) -> dict:
     return {"report_code": report_code, "deep_dive_ids": deep_dive_ids, "title": title}
 
 
-def _fetch_affected_products(month_id: str, cve_ids: list[str]) -> dict[str, list[str]]:
-    import requests
-
-    out: dict[str, list[str]] = {}
-    for cve in cve_ids:
-        url = (
-            "https://api.msrc.microsoft.com/sug/v2.0/byMonth/affectedProduct"
-            f"?$filter=releaseNumber eq '{month_id}' and cveNumber eq '{cve}'&$top=1000"
-        )
-        rows = []
-        while url:
-            resp = requests.get(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}, timeout=120)
-            resp.raise_for_status()
-            payload = resp.json()
-            rows.extend(payload.get("value") or [])
-            url = payload.get("@odata.nextLink")
-        out[cve] = sorted({str(r.get("baseProductName") or r.get("product") or "") for r in rows if (r.get("baseProductName") or r.get("product"))})
-    return out
-
-
 async def _draft_deep_dives(evidence, profile_id: str = "mti") -> list[dict]:
     from ui._lib.report_generator.ai_adapters import ApiDraftingAdapter
 
@@ -249,7 +229,7 @@ def main() -> int:
     if len(sys.argv) > 1:
         _configure(month_id=sys.argv[1], original_name=sys.argv[2] if len(sys.argv) > 2 else _DEFAULT_ORIGINAL)
 
-    from ui._lib.report_generator.patch_tuesday import build_report_data, fetch_sug_vulnerabilities
+    from ui._lib.report_generator.patch_tuesday import build_report_data, fetch_affected_products, fetch_sug_vulnerabilities
     from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 
     # .env của máy chứa credentials analyzer; nạp vào environ (không in ra)
@@ -267,7 +247,7 @@ def main() -> int:
     print(f"      {len(rows)} rows")
 
     print("[3/7] affected products cho deep-dive CVE ...")
-    affected = _fetch_affected_products(MONTH_ID, blueprint["deep_dive_ids"])
+    affected = fetch_affected_products(MONTH_ID, blueprint["deep_dive_ids"])
     for cve, products in affected.items():
         print(f"      {cve}: {len(products)} sản phẩm")
 

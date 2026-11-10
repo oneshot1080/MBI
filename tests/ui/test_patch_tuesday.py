@@ -13,6 +13,7 @@ from ui._lib.report_generator.patch_tuesday import (
     PatchTuesdayError,
     PatchTuesdayReportData,
     build_report_data,
+    fetch_affected_products,
     fetch_sug_vulnerabilities,
 )
 
@@ -206,6 +207,43 @@ def test_fetch_pages_via_nextlink_and_caches(tmp_path: Path) -> None:
 
     # return type là contract cho task sau
     assert isinstance(rows, list)
+
+
+def test_fetch_affected_products_pages_and_dedupes_product_names() -> None:
+    class _Page:
+        def __init__(self, payload):
+            self._payload = payload
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self._payload
+
+    payloads = [
+        {"value": [{"baseProductName": "Windows Server 2022"},
+                   {"product": "Windows 11 Version 24H2"}],
+         "@odata.nextLink": "https://example.test/page2"},
+        {"value": [{"baseProductName": "Windows Server 2022"},
+                   {"baseProductName": "Windows 10 Version 22H2"}]},
+    ]
+
+    with patch("requests.get", side_effect=lambda url, **kw: _Page(payloads.pop(0))):
+        affected = fetch_affected_products("2026-Oct", ["CVE-2026-96951"])
+
+    assert affected == {"CVE-2026-96951": [
+        "Windows 10 Version 22H2", "Windows 11 Version 24H2", "Windows Server 2022",
+    ]}
+
+
+def test_fetch_affected_products_http_error_raises_patch_tuesday_error() -> None:
+    class _Resp500:
+        status_code = 500
+
+    with patch("requests.get", return_value=_Resp500()):
+        with pytest.raises(PatchTuesdayError) as exc:
+            fetch_affected_products("2026-Oct", ["CVE-2026-96951"])
+    assert "CVE-2026-96951" in str(exc.value)
 
 
 # ---------------------------------------------------------------- Task 2: LLM adapter

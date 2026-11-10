@@ -32,6 +32,7 @@ from ui._lib.report_generator.patch_tuesday import (
     PatchTuesdayError,
     PatchTuesdayReportData,
     build_report_data,
+    fetch_affected_products,
     fetch_sug_vulnerabilities,
 )
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
@@ -340,7 +341,15 @@ async def _draft_patch_tuesday_report(body: dict[str, Any], *, profile_id: str) 
 
     try:
         rows = await asyncio.to_thread(fetch_sug_vulnerabilities, month_id)
-        report = build_report_data(rows, month_id=month_id, report_code=report_code, deep_dive_ids=deep_dive_ids)
+        affected: dict[str, list[str]] = {}
+        if deep_dive_ids:
+            # byMonth/vulnerability không chứa sản phẩm; không запрос riêng thì
+            # deep-dive thiếu mục "Phiên bản bị ảnh hưởng" trong báo cáo.
+            affected = await asyncio.to_thread(fetch_affected_products, month_id, deep_dive_ids)
+        report = build_report_data(
+            rows, month_id=month_id, report_code=report_code,
+            deep_dive_ids=deep_dive_ids, affected_products=affected,
+        )
     except PatchTuesdayError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
