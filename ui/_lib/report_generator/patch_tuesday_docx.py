@@ -225,14 +225,68 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
     _add_paragraph(doc, "", style="Normal")
 
 
+_TABLE_COL_WIDTHS = (2865, 856, 4149, 1140)  # twips, theo tblGrid bản gốc
+_TABLE_BORDER = "1D3652"  # viền navy của bảng gốc
+
+
+def _style_table_cell(cell: object, *, bold: bool, width_twips: int) -> None:
+    """Viền từng ô + nền + độ rộng cột theo bảng gốc (tcBorders single 1D3652)."""
+    tc_pr = cell._tc.get_or_add_tcPr()
+
+    borders = OxmlElement("w:tcBorders")
+    for edge in ("top", "left", "bottom", "right"):
+        el = OxmlElement(f"w:{edge}")
+        el.set(qn("w:val"), "single")
+        el.set(qn("w:sz"), "6")
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), _TABLE_BORDER)
+        borders.append(el)
+    tc_pr.append(borders)
+
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), "FFFFFF")
+    tc_pr.append(shd)
+
+    tc_w = OxmlElement("w:tcW")
+    tc_w.set(qn("w:w"), str(width_twips))
+    tc_w.set(qn("w:type"), "dxa")
+    tc_pr.append(tc_w)
+
+    if bold:
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                run.bold = True
+
+
 def _render_table(doc: Document, data: PatchTuesdayReportData) -> None:
     rows = len(data.table_rows) + 1
     table = doc.add_table(rows=rows, cols=4)
+
+    # bảng chiếm toàn chiều ngang + ô giãn tối thiểu như gốc
+    tbl_pr = table._tbl.tblPr
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), "5000")
+    tbl_w.set(qn("w:type"), "pct")
+    tbl_pr.append(tbl_w)
+    cell_mar = OxmlElement("w:tblCellMar")
+    for edge in ("top", "left", "bottom", "right"):
+        el = OxmlElement(f"w:{edge}")
+        el.set(qn("w:w"), "15")
+        el.set(qn("w:type"), "dxa")
+        cell_mar.append(el)
+    tbl_pr.append(cell_mar)
+
+    header = table.rows[0]
     for index, value in enumerate(_TABLE_HEADER):
-        table.rows[0].cells[index].text = value
+        header.cells[index].text = value
+        _style_table_cell(header.cells[index], bold=True, width_twips=_TABLE_COL_WIDTHS[index])
     for offset, row in enumerate(data.table_rows, start=1):
         for index, value in enumerate(row):
-            table.rows[offset].cells[index].text = str(value)
+            cell = table.rows[offset].cells[index]
+            cell.text = str(value)
+            _style_table_cell(cell, bold=False, width_twips=_TABLE_COL_WIDTHS[index])
 
 
 def render_patch_tuesday_report(

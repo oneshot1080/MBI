@@ -201,9 +201,14 @@ def test_render_patch_tuesday_report_layout(tmp_path: Path) -> None:
     mo_ta = next(p for p in doc.paragraphs if p.text == "Mô tả về lỗ hổng")
     assert mo_ta.alignment is None  # gốc căn trái, không justify
 
-    # 7. bảng cuối: 4 cột, header + rows
+    # 7b. nội dung bảng
     assert len(doc.tables) == 1
     table = doc.tables[0]
+    # viền từng ô như gốc (tcBorders 1D3652), header bold, bảng full width
+    tbl_xml = table._tbl.xml
+    assert tbl_xml.count("1D3652") >= 12 * 4  # (header + 2 rows) * 4 cạnh
+    assert '<w:tblW w:w="5000" w:type="pct"/>' in tbl_xml
+    assert table.rows[0].cells[1].paragraphs[0].runs[0].bold
     assert [c.text for c in table.rows[0].cells] == ["Tag", "CVE ID", "CVE Title", "Severity"]
     assert len(table.rows) == 3
     assert table.rows[1].cells[1].text == "CVE-2026-96951"
