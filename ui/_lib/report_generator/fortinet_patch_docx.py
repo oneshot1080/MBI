@@ -134,7 +134,8 @@ def render_fortinet_patch_report(
 
     _add_paragraph(doc, "Mô tả về lỗ hổng", bold=True, justify=False)
     for dive in deep_dives:
-        _render_deep_dive(doc, dive, exploited=data.exploited)
+        # phien_ban dạng "Sản phẩm Nhánh: lo – hi" -> nhóm lồng sản phẩm/nhánh
+        _render_deep_dive(doc, dive, exploited=data.exploited, grouped=True)
 
     _add_paragraph(
         doc,

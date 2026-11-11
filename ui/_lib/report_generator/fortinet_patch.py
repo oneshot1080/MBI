@@ -230,9 +230,15 @@ def _vi_version_line(raw: str) -> str:
     """'FortiManager 7.6: 7.6.0 through 7.6.7 → bản vá' -> 'FortiManager 7.6: 7.6.0 – 7.6.7'.
 
     Bỏ phần bản vá, bỏ 'through' tiếng Anh; tên sản phẩm là tên riêng nên giữ nguyên.
+    Giá trị đặt biệt ('and below', 'all versions') Việt hóa luôn để LLM sao chép.
     """
     affected = raw.split("→", 1)[0].strip().rstrip(".")
-    return affected.replace(" through ", " – ")
+    affected = affected.replace(" through ", " – ")
+    affected = affected.replace(" and below", " trở xuống")
+    affected = affected.replace(" and earlier", " trở xuống")
+    affected = affected.replace(" and prior", " trở xuống")
+    affected = affected.replace(" all versions", " mọi phiên bản")
+    return affected
 
 
 def build_report_data(

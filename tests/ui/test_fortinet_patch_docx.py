@@ -88,9 +88,52 @@ def test_render_fortinet_patch_report_layout(tmp_path: Path) -> None:
     assert table.rows[1].cells[0].text == "CVE-2026-126170"
 
 
-def test_render_fortinet_patch_report_hyperlink_and_table(tmp_path: Path) -> None:
+def test_render_groups_phien_ban_by_product(tmp_path: Path) -> None:
     from docx import Document
 
+    from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+
+    data = _report_data()
+    dives = _dives(data)
+    dives[0]["phien_ban"] = [
+        "FortiManager 8.0: 8.0.0 – 8.0.2",
+        "FortiManager 7.6: 7.6.0 – 7.6.7",
+        "FortiOS 7.6: 7.6.0 – 7.6.7",
+    ]
+    out = render_fortinet_patch_report(data, dives, TEMPLATE, tmp_path / "fortinet.docx")
+    doc = Document(str(out))
+    texts = [p.text for p in doc.paragraphs]
+    i = texts.index("Phiên bản bị ảnh hưởng")
+    block = texts[i + 1 : i + 6]
+    assert block[0] == "FortiManager"
+    assert block[1] == "8.0.0 đến 8.0.2"
+    assert block[2] == "7.6.0 đến 7.6.7"
+    assert block[3] == "FortiOS"
+    assert block[4] == "7.6.0 đến 7.6.7"
+    # dòng sản phẩm: bullet 1440tw từ numbering def (không có ind trực tiếp);
+    # dòng nhánh: thụt trực tiếp 1800tw
+    assert doc.paragraphs[i + 1].paragraph_format.left_indent is None
+    branch = doc.paragraphs[i + 2].paragraph_format.left_indent
+    assert int(branch.twips) == 1800
+
+
+def test_render_flat_falls_back_on_unparsable_phien_ban(tmp_path: Path) -> None:
+    from docx import Document
+
+    from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+
+    data = _report_data()
+    dives = _dives(data)
+    dives[0]["phien_ban"] = ["Windows Server 2012 | 2012 R2 (bao gồm Server Core installation)"]
+    out = render_fortinet_patch_report(data, dives, TEMPLATE, tmp_path / "fortinet.docx")
+    doc = Document(str(out))
+    texts = [p.text for p in doc.paragraphs]
+    # dòng không khớp cấu trúc -> render phẳng nguyên văn
+    assert "Windows Server 2012 | 2012 R2 (bao gồm Server Core installation)" in texts
+
+
+def test_render_fortinet_patch_report_hyperlink_and_table(tmp_path: Path) -> None:
+    from docx import Document
     from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
 
     data = _report_data()

@@ -234,7 +234,45 @@ def _alert_sentences(data: PatchTuesdayReportData) -> list[tuple[str, list[str]]
     ]
 
 
-def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
+_PHIEN_BAN_LINE_RE = re.compile(r"^(?P<product>.+?)\s+(?P<branch>\d[\w.]*)\s*:\s*(?P<value>.+)$")
+_PHIEN_BAN_RANGE_RE = re.compile(r"^(?P<lo>[\w.]+)\s*[–-]\s*(?P<hi>[\w.]+)$")
+_PHIEN_BAN_BRANCH_INDENT = 1800  # twips, thụt 1 cấp so với dòng sản phẩm (1440)
+
+
+def _render_grouped_phien_ban(doc: Document, lines: list[str]) -> bool:
+    """Phân tích dòng 'Sản phẩm Nhánh: giá trị' thành nhóm lồng:
+
+    - 1 bullet/sản phẩm (numId PHIEN_BAN 1440)
+    - mỗi nhánh một dòng giá trị thụt sâu hơn (1800 twips, không bullet);
+      giá trị dạng 'lo – hi' viết lại thành 'lo đến hi'.
+
+    Trả về False nếu có dòng không khớp cấu trúc để caller render phẳng như cũ.
+    """
+    parsed: list[tuple[str, str, str]] = []
+    for line in lines:
+        m = _PHIEN_BAN_LINE_RE.match(line.strip())
+        if not m:
+            return False
+        parsed.append((m.group("product"), m.group("branch"), m.group("value").strip()))
+    if not parsed:
+        return False
+
+    from collections import OrderedDict
+    # dict(product -> [value]) giữ thứ tự xuất hiện
+    groups: OrderedDict[str, list[str]] = OrderedDict()
+    for product, _branch, value in parsed:
+        groups.setdefault(product, []).append(value)
+
+    for product, values in groups.items():
+        _add_paragraph(doc, product, style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
+        for value in values:
+            r = _PHIEN_BAN_RANGE_RE.match(value)
+            text = f"{r.group('lo')} đến {r.group('hi')}" if r else value
+            _add_paragraph(doc, text, style="List Paragraph", left_twips=_PHIEN_BAN_BRANCH_INDENT)
+    return True
+
+
+def _render_deep_dive(doc: Document, dive: dict, exploited: list[str], *, grouped: bool = False) -> None:
     cve_id = str(dive.get("cve_id") or "")
     khai_thac = str(dive.get("khai_thac_thanh_cong") or "").strip()
     m = re.match(r"^(khai thác lỗ hổng thành công)\s*[,，:]\s*(.+)$", khai_thac, re.IGNORECASE)
@@ -266,8 +304,12 @@ def _render_deep_dive(doc: Document, dive: dict, exploited: list[str]) -> None:
         _add_paragraph(doc, str(condition), style="List Paragraph", num_id=_NUMID_DIEU_KIEN)
 
     _add_paragraph(doc, "Phiên bản bị ảnh hưởng", style="List Paragraph", bold=True)
-    for version in dive.get("phien_ban", []):
-        _add_paragraph(doc, str(version), style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
+    phien_ban = [str(v) for v in dive.get("phien_ban", [])]
+    if grouped and _render_grouped_phien_ban(doc, phien_ban):
+        pass  # đã dựng xong dạng sản phẩm -> nhánh
+    else:
+        for version in phien_ban:
+            _add_paragraph(doc, version, style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
 
     _add_paragraph(doc, "Khuyến cáo thực hiện:", style="List Paragraph", bold=True)
     _add_paragraph(doc, str(dive.get("khuyen_cao", "")), style="List Paragraph",
