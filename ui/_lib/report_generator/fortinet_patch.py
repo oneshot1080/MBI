@@ -226,6 +226,15 @@ def _parse_us_date(text: str) -> date:
     return datetime.strptime(text, "%b %d, %Y").date()
 
 
+def _vi_version_line(raw: str) -> str:
+    """'FortiManager 7.6: 7.6.0 through 7.6.7 → bản vá' -> 'FortiManager 7.6: 7.6.0 – 7.6.7'.
+
+    Bỏ phần bản vá, bỏ 'through' tiếng Anh; tên sản phẩm là tên riêng nên giữ nguyên.
+    """
+    affected = raw.split("→", 1)[0].strip().rstrip(".")
+    return affected.replace(" through ", " – ")
+
+
 def build_report_data(
     advisories: list[FortinetAdvisory],
     *,
@@ -257,7 +266,7 @@ def build_report_data(
             cvss3=a.cvss3,
             severity=a.severity,
             impact=a.impact or a.title,
-            affected_products=a.affected_versions,
+            affected_products=[_vi_version_line(v) for v in a.affected_versions],
             msrc_url=a.url,
         )
         for a in deep_dives

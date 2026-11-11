@@ -83,6 +83,10 @@ def test_build_report_data_deep_dives_only_cvss_9_up() -> None:
     assert report.publish_label == "10/11/2026"
     assert report.severity_counts == [("Critical", 2), ("High", 1)]
     assert [ev.cve_id for ev in report.deep_dive_evidence] == ["CVE-2026-000002", "CVE-2026-000003"]
+    # phien_ban đầu vào đã định dạng tiếng Việt: "Product: A – B", không có "through"/"→"
+    evidence_lines = report.deep_dive_evidence[0].affected_products
+    assert evidence_lines and all(" through " not in v and "→" not in v for v in evidence_lines)
+    assert any(" – " in v for v in evidence_lines)
     # bảng tổng hợp: mọi CVE, sắp theo CVSS giảm dần
     assert [row[0] for row in report.table_rows] == ["CVE-2026-000002", "CVE-2026-000003", "CVE-2026-000001"]
     assert report.exploited == []
