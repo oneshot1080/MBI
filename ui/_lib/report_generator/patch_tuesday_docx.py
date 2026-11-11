@@ -268,7 +268,7 @@ def _render_grouped_phien_ban(doc: Document, lines: list[str]) -> bool:
         for value in values:
             r = _PHIEN_BAN_RANGE_RE.match(value)
             text = f"{r.group('lo')} đến {r.group('hi')}" if r else value
-            _add_paragraph(doc, text, style="List Paragraph", left_twips=_PHIEN_BAN_BRANCH_INDENT)
+            _add_paragraph(doc, f"■ {text}", style="List Paragraph", left_twips=_PHIEN_BAN_BRANCH_INDENT)
     return True
 
 

@@ -106,10 +106,10 @@ def test_render_groups_phien_ban_by_product(tmp_path: Path) -> None:
     i = texts.index("Phiên bản bị ảnh hưởng")
     block = texts[i + 1 : i + 6]
     assert block[0] == "FortiManager"
-    assert block[1] == "8.0.0 đến 8.0.2"
-    assert block[2] == "7.6.0 đến 7.6.7"
+    assert block[1] == "■ 8.0.0 đến 8.0.2"
+    assert block[2] == "■ 7.6.0 đến 7.6.7"
     assert block[3] == "FortiOS"
-    assert block[4] == "7.6.0 đến 7.6.7"
+    assert block[4] == "■ 7.6.0 đến 7.6.7"
     # dòng sản phẩm: bullet 1440tw từ numbering def (không có ind trực tiếp);
     # dòng nhánh: thụt trực tiếp 1800tw
     assert doc.paragraphs[i + 1].paragraph_format.left_indent is None
