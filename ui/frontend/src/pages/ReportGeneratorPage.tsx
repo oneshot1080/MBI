@@ -27,7 +27,12 @@ interface ReportGeneratorPageProps {
   activeProfile: string;
 }
 
-const ReportPreview: React.FC<{ type: 'vulnerability' | 'malware'; data: any }> = ({ type, data }) => {
+type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch';
+
+const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }) => {
+  if (type === 'patch_tuesday' || type === 'fortinet_patch') {
+    return <CycleReportPreview type={type} data={data} />;
+  }
   const versionGroups = data.affected_versions?.length
     ? data.affected_versions
     : data.versions_list?.length
@@ -124,6 +129,53 @@ const ReportPreview: React.FC<{ type: 'vulnerability' | 'malware'; data: any }> 
   );
 };
 
+const CycleReportPreview: React.FC<{ type: 'patch_tuesday' | 'fortinet_patch'; data: any }> = ({ type, data }) => {
+  const counts: Array<[string, number]> = (type === 'patch_tuesday' ? data.breakdown : data.severity_counts) || [];
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold text-slate-200">Bản xem trước trong trình duyệt</h3>
+      <div className="max-h-[80vh] overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-4 sm:p-8">
+        <article className="mx-auto min-h-[297mm] w-full max-w-[210mm] bg-white px-[18mm] py-[20mm] font-serif text-[13pt] leading-7 text-black shadow-2xl">
+          <h1 className="mb-2 text-[17pt] font-bold leading-6 text-[#c69300]">{data.title}</h1>
+          <h2 className="mb-1 text-[14pt] font-bold">Tóm tắt cảnh báo</h2>
+          <p className="mb-2 text-justify">
+            TT.ATTT thông tin về {type === 'patch_tuesday' ? 'các bản vá lỗi Patch Tuesday Microsoft' : 'các lỗ hổng bảo mật Fortinet'},{' '}
+            <strong className="text-red-600">{data.total_count}</strong>{' '}
+            {type === 'patch_tuesday' ? 'lỗ hổng' : 'advisory'} được liệt kê trong danh sách này.
+          </p>
+          {type === 'patch_tuesday' && <p className="mb-2 font-bold">Số lượng lỗ hổng của các nhóm như sau:</p>}
+          {type === 'fortinet_patch' && <p className="mb-2 font-bold">Số lượng advisory theo mức độ nghiêm trọng như sau:</p>}
+          <ul className="list-disc pl-6 mb-3">
+            {counts.map(([label, count]: [string, number]) => (
+              <li key={label}>{count} {type === 'patch_tuesday' ? `lỗ hổng ${label}` : `advisory mức ${label}`}</li>
+            ))}
+          </ul>
+          {!!data.deep_dives?.length && (
+            <>
+              <h2 className="mb-1 text-[14pt] font-bold">Mô tả về lỗ hổng</h2>
+              {data.deep_dives.map((dive: any) => (
+                <section key={dive.cve_id} className="mb-3">
+                  <p className="font-bold">{dive.cve_id}: {dive.title_vi}</p>
+                  <p className="font-bold text-red-600">Điểm CVSSv3: {dive.cvss}</p>
+                  <p className="text-justify">{dive.khai_thac_thanh_cong}</p>
+                  {!!dive.dieu_kien?.length && (
+                    <><span className="font-bold">Điều kiện khai thác:</span><ul className="list-disc pl-6">{dive.dieu_kien.map((item: string, i: number) => <li key={i}>{item}</li>)}</ul></>
+                  )}
+                  <p className="mt-1 text-justify">{dive.khuyen_cao}</p>
+                  <p className="text-blue-700 break-all">{dive.link}</p>
+                </section>
+              ))}
+            </>
+          )}
+          <p className="font-bold text-red-600">
+            Danh sách tổng hợp {data.total_count} {type === 'patch_tuesday' ? 'lỗ hổng' : 'advisory'} (chi tiết đầy đủ trong file Word).
+          </p>
+        </article>
+      </div>
+    </section>
+  );
+};
+
 const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; versions: string[] }> }> = ({ title, groups }) => (
   <section className="mb-3">
     <h2 className="mb-1 text-[14pt] font-bold">{title}</h2>
@@ -134,9 +186,15 @@ const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; 
 export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   activeProfile,
 }) => {
-  const [reportType, setReportType] = useState<'vulnerability' | 'malware'>('vulnerability');
+  const [reportType, setReportType] = useState<ReportType>('vulnerability');
   const [sourceUrls, setSourceUrls] = useState('');
   const [scrapedArticles, setScrapedArticles] = useState<ScrapedArticle[]>([]);
+  // Tham số flow theo chu kỳ vá (Patch Tuesday / Fortinet PSIRT)
+  const [monthId, setMonthId] = useState('');
+  const [deepDiveIds, setDeepDiveIds] = useState('');
+  const [publishDate, setPublishDate] = useState('');
+  const [reportCode, setReportCode] = useState('');
+  const isCycleType = reportType === 'patch_tuesday' || reportType === 'fortinet_patch';
 
   const [isScraping, setIsScraping] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
@@ -181,6 +239,42 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   };
 
   const handleDraft = async () => {
+    if (reportType === 'patch_tuesday' || reportType === 'fortinet_patch') {
+      if (reportType === 'patch_tuesday' && !monthId.trim()) {
+        alert('Nhập mã tháng MSRC (dạng YYYY-Mon, ví dụ 2026-Nov).');
+        return;
+      }
+      if (reportType === 'fortinet_patch' && !publishDate.trim()) {
+        alert('Nhập ngày công bố đợt PSIRT (dạng YYYY-MM-DD, ví dụ 2026-11-10).');
+        return;
+      }
+      try {
+        setIsDrafting(true);
+        setStatusMessage(null);
+        const res = await api.draftCycleReport({
+          type: reportType,
+          profile_id: activeProfile,
+          ...(reportType === 'patch_tuesday'
+            ? {
+                month_id: monthId.trim(),
+                deep_dive_ids: deepDiveIds.split('\n').map((cve) => cve.trim()).filter(Boolean),
+              }
+            : { publish_date: publishDate.trim() }),
+          ...(reportCode.trim() ? { report_code: reportCode.trim() } : {}),
+        });
+        setDraftData(res.report);
+        setPreviewData(null);
+        setStatusMessage({
+          text: `Đã dựng dữ liệu ${res.report.total_count} mục và biên tập ${res.report.deep_dives?.length || 0} deep-dive.`,
+          isError: false,
+        });
+      } catch (err: any) {
+        setStatusMessage({ text: `Lỗi dựng báo cáo: ${err.message}`, isError: true });
+      } finally {
+        setIsDrafting(false);
+      }
+      return;
+    }
     if (!scrapedArticles.length) {
       alert('Hãy trích xuất toàn bộ URL trước khi tạo báo cáo.');
       return;
@@ -226,7 +320,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
     try {
       setIsRendering(true);
       const blob = await api.renderReport(reportType, draftData);
-      const filename = reportFilename(draftData.report_id || '', draftData.title || draftData.name || '');
+      const filename = reportFilename(draftData.report_id || draftData.report_code || '', draftData.title || draftData.name || '');
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -262,7 +356,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         </div>
 
         {/* Report Type Switcher */}
-        <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
+        <div className="flex flex-wrap items-center bg-slate-900 border border-slate-800 rounded-lg p-1 gap-1">
           <button
             onClick={() => {
               setReportType('vulnerability');
@@ -291,6 +385,34 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           >
             Mã độc tấn công (Malware)
           </button>
+          <button
+            onClick={() => {
+              setReportType('patch_tuesday');
+              setDraftData(null);
+              setPreviewData(null);
+            }}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              reportType === 'patch_tuesday'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Patch Tuesday (Microsoft)
+          </button>
+          <button
+            onClick={() => {
+              setReportType('fortinet_patch');
+              setDraftData(null);
+              setPreviewData(null);
+            }}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              reportType === 'fortinet_patch'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Fortinet PSIRT
+          </button>
         </div>
       </div>
 
@@ -311,13 +433,103 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         </div>
       )}
 
-      {/* Step 1: Article Source Extraction */}
+      {/* Step 1: Nguồn dữ liệu */}
       <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4 shadow-sm">
         <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center space-x-2">
           <Globe className="w-4 h-4 text-sky-400" />
-          <span>Bước 1: Nguồn Bài Viết Kỹ Thuật</span>
+          <span>
+            Bước 1: {isCycleType
+              ? (reportType === 'patch_tuesday' ? 'Dữ liệu chu kỳ MSRC (SUG OData)' : 'Dữ liệu FortiGuard PSIRT')
+              : 'Nguồn Bài Viết Kỹ Thuật'}
+          </span>
         </h3>
 
+        {isCycleType ? (
+          <div className="space-y-4">
+            {reportType === 'patch_tuesday' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Mã tháng MSRC (YYYY-Mon)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="2026-Nov"
+                    value={monthId}
+                    onChange={(e) => {
+                      setMonthId(e.target.value);
+                      setDraftData(null);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="MTI-1011202601"
+                    value={reportCode}
+                    onChange={(e) => setReportCode(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+            )}
+            {reportType === 'fortinet_patch' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Ngày công bố đợt PSIRT (YYYY-MM-DD)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="2026-11-10"
+                    value={publishDate}
+                    onChange={(e) => {
+                      setPublishDate(e.target.value);
+                      setDraftData(null);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="MTI-1011202601"
+                    value={reportCode}
+                    onChange={(e) => setReportCode(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+            )}
+            {reportType === 'patch_tuesday' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Danh sách CVE cần phân tích sâu (mỗi dòng một CVE, có thể để trống)
+                </label>
+                <textarea
+                  rows={4}
+                  placeholder={'CVE-2026-88234\nCVE-2026-88243'}
+                  value={deepDiveIds}
+                  onChange={(e) => setDeepDiveIds(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            )}
+            {reportType === 'fortinet_patch' && (
+              <p className="text-xs text-slate-400">
+                Module tự chọn các advisory mức <strong>Critical (CVSS ≥ 9.0)</strong> cho phần phân tích sâu;
+                toàn bộ advisory của ngày công bố sẽ vào bảng tổng hợp cuối tài liệu.
+              </p>
+            )}
+          </div>
+        ) : (
         <div>
           <label className="block text-xs font-medium text-slate-300 mb-1">
             Danh sách URL nguồn (mỗi dòng một URL)
@@ -342,8 +554,9 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             <span>Tải & trích xuất toàn bộ nguồn</span>
           </button>
         </div>
+        )}
 
-        {scrapedArticles.length > 0 && (
+        {!isCycleType && scrapedArticles.length > 0 && (
           <div className="pt-2 space-y-2 text-xs text-slate-400 border-t border-slate-800/80">
             {scrapedArticles.map((article, index) => (
               <div key={article.url} className="flex items-center justify-between gap-3">
@@ -357,7 +570,12 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         <div className="pt-2 flex justify-end">
           <button
             onClick={handleDraft}
-            disabled={isDrafting || !scrapedArticles.length}
+            disabled={
+              isDrafting ||
+              (reportType === 'patch_tuesday' ? !monthId.trim() : false) ||
+              (reportType === 'fortinet_patch' ? !publishDate.trim() : false) ||
+              (!isCycleType && !scrapedArticles.length)
+            }
             className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2"
           >
             {isDrafting ? (
@@ -492,6 +710,76 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
+          ) : reportType === 'fortinet_patch' || reportType === 'patch_tuesday' ? (
+            /* Form biên tập cho flow theo chu kỳ: mã báo cáo + tiêu đề; dữ liệu deep-dive/bảng tự dựng từ nguồn */
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Mã Báo Cáo</label>
+                  <input
+                    type="text"
+                    value={draftData.report_code || ''}
+                    onChange={(e) => setDraftData({ ...draftData, report_code: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    {reportType === 'patch_tuesday' ? 'Tháng' : 'Ngày công bố'}
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={reportType === 'patch_tuesday' ? (draftData.month_label || '') : (draftData.publish_label || '')}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Tổng số mục</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={String(draftData.total_count ?? 0)}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Tiêu Đề Báo Cáo</label>
+                <input
+                  type="text"
+                  value={draftData.title || ''}
+                  onChange={(e) => setDraftData({ ...draftData, title: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                    Deep-dive ({draftData.deep_dives?.length || 0} CVE)
+                  </h4>
+                  <span className="text-xs text-slate-400">
+                    Nguồn: {reportType === 'patch_tuesday' ? 'MSRC SUG OData' : 'FortiGuard PSIRT'} — biên tập AI theo giọng văn TT.ATTT
+                  </span>
+                </div>
+                {draftData.deep_dives?.map((dive: any, idx: number) => (
+                  <div key={idx} className="p-3 bg-slate-950 rounded-lg border border-slate-800 space-y-1">
+                    <div className="flex items-center space-x-3">
+                      <span className="font-mono text-xs font-bold text-sky-400">{dive.cve_id}</span>
+                      <span className="text-xs text-amber-400 font-mono">CVSS: {dive.cvss}</span>
+                      <span className="text-xs text-slate-300 font-semibold">{dive.title_vi}</span>
+                    </div>
+                    <p className="text-xs text-slate-400">{dive.khai_thac_thanh_cong}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500">
+                Bảng tổng hợp {String(draftData.table_rows?.length || 0)} mục được dựng tự động từ nguồn dữ liệu
+                và chỉ hiển thị đầy đủ trong file Word.
+              </p>
             </div>
           ) : (
             /* Form Fields for Malware */

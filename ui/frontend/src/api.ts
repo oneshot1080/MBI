@@ -344,7 +344,23 @@ export const api = {
     });
   },
 
-  async renderReport(type: 'vulnerability' | 'malware', data: any): Promise<Blob> {
+  async draftCycleReport(
+    body: {
+      type: 'patch_tuesday' | 'fortinet_patch';
+      profile_id?: string;
+      month_id?: string;
+      deep_dive_ids?: string[];
+      publish_date?: string;
+      report_code?: string;
+    }
+  ): Promise<{ type: string; report: any }> {
+    return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  async renderReport(type: 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch', data: any): Promise<Blob> {
     const res = await fetch(`${API_BASE}/reports/render`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
