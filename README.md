@@ -19,6 +19,7 @@ Hệ thống hoạt động độc lập và tự chủ: toàn bộ trạng thá
 * **Incident Registry & Deduplication:** Tự động phát hiện và gom cụm các bản tin liên quan đến cùng một sự cố (CVE, mã độc, nhà cung cấp bị tấn công). Quản lý hàng đợi rà soát (Review Queue) cho các tin nghi vấn (`uncertain`).
 * **Multi-LLM Analysis & Schema Enforcement:** Tích hợp bộ phân tích thông minh qua Command Code REST API / OpenAI Codex / Agy, tuân thủ nghiêm ngặt schema JSON, tự động làm sạch và trích xuất câu tóm tắt giá trị nhất.
 * **Patch Tuesday Report Module:** sinh tự động báo cáo bản vá hằng tháng từ dữ liệu MSRC (SUG OData) — tóm tắt theo nhóm, deep-dive CVE do LLM biên tập theo giọng văn TT.ATTT, bảng tổng hợp đầy đủ kèm hyperlink; template kế thừa layout của báo cáo gốc.
+* **Fortinet PSIRT Patch Module:** sinh báo cáo đợt vá ngày của Fortinet (cào FortiGuard PSIRT, nguồn duy nhất) — deep-dive tự chọn theo CVSS ≥ 9.0, bảng tổng hợp toàn bộ advisory kèm hyperlink tới advisory gốc; tái dùng template/khuôn layout của module Patch Tuesday.
 * **Dual Dispatch Engine:**
   - **Realtime Alert:** Phát hiện lỗ hổng khai thác thực tế (exploited in-the-wild) hoặc chiến dịch mã độc nghiêm trọng và gửi ngay lập tức kèm danh sách rule khớp (`Rules matched`).
   - **Morning Digest:** Tổng hợp báo cáo buổi sáng có cấu trúc Markdown/HTML chi tiết.

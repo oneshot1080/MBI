@@ -151,7 +151,12 @@ Biên tập phần mô tả lỗ hổng cho báo cáo Patch Tuesday Microsoft t�
 Trả về JSON {"deep_dives": [...]} cho toàn bộ CVE đầu vào, mỗi mục gồm cve_id, title_vi,
 cvss, khai_thac_thanh_cong, nguyen_nhan, dieu_kien, phien_ban, khuyen_cao, link."""
 
-_PATCH_TUESDAY_DIVE_SCHEMA = {
+_FORTINET_PATCH_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
+Biên tập phần mô tả lỗ hổng cho báo cáo Fortinet PSIRT từ dữ liệu bằng chứng FortiGuard PSIRT.
+Trả về JSON {"deep_dives": [...]} cho toàn bộ CVE đầu vào, mỗi mục gồm cve_id, title_vi,
+cvss, khai_thac_thanh_cong, nguyen_nhan, dieu_kien, phien_ban, khuyen_cao, link."""
+
+_DEEP_DIVE_ITEM_SCHEMA = {
     "type": "object",
     "required": [
         "cve_id",
@@ -177,14 +182,14 @@ _PATCH_TUESDAY_DIVE_SCHEMA = {
     },
 }
 
-_PATCH_TUESDAY_DRAFT_SCHEMA = {
+_DEEP_DIVE_DRAFT_SCHEMA = {
     "type": "object",
     "required": ["deep_dives"],
     "properties": {
         "deep_dives": {
             "type": "array",
             "minItems": 1,
-            "items": _PATCH_TUESDAY_DIVE_SCHEMA,
+            "items": _DEEP_DIVE_ITEM_SCHEMA,
         }
     },
 }
@@ -341,6 +346,16 @@ class BaseDraftingAdapter(abc.ABC):
         profile_id: str = "mti",
     ) -> list[dict]:
         """Draft the deep-dive section of a patch tuesday report."""
+        ...
+
+    @abc.abstractmethod
+    async def draft_fortinet_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Draft the deep-dive section of a Fortinet PSIRT patch report."""
         ...
 
 
@@ -538,6 +553,42 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             )
         return dives
 
+    async def draft_fortinet_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Deterministic deep-dive drafting from FortiGuard evidence, no model call."""
+        dives: list[dict] = []
+        for evidence in evidences:
+            impact_vi = _PATCH_TUESDAY_IMPACT_VI.get(evidence.impact, "bảo mật")
+            dives.append(
+                {
+                    "cve_id": evidence.cve_id,
+                    "title_vi": f"Lỗ hổng {impact_vi} trên {evidence.title_en}",
+                    "cvss": evidence.cvss3,
+                    "khai_thac_thanh_cong": (
+                        "Khai thác lỗ hổng thành công, tin tặc có thể "
+                        f"{impact_vi} trên thiết bị Fortinet bị ảnh hưởng."
+                    ),
+                    "nguyen_nhan": [
+                        "Cần cập nhật chi tiết phân tích kỹ thuật của lỗ hổng "
+                        "(dự phòng không có mô hình phân tích)."
+                    ],
+                    "dieu_kien": [
+                        "Hệ thống đang sử dụng sản phẩm Fortinet trong phiên bản bị ảnh hưởng."
+                    ],
+                    "phien_ban": list(evidence.affected_products),
+                    "khuyen_cao": (
+                        "Nâng cấp lên phiên bản đã vá theo khuyến cáo của Fortinet "
+                        "từ trang chủ FortiGuard PSIRT."
+                    ),
+                    "link": evidence.msrc_url,
+                }
+            )
+        return dives
+
 
 
 
@@ -711,13 +762,47 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         profile_id: str = "mti",
     ) -> list[dict]:
         """Draft the patch tuesday deep-dive section for the selected CVEs."""
+        patch_prompt = load_prompt_file("patch_tuesday_report.md", _PATCH_TUESDAY_SYSTEM_PROMPT, profile_id=profile_id)
+        return await self._draft_deep_dives(
+            evidences,
+            patch_prompt,
+            fallback_name="patch tuesday",
+            fallback=lambda ev: self._fallback.draft_patch_tuesday(ev, profile_id=profile_id),
+            profile_id=profile_id,
+        )
+
+    async def draft_fortinet_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> list[dict]:
+        """Draft the Fortinet PSIRT deep-dive section for the selected CVEs."""
+        patch_prompt = load_prompt_file("fortinet_patch_report.md", _FORTINET_PATCH_SYSTEM_PROMPT, profile_id=profile_id)
+        return await self._draft_deep_dives(
+            evidences,
+            patch_prompt,
+            fallback_name="fortinet patch",
+            fallback=lambda ev: self._fallback.draft_fortinet_patch(ev, profile_id=profile_id),
+            profile_id=profile_id,
+        )
+
+    async def _draft_deep_dives(
+        self,
+        evidences: list[Any],
+        patch_prompt: str,
+        *,
+        fallback_name: str,
+        fallback: Any,
+        profile_id: str,
+    ) -> list[dict]:
+        """Chung cho mọi loại đợt vá: dựng prompt từ bằng chứng, gọi model, khớp lại danh sách CVE."""
         if not evidences:
             return []
         if not self.is_available():
-            _LOGGER.warning("%s is unavailable; using local patch tuesday fallback", self.adapter_name)
-            return await self._fallback.draft_patch_tuesday(evidences, profile_id=profile_id)
+            _LOGGER.warning("%s is unavailable; using local %s fallback", self.adapter_name, fallback_name)
+            return await fallback(evidences)
 
-        patch_prompt = load_prompt_file("patch_tuesday_report.md", _PATCH_TUESDAY_SYSTEM_PROMPT, profile_id=profile_id)
         evidence_payload = [
             {
                 "cve_id": ev.cve_id,
@@ -740,11 +825,11 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
         if raw_result is None:
             _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
-            return await self._fallback.draft_patch_tuesday(evidences, profile_id=profile_id)
+            return await fallback(evidences)
 
         parsed_json = canonicalize_security_terms(raw_result)
-        if not _valid_draft_payload(parsed_json, _PATCH_TUESDAY_DRAFT_SCHEMA):
-            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu patch tuesday không đúng schema")
+        if not _valid_draft_payload(parsed_json, _DEEP_DIVE_DRAFT_SCHEMA):
+            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu {fallback_name} không đúng schema")
 
         dives = [dict(item) for item in parsed_json.get("deep_dives", [])]
         expected_ids = [ev.cve_id for ev in evidences]
