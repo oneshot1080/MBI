@@ -99,17 +99,20 @@ def test_render_groups_phien_ban_by_product(tmp_path: Path) -> None:
         "FortiManager 8.0: 8.0.0 – 8.0.2",
         "FortiManager 7.6: 7.6.0 – 7.6.7",
         "FortiOS 7.6: 7.6.0 – 7.6.7",
+        "FortiSASE-Sovereign 26.2: 26.2 mọi phiên bản",
     ]
     out = render_fortinet_patch_report(data, dives, TEMPLATE, tmp_path / "fortinet.docx")
     doc = Document(str(out))
     texts = [p.text for p in doc.paragraphs]
     i = texts.index("Phiên bản bị ảnh hưởng")
-    block = texts[i + 1 : i + 6]
+    block = texts[i + 1 : i + 8]
     assert block[0] == "FortiManager"
     assert block[1] == "■ 8.0.0 đến 8.0.2"
     assert block[2] == "■ 7.6.0 đến 7.6.7"
     assert block[3] == "FortiOS"
     assert block[4] == "■ 7.6.0 đến 7.6.7"
+    assert block[5] == "FortiSASE-Sovereign"
+    assert block[6] == "■ mọi phiên bản thuộc nhánh 26.2"
     # dòng sản phẩm: bullet 1440tw từ numbering def (không có ind trực tiếp);
     # dòng nhánh: thụt trực tiếp 1800tw
     assert doc.paragraphs[i + 1].paragraph_format.left_indent is None

@@ -259,15 +259,18 @@ def _render_grouped_phien_ban(doc: Document, lines: list[str]) -> bool:
 
     from collections import OrderedDict
     # dict(product -> [value]) giữ thứ tự xuất hiện
-    groups: OrderedDict[str, list[str]] = OrderedDict()
-    for product, _branch, value in parsed:
-        groups.setdefault(product, []).append(value)
+    groups: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()
+    for product, branch, value in parsed:
+        groups.setdefault(product, []).append((branch, value))
 
-    for product, values in groups.items():
+    for product, rows in groups.items():
         _add_paragraph(doc, product, style="List Paragraph", num_id=_NUMID_PHIEN_BAN)
-        for value in values:
-            r = _PHIEN_BAN_RANGE_RE.match(value)
-            text = f"{r.group('lo')} đến {r.group('hi')}" if r else value
+        for branch, value in rows:
+            if value == f"{branch} mọi phiên bản":
+                text = f"mọi phiên bản thuộc nhánh {branch}"
+            else:
+                r = _PHIEN_BAN_RANGE_RE.match(value)
+                text = f"{r.group('lo')} đến {r.group('hi')}" if r else value
             _add_paragraph(doc, f"■ {text}", style="List Paragraph", left_twips=_PHIEN_BAN_BRANCH_INDENT)
     return True
 
