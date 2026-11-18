@@ -130,12 +130,10 @@ data/**/*-cache/
 data/**/*-cache/**
 data/admin/report-images/
 data/admin/report-images/**
-data/admin/users.sqlite
-data/admin/users.sqlite*
 data/**/.console.lock
 data/**/*.lock
-data/admin/auth.sqlite
-data/admin/auth.sqlite*
+*.sqlite
+*.sqlite*
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
