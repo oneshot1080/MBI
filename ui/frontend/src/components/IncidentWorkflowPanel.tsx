@@ -95,7 +95,8 @@ export function IncidentWorkflowPanel({
 
   const confirmLinkToIncident = async () => {
     if (!linkTarget) return;
-    const { item, incidentId } = linkTarget;
+    const { item } = linkTarget;
+    const targetIncidentId = linkDetail?.incident_id || linkTarget.incidentId;
     setBusy(true);
     setMessage('');
     setError('');
@@ -104,9 +105,9 @@ export function IncidentWorkflowPanel({
         action: 'link',
         reason: linkReason.trim() || 'Linked by operator',
         version: item.version,
-        incident_id: incidentId,
+        incident_id: targetIncidentId,
       });
-      const successMsg = `Đã gắn bản tin #${item.message_id} vào sự cố ${incidentId}.`;
+      const successMsg = `Đã gắn bản tin #${item.message_id} vào sự cố ${targetIncidentId}.`;
       setLinkTarget(null);
       setLinkDetail(null);
       setMessage(successMsg);
@@ -729,7 +730,7 @@ export function IncidentWorkflowPanel({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitMerge className="w-3.5 h-3.5" />}
-              <span>{busy ? 'Đang gắn...' : `Xác nhận gộp vào ${linkTarget?.incidentId || ''}`}</span>
+              <span>{busy ? 'Đang gắn...' : `Xác nhận gộp vào ${linkDetail?.incident_id || linkTarget?.incidentId || ''}`}</span>
             </button>
           </div>
         }
@@ -779,9 +780,14 @@ export function IncidentWorkflowPanel({
             {/* Chi tiết sự cố đích */}
             <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="font-semibold text-sky-300 flex items-center gap-1.5">
+                <span className="font-semibold text-sky-300 flex flex-wrap items-center gap-1.5">
                   <Database className="w-3.5 h-3.5" />
-                  <span>Chi tiết sự cố đích: {linkTarget.incidentId}</span>
+                  <span>Chi tiết sự cố đích: {linkDetail?.incident_id || linkTarget.incidentId}</span>
+                  {linkDetail && linkDetail.incident_id !== linkTarget.incidentId && (
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-500/30 text-[11px] font-normal">
+                      đã gộp từ {linkTarget.incidentId}
+                    </span>
+                  )}
                 </span>
                 {linkDetail && (
                   <span className="text-[11px] text-slate-400 tabular-nums">

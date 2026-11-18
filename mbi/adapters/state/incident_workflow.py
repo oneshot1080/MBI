@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 import uuid
 from contextlib import closing, contextmanager
@@ -272,6 +273,18 @@ def list_review_queue(
                 ):
                     reasons.append("unknown_fact")
                 version = _review_version(c, row[:5])
+                raw_candidates = audit.get("candidate_ids", [])
+                if isinstance(raw_candidates, list) and raw_candidates:
+                    audit = {
+                        **audit,
+                        "candidate_ids": list(
+                            dict.fromkeys(
+                                _resolve_incident_id(c, cid)
+                                for cid in raw_candidates
+                                if isinstance(cid, str) and cid
+                            )
+                        ),
+                    }
             except (ValueError, TypeError, AttributeError):
                 features, audit, reasons = {}, {}, ["invalid_audit"]
                 version = _digest(list(row[:5]))
@@ -315,13 +328,26 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
             raise ValueError("observation or candidates changed; reload review")
         features, audit = json.loads(row[2]), json.loads(row[4])
         if action == "link":
+            allowed_candidates = {
+                _resolve_incident_id(c, cid)
+                for cid in audit.get("candidate_ids", [])
+                if isinstance(cid, str) and cid
+            }
+            resolved_target = (
+                _resolve_incident_id(c, incident_id) if isinstance(incident_id, str) and incident_id else None
+            )
             if (
-                incident_id not in audit.get("candidate_ids", [])
+                not resolved_target
+                or (
+                    resolved_target not in allowed_candidates
+                    and incident_id not in audit.get("candidate_ids", [])
+                )
                 or not c.execute(
-                    "SELECT 1 FROM incidents WHERE incident_id=?", (incident_id,)
+                    "SELECT 1 FROM incidents WHERE incident_id=?", (resolved_target,)
                 ).fetchone()
             ):
                 raise ValueError("select an existing candidate from the preview")
+            incident_id = resolved_target
         elif action == "create":
             incident_id = "inc-review-" + uuid.uuid4().hex
 
@@ -524,15 +550,43 @@ def undo_operation(db, operation_id):
     return {"status": "undone", "operation_id": operation_id}
 
 
-def resolve_redirect(db, incident_id):
-    with closing(_open(db, readonly=True)) as c:
-        seen = set()
-        while incident_id not in seen:
-            seen.add(incident_id)
+_CANDIDATE_MSG_RE = re.compile(r"^inc-0*(\d+)(?:-promoted)?$")
+
+
+def _follow_redirect_table(c: sqlite3.Connection, incident_id: str) -> str:
+    seen = set()
+    while incident_id not in seen:
+        seen.add(incident_id)
+        try:
             row = c.execute(
                 "SELECT target_id FROM incident_redirects WHERE source_id=?", (incident_id,)
             ).fetchone()
-            if row is None:
-                return incident_id
-            incident_id = row[0]
-        raise ValueError("incident redirect cycle")
+        except sqlite3.OperationalError:
+            return incident_id
+        if row is None:
+            return incident_id
+        incident_id = row[0]
+    raise ValueError("incident redirect cycle")
+
+
+def _resolve_incident_id(c: sqlite3.Connection, incident_id: str) -> str:
+    """Follow redirect links and fallback to merged observation owner when missing."""
+    current = _follow_redirect_table(c, incident_id)
+    if c.execute("SELECT 1 FROM incidents WHERE incident_id=?", (current,)).fetchone():
+        return current
+    match = _CANDIDATE_MSG_RE.match(current)
+    if match:
+        obs_row = c.execute(
+            "SELECT incident_id FROM observations WHERE message_id=? AND incident_id IS NOT NULL",
+            (int(match.group(1)),),
+        ).fetchone()
+        if obs_row and obs_row[0] != current:
+            candidate = _follow_redirect_table(c, obs_row[0])
+            if c.execute("SELECT 1 FROM incidents WHERE incident_id=?", (candidate,)).fetchone():
+                return candidate
+    return current
+
+
+def resolve_redirect(db, incident_id):
+    with closing(_open(db, readonly=True)) as c:
+        return _resolve_incident_id(c, incident_id)

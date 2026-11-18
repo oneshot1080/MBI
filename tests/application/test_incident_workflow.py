@@ -340,3 +340,90 @@ def test_excluded_observations_are_not_in_review_queue(tmp_path):
     assert queue["total"] == 1
     assert [item["message_id"] for item in queue["items"]] == [1]
     assert all(item["decision"] != "excluded" for item in queue["items"])
+
+
+def test_merge_incidents_records_redirect_and_review_link_resolves_stale_candidate(tmp_path):
+    from mbi.adapters.state.incident_management import merge_incidents
+    from mbi.adapters.state.incident_workflow import (
+        list_review_queue,
+        resolve_redirect,
+        review_observation,
+    )
+
+    db = tmp_path / "db.sqlite"
+    SQLiteOperationalStore(db).initialize()
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO incidents VALUES ('inc-000010','2026-01-01','2026-01-01','[]','[]')")
+        c.execute("INSERT INTO incidents VALUES ('inc-000020','2026-01-01','2026-01-01','[]','[]')")
+        c.execute(
+            "INSERT INTO observations VALUES (10,'inc-000010',?,'new_incident',?)",
+            (json.dumps({"identifiers": ["CVE-2026-1"]}), json.dumps({})),
+        )
+        c.execute(
+            "INSERT INTO observations VALUES (20,'inc-000020',?,'new_incident',?)",
+            (json.dumps({"identifiers": ["CVE-2026-1"]}), json.dumps({})),
+        )
+        c.execute(
+            "INSERT INTO observations VALUES (30,NULL,?,'uncertain',?)",
+            (
+                json.dumps({"identifiers": ["CVE-2026-1"]}),
+                json.dumps({"candidate_ids": ["inc-000020"], "reason_codes": ["unknown_fact_type"]}),
+            ),
+        )
+    c.close()
+
+    merge_incidents(db, "inc-000010", ["inc-000020"])
+    assert resolve_redirect(db, "inc-000020") == "inc-000010"
+
+    queue = list_review_queue(db)
+    assert queue["items"][0]["audit"]["candidate_ids"] == ["inc-000010"]
+
+    res = review_observation(
+        db,
+        30,
+        action="link",
+        reason="Linked to canonical",
+        version=queue["items"][0]["version"],
+        incident_id="inc-000010",
+    )
+    assert res["incident_id"] == "inc-000010"
+
+
+def test_resolve_redirect_recovers_legacy_merged_candidate_without_redirect_row(tmp_path):
+    from mbi.adapters.state.incident_workflow import (
+        list_review_queue,
+        resolve_redirect,
+        review_observation,
+    )
+
+    db = tmp_path / "db.sqlite"
+    SQLiteOperationalStore(db).initialize()
+    with sqlite3.connect(db) as c:
+        # Canonical incident exists; observation 72641 was previously repointed to inc-072585
+        # without an incident_redirects row.
+        c.execute("INSERT INTO incidents VALUES ('inc-072585','2026-01-01','2026-01-01','[]','[]')")
+        c.execute(
+            "INSERT INTO observations VALUES (72641,'inc-072585',?,'new_incident',?)",
+            (json.dumps({"identifiers": ["Java4Shell"]}), json.dumps({})),
+        )
+        c.execute(
+            "INSERT INTO observations VALUES (72643,NULL,?,'uncertain',?)",
+            (
+                json.dumps({"identifiers": ["Java4Shell"]}),
+                json.dumps({"candidate_ids": ["inc-072641"], "reason_codes": ["unknown_fact_type"]}),
+            ),
+        )
+    c.close()
+
+    assert resolve_redirect(db, "inc-072641") == "inc-072585"
+    item = list_review_queue(db)["items"][0]
+    assert item["audit"]["candidate_ids"] == ["inc-072585"]
+    res = review_observation(
+        db,
+        72643,
+        action="link",
+        reason="Linked by operator",
+        version=item["version"],
+        incident_id="inc-072585",
+    )
+    assert res["incident_id"] == "inc-072585"

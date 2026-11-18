@@ -175,6 +175,19 @@ def merge_incidents(
             except sqlite3.OperationalError:
                 pass
 
+            # Record redirect so stale candidate links and detail lookups follow the merge
+            try:
+                connection.execute(
+                    "UPDATE incident_redirects SET target_id = ? WHERE target_id = ?",
+                    (canonical_id, mid),
+                )
+                connection.execute(
+                    "INSERT OR REPLACE INTO incident_redirects(source_id, target_id) VALUES (?, ?)",
+                    (mid, canonical_id),
+                )
+            except sqlite3.OperationalError:
+                pass
+
             # Delete merged incident record
             connection.execute("DELETE FROM incidents WHERE incident_id = ?", (mid,))
 
