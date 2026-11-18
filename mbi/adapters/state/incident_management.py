@@ -895,6 +895,7 @@ def dismiss_legacy_observations(
             SELECT o.message_id
             FROM observations o
             WHERE NOT EXISTS (SELECT 1 FROM observation_reviews r WHERE r.message_id = o.message_id)
+              AND COALESCE(o.decision, '') != 'excluded'
               AND (
                 json_extract(o.audit_json, '$.published_at') < ?
                 OR (json_extract(o.audit_json, '$.published_at') IS NULL AND o.message_id < (

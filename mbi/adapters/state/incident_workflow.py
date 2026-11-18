@@ -199,8 +199,9 @@ def list_review_queue(
           (NOT json_valid(features_json) OR NOT json_valid(audit_json)) invalid_audit
           FROM observations o
           WHERE NOT EXISTS(SELECT 1 FROM observation_reviews r WHERE r.message_id=o.message_id)
+            AND COALESCE(o.decision, '') != 'excluded'
           ), flagged AS (SELECT *,
-          (decision='uncertain' OR incident_id IS NULL) uncertain,
+          (decision='uncertain' OR (incident_id IS NULL AND COALESCE(decision, '') != 'excluded')) uncertain,
           (incident_id IS NULL AND COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
           (incident_id IS NULL AND COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND COALESCE(json_array_length(f,'$.vendors_products'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
           (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact,
@@ -256,7 +257,7 @@ def list_review_queue(
             try:
                 features, audit = json.loads(row[2]), json.loads(row[4])
                 reasons = []
-                if row[3] == "uncertain" or row[1] is None:
+                if row[3] == "uncertain" or (row[1] is None and row[3] != "excluded"):
                     reasons.append("uncertain")
                 if row[1] is None and len(audit.get("candidate_ids", [])) > 1:
                     reasons.append("multiple_candidates")

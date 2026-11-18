@@ -315,3 +315,28 @@ def test_offline_restore_refuses_running_console_and_retains_previous_state(tmp_
         assert c.execute("SELECT message_id FROM checkpoint").fetchone()[0] == 99
     with sqlite3.connect(result["previous_backup"]) as c:
         assert c.execute("SELECT message_id FROM checkpoint").fetchone()[0] == 200
+
+
+def test_excluded_observations_are_not_in_review_queue(tmp_path):
+    from mbi.adapters.state.incident_workflow import list_review_queue
+
+    db = tmp_path / "db.sqlite"
+    seed(db)
+    with sqlite3.connect(db) as c:
+        c.execute(
+            "INSERT INTO observations VALUES (2,NULL,?,'excluded',?)",
+            (
+                json.dumps({
+                    "identifiers": [],
+                    "facts": [{"type": "topic", "claim_status": "unknown"}],
+                    "matched_rule_ids": [],
+                }),
+                json.dumps({"decision_kind": "excluded", "reason_codes": ["non_security_noise"], "candidate_ids": []}),
+            ),
+        )
+    c.close()
+
+    queue = list_review_queue(db)
+    assert queue["total"] == 1
+    assert [item["message_id"] for item in queue["items"]] == [1]
+    assert all(item["decision"] != "excluded" for item in queue["items"])
