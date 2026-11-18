@@ -587,3 +587,14 @@ def test_synthesis_derives_highest_matched_rule_priority(schema_dir: Path) -> No
     )
 
     assert result.findings[0].priority == "critical"
+
+
+def test_validate_extraction_preserves_optional_observation_summary(schema_dir: Path) -> None:
+    payload = extraction_payload(message_id=42, rule_id="vulnerability-high")
+    payload["accounts"][0]["observation"]["summary"] = (
+        "  Vite Dev Server tồn tại lỗ hổng RCE GHSA-P4F5-76Q4-FFQ7.  "
+    )
+
+    result = validate_extraction(payload, {42}, {"vulnerability-high"}, schema_dir)
+
+    assert result.observations[0].summary == "Vite Dev Server tồn tại lỗ hổng RCE GHSA-P4F5-76Q4-FFQ7."

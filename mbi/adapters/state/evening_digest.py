@@ -16,7 +16,7 @@ from typing import Any, Sequence
 
 from mbi.application.publishing.models import DigestIncidentItem, EveningDigestReport
 from mbi.application.publishing.ports import TelegramNotifierProtocol
-from mbi.domain.incident_summary import derive_quick_summary, extract_incident_entities
+from mbi.domain.incident_summary import derive_quick_summary, extract_incident_entities, extract_llm_summary
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +290,7 @@ class PublishEveningDigestUseCase:
             cves=all_cves,
             products=all_products,
             malware=all_malware,
+            llm_summary=extract_llm_summary(features_list),
         )
 
         return DigestIncidentItem(

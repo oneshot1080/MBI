@@ -674,3 +674,156 @@ async def test_dispatch_incident_alerts_forwards_actors_malware_and_victims() ->
     assert "• <b>Tác nhân:</b> TGR-STA-0049" in html
     assert "• <b>Mục tiêu:</b> Southeast Asian governments, Asian governments" in html
     assert "• <b>Rules matched:</b> asia-malware, novel-malware" in html
+
+
+@pytest.mark.asyncio
+async def test_dispatch_incident_alerts_prefers_llm_summary_over_extractive_fallback() -> None:
+    """Verify LLM-authored observation.summary flows through RunDigest to Telegram alerts."""
+    from unittest.mock import MagicMock
+
+    from mbi.application.run_digest import RunDigest, RunDigestDependencies
+    from mbi.domain.incidents import (
+        Incident,
+        IncidentDecision,
+        IncidentMutationPlan,
+        Observation,
+        ObservationFact,
+        ObservationFeatures,
+    )
+
+    notifier_mock = MockTelegramNotifier()
+    deps = MagicMock(spec=RunDigestDependencies)
+    deps.publisher = notifier_mock
+    deps.operational_store = None
+
+    fact = ObservationFact(
+        type="recommendation",
+        value="Vá ngay và hạn chế truy cập từ bên ngoài",
+        claim_status="confirmed",
+        evidence=("Khuyến nghị vá ngay.",),
+    )
+    obs = Observation(
+        message_id=72999,
+        canonical_url="https://t.me/c/1640733377/72999",
+        content_hash="abc999",
+        canonical_summary="",
+        features=ObservationFeatures(
+            message_id=72999,
+            identifiers=("GHSA-P4F5-76Q4-FFQ7",),
+            actors=(),
+            malware=(),
+            victims=(),
+            vendors_products=("Vite; Vite Dev Server",),
+            event_time=None,
+            facts=(fact,),
+            impact=("Thực thi mã từ xa",),
+            exploitation=(),
+            source_role="vendor",
+            confidence=0.95,
+            matched_rule_ids=("rce-lpe-vulnerability",),
+            priority="critical",
+            summary="Vite Dev Server tồn tại lỗ hổng RCE nghiêm trọng GHSA-P4F5-76Q4-FFQ7 (CVSS 9.1) đã có PoC công khai.",
+        ),
+    )
+    inc = Incident(
+        incident_id="inc-072999",
+        first_seen_at=datetime.now(timezone.utc),
+        last_seen_at=datetime.now(timezone.utc),
+        identity_keys=("GHSA-P4F5-76Q4-FFQ7", "Vite; Vite Dev Server"),
+        current_facts=(fact,),
+    )
+    plan = IncidentMutationPlan(
+        observation=obs,
+        decision=IncidentDecision(
+            kind="new_incident",
+            incident_id="inc-072999",
+            candidate_ids=(),
+            reason_codes=("no_candidate",),
+            identity_confidence=0.0,
+            material_facts=(),
+        ),
+        incident=inc,
+        revision=None,
+    )
+
+    await RunDigest()._dispatch_incident_alerts((plan,), deps)
+
+    assert len(notifier_mock.sent_htmls) == 1
+    html = notifier_mock.sent_htmls[0]
+    assert "Vite Dev Server tồn tại lỗ hổng RCE nghiêm trọng GHSA-P4F5-76Q4-FFQ7 (CVSS 9.1) đã có PoC công khai." in html
+    assert "Vá ngay" not in html
+
+
+def test_realtime_alert_summary_regression_cases() -> None:
+    """Ensure fallback summary avoids recommendations, noun-list fragments, tuple-evidence drops, and credential targets."""
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+
+    # Case 72636: Do not pick recommendation as summary, and do not duplicate RCE in vuln_type
+    alert_vite = uc.evaluate_new_incident(
+        incident_id="inc-72636",
+        facts=[
+            {
+                "type": "vulnerability_type",
+                "value": "RCE trên Vite Dev Server",
+                "evidence": ("GHSA-p4f5-76q4-ffq7 là lỗ hổng RCE nghiêm trọng trên Vite Dev Server với CVSS 9.1.",),
+            },
+            {
+                "type": "recommendation",
+                "value": "Vá ngay và hạn chế truy cập từ bên ngoài; kiểm tra dev host và giới hạn truy cập",
+                "evidence": ("Khuyến nghị vá ngay và hạn chế truy cập từ bên ngoài.",),
+            },
+        ],
+        identities=["GHSA-P4F5-76Q4-FFQ7", "Vite; Vite Dev Server"],
+        rules_matched=["rce-lpe-vulnerability"],
+    )
+    assert alert_vite.vuln_type == "Thực thi mã từ xa"
+    assert alert_vite.cvss == "9.1"
+    assert "GHSA-p4f5-76q4-ffq7" in alert_vite.summary
+    assert "Vá ngay" not in alert_vite.summary
+
+    # Case 72610: Handle tuple evidence cleanly; never treat targeted_credentials as victim or pick dangling verb start
+    alert_pypi = uc.evaluate_new_incident(
+        incident_id="inc-72610",
+        facts=[
+            {
+                "type": "compromised_package",
+                "value": "agent-framework versions 1.26.1 and 1.26.2 on PyPI",
+                "evidence": ("Hai phiên bản agent-framework 1.26.1 và 1.26.2 trên PyPI bị cài cắm .pth startup hooks",),
+            },
+            {
+                "type": "targeted_credentials",
+                "value": "Azure credentials, GitHub Actions and CI/CD secrets",
+                "evidence": ("đánh cắp thông tin xác thực Azure, GitHub Actions và các bí mật CI/CD",),
+            },
+        ],
+        identities=["PyPI; agent-framework"],
+        rules_matched=["software-supply-chain"],
+    )
+    assert "Azure credentials" not in alert_pypi.targets
+    assert not alert_pypi.summary.lower().startswith("đánh cắp ")
+    assert "agent-framework" in alert_pypi.summary
+
+    # Case 72596: Reject comma-separated noun fragment delivery_vector and accept Vietnamese campaign sentences
+    alert_trigram = uc.evaluate_new_incident(
+        incident_id="inc-72596",
+        facts=[
+            {
+                "type": "campaign_name",
+                "value": "Chiến dịch Trigram",
+                "evidence": ("Chiến dịch Trigram giả mạo khoảng 50 thương hiệu AI/blockchain để lừa lập trình viên chạy infostealer.",),
+            },
+            {
+                "type": "delivery_vector",
+                "value": "phishing, kho mã nguồn bị cấy độc, extension giả, trang tuyển dụng giả",
+                "evidence": ("Tấn công dùng phishing, kho mã nguồn bị cấy độc, extension giả và trang tuyển dụng giả để phát tán Overlord, AsyncRAT",),
+            },
+        ],
+        identities=["Kimsuky", "Overlord", "AsyncRAT"],
+        features_list=[{"actors": ["Kimsuky"], "malware": ["Overlord", "AsyncRAT"], "victims": ["lập trình viên"]}],
+        rules_matched=["novel-malware", "asia-malware", "software-supply-chain"],
+    )
+    assert "phishing, kho mã nguồn bị cấy độc" not in alert_trigram.summary
+    assert len(alert_trigram.summary) >= 35
+    assert "Chiến dịch Trigram" in alert_trigram.summary or "Kẻ tấn công" in alert_trigram.summary

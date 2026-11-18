@@ -510,6 +510,7 @@ class ApiAnalysisBackend:
             "exploitation": [],
             "source_role": "unknown",
             "confidence": 0.1,
+            "summary": "",
         }
 
     def _normalize_single_account(
@@ -656,6 +657,11 @@ class ApiAnalysisBackend:
             obs["confidence"] = 0.5
         else:
             obs["confidence"] = float(conf)
+
+        raw_summary = obs.get("summary")
+        if not isinstance(raw_summary, str) or not raw_summary.strip():
+            raw_summary = raw_item.get("summary")
+        obs["summary"] = raw_summary.strip() if isinstance(raw_summary, str) else ""
 
         result: dict[str, Any] = {
             "message_id": m_id,

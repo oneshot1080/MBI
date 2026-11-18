@@ -152,6 +152,7 @@ def _observation(
     if not 0.0 <= confidence <= 1.0:
         _raise("confidence must be within [0, 1]")
     profile_data = _profile_data(value)
+    summary = (_optional_string(value, "summary") or "").strip()
     _validate_rule_admission(_strings(account, "matched_rule_ids"), profile_data, rule_admissions)
     return ObservationFeatures(
         message_id=message_id,
@@ -172,6 +173,7 @@ def _observation(
         ),
         identity_by_rule=_identity_by_rule(account, _strings(account, "matched_rule_ids")),
         profile_data=profile_data,
+        summary=summary,
     )
 
 

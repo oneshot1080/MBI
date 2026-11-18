@@ -88,7 +88,8 @@
                   "unknown"
                 ]
               },
-              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+              "summary": {"type": ["string", "null"]}
             }
           }
         }

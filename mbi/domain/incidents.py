@@ -49,6 +49,7 @@ class ObservationFeatures:
     priority: str | None = None
     identity_by_rule: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     profile_data: Mapping[str, JsonValue] = field(default_factory=dict)
+    summary: str = ""
 
 
 @dataclass(frozen=True, slots=True)

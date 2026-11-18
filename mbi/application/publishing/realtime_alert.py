@@ -23,6 +23,7 @@ from mbi.domain.incident_summary import (
     _is_invalid_product_name,
     derive_quick_summary,
     extract_incident_entities,
+    extract_llm_summary,
 )
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")
@@ -55,7 +56,7 @@ class PublishRealtimeIncidentAlertUseCase:
         for f in facts:
             v = str(f.get("value", ""))
             ev_list = f.get("evidence", [])
-            ev = " ".join(ev_list) if isinstance(ev_list, list) else str(ev_list)
+            ev = " ".join(str(x) for x in ev_list) if isinstance(ev_list, (list, tuple)) else str(ev_list)
             txt = f"{v} {ev}".lower()
             m = re.search(r"(?:cvss(?:\s*v\d+)?(?:\s*score)?\s*[:=]?\s*|\bcvss\s+)(\d+(?:\.\d+)?)", txt)
             if m:
@@ -72,20 +73,19 @@ class PublishRealtimeIncidentAlertUseCase:
             f_type = str(f.get("type", "")).lower()
             val = str(f.get("value", "")).strip()
             ev_list = f.get("evidence", [])
-            ev = " ".join(ev_list) if isinstance(ev_list, list) else str(ev_list)
+            ev = " ".join(str(x) for x in ev_list) if isinstance(ev_list, (list, tuple)) else str(ev_list)
             txt = f"{f_type} {val} {ev}".lower()
-
-            if "vulnerability_type" in f_type and val and len(val.split()) <= 5:
-                if val not in types:
-                    types.append(val)
+            matched_canonical = False
 
             # RCE
             if any(k in txt for k in ("rce", "remote code execution", "thực thi mã từ xa")):
+                matched_canonical = True
                 if "Thực thi mã từ xa" not in types:
                     types.append("Thực thi mã từ xa")
 
             # LPE
             if any(k in txt for k in ("lpe", "privilege escalation", "leo thang đặc quyền")):
+                matched_canonical = True
                 if "Leo thang đặc quyền" not in types:
                     types.append("Leo thang đặc quyền")
 
@@ -94,38 +94,49 @@ class PublishRealtimeIncidentAlertUseCase:
                 "authentication_bypass", "skip re-authentication", "vượt qua xác thực",
                 "bỏ qua xác thực", "chiếm đoạt xác thực", "lỗ hổng xác thực", "authentication flaw"
             )) or (("xác thực" in txt or "authentication" in txt) and ("không bảo đảm" in txt or "bypass" in txt or "roaming" in txt or "chiếm đoạt" in txt)):
+                matched_canonical = True
                 if "Vượt qua xác thực" not in types:
                     types.append("Vượt qua xác thực")
 
             # Weak Encryption / Backdoor
             if any(k in txt for k in ("weak_encryption", "mã hóa yếu", "backdoor", "cửa sau", "tea1", "tea4", "tea7")):
+                matched_canonical = True
                 if "Mã hóa yếu" not in types:
                     types.append("Mã hóa yếu")
 
             # Packet Injection / Spoofing
             if any(k in txt for k in ("spoofing", "giả mạo", "chèn gói", "chèn lưu lượng", "traffic injection", "packet injection")):
+                matched_canonical = True
                 if "Giả mạo danh tính và chèn gói tin" not in types:
                     types.append("Giả mạo danh tính và chèn gói tin")
 
             # SQL Injection
             if any(k in txt for k in ("sql injection", "sqli")):
+                matched_canonical = True
                 if "SQL Injection" not in types:
                     types.append("SQL Injection")
 
             # DoS
             if any(k in txt for k in ("denial of service", "dos", "từ chối dịch vụ")):
+                matched_canonical = True
                 if "Từ chối dịch vụ" not in types:
                     types.append("Từ chối dịch vụ")
 
             # XSS
             if any(k in txt for k in ("xss", "cross-site scripting")):
+                matched_canonical = True
                 if "Cross-Site Scripting" not in types:
                     types.append("Cross-Site Scripting")
 
             # Memory Corruption
             if any(k in txt for k in ("memory corruption", "tràn bộ nhớ", "buffer overflow", "heap overflow")):
+                matched_canonical = True
                 if "Tràn bộ nhớ" not in types:
                     types.append("Tràn bộ nhớ")
+
+            if not matched_canonical and "vulnerability_type" in f_type and val and len(val.split()) <= 5:
+                if val not in types:
+                    types.append(val)
 
         return ", ".join(types) if types else "Chưa rõ"
 
@@ -188,6 +199,7 @@ class PublishRealtimeIncidentAlertUseCase:
                         rule_list.append(str(r))
 
         rule_label = ", ".join(rule_list) if rule_list else (title or "incident")
+        llm_summary = extract_llm_summary(features_list)
         summary = derive_quick_summary(
             rule_label,
             facts,
@@ -196,6 +208,7 @@ class PublishRealtimeIncidentAlertUseCase:
             cves,
             prods,
             malware=malware,
+            llm_summary=llm_summary,
         )
 
         _VULN_RULES = {
@@ -292,6 +305,7 @@ class PublishRealtimeIncidentAlertUseCase:
         actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
             new_facts, identity_keys=identities, features_list=features_list
         )
+        llm_summary = extract_llm_summary(features_list)
         update_summary = _derive_quick_summary(
             title or "update",
             new_facts,
@@ -300,6 +314,7 @@ class PublishRealtimeIncidentAlertUseCase:
             cves,
             prods,
             malware=malware,
+            llm_summary=llm_summary,
         )
 
         # Ensure update summary provides real technical/campaign intelligence rather than robotic boilerplate

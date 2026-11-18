@@ -49,6 +49,68 @@ _TARGET_FACT_TYPES = (
     "affected_organization",
 )
 
+_NON_VICTIM_TARGET_TYPES = frozenset({
+    "targeted_credentials",
+    "targeted_data",
+    "targeted_assets",
+    "target_data",
+})
+
+_NON_SUMMARY_ALL_FACT_TYPES = frozenset({
+    "affected_product",
+    "affected_vendor",
+    "affected_products",
+    "vendors_products",
+    "vendor",
+    "product",
+    "recommendation",
+    "recommendations",
+    "remediation",
+    "mitigation",
+    "mitigations",
+    "poc_status",
+    "cvss_score",
+    "cvss",
+    "reference",
+    "references",
+    "source_url",
+    "detection",
+    "detection_rule",
+    "detection_signature",
+    "signature",
+})
+
+_NON_SUMMARY_VALUE_ONLY_TYPES = frozenset({
+    "cve",
+    "identifier",
+    "identifiers",
+    "delivery_vector",
+    "targeted_credentials",
+    "targeted_data",
+    "data_stolen",
+    "affected_entity",
+    "affected_entities",
+    "brand_impersonation",
+    "campaign_name",
+    "compromised_package",
+    "attack_mechanism",
+    "infrastructure_abuse",
+    "target",
+    "victim",
+    "victims",
+})
+
+_RECOMMENDATION_STARTS = (
+    "khuyến nghị",
+    "vá ngay",
+    "nên nâng cấp",
+    "cần kiểm tra",
+    "hãy cập nhật",
+    "người dùng nên",
+    "quản trị viên nên",
+    "tổ chức nên",
+)
+
 _THREAT_ACTOR_FACT_TYPES = (
     "threat_actor",
     "actor",
@@ -79,7 +141,11 @@ _MALWARE_FACT_TYPES = (
 _DANGLING_STARTS = (
     "duy trì", "hỗ trợ", "khai thác", "cho phép", "sử dụng", "chiếm quyền",
     "thiệt hại", "gây ra", "tấn công", "ảnh hưởng", "thực hiện", "kết hợp",
-    "phát tán", "bao gồm", "the vulnerabilities", "the vulnerability",
+    "phát tán", "bao gồm", "đánh cắp", "giả mạo", "cấy ", "triển khai",
+    "cài đặt", "vượt qua", "leo thang", "truy cập", "làm lộ", "rò rỉ",
+    "bắt đầu", "nhằm ", "tạo ", "chèn ", "lợi dụng", "xâm nhập",
+    "khuyến nghị", "vá ngay", "nên nâng cấp", "cần kiểm tra", "hãy cập nhật",
+    "the vulnerabilities", "the vulnerability",
     "the exploit", "the attack", "exploited in", "exploited", "enabling", "allowing", "causing"
 )
 
@@ -97,9 +163,11 @@ _ANAPHORIC_STARTS = (
 _VERB_MARKERS = (
     " là ", " có ", " chứa ", " được ", " bị ", " phát hiện ", " cảnh báo ", " tấn công ",
     " khai thác ", " ảnh hưởng ", " sử dụng ", " ghi nhận ", " vận hành ",
-    " thực hiện ", " công bố ", " phát hành ", " vá ", " nhắm vào ", " nhắm tới ",
+    " thực hiện ", " công bố ", " phát hành ", " vá ", " nhắm vào ", " nhắm tới ", " nhắm ",
     " gây ", " làm ", " dẫn đến ", " chiếm ", " đánh cắp ", " phát tán ", " lây nhiễm ",
-    " lạm dụng ", " mạo danh ", " chiếm quyền ", " cho phép ", " thực thi ", " mở rộng ",
+    " lạm dụng ", " mạo danh ", " giả mạo ", " lừa ", " chạy ", " lợi dụng ", " xâm nhập ",
+    " cấy ", " rò rỉ ", " tiết lộ ", " công khai ", " xác nhận ", " điều tra ", " thu thập ",
+    " đe dọa ", " chiếm quyền ", " cho phép ", " thực thi ", " mở rộng ",
     " kiểm soát ", " tiến tới ", " cấp quyền ", " vượt qua ", " leo thang ", " truy cập ",
     " cài đặt ", " triển khai ", " tống tiền ", " mã hóa ",
     " is ", " are ", " was ", " were ", " has ", " have ", " been ",
@@ -252,7 +320,7 @@ def extract_from_facts(
         ftype = str(f.get("type", "")).lower()
         val = str(f.get("value", "")).strip()
         ev_items = f.get("evidence", [])
-        if isinstance(ev_items, list):
+        if isinstance(ev_items, (list, tuple)):
             for e in ev_items:
                 e_str = str(e).strip()
                 if e_str:
@@ -267,7 +335,7 @@ def extract_from_facts(
             found_actor = val
         elif ftype in _MALWARE_FACT_TYPES and val and len(val.split()) <= 4:
             add_malware_fn(val)
-        elif any(tt in ftype for tt in _TARGET_FACT_TYPES) and val:
+        elif ftype not in _NON_VICTIM_TARGET_TYPES and any(tt in ftype for tt in _TARGET_FACT_TYPES) and val:
             add_target_fn(val)
         elif any(pt in ftype for pt in _PRODUCT_FACT_TYPES) and val:
             if not is_invalid_product_name(val):
@@ -394,6 +462,13 @@ def is_complete_statement(text: str) -> bool:
         return False
     if ";" in t and len(words) < 8:
         return False
+    comma_parts = [p.strip() for p in t.split(",") if p.strip()]
+    if (
+        len(comma_parts) >= 3
+        and not any(v in f" {comma_parts[0].lower()} " for v in _VERB_MARKERS)
+        and sum(len(p.split()) <= 5 for p in comma_parts) >= len(comma_parts) - 1
+    ):
+        return False
     return True
 
 
@@ -405,8 +480,10 @@ def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     val_lower = val.lower().strip()
     if any(phrase in val_lower for phrase in ("listed as", "affected references", "alongside", "affected:", "affects:")):
         return -100
+    if any(val_lower.startswith(rec) for rec in _RECOMMENDATION_STARTS):
+        return -100
 
-    if ftype in ("affected_product", "affected_vendor", "affected_products", "vendors_products", "vendor", "product"):
+    if ftype in _NON_SUMMARY_ALL_FACT_TYPES:
         return -100
 
     score = 0
@@ -416,13 +493,14 @@ def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     # Prioritize substantive technical actions and root incident descriptions
     if any(ph in ftype for ph in (
         "attack_technique", "technique", "exploitation", "exploitation_status", "vulnerability",
-        "vulnerability_disclosure", "authentication_bypass", "weak_encryption", "security_flaw"
+        "vulnerability_disclosure", "authentication_bypass", "weak_encryption", "security_flaw",
+        "supply_chain_compromise", "compromised_package", "attack_mechanism", "data_breach", "root_cause"
     )):
         score += 45
     elif any(ph in ftype for ph in (
-        "summary", "description", "incident_description", "malware_detection",
-        "campaign", "attack", "attack_campaign", "advisory", "security_event",
-        "security_issue", "malware_campaign", "threat"
+        "summary", "description", "incident_description", "incident_overview", "campaign_overview",
+        "malware_detection", "campaign", "attack", "attack_campaign", "advisory", "security_event",
+        "security_issue", "malware_campaign", "threat", "data_stolen"
     )):
         score += 30
     elif any(ph in ftype for ph in ("impact",)):
@@ -433,10 +511,10 @@ def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     # Specificity boost: technical vector & attack mechanism keywords
     if any(k in val_lower for k in (
         "lạm dụng", "esc1", "esc8", "chiếm quyền", "rce", "lpe", "bypass", "leo thang", "tiến tới",
-        "mạo danh", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát",
+        "mạo danh", "giả mạo", "lợi dụng", "cài cắm", "đặc quyền", "chứng chỉ", "phishing", "backdoor", "c2", "mở rộng kiểm soát",
         "thực thi mã", "thực thi lệnh", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm",
         "buffer overflow", "heap overflow", "lỗ hổng nghiêm trọng", "zero-day", "xâm nhập",
-        "tiêm mã", "chèn mã", "remote code execution", "xác thực", "toàn vẹn", "giả mạo",
+        "tiêm mã", "chèn mã", "remote code execution", "xác thực", "toàn vẹn",
         "chèn gói", "lưu lượng", "giao thức", "mã hóa", "cửa sau", "roaming", "điều khiển"
     )):
         score += 30
@@ -444,20 +522,20 @@ def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
     # Reward causality, exploit mechanism, and consequence explanations
     if any(k in val_lower for k in (
         "từ đó", "dẫn đến", "nhằm", "khiến", "tiến tới", "để xin", "để khiến",
-        "cho phép", "tạo điều kiện", "giúp kẻ tấn công", "tạo cơ hội"
+        "cho phép", "tạo điều kiện", "giúp kẻ tấn công", "tạo cơ hội", "để lừa", "để phát tán"
     )):
         score += 15
 
     # Substantive sentence boost: combines technical action with consequence/impact
     has_action = any(k in val_lower for k in (
-        "lạm dụng", "khai thác", "tấn công", "mạo danh", "phishing", "thực thi", "rce", "esc1", "esc8",
-        "lỗ hổng", "memory corruption", "tràn bộ nhớ", "tràn bộ đệm", "overflow", "xâm nhập", "bypass",
-        "xác thực", "giả mạo", "chèn", "bỏ qua"
+        "lạm dụng", "khai thác", "tấn công", "mạo danh", "giả mạo", "lợi dụng", "cài cắm",
+        "phishing", "thực thi", "rce", "esc1", "esc8", "lỗ hổng", "memory corruption",
+        "tràn bộ nhớ", "tràn bộ đệm", "overflow", "xâm nhập", "bypass", "xác thực", "chèn", "bỏ qua"
     ))
     has_impact = any(k in val_lower for k in (
         "chiếm quyền", "kiểm soát", "mở rộng", "đánh cắp", "từ đó", "dẫn đến", "tiến tới",
         "truy cập trái phép", "leo thang", "thực thi mã", "thực thi lệnh", "memory corruption",
-        "lộ lọt", "rò rỉ", "tống tiền", "mã hóa", "toàn vẹn", "tác động", "chiếm đoạt"
+        "lộ lọt", "rò rỉ", "tống tiền", "mã hóa", "toàn vẹn", "tác động", "chiếm đoạt", "chạy infostealer", "lừa"
     ))
     if has_action and has_impact:
         score += 25
@@ -640,6 +718,25 @@ def build_fallback_summary(
     return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
 
+def extract_llm_summary(features_list: list[dict[str, Any]] | None) -> str | None:
+    """Return the newest non-boilerplate LLM-authored summary from feature payloads if usable."""
+    if not features_list:
+        return None
+    for feat in features_list:
+        if not isinstance(feat, dict):
+            continue
+        raw = str(feat.get("summary") or "").strip()
+        if len(raw) < 20:
+            continue
+        low = raw.lower()
+        if any(low.startswith(rec) for rec in _RECOMMENDATION_STARTS):
+            continue
+        if low.startswith(("ghi nhận sự việc", "cảnh báo nguy cơ", "cập nhật diễn biến")):
+            continue
+        return raw
+    return None
+
+
 def derive_quick_summary(
     rule_label: str,
     facts: list[dict[str, Any]],
@@ -650,10 +747,20 @@ def derive_quick_summary(
     is_service: bool = False,
     is_sni: bool = False,
     malware: list[str] | None = None,
+    llm_summary: str | None = None,
 ) -> str:
-    """Produce 1-2 concise, high-value summary sentences with strict reading comprehension standards."""
+    """Produce 1-2 concise, high-value summary sentences, preferring LLM-authored summary."""
     if is_service or is_sni:
         return build_service_summary(rule_label, targets, products)
+
+    clean_llm = str(llm_summary or "").strip()
+    if len(clean_llm) >= 20:
+        clean_llm_low = clean_llm.lower()
+        if not any(clean_llm_low.startswith(rec) for rec in _RECOMMENDATION_STARTS):
+            trimmed = clean_llm.rstrip(".")
+            if len(trimmed) > 320:
+                trimmed = trimmed[:317].rsplit(" ", 1)[0] + "..."
+            return f"{trimmed}."
 
     clean_products = [clean_product_name(p) for p in products]
     entities: list[str] = []
@@ -694,10 +801,10 @@ def derive_quick_summary(
         ftype = str(f.get("type", "")).lower()
         candidates: list[str] = []
         val = str(f.get("value", "")).strip()
-        if val:
+        if val and ftype not in _NON_SUMMARY_VALUE_ONLY_TYPES and ftype not in _NON_SUMMARY_ALL_FACT_TYPES:
             candidates.append(val)
         ev_list = f.get("evidence", [])
-        if isinstance(ev_list, list):
+        if isinstance(ev_list, (list, tuple)):
             for ev in ev_list:
                 ev_str = str(ev).strip()
                 if ev_str and ev_str not in candidates:

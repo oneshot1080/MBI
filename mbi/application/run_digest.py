@@ -742,7 +742,7 @@ class RunDigest:
                     if sub.decision.kind == "new_incident":
                         title = (sub.observation.canonical_summary or "").strip()
                         facts_dict = [
-                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                             for f in incident.current_facts
                         ]
                         identities = list(incident.identity_keys)
@@ -779,7 +779,7 @@ class RunDigest:
                             features_list.append(_alert_feature_payload(sub.observation.features))
                         if hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts") and sub.observation.features.facts:
                             new_facts_dict = [
-                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                                 for f in sub.observation.features.facts
                             ]
                         if not new_facts_dict:
@@ -787,11 +787,11 @@ class RunDigest:
                             if not new_facts:
                                 new_facts = list(incident.current_facts)
                             new_facts_dict = [
-                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                                 for f in new_facts
                             ]
                         prev_facts_dict = [
-                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                             for f in incident.current_facts
                             if f not in new_facts_dict
                         ]
@@ -1161,6 +1161,7 @@ def _alert_feature_payload(feat: object) -> dict[str, Any]:
         "identity_by_rule": {str(k): dict(v) for k, v in raw_ibr.items() if isinstance(v, Mapping)},
         "priority": getattr(feat, "priority", None),
         "rules_matched": matched_rules,
+        "summary": str(getattr(feat, "summary", "") or "").strip(),
     }
 
 
