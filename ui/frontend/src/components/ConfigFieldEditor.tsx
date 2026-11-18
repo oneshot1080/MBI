@@ -20,13 +20,14 @@ interface ConfigFieldEditorProps {
 }
 
 const inputClass =
-  'mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-50 transition-colors';
+  'mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 disabled:opacity-50 transition-colors';
 
 function valueFor(field: ConfigParameter, values: Record<string, unknown>): unknown {
   return Object.prototype.hasOwnProperty.call(values, field.key) ? values[field.key] : field.value;
 }
 
 function renderInput(
+  fieldId: string,
   field: ConfigParameter,
   value: unknown,
   disabled: boolean,
@@ -34,13 +35,14 @@ function renderInput(
 ) {
   if (field.control_type === 'boolean') {
     return (
-      <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+      <label htmlFor={fieldId} className="mt-2 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
         <input
+          id={fieldId}
           type="checkbox"
           checked={Boolean(value)}
           disabled={disabled}
           onChange={(event) => onChange(event.target.checked)}
-          className="rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-0 focus:ring-offset-0 h-4 w-4"
+          className="rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-2 focus:ring-sky-500 h-4 w-4"
         />
         <span>{Boolean(value) ? 'Bật (Enabled)' : 'Tắt (Disabled)'}</span>
       </label>
@@ -49,6 +51,7 @@ function renderInput(
   if (field.control_type === 'select') {
     return (
       <select
+        id={fieldId}
         value={String(value ?? '')}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
@@ -66,6 +69,7 @@ function renderInput(
     const lines = Array.isArray(value) ? value.join('\n') : String(value ?? '');
     return (
       <textarea
+        id={fieldId}
         rows={3}
         value={lines}
         disabled={disabled}
@@ -94,6 +98,7 @@ function renderInput(
 
   return (
     <input
+      id={fieldId}
       type={type}
       step={field.control_type === 'number' ? '0.01' : undefined}
       value={value === undefined || value === null ? '' : String(value)}
@@ -226,6 +231,7 @@ export const ConfigFieldEditor: React.FC<ConfigFieldEditorProps> = ({
 
     // Display a cleaner label: if key is models[0].endpoint, show "Endpoint"
     const cleanLabel = field.label || field.key.split('.').pop() || field.key;
+    const fieldId = `cfg-field-${field.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
     return (
       <div
@@ -233,10 +239,10 @@ export const ConfigFieldEditor: React.FC<ConfigFieldEditorProps> = ({
         className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs text-slate-300 transition-all hover:border-slate-700/80"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-200">
+          <label htmlFor={fieldId} className="font-semibold text-slate-200 cursor-pointer">
             {cleanLabel} {field.required && <span className="text-rose-400">*</span>}
-          </span>
-          <span className="font-mono text-[10px] text-slate-500 truncate max-w-[150px]">
+          </label>
+          <span className="font-mono text-[11px] text-slate-400 truncate max-w-[160px]">
             {field.key.includes('.') ? field.key.split('.').pop() : field.key}
           </span>
         </div>
@@ -245,7 +251,7 @@ export const ConfigFieldEditor: React.FC<ConfigFieldEditorProps> = ({
             {field.description}
           </span>
         )}
-        {renderInput(field, value, disabled, (next) => onChange(field.key, next))}
+        {renderInput(fieldId, field, value, disabled, (next) => onChange(field.key, next))}
         {missing && (
           <span className="mt-1 block text-[10px] font-medium text-rose-400">
             Trường này bắt buộc.
@@ -357,67 +363,69 @@ export const ConfigFieldEditor: React.FC<ConfigFieldEditorProps> = ({
                     }`}
                   >
                     {/* Item Header */}
-                    <div
-                      onClick={() => toggleItem(item.itemKey)}
-                      className="flex items-center justify-between gap-3 p-3.5 cursor-pointer select-none"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[10px] font-mono font-bold text-slate-300">
-                          {item.index + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-white truncate">
-                              {itemTitle}
-                            </span>
-                            {itemSubtitle && (
-                              <span className="font-mono text-[10px] text-slate-400 hidden sm:inline">
-                                ({itemSubtitle})
-                              </span>
-                            )}
-                          </div>
-                          <span className="font-mono text-[10px] text-slate-500 block truncate">
-                            {item.itemKey}
+                    <div className="flex items-center justify-between gap-3 p-3.5">
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleItem(item.itemKey)}
+                        className="flex-1 flex items-center justify-between gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-lg"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[11px] font-mono font-bold text-slate-300">
+                            {item.index + 1}
                           </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {itemTitle}
+                              </span>
+                              {itemSubtitle && (
+                                <span className="font-mono text-[11px] text-slate-400 hidden sm:inline">
+                                  ({itemSubtitle})
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-[11px] text-slate-400 block truncate">
+                              {item.itemKey}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
-                        {enabledField && typeof enabledVal === 'boolean' && (
-                          <button
-                            type="button"
-                            disabled={disabled}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onChange(enabledField.key, !enabledVal);
-                            }}
-                            className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                              enabledVal
-                                ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20'
-                                : 'bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700'
-                            }`}
-                          >
-                            {enabledVal ? (
-                              <>
-                                <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                                <span>Bật</span>
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="h-3 w-3 text-slate-500" />
-                                <span>Tắt</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-                        <span className="text-slate-400 hover:text-white p-1">
+                        <span className="text-slate-400 hover:text-white p-1 shrink-0">
                           {isCollapsed ? (
                             <ChevronDown className="h-4 w-4" />
                           ) : (
                             <ChevronUp className="h-4 w-4" />
                           )}
                         </span>
-                      </div>
+                      </button>
+
+                      {enabledField && typeof enabledVal === 'boolean' && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabledVal}
+                          aria-label={`Bật/tắt ${itemTitle}`}
+                          disabled={disabled}
+                          onClick={() => onChange(enabledField.key, !enabledVal)}
+                          className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition-colors shrink-0 ${
+                            enabledVal
+                              ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20'
+                              : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
+                          }`}
+                        >
+                          {enabledVal ? (
+                            <>
+                              <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                              <span>Bật</span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="h-3 w-3 text-slate-400" />
+                              <span>Tắt</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
 
                     {/* Item Body (Fields) */}

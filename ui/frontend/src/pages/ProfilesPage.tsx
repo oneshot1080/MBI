@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { Profile } from '../types';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { useToast } from '../lib/ToastContext';
 
 interface ProfilesPageProps {
   profiles: Profile[];
@@ -41,16 +43,27 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   onProfilesChanged,
   onNavigate,
 }) => {
+  const toast = useToast();
   const [form, setForm] = useState<ProfileForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isFormOpen, setIsFormOpen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    profile: Profile;
+    sideEffects: string[];
+  } | null>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
   const selectedProfile = profiles.find((profile) => profile.id === activeProfile) || null;
 
   const startCreate = () => {
     setEditingId(null);
     setForm(emptyForm);
+    setIsFormOpen(true);
     setMessage(null);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
   };
 
   const startEdit = (profile: Profile) => {
@@ -62,7 +75,11 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
       description: profile.description,
       enabled: profile.enabled,
     });
+    setIsFormOpen(true);
     setMessage(null);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -86,6 +103,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
       await onProfilesChanged();
       setEditingId(null);
       setForm(emptyForm);
+      setIsFormOpen(false);
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : 'Thao tác thất bại.', error: true });
     } finally {
@@ -98,23 +116,41 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
       setIsBusy(true);
       setMessage(null);
       const preflight = await api.getProfileDeletePreflight(profile.id);
-      const activeWarning = preflight.active_units.length
-        ? `\nĐang active: ${preflight.active_units.join(', ')}.`
-        : '';
-      const retained = preflight.retained_paths.length
-        ? `\nDữ liệu giữ lại: ${preflight.retained_paths.join(', ')}.`
-        : '';
-      const confirmed = window.confirm(
-        `Xoá profile '${profile.id}'?${activeWarning}${retained}\nBackup cấu hình tại ${preflight.backup_directory}.`,
-      );
-      if (!confirmed) return;
+      const sideEffects: string[] = [];
+      if (preflight.active_units.length) {
+        sideEffects.push(`Đang active: ${preflight.active_units.join(', ')}`);
+      }
+      if (preflight.retained_paths.length) {
+        sideEffects.push(`Dữ liệu giữ lại: ${preflight.retained_paths.join(', ')}`);
+      }
+      sideEffects.push(`Backup cấu hình lưu tại: ${preflight.backup_directory}`);
+      setDeleteTarget({ profile, sideEffects });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Kiểm tra xóa profile thất bại.';
+      setMessage({ text: msg, error: true });
+      toast.error(msg);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const confirmRemove = async () => {
+    if (!deleteTarget) return;
+    const { profile } = deleteTarget;
+    try {
+      setIsBusy(true);
       const nextProfile = profiles.find((item) => item.id !== profile.id)?.id || '';
       await api.deleteProfile(profile.id);
       onSelectProfile(nextProfile);
       await onProfilesChanged();
-      setMessage({ text: `Đã xoá profile '${profile.id}'.`, error: false });
+      const msg = `Đã xóa profile '${profile.id}'.`;
+      setMessage({ text: msg, error: false });
+      toast.success(msg);
+      setDeleteTarget(null);
     } catch (error) {
-      setMessage({ text: error instanceof Error ? error.message : 'Xoá profile thất bại.', error: true });
+      const msg = error instanceof Error ? error.message : 'Xóa profile thất bại.';
+      setMessage({ text: msg, error: true });
+      toast.error(msg);
     } finally {
       setIsBusy(false);
     }
@@ -260,14 +296,14 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
         </div>
       </div>
 
-      {(editingId !== null || form.id === '') && (
-        <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+      {isFormOpen && (
+        <form ref={formRef} onSubmit={submit} className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white">{editingId ? 'Sửa profile' : 'Tạo profile mới'}</h3>
-            {editingId && <span className="font-mono text-xs text-slate-500">{editingId}</span>}
+            {editingId && <span className="font-mono text-xs text-slate-400">{editingId}</span>}
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <label className="text-xs text-slate-400">
+            <label className="text-xs text-slate-300">
               ID
               <input
                 required
@@ -275,25 +311,25 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
                 value={form.id}
                 onChange={(event) => setForm({ ...form, id: event.target.value })}
                 placeholder="profile-id"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500 disabled:opacity-50"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50"
               />
             </label>
-            <label className="text-xs text-slate-400">
+            <label className="text-xs text-slate-300">
               Tên hiển thị
               <input
                 required
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
             </label>
-            <label className="text-xs text-slate-400">
+            <label className="text-xs text-slate-300">
               Domain
               <input
                 required
                 value={form.domain}
                 onChange={(event) => setForm({ ...form, domain: event.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
             </label>
             <label className="flex items-center gap-2 self-end pb-2 text-xs text-slate-300">
@@ -305,13 +341,13 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               Bật profile sau khi lưu
             </label>
           </div>
-          <label className="block text-xs text-slate-400">
+          <label className="block text-xs text-slate-300">
             Mô tả
             <textarea
               rows={3}
               value={form.description}
               onChange={(event) => setForm({ ...form, description: event.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
             />
           </label>
           <div className="flex justify-end gap-2">
@@ -320,10 +356,11 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               onClick={() => {
                 setEditingId(null);
                 setForm(emptyForm);
+                setIsFormOpen(false);
               }}
               className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
             >
-              Huỷ
+              Hủy
             </button>
             <button
               type="submit"
@@ -335,13 +372,26 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
           </div>
         </form>
       )}
+
+      <ConfirmModal
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmRemove}
+        title={`Xóa profile '${deleteTarget?.profile.id || ''}'?`}
+        message="Thao tác sẽ gỡ cấu hình profile khỏi danh sách kích hoạt và tạo bản sao lưu cấu hình tự động."
+        profileId={deleteTarget?.profile.id}
+        sideEffects={deleteTarget?.sideEffects}
+        confirmText="Xác nhận xóa profile"
+        confirmVariant="danger"
+        isLoading={isBusy}
+      />
     </div>
   );
 };
 
 const WorkspaceValue: React.FC<{ label: string; value?: string | null }> = ({ label, value }) => (
   <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-    <div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div>
+    <div className="text-[11px] uppercase tracking-wide text-slate-400">{label}</div>
     <div className="mt-1 truncate font-semibold text-slate-200">{value || '—'}</div>
   </div>
 );

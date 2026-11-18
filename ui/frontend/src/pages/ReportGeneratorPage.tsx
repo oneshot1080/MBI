@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Globe,
@@ -10,10 +10,13 @@ import {
   Trash2,
   Image as ImageIcon,
   Layers,
+  Loader2,
 } from 'lucide-react';
 import { ScrapedArticle } from '../types';
 import { api } from '../api';
 import { reportFilename } from '../lib/report_filename';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { useToast } from '../lib/ToastContext';
 
 const QUALIFIER_OPTIONS = [
   { value: '', label: 'None' },
@@ -25,6 +28,7 @@ const QUALIFIER_OPTIONS = [
 
 interface ReportGeneratorPageProps {
   activeProfile: string;
+  onDirtyChange?: (isDirty: boolean, label?: string) => void;
 }
 
 type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch';
@@ -274,10 +278,21 @@ const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; 
   </section>
 );
 
+const REPORT_TYPE_TABS: Array<{ id: ReportType; label: string }> = [
+  { id: 'vulnerability', label: 'Lỗ hổng bảo mật (Vulnerability)' },
+  { id: 'malware', label: 'Mã độc tấn công (Malware)' },
+  { id: 'patch_tuesday', label: 'Patch Tuesday (Microsoft)' },
+  { id: 'fortinet_patch', label: 'Fortinet PSIRT' },
+  { id: 'mongodb_patch', label: 'MongoDB (Quick Alert)' },
+];
+
 export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   activeProfile,
+  onDirtyChange,
 }) => {
+  const toast = useToast();
   const [reportType, setReportType] = useState<ReportType>('vulnerability');
+  const [pendingReportType, setPendingReportType] = useState<ReportType | null>(null);
   const [sourceUrls, setSourceUrls] = useState('');
   const [scrapedArticles, setScrapedArticles] = useState<ScrapedArticle[]>([]);
   // Tham số flow theo chu kỳ vá (Patch Tuesday / Fortinet PSIRT / MongoDB Quick Alert)
@@ -300,10 +315,41 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [draftData, setDraftData] = useState<any>(null);
   const [previewData, setPreviewData] = useState<any>(null);
 
+  const hasUnsavedWork = Boolean(draftData || previewData || scrapedArticles.length > 0);
+
+  useEffect(() => {
+    onDirtyChange?.(
+      hasUnsavedWork,
+      hasUnsavedWork ? 'Trình soạn báo cáo đang có dữ liệu trích xuất hoặc bản thảo chưa xuất' : undefined
+    );
+  }, [hasUnsavedWork, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const applyReportTypeSwitch = (nextType: ReportType) => {
+    setReportType(nextType);
+    setDraftData(null);
+    setPreviewData(null);
+    setStatusMessage(null);
+  };
+
+  const handleSelectReportType = (nextType: ReportType) => {
+    if (nextType === reportType) return;
+    if (draftData || previewData) {
+      setPendingReportType(nextType);
+      return;
+    }
+    applyReportTypeSwitch(nextType);
+  };
+
   const handleScrape = async () => {
     const urls = [...new Set(sourceUrls.split('\n').map((url) => url.trim()).filter(Boolean))];
     if (!urls.length) {
-      alert('Vui lòng nhập ít nhất một URL, mỗi dòng một URL.');
+      toast.warning('Vui lòng nhập ít nhất một URL, mỗi dòng một URL.');
       return;
     }
     try {
@@ -336,11 +382,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const handleDraft = async () => {
     if (reportType === 'patch_tuesday' || reportType === 'fortinet_patch' || reportType === 'mongodb_patch') {
       if (reportType === 'patch_tuesday' && !monthId.trim()) {
-        alert('Nhập mã tháng MSRC (dạng YYYY-Mon, ví dụ 2026-Nov).');
+        toast.warning('Nhập mã tháng MSRC (dạng YYYY-Mon, ví dụ 2026-Nov).');
         return;
       }
       if (reportType === 'fortinet_patch' && !publishDate.trim()) {
-        alert('Nhập ngày công bố đợt PSIRT (dạng YYYY-MM-DD, ví dụ 2026-11-10).');
+        toast.warning('Nhập ngày công bố đợt PSIRT (dạng YYYY-MM-DD, ví dụ 2026-11-10).');
         return;
       }
       try {
@@ -386,7 +432,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
       return;
     }
     if (!scrapedArticles.length) {
-      alert('Hãy trích xuất toàn bộ URL trước khi tạo báo cáo.');
+      toast.warning('Hãy trích xuất toàn bộ URL trước khi tạo báo cáo.');
       return;
     }
     const textToUse = scrapedArticles.map((article, index) => (
@@ -423,7 +469,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
   const handleRenderPreview = () => {
     if (!draftData) {
-      alert('Vui lòng soạn thảo báo cáo trước khi render bản xem trước.');
+      toast.warning('Vui lòng soạn thảo báo cáo trước khi render bản xem trước.');
       return;
     }
     setPreviewData(JSON.parse(JSON.stringify(draftData)));
@@ -432,7 +478,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
   const handleRenderDocx = async () => {
     if (!draftData) {
-      alert('Vui lòng soạn thảo báo cáo trước khi xuất file Word.');
+      toast.warning('Vui lòng soạn thảo báo cáo trước khi xuất file Word.');
       return;
     }
     try {
@@ -448,6 +494,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
       setStatusMessage({ text: `Đã tải về file: ${filename}`, isError: false });
+      toast.success(`Đã xuất báo cáo '${filename}'.`);
     } catch (err: any) {
       setStatusMessage({ text: `Lỗi xuất file Word: ${err.message}`, isError: true });
     } finally {
@@ -475,76 +522,20 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
         {/* Report Type Switcher */}
         <div className="flex flex-wrap items-center bg-slate-900 border border-slate-800 rounded-lg p-1 gap-1">
-          <button
-            onClick={() => {
-              setReportType('vulnerability');
-              setDraftData(null);
-              setPreviewData(null);
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              reportType === 'vulnerability'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Lỗ hổng bảo mật (Vulnerability)
-          </button>
-          <button
-            onClick={() => {
-              setReportType('malware');
-              setDraftData(null);
-              setPreviewData(null);
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              reportType === 'malware'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Mã độc tấn công (Malware)
-          </button>
-          <button
-            onClick={() => {
-              setReportType('patch_tuesday');
-              setDraftData(null);
-              setPreviewData(null);
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              reportType === 'patch_tuesday'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Patch Tuesday (Microsoft)
-          </button>
-          <button
-            onClick={() => {
-              setReportType('fortinet_patch');
-              setDraftData(null);
-              setPreviewData(null);
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              reportType === 'fortinet_patch'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Fortinet PSIRT
-          </button>
-          <button
-            onClick={() => {
-              setReportType('mongodb_patch');
-              setDraftData(null);
-              setPreviewData(null);
-            }}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              reportType === 'mongodb_patch'
-                ? 'bg-sky-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            MongoDB (Quick Alert)
-          </button>
+          {REPORT_TYPE_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleSelectReportType(tab.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                reportType === tab.id
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -741,7 +732,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             disabled={isScraping || !sourceUrls.trim()}
             className="mt-2 px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1.5"
           >
-            {isScraping && <span className="w-3.5 h-3.5 border-2 border-slate-400 border-t-white rounded-full animate-spin" />}
+            {isScraping && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-300" />}
             <span>Tải & trích xuất toàn bộ nguồn</span>
           </button>
         </div>
@@ -767,10 +758,10 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               (reportType === 'fortinet_patch' ? !publishDate.trim() : false) ||
               (!isCycleType && !scrapedArticles.length)
             }
-            className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2"
+            className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2 disabled:opacity-50"
           >
             {isDrafting ? (
-              <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Sparkles className="w-4 h-4" />
             )}
@@ -793,9 +784,9 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               <button
                 onClick={handleRenderDocx}
                 disabled={isRendering}
-                className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-600/20 flex items-center space-x-2"
+                className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-600/20 flex items-center space-x-2 disabled:opacity-50"
               >
-                {isRendering ? <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Download className="w-4 h-4" />}
+                {isRendering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 <span>Tải Xuống Báo Cáo Word (.docx)</span>
               </button>
             </div>
@@ -1345,6 +1336,22 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           {previewData && <ReportPreview type={reportType} data={previewData} />}
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(pendingReportType)}
+        onClose={() => setPendingReportType(null)}
+        onConfirm={() => {
+          if (pendingReportType) {
+            applyReportTypeSwitch(pendingReportType);
+            setPendingReportType(null);
+          }
+        }}
+        title="Đổi loại báo cáo khi chưa xuất bản?"
+        message="Bản thảo và bản xem trước hiện tại sẽ bị xóa khi chuyển sang mẫu báo cáo khác."
+        profileId={activeProfile}
+        confirmText="Chuyển mẫu báo cáo"
+        confirmVariant="warning"
+      />
     </div>
   );
 };

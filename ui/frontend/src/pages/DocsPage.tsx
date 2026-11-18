@@ -11,26 +11,32 @@ export const DocsPage: React.FC = () => {
   const [docTitle, setDocTitle] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [isLoadingList, setIsLoadingList] = useState(true);
+  const [isLoadingDoc, setIsLoadingDoc] = useState(false);
 
   useEffect(() => {
     loadDocs();
   }, []);
 
   const loadDocs = async () => {
+    setIsLoadingList(true);
     try {
       const list = await api.getDocsList();
       setDocs(list);
       if (list.length > 0) {
         const defaultDoc = list.find((d) => d.path.includes('architecture.md')) || list[0];
         setSelectedPath(defaultDoc.path);
-        loadDocContent(defaultDoc.path);
+        await loadDocContent(defaultDoc.path);
       }
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsLoadingList(false);
     }
   };
 
   const loadDocContent = async (path: string) => {
+    setIsLoadingDoc(true);
     try {
       setSelectedPath(path);
       const data = await api.getDocFile(path);
@@ -38,6 +44,8 @@ export const DocsPage: React.FC = () => {
       setDocTitle(data.title);
     } catch (err: any) {
       setDocContent(`Lỗi đọc tài liệu: ${err.message}`);
+    } finally {
+      setIsLoadingDoc(false);
     }
   };
 
@@ -80,38 +88,53 @@ export const DocsPage: React.FC = () => {
           </div>
 
           <div className="space-y-1">
-            {filteredDocs.map((doc) => (
-              <button
-                key={doc.id}
-                onClick={() => loadDocContent(doc.path)}
-                className={`w-full text-left p-2 rounded-lg text-xs transition flex flex-col space-y-0.5 ${
-                  selectedPath === doc.path
-                    ? 'bg-sky-600 text-white font-semibold shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center space-x-2">
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{doc.title}</span>
-                </div>
-                <span className="text-[10px] opacity-75 font-mono truncate pl-5">
-                  {doc.path}
-                </span>
-              </button>
-            ))}
+            {isLoadingList ? (
+              <div className="space-y-2 py-2" aria-busy="true">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-11 rounded-lg bg-slate-800/70 animate-pulse" />
+                ))}
+              </div>
+            ) : filteredDocs.length === 0 ? (
+              <p className="text-xs text-slate-400 px-2 py-4 text-center">
+                Không tìm thấy tài liệu phù hợp.
+              </p>
+            ) : (
+              filteredDocs.map((doc) => (
+                <button
+                  type="button"
+                  key={doc.id}
+                  onClick={() => loadDocContent(doc.path)}
+                  className={`w-full text-left p-2.5 rounded-lg text-xs transition flex flex-col space-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                    selectedPath === doc.path
+                      ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800/60 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{doc.title}</span>
+                  </div>
+                  <span className="text-[11px] opacity-80 font-mono truncate pl-5">
+                    {doc.path}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
         </div>
 
         {/* Right Reader Area */}
-        <div className="min-w-0 bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
+        <div className="min-w-0 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
           <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
             <div className="flex items-center space-x-2">
               <BookOpen className="w-4 h-4 text-sky-400" />
-              <h3 className="text-sm font-bold text-white">{docTitle}</h3>
+              <h3 className="text-sm font-bold text-white">{docTitle || 'Tài liệu'}</h3>
             </div>
             <button
+              type="button"
               onClick={copyDoc}
-              className="px-3 py-1 rounded-lg text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 transition flex items-center space-x-1.5"
+              disabled={!docContent}
+              className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition flex items-center space-x-1.5"
             >
               {copied ? (
                 <>
@@ -128,7 +151,18 @@ export const DocsPage: React.FC = () => {
           </div>
 
           <div className="min-h-[calc(100vh-14rem)] p-6 overflow-y-auto select-text bg-slate-950/40">
-            <MarkdownContent content={docContent} />
+            {isLoadingDoc ? (
+              <div className="space-y-3 max-w-[72ch]" aria-busy="true">
+                <div className="h-7 w-2/3 rounded bg-slate-800 animate-pulse" />
+                <div className="h-4 w-full rounded bg-slate-800/70 animate-pulse" />
+                <div className="h-4 w-5/6 rounded bg-slate-800/70 animate-pulse" />
+                <div className="h-4 w-4/6 rounded bg-slate-800/70 animate-pulse" />
+              </div>
+            ) : docContent ? (
+              <MarkdownContent content={docContent} />
+            ) : (
+              <p className="text-sm text-slate-400">Chọn một tài liệu bên trái để bắt đầu đọc.</p>
+            )}
           </div>
         </div>
       </div>

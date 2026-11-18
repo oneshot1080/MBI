@@ -2,9 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --mbi-bg: #020617;
+  --mbi-surface: #0f172a;
+  --mbi-border: #1e293b;
+  --mbi-accent: #0ea5e9;
+  --mbi-text: #f1f5f9;
+  --mbi-muted: #94a3b8;
+}
+
 @layer base {
   body {
     @apply bg-slate-950 text-slate-100 font-sans antialiased;
+    caret-color: var(--mbi-accent);
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -25,9 +38,9 @@
 }
 
 .markdown-content {
-  max-width: none;
+  max-width: 72ch;
   color: #cbd5e1;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   line-height: 1.75;
 }
 
@@ -54,7 +67,14 @@
 .markdown-content ul { list-style: disc; }
 .markdown-content ol { list-style: decimal; }
 .markdown-content li { margin: 0.25rem 0; }
-.markdown-content blockquote { border-left: 3px solid #0ea5e9; color: #94a3b8; margin: 1rem 0; padding-left: 1rem; }
+.markdown-content blockquote {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 0.5rem;
+  color: #cbd5e1;
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+}
 .markdown-content code { background: #0f172a; border: 1px solid #1e293b; border-radius: 0.25rem; color: #bae6fd; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; padding: 0.1rem 0.3rem; }
 .markdown-content pre { background: #020617; border: 1px solid #1e293b; border-radius: 0.6rem; margin: 1rem 0; overflow-x: auto; padding: 1rem; }
 .markdown-content pre code { background: transparent; border: 0; padding: 0; }

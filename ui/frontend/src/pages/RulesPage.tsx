@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Sliders,
   Plus,
@@ -10,15 +10,19 @@ import {
   AlertCircle,
   Edit3,
   Search,
-  X,
+  Loader2,
 } from 'lucide-react';
 import { RuleEntry, RuleFieldSchema, RulesData } from '../types';
 import { api } from '../api';
+import { Modal } from '../components/Modal';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { useToast } from '../lib/ToastContext';
 
 interface RulesPageProps {
   rulesData: RulesData | null;
   activeProfile: string;
   onRefresh: () => void | Promise<void>;
+  onDirtyChange?: (isDirty: boolean, label?: string) => void;
 }
 
 interface RuleDraft {
@@ -90,24 +94,41 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   rulesData,
   activeProfile,
   onRefresh,
+  onDirtyChange,
 }) => {
+  const toast = useToast();
   const [viewMode, setViewMode] = useState<'structured' | 'raw' | 'catalogs'>('structured');
   const [rawContent, setRawContent] = useState<string>('');
+  const [rawSavedContent, setRawSavedContent] = useState<string>('');
   const [isSavingRaw, setIsSavingRaw] = useState(false);
   const [rawMessage, setRawMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const [ruleEditorMode, setRuleEditorMode] = useState<'create' | 'edit' | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
+  const [ruleInitialSnapshot, setRuleInitialSnapshot] = useState<string>('');
   const [isSavingRule, setIsSavingRule] = useState(false);
+  const [togglingRuleId, setTogglingRuleId] = useState<string | null>(null);
   const [ruleEditorError, setRuleEditorError] = useState<string | null>(null);
   const [newCriterionKey, setNewCriterionKey] = useState('');
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [selectedCatalog, setSelectedCatalog] = useState('');
   const [catalogItems, setCatalogItems] = useState('');
+  const [catalogSavedItems, setCatalogSavedItems] = useState('');
   const [catalogMessage, setCatalogMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const [isSavingCatalog, setIsSavingCatalog] = useState(false);
   const [isDeletingCatalog, setIsDeletingCatalog] = useState(false);
+
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmText: string;
+    confirmVariant: 'danger' | 'warning' | 'primary';
+    targetUnit?: string;
+    sideEffects?: string[];
+    action: () => Promise<void> | void;
+  } | null>(null);
+  const [isConfirmExecuting, setIsConfirmExecuting] = useState(false);
 
   const [showAddCatalogModal, setShowAddCatalogModal] = useState(false);
   const [newCatalogName, setNewCatalogName] = useState('');
@@ -129,28 +150,68 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const materialFieldOptions = profileFields.filter((f) => f.material_fact);
   const admissionFieldOptions = profileFields.filter((f) => f.allowed_values && f.allowed_values.length > 0);
 
+  const isRawDirty = viewMode === 'raw' && rawContent !== rawSavedContent;
+  const isCatalogDirty = viewMode === 'catalogs' && Boolean(selectedCatalog) && catalogItems !== catalogSavedItems;
+  const isRuleEditorDirty = Boolean(ruleEditorMode && ruleDraft && JSON.stringify(ruleDraft) !== ruleInitialSnapshot);
+  const isAnyDirty = isRawDirty || isCatalogDirty || isRuleEditorDirty;
+
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    if (isRuleEditorDirty) {
+      onDirtyChange(true, 'Trình chỉnh sửa quy tắc đang có thay đổi chưa lưu');
+    } else if (isRawDirty) {
+      onDirtyChange(true, 'Trình soạn thảo rules.toml đang có thay đổi chưa lưu');
+    } else if (isCatalogDirty) {
+      onDirtyChange(true, `Catalog '${selectedCatalog}' đang có thay đổi chưa lưu`);
+    } else {
+      onDirtyChange(false);
+    }
+  }, [isRuleEditorDirty, isRawDirty, isCatalogDirty, selectedCatalog, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
   const handleToggle = async (rule: RuleEntry) => {
     try {
+      setTogglingRuleId(rule.id);
       await api.toggleRuleEntry(activeProfile, rule.id, !rule.enabled);
-      onRefresh();
+      await onRefresh();
+      toast.success(`Đã ${rule.enabled ? 'tắt' : 'bật'} quy tắc '${rule.id}'.`);
     } catch (err: any) {
-      alert(`Lỗi bật/tắt luật: ${err.message}`);
+      toast.error(`Lỗi bật/tắt luật: ${err.message}`);
+    } finally {
+      setTogglingRuleId(null);
     }
   };
 
-  const handleDelete = async (ruleId: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa luật '${ruleId}'?`)) return;
-    try {
-      await api.deleteRuleEntry(activeProfile, ruleId);
-      onRefresh();
-    } catch (err: any) {
-      alert(`Lỗi xóa luật: ${err.message}`);
-    }
+  const handleDelete = (ruleId: string) => {
+    setPendingConfirm({
+      title: 'Xóa quy tắc lọc cảnh báo',
+      message: `Bạn có chắc chắn muốn xóa quy tắc '${ruleId}'?`,
+      confirmText: 'Xóa quy tắc',
+      confirmVariant: 'danger',
+      targetUnit: `rule:${ruleId}`,
+      sideEffects: [
+        'Xóa vĩnh viễn quy tắc khỏi file rules.toml của profile hiện tại.',
+        'Các bản tin thu thập về sau sẽ không còn khớp quy tắc này.',
+      ],
+      action: async () => {
+        try {
+          await api.deleteRuleEntry(activeProfile, ruleId);
+          await onRefresh();
+          toast.success(`Đã xóa quy tắc '${ruleId}'.`);
+        } catch (err: any) {
+          toast.error(`Lỗi xóa luật: ${err.message}`);
+        }
+      },
+    });
   };
 
   const openCreateRule = () => {
-    setRuleEditorMode('create');
-    setRuleDraft({
+    const initialDraft: RuleDraft = {
       id: '',
       priority: rulesData?.priorities[0] || 'medium',
       description: '',
@@ -158,14 +219,16 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       criteria: {},
       dedup: { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
       admission: {},
-    });
+    };
+    setRuleEditorMode('create');
+    setRuleDraft(initialDraft);
+    setRuleInitialSnapshot(JSON.stringify(initialDraft));
     setNewCriterionKey('');
     setRuleEditorError(null);
   };
 
   const handleOpenEdit = (rule: RuleEntry) => {
-    setRuleEditorMode('edit');
-    setRuleDraft({
+    const initialDraft: RuleDraft = {
       id: rule.id,
       priority: rule.priority,
       description: rule.description,
@@ -173,7 +236,10 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       criteria: { ...(rule.criteria || {}) },
       dedup: rule.dedup ? { ...rule.dedup } : { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
       admission: rule.admission ? { ...rule.admission } : {},
-    });
+    };
+    setRuleEditorMode('edit');
+    setRuleDraft(initialDraft);
+    setRuleInitialSnapshot(JSON.stringify(initialDraft));
     setNewCriterionKey('');
     setRuleEditorError(null);
   };
@@ -181,7 +247,24 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   const closeRuleEditor = () => {
     setRuleEditorMode(null);
     setRuleDraft(null);
+    setRuleInitialSnapshot('');
     setRuleEditorError(null);
+  };
+
+  const requestCloseRuleEditor = () => {
+    if (isRuleEditorDirty) {
+      setPendingConfirm({
+        title: 'Bỏ thay đổi quy tắc chưa lưu?',
+        message: 'Biểu mẫu quy tắc hiện tại đang có thay đổi chưa lưu. Đóng ngay sẽ làm mất dữ liệu vừa nhập.',
+        confirmText: 'Đóng và bỏ thay đổi',
+        confirmVariant: 'warning',
+        action: () => {
+          closeRuleEditor();
+        },
+      });
+      return;
+    }
+    closeRuleEditor();
   };
 
   const updateDraft = (changes: Partial<RuleDraft>) => {
@@ -201,10 +284,13 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     });
   };
 
-  const handleSaveRule = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const saveCurrentRule = useCallback(async () => {
     if (!ruleDraft || !ruleDraft.id.trim() || !ruleDraft.description.trim()) {
       setRuleEditorError('Vui lòng điền đủ các trường bắt buộc có dấu *.');
+      return;
+    }
+    if (ruleDraft.dedup.enabled && ruleDraft.dedup.identity_fields.length === 0) {
+      setRuleEditorError('Khi bật chống trùng lặp (dedup), bắt buộc chọn ít nhất 1 trường định danh (identity field).');
       return;
     }
     try {
@@ -228,13 +314,20 @@ export const RulesPage: React.FC<RulesPageProps> = ({
           admission: cleanAdmission,
         });
       }
+      const savedId = ruleDraft.id.trim();
       closeRuleEditor();
       await onRefresh();
+      toast.success(ruleEditorMode === 'create' ? `Đã tạo quy tắc '${savedId}'.` : `Đã lưu thay đổi quy tắc '${savedId}'.`);
     } catch (err: any) {
       setRuleEditorError(err.message);
     } finally {
       setIsSavingRule(false);
     }
+  }, [ruleDraft, ruleEditorMode, activeProfile, onRefresh, toast]);
+
+  const handleSaveRule = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await saveCurrentRule();
   };
 
   const handleAddCustomCriterion = (e: React.FormEvent) => {
@@ -242,11 +335,11 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     const cleanKey = customCriterionKey.trim().toLowerCase().replace(/\s+/g, '_');
     if (!cleanKey) return;
     if (!/^[a-z0-9_-]+$/.test(cleanKey)) {
-      alert('Tên khóa điều kiện chỉ được chứa chữ cái thường, số, dấu gạch ngang (-) và gạch dưới (_).');
+      toast.warning('Tên khóa điều kiện chỉ được chứa chữ cái thường, số, dấu gạch ngang (-) và gạch dưới (_).');
       return;
     }
     if (ruleDraft && cleanKey in ruleDraft.criteria) {
-      alert(`Điều kiện '${cleanKey}' đã có trong quy tắc này.`);
+      toast.warning(`Điều kiện '${cleanKey}' đã có trong quy tắc này.`);
       return;
     }
     const defaultValue =
@@ -396,13 +489,30 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     });
   };
 
-  const handleSelectCatalog = (name: string) => {
+  const applySelectCatalog = (name: string) => {
+    const initial = (rulesData?.catalogs[name] || []).join('\n');
     setSelectedCatalog(name);
-    setCatalogItems((rulesData?.catalogs[name] || []).join('\n'));
+    setCatalogItems(initial);
+    setCatalogSavedItems(initial);
     setCatalogMessage(null);
   };
 
-  const handleSaveCatalog = async () => {
+  const handleSelectCatalog = (name: string) => {
+    if (name === selectedCatalog) return;
+    if (isCatalogDirty) {
+      setPendingConfirm({
+        title: 'Chuyển catalog khi chưa lưu?',
+        message: `Catalog '${selectedCatalog}' đang có thay đổi chưa lưu. Chuyển sang '${name}' sẽ bỏ các thay đổi này.`,
+        confirmText: 'Chuyển và bỏ thay đổi',
+        confirmVariant: 'warning',
+        action: () => applySelectCatalog(name),
+      });
+      return;
+    }
+    applySelectCatalog(name);
+  };
+
+  const handleSaveCatalog = useCallback(async () => {
     if (!selectedCatalog) return;
     try {
       setIsSavingCatalog(true);
@@ -411,14 +521,17 @@ export const RulesPage: React.FC<RulesPageProps> = ({
         .map((item) => item.trim())
         .filter(Boolean);
       const result = await api.updateCatalog(activeProfile, selectedCatalog, items);
-      setCatalogMessage({ text: `${result.message} (deployment pending)`, isError: false });
+      setCatalogSavedItems(catalogItems);
+      setCatalogMessage({ text: `${result.message} (sẽ áp dụng từ phiên chạy kế tiếp)`, isError: false });
+      toast.success(`Đã lưu catalog '${selectedCatalog}'.`);
       await onRefresh();
     } catch (err: any) {
       setCatalogMessage({ text: `Lỗi lưu catalog: ${err.message}`, isError: true });
+      toast.error(`Lỗi lưu catalog: ${err.message}`);
     } finally {
       setIsSavingCatalog(false);
     }
-  };
+  }, [selectedCatalog, catalogItems, activeProfile, onRefresh, toast]);
 
   const handleCreateCatalog = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -448,9 +561,12 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       setNewCatalogName('');
       setNewCatalogItems('');
       await onRefresh();
+      const joined = items.join('\n');
       setSelectedCatalog(name);
-      setCatalogItems(items.join('\n'));
+      setCatalogItems(joined);
+      setCatalogSavedItems(joined);
       setCatalogMessage({ text: `Catalog '${name}' đã được tạo thành công.`, isError: false });
+      toast.success(`Đã tạo catalog '${name}'.`);
     } catch (err: any) {
       setAddCatalogError(err.message || 'Lỗi tạo catalog');
     } finally {
@@ -484,8 +600,10 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       await api.updateCatalog(activeProfile, selectedCatalog, items, newName);
       setShowRenameModal(false);
       setSelectedCatalog(newName);
+      setCatalogSavedItems(catalogItems);
       await onRefresh();
       setCatalogMessage({ text: `Đã đổi tên catalog thành '${newName}'.`, isError: false });
+      toast.success(`Đã đổi tên catalog thành '${newName}'.`);
     } catch (err: any) {
       setRenameCatalogError(err.message || 'Lỗi đổi tên catalog');
     } finally {
@@ -493,28 +611,42 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     }
   };
 
-  const handleDeleteCatalog = async () => {
+  const handleDeleteCatalog = () => {
     if (!selectedCatalog) return;
-    const rulesUsing = getRulesUsingCatalog(selectedCatalog);
-    let confirmPrompt = `Bạn có chắc chắn muốn xóa catalog '${selectedCatalog}'?`;
+    const targetName = selectedCatalog;
+    const rulesUsing = getRulesUsingCatalog(targetName);
+    const sideEffects: string[] = [
+      `Xóa catalog '${targetName}' khỏi bộ quy tắc của profile ${activeProfile.toUpperCase()}.`,
+    ];
     if (rulesUsing.length > 0) {
-      const ruleIds = rulesUsing.map((r) => r.id).join(', ');
-      confirmPrompt += `\n\nCẢNH BÁO: Catalog này đang được tham chiếu bởi các quy tắc: ${ruleIds}.\nViệc xóa có thể ảnh hưởng đến kết quả đánh giá cảnh báo!`;
+      sideEffects.push(
+        `Cảnh báo: Đang được tham chiếu bởi các quy tắc: ${rulesUsing.map((r) => r.id).join(', ')}. Việc xóa có thể làm sai lệch kết quả đánh giá cảnh báo!`
+      );
     }
-    if (!window.confirm(confirmPrompt)) return;
-
-    try {
-      setIsDeletingCatalog(true);
-      await api.deleteCatalog(activeProfile, selectedCatalog);
-      setSelectedCatalog('');
-      setCatalogItems('');
-      setCatalogMessage(null);
-      await onRefresh();
-    } catch (err: any) {
-      alert(`Lỗi xóa catalog: ${err.message}`);
-    } finally {
-      setIsDeletingCatalog(false);
-    }
+    setPendingConfirm({
+      title: 'Xóa catalog khỏi ruleset',
+      message: `Bạn có chắc chắn muốn xóa catalog '${targetName}'?`,
+      confirmText: 'Xóa catalog',
+      confirmVariant: 'danger',
+      targetUnit: `catalog:${targetName}`,
+      sideEffects,
+      action: async () => {
+        try {
+          setIsDeletingCatalog(true);
+          await api.deleteCatalog(activeProfile, targetName);
+          setSelectedCatalog('');
+          setCatalogItems('');
+          setCatalogSavedItems('');
+          setCatalogMessage(null);
+          await onRefresh();
+          toast.success(`Đã xóa catalog '${targetName}'.`);
+        } catch (err: any) {
+          toast.error(`Lỗi xóa catalog: ${err.message}`);
+        } finally {
+          setIsDeletingCatalog(false);
+        }
+      },
+    });
   };
 
   const filteredRules = (rulesData?.rules || []).filter((rule) => {
@@ -525,29 +657,81 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   });
 
   const handleOpenRaw = async () => {
-    try {
-      const data = await api.getRawRules(activeProfile);
-      setRawContent(data.raw_content);
-      setViewMode('raw');
-      setRawMessage(null);
-    } catch (err: any) {
-      alert(`Không thể tải file TOML: ${err.message}`);
+    if (viewMode === 'raw') return;
+    const openAction = async () => {
+      try {
+        const data = await api.getRawRules(activeProfile);
+        setRawContent(data.raw_content);
+        setRawSavedContent(data.raw_content);
+        setViewMode('raw');
+        setRawMessage(null);
+      } catch (err: any) {
+        toast.error(`Không thể tải file TOML: ${err.message}`);
+      }
+    };
+    if (isCatalogDirty) {
+      setPendingConfirm({
+        title: 'Chuyển chế độ khi chưa lưu?',
+        message: `Catalog '${selectedCatalog}' đang có thay đổi chưa lưu. Chuyển sang trình sửa TOML sẽ bỏ các thay đổi đó.`,
+        confirmText: 'Chuyển và bỏ thay đổi',
+        confirmVariant: 'warning',
+        action: openAction,
+      });
+      return;
     }
+    await openAction();
   };
 
-  const handleSaveRaw = async () => {
+  const handleSwitchViewMode = (target: 'structured' | 'catalogs') => {
+    if (viewMode === target) return;
+    if (isRawDirty || isCatalogDirty) {
+      setPendingConfirm({
+        title: 'Chuyển chế độ xem khi chưa lưu?',
+        message: 'Thay đổi chưa lưu ở tab hiện tại sẽ bị bỏ nếu chuyển chế độ xem.',
+        confirmText: 'Chuyển và bỏ thay đổi',
+        confirmVariant: 'warning',
+        action: () => setViewMode(target),
+      });
+      return;
+    }
+    setViewMode(target);
+  };
+
+  const handleSaveRaw = useCallback(async () => {
     try {
       setIsSavingRaw(true);
       setRawMessage(null);
       await api.saveRawRules(activeProfile, rawContent);
+      setRawSavedContent(rawContent);
       setRawMessage({ text: 'Lưu ruleset TOML thành công!', isError: false });
-      onRefresh();
+      toast.success('Đã lưu file rules.toml.');
+      await onRefresh();
     } catch (err: any) {
       setRawMessage({ text: `Lỗi lưu TOML: ${err.message}`, isError: true });
+      toast.error(`Lỗi lưu TOML: ${err.message}`);
     } finally {
       setIsSavingRaw(false);
     }
-  };
+  }, [activeProfile, rawContent, onRefresh, toast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (ruleEditorMode && ruleDraft) {
+          e.preventDefault();
+          void saveCurrentRule();
+        } else if (viewMode === 'raw') {
+          e.preventDefault();
+          void handleSaveRaw();
+        } else if (viewMode === 'catalogs' && selectedCatalog) {
+          e.preventDefault();
+          void handleSaveCatalog();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ruleEditorMode, ruleDraft, viewMode, selectedCatalog, saveCurrentRule, handleSaveRaw, handleSaveCatalog]);
 
   const getPriorityBadge = (p: string) => {
     switch (p.toLowerCase()) {
@@ -578,33 +762,60 @@ export const RulesPage: React.FC<RulesPageProps> = ({
     }
   };
 
+  if (!rulesData) {
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="h-6 w-64 rounded bg-slate-800" />
+            <div className="h-3 w-48 rounded bg-slate-800/70" />
+          </div>
+          <div className="h-9 w-72 rounded-lg bg-slate-800" />
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+          <div className="h-10 rounded-lg bg-slate-800/80" />
+          <div className="h-12 rounded-lg bg-slate-800/50" />
+          <div className="h-12 rounded-lg bg-slate-800/50" />
+          <div className="h-12 rounded-lg bg-slate-800/50" />
+          <div className="h-12 rounded-lg bg-slate-800/50" />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {(rulesData?.warnings || []).length > 0 && <div role="status" className="rounded-xl border border-amber-700 p-4 text-sm text-amber-200 space-y-1">
-        <h2 className="font-semibold">Cảnh báo dedup policy</h2>
-        {rulesData?.warnings?.map(warning => <p key={`${warning.rule_id}-${warning.code}`}>{warning.rule_id}: {warning.message}</p>)}
+      {(rulesData?.warnings || []).length > 0 && <div role="status" className="rounded-xl border border-amber-700/70 bg-amber-950/20 p-4 text-sm text-amber-200 space-y-1">
+        <h2 className="font-semibold">Cảnh báo chính sách gộp trùng lặp (dedup policy)</h2>
+        {rulesData?.warnings?.map(warning => <p key={`${warning.rule_id}-${warning.code}`} className="text-xs leading-relaxed">{warning.rule_id}: {warning.message}</p>)}
       </div>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold text-white tracking-wide">
               Quản Lý Bộ Luật An Toàn (Security Ruleset)
             </h2>
             <span className="px-2 py-0.5 rounded text-xs font-semibold uppercase bg-sky-500/20 text-sky-400 border border-sky-500/30">
               {activeProfile.toUpperCase()}
             </span>
+            {isAnyDirty && (
+              <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Có thay đổi chưa lưu
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-400 mt-1">
             File rules: <code className="text-slate-300 font-mono">{rulesData?.file_path || 'rules.toml'}</code>
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
             <button
-              onClick={() => setViewMode('structured')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              type="button"
+              onClick={() => handleSwitchViewMode('structured')}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 viewMode === 'structured'
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -614,8 +825,9 @@ export const RulesPage: React.FC<RulesPageProps> = ({
               <span>Dạng bảng</span>
             </button>
             <button
-              onClick={() => setViewMode('catalogs')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              type="button"
+              onClick={() => handleSwitchViewMode('catalogs')}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 viewMode === 'catalogs'
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -625,8 +837,9 @@ export const RulesPage: React.FC<RulesPageProps> = ({
               <span>Catalogs</span>
             </button>
             <button
+              type="button"
               onClick={handleOpenRaw}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 viewMode === 'raw'
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -639,8 +852,9 @@ export const RulesPage: React.FC<RulesPageProps> = ({
 
           {viewMode === 'structured' && (
             <button
+              type="button"
               onClick={openCreateRule}
-              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Thêm luật mới</span>
@@ -683,25 +897,38 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                     }`}
                   >
                     <td className="px-5 py-4">
-                      <button
-                        onClick={() => handleOpenEdit(rule)}
-                        className="mr-2 p-1.5 rounded text-slate-400 hover:text-sky-400 hover:bg-sky-500/10 transition"
-                        title="Chỉnh sửa luật này"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleToggle(rule)}
-                        className={`w-9 h-5 rounded-full transition-colors relative flex items-center p-0.5 ${
-                          rule.enabled ? 'bg-sky-600' : 'bg-slate-700'
-                        }`}
-                      >
-                        <span
-                          className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                            rule.enabled ? 'translate-x-4' : 'translate-x-0'
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(rule)}
+                          className="p-1.5 rounded text-slate-400 hover:text-sky-400 hover:bg-sky-500/10 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                          title="Chỉnh sửa luật này"
+                          aria-label={`Chỉnh sửa quy tắc ${rule.id}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={rule.enabled}
+                          aria-label={`${rule.enabled ? 'Tắt' : 'Bật'} quy tắc ${rule.id}`}
+                          disabled={togglingRuleId === rule.id}
+                          onClick={() => handleToggle(rule)}
+                          className={`w-9 h-5 rounded-full transition-colors relative flex items-center p-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50 ${
+                            rule.enabled ? 'bg-sky-600' : 'bg-slate-700'
                           }`}
-                        />
-                      </button>
+                        >
+                          {togglingRuleId === rule.id ? (
+                            <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
+                          ) : (
+                            <span
+                              className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                                rule.enabled ? 'translate-x-4' : 'translate-x-0'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      </div>
                     </td>
                     <td className="px-5 py-4 font-mono font-bold text-slate-200">
                       {rule.id}
@@ -709,7 +936,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                     <td className="px-5 py-4">{getPriorityBadge(rule.priority)}</td>
                     <td className="px-5 py-4 text-xs font-mono whitespace-nowrap">
                       {rule.dedup?.enabled ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-sky-950/60 border border-sky-800/50 px-2 py-0.5 text-[11px] text-sky-400">
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-950/60 border border-sky-800/50 px-2 py-0.5 text-[11px] text-sky-400 tabular-nums">
                           {rule.dedup.ttl_hours === 'unlimited' ? 'Vô hạn' : `${rule.dedup.ttl_hours}h`} · {(rule.dedup.identity_fields || []).join(', ') || 'none'}
                         </span>
                       ) : (
@@ -721,9 +948,11 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                     </td>
                     <td className="px-5 py-4 text-right font-sans">
                       <button
+                        type="button"
                         onClick={() => handleDelete(rule.id)}
-                        className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                        className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                         title="Xóa luật này"
+                        aria-label={`Xóa quy tắc ${rule.id}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -910,20 +1139,62 @@ export const RulesPage: React.FC<RulesPageProps> = ({
         </div>
       )}
 
-      {ruleEditorMode && ruleDraft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div><h3 className="text-base font-bold text-white">{ruleEditorMode === 'create' ? 'Thêm quy tắc cảnh báo' : 'Chỉnh sửa quy tắc'}</h3><p className="mt-1 text-xs text-slate-400">Các trường có <span className="text-rose-300">*</span> là bắt buộc. Điều kiện lọc là tùy chọn; hệ thống tự sinh JSON.</p></div>
-              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold uppercase text-sky-300">{activeProfile}</span>
-            </div>
-            {ruleEditorError && <div className="mb-4 rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">{ruleEditorError}</div>}
-            {ruleDraft.enabled && ruleDraft.dedup.enabled && <div role="status" className="mb-4 rounded border border-amber-700 p-3 text-xs text-amber-200 space-y-1">
-              {!ruleDraft.dedup.material_fact_types.length && <p>material_fact_types rỗng có thể suppression fact mới.</p>}
-              {ruleDraft.dedup.identity_fields.length <= 1 && <p>Identity rộng có thể gom nhiều sự việc; kiểm tra mẫu trước khi lưu.</p>}
-              {ruleDraft.dedup.ttl_hours === 'unlimited' && <p>TTL vô hạn có thể gom tin nhiều năm sau vào cùng sự việc.</p>}
-            </div>}
-            <form onSubmit={handleSaveRule} className="space-y-5">
+      <Modal
+        isOpen={Boolean(ruleEditorMode && ruleDraft)}
+        onClose={requestCloseRuleEditor}
+        title={ruleEditorMode === 'create' ? 'Thêm quy tắc cảnh báo' : `Chỉnh sửa quy tắc: ${ruleDraft?.id || ''}`}
+        subtitle={
+          <span>
+            Các trường có <span className="text-rose-300">*</span> là bắt buộc. Profile:{' '}
+            <span className="font-mono text-sky-300 uppercase">{activeProfile}</span>
+          </span>
+        }
+        maxWidthClass="max-w-2xl"
+        disableClose={isSavingRule}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={requestCloseRuleEditor}
+              disabled={isSavingRule}
+              className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="mbi-rule-editor-form"
+              disabled={isSavingRule || Boolean(ruleDraft?.dedup.enabled && ruleDraft?.dedup.identity_fields.length === 0)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              {isSavingRule ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{isSavingRule ? 'Đang lưu...' : ruleEditorMode === 'create' ? 'Tạo quy tắc' : 'Lưu thay đổi'}</span>
+            </button>
+          </div>
+        }
+      >
+        {ruleDraft && (
+          <>
+            {ruleEditorError && (
+              <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{ruleEditorError}</span>
+              </div>
+            )}
+            {ruleDraft.enabled && ruleDraft.dedup.enabled && (
+              <div role="status" className="mb-4 rounded-lg border border-amber-700/70 bg-amber-950/20 p-3 text-xs text-amber-200 space-y-1">
+                {!ruleDraft.dedup.material_fact_types.length && (
+                  <p>• Chưa chọn sự kiện trọng yếu (material facts): tin cập nhật mới về cùng sự việc có thể bị bỏ qua thay vì cập nhật sự cố.</p>
+                )}
+                {ruleDraft.dedup.identity_fields.length <= 1 && (
+                  <p>• Chỉ chọn 0–1 trường định danh: phạm vi gộp khá rộng, hãy kiểm tra kỹ để tránh gộp nhầm nhiều sự cố khác nhau.</p>
+                )}
+                {ruleDraft.dedup.ttl_hours === 'unlimited' && (
+                  <p>• Thời gian ghi nhớ (TTL) đang đặt vô hạn: tin tức nhiều năm sau vẫn có thể bị gộp vào sự cố cũ này.</p>
+                )}
+              </div>
+            )}
+            <form id="mbi-rule-editor-form" onSubmit={handleSaveRule} className="space-y-5">
               <section className="grid gap-4 rounded-lg border border-slate-800 bg-slate-950/40 p-4 md:grid-cols-2">
                 <label className="text-xs text-slate-300">Mã quy tắc <span className="text-rose-300">*</span><input required pattern="[A-Za-z0-9_-]+" disabled={ruleEditorMode === 'edit'} value={ruleDraft.id} onChange={(event) => updateDraft({ id: event.target.value })} placeholder="rule-critical-cve" className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-60" /><span className="mt-1 block text-[10px] text-slate-500">Chỉ dùng chữ, số, dấu gạch ngang hoặc gạch dưới.</span></label>
                 <label className="text-xs text-slate-300">Mức độ ưu tiên <span className="text-rose-300">*</span><select required value={ruleDraft.priority} onChange={(event) => updateDraft({ priority: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500">{(rulesData?.priorities || []).map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select><span className="mt-1 block text-[10px] text-slate-500">Profile này cho phép: {(rulesData?.priorities || []).join(', ')}.</span></label>
@@ -1208,232 +1479,235 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                   </div>
                 )}
               </section>
-              <div className="flex justify-end gap-2"><button type="button" onClick={closeRuleEditor} className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Hủy</button><button type="submit" disabled={isSavingRule} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isSavingRule ? 'Đang lưu...' : ruleEditorMode === 'create' ? 'Tạo quy tắc' : 'Lưu thay đổi'}</button></div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
       {/* Modal: Thêm catalog mới */}
-      {showAddCatalogModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">Thêm catalog mới</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Tạo catalog mới để dùng trong các quy tắc lọc.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddCatalogModal(false)}
-                className="text-slate-400 hover:text-slate-200 p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <Modal
+        isOpen={showAddCatalogModal}
+        onClose={() => !isAddingCatalog && setShowAddCatalogModal(false)}
+        title="Thêm catalog mới"
+        subtitle="Tạo catalog mới để tái sử dụng trong các quy tắc lọc."
+        maxWidthClass="max-w-md"
+        disableClose={isAddingCatalog}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddCatalogModal(false)}
+              disabled={isAddingCatalog}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="mbi-add-catalog-form"
+              disabled={isAddingCatalog}
+              className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
+            >
+              {isAddingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{isAddingCatalog ? 'Đang tạo...' : 'Tạo catalog'}</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {addCatalogError && (
+            <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+              {addCatalogError}
+            </div>
+          )}
+
+          <form id="mbi-add-catalog-form" onSubmit={handleCreateCatalog} className="space-y-4">
+            <div>
+              <label htmlFor="mbi-new-catalog-name" className="text-xs text-slate-300 block mb-1">
+                Tên catalog <span className="text-rose-300">*</span>
+              </label>
+              <input
+                id="mbi-new-catalog-name"
+                required
+                pattern="[A-Za-z0-9_-]+"
+                value={newCatalogName}
+                onChange={(e) => setNewCatalogName(e.target.value)}
+                placeholder="ví dụ: cloud_services"
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+              />
+              <span className="mt-1 block text-[10px] text-slate-400">
+                Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+              </span>
             </div>
 
-            {addCatalogError && (
-              <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
-                {addCatalogError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateCatalog} className="space-y-4">
-              <div>
-                <label className="text-xs text-slate-300 block mb-1">
-                  Tên catalog <span className="text-rose-300">*</span>
-                </label>
-                <input
-                  required
-                  pattern="[A-Za-z0-9_-]+"
-                  value={newCatalogName}
-                  onChange={(e) => setNewCatalogName(e.target.value)}
-                  placeholder="ví dụ: cloud_services"
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
-                />
-                <span className="mt-1 block text-[10px] text-slate-500">
-                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
-                </span>
-              </div>
-
-              <div>
-                <label className="text-xs text-slate-300 block mb-1">
-                  Các phần tử ban đầu (mỗi dòng một giá trị)
-                </label>
-                <textarea
-                  rows={5}
-                  value={newCatalogItems}
-                  onChange={(e) => setNewCatalogItems(e.target.value)}
-                  placeholder="AWS&#10;Azure&#10;GCP"
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
-                />
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddCatalogModal(false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isAddingCatalog}
-                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isAddingCatalog ? 'Đang tạo...' : 'Tạo catalog'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
+            <div>
+              <label htmlFor="mbi-new-catalog-items" className="text-xs text-slate-300 block mb-1">
+                Các phần tử ban đầu (mỗi dòng một giá trị)
+              </label>
+              <textarea
+                id="mbi-new-catalog-items"
+                rows={5}
+                value={newCatalogItems}
+                onChange={(e) => setNewCatalogItems(e.target.value)}
+                placeholder="AWS&#10;Azure&#10;GCP"
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+              />
+            </div>
+          </form>
         </div>
-      )}
+      </Modal>
 
       {/* Modal: Đổi tên catalog */}
-      {showRenameModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">Đổi tên catalog</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Đổi tên catalog <span className="font-mono text-sky-300">{selectedCatalog}</span>.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRenameModal(false)}
-                className="text-slate-400 hover:text-slate-200 p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {renameCatalogError && (
-              <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
-                {renameCatalogError}
-              </div>
-            )}
-
-            <form onSubmit={handleRenameCatalog} className="space-y-4">
-              <div>
-                <label className="text-xs text-slate-300 block mb-1">
-                  Tên mới <span className="text-rose-300">*</span>
-                </label>
-                <input
-                  required
-                  pattern="[A-Za-z0-9_-]+"
-                  value={renameCatalogName}
-                  onChange={(e) => setRenameCatalogName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
-                />
-                <span className="mt-1 block text-[10px] text-slate-500">
-                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
-                </span>
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowRenameModal(false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isRenaming}
-                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isRenaming ? 'Đang lưu...' : 'Lưu tên mới'}</span>
-                </button>
-              </div>
-            </form>
+      <Modal
+        isOpen={showRenameModal}
+        onClose={() => !isRenaming && setShowRenameModal(false)}
+        title="Đổi tên catalog"
+        subtitle={
+          <span>
+            Đổi tên catalog <span className="font-mono text-sky-300">{selectedCatalog}</span>.
+          </span>
+        }
+        maxWidthClass="max-w-md"
+        disableClose={isRenaming}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRenameModal(false)}
+              disabled={isRenaming}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="mbi-rename-catalog-form"
+              disabled={isRenaming}
+              className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm disabled:opacity-50"
+            >
+              {isRenaming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{isRenaming ? 'Đang lưu...' : 'Lưu tên mới'}</span>
+            </button>
           </div>
+        }
+      >
+        <div className="space-y-4">
+          {renameCatalogError && (
+            <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+              {renameCatalogError}
+            </div>
+          )}
+
+          <form id="mbi-rename-catalog-form" onSubmit={handleRenameCatalog} className="space-y-4">
+            <div>
+              <label htmlFor="mbi-rename-catalog-input" className="text-xs text-slate-300 block mb-1">
+                Tên mới <span className="text-rose-300">*</span>
+              </label>
+              <input
+                id="mbi-rename-catalog-input"
+                required
+                pattern="[A-Za-z0-9_-]+"
+                value={renameCatalogName}
+                onChange={(e) => setRenameCatalogName(e.target.value)}
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+              />
+              <span className="mt-1 block text-[10px] text-slate-400">
+                Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+              </span>
+            </div>
+          </form>
         </div>
-      )}
+      </Modal>
 
       {/* Modal: Thêm điều kiện tùy chỉnh */}
-      {showCustomCriterionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">Thêm điều kiện tùy chỉnh</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Tạo khóa điều kiện lọc tùy ý cho quy tắc này.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCustomCriterionModal(false)}
-                className="text-slate-400 hover:text-slate-200 p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddCustomCriterion} className="space-y-4">
-              <div>
-                <label className="text-xs text-slate-300 block mb-1">
-                  Tên khóa điều kiện (Field Key) <span className="text-rose-300">*</span>
-                </label>
-                <input
-                  required
-                  pattern="[a-zA-Z0-9_-]+"
-                  value={customCriterionKey}
-                  onChange={(e) => setCustomCriterionKey(e.target.value)}
-                  placeholder="ví dụ: target_industries, cvss_max"
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
-                />
-                <span className="mt-1 block text-[10px] text-slate-500">
-                  Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
-                </span>
-              </div>
-
-              <div>
-                <label className="text-xs text-slate-300 block mb-1">
-                  Kiểu dữ liệu <span className="text-rose-300">*</span>
-                </label>
-                <select
-                  value={customCriterionKind}
-                  onChange={(e) => setCustomCriterionKind(e.target.value as any)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500"
-                >
-                  <option value="lines">Danh sách dòng / từ khóa (lines)</option>
-                  <option value="catalogs">Nhiều catalogs (catalogs)</option>
-                  <option value="catalog">1 catalog đơn (catalog)</option>
-                  <option value="text">Văn bản (text)</option>
-                  <option value="number">Số (number)</option>
-                  <option value="boolean">Bật / Tắt (boolean)</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomCriterionModal(false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Thêm điều kiện</span>
-                </button>
-              </div>
-            </form>
+      <Modal
+        isOpen={showCustomCriterionModal}
+        onClose={() => setShowCustomCriterionModal(false)}
+        title="Thêm điều kiện tùy chỉnh"
+        subtitle="Tạo khóa điều kiện lọc tùy ý cho quy tắc này."
+        maxWidthClass="max-w-md"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCustomCriterionModal(false)}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="mbi-custom-criterion-form"
+              className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white transition flex items-center space-x-1.5 shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm điều kiện</span>
+            </button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <form id="mbi-custom-criterion-form" onSubmit={handleAddCustomCriterion} className="space-y-4">
+          <div>
+            <label htmlFor="mbi-custom-criterion-key" className="text-xs text-slate-300 block mb-1">
+              Tên khóa điều kiện (Field Key) <span className="text-rose-300">*</span>
+            </label>
+            <input
+              id="mbi-custom-criterion-key"
+              required
+              pattern="[a-zA-Z0-9_-]+"
+              value={customCriterionKey}
+              onChange={(e) => setCustomCriterionKey(e.target.value)}
+              placeholder="ví dụ: target_industries, cvss_max"
+              className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+            />
+            <span className="mt-1 block text-[10px] text-slate-400">
+              Chỉ dùng chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_).
+            </span>
+          </div>
+
+          <div>
+            <label htmlFor="mbi-custom-criterion-kind" className="text-xs text-slate-300 block mb-1">
+              Kiểu dữ liệu <span className="text-rose-300">*</span>
+            </label>
+            <select
+              id="mbi-custom-criterion-kind"
+              value={customCriterionKind}
+              onChange={(e) => setCustomCriterionKind(e.target.value as any)}
+              className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500"
+            >
+              <option value="lines">Danh sách dòng / từ khóa (lines)</option>
+              <option value="catalogs">Nhiều catalogs (catalogs)</option>
+              <option value="catalog">1 catalog đơn (catalog)</option>
+              <option value="text">Văn bản (text)</option>
+              <option value="number">Số (number)</option>
+              <option value="boolean">Bật / Tắt (boolean)</option>
+            </select>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingConfirm)}
+        onClose={() => !isConfirmExecuting && setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) return;
+          setIsConfirmExecuting(true);
+          try {
+            await pendingConfirm.action();
+          } finally {
+            setIsConfirmExecuting(false);
+            setPendingConfirm(null);
+          }
+        }}
+        title={pendingConfirm?.title || ''}
+        message={pendingConfirm?.message || ''}
+        profileId={activeProfile}
+        targetUnit={pendingConfirm?.targetUnit}
+        sideEffects={pendingConfirm?.sideEffects}
+        confirmText={pendingConfirm?.confirmText}
+        confirmVariant={pendingConfirm?.confirmVariant}
+        isLoading={isConfirmExecuting}
+      />
     </div>
   );
 };

@@ -34,6 +34,8 @@ import {
   OpsEligibleMergePlan,
 } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { Modal } from '../components/Modal';
+import { useToast } from '../lib/ToastContext';
 import { formatTimestamp } from '../time';
 import { api } from '../api';
 
@@ -45,6 +47,7 @@ interface OperationsPageProps {
   timezone?: string;
   onRunOperation: (key: string, confirmed: boolean) => Promise<void>;
   onViewJobLogs: (jobId: string) => void;
+  onNavigateIncidents?: (view: 'feed' | 'review') => void;
   isRunningAny: boolean;
 }
 
@@ -82,8 +85,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   timezone,
   onRunOperation,
   onViewJobLogs,
+  onNavigateIncidents,
   isRunningAny,
 }) => {
+  const toast = useToast();
   // Navigation view switcher
   const [viewMode, setViewMode] = useState<'standard' | 'admin_ops'>('standard');
 
@@ -91,6 +96,18 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   const [selectedArea, setSelectedArea] = useState<'all' | 'operations' | 'maintenance'>('all');
   const [pendingConfirmSpec, setPendingConfirmSpec] = useState<OperationSpec | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
+
+  // Generic Admin Ops confirmation modal
+  const [pendingAdminConfirm, setPendingAdminConfirm] = useState<{
+    title: string;
+    message: string;
+    targetUnit?: string;
+    sideEffects?: string[];
+    confirmText: string;
+    variant: 'danger' | 'warning' | 'primary';
+    run: () => Promise<void>;
+  } | null>(null);
+  const [recentIncidentHints, setRecentIncidentHints] = useState<{ id: string; summary: string }[]>([]);
 
   // Admin Ops State
   const [healthData, setHealthData] = useState<OpsHealthData | null>(null);
@@ -216,7 +233,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   // Handle Clean Roundup
   const handleCleanRoundup = async (execute: boolean) => {
     if (!activeProfile || !roundupIncidentId.trim()) {
-      alert('Vui lòng nhập Mã sự cố tổng hợp cần huỷ bỏ');
+      toast.warning('Vui lòng chọn hoặc nhập Mã sự cố tổng hợp cần hủy bỏ.');
       return;
     }
     try {
@@ -358,7 +375,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   // Handle Test Alert
   const handleTestAlert = async (execute: boolean) => {
     if (!activeProfile || !alertIncidentId.trim()) {
-      alert('Vui lòng nhập Mã sự cố cần thử nghiệm cảnh báo');
+      toast.warning('Vui lòng chọn hoặc nhập Mã sự cố cần thử nghiệm cảnh báo.');
       return;
     }
     try {
@@ -389,7 +406,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
 
   const handleTriggerClick = (spec: OperationSpec) => {
     if (!activeProfile) {
-      alert('Hãy chọn profile trước khi thao tác');
+      toast.warning('Hãy chọn profile trước khi thao tác.');
       return;
     }
     if (spec.confirmation_required) {
@@ -432,7 +449,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
         );
       case 'local-artifact':
         return (
-          <span className="px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wider bg-purple-500/10 text-purple-400 border border-purple-500/20">
+          <span className="px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wider bg-slate-700/50 text-sky-300 border border-sky-500/20">
             Local Artifact
           </span>
         );
@@ -481,18 +498,32 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
             <span>Quy Trình & Tác Vụ Chuẩn</span>
           </button>
           <button
+            type="button"
             onClick={() => {
               setViewMode('admin_ops');
               if (!healthData) loadHealth();
+              if (activeProfile && recentIncidentHints.length === 0) {
+                api
+                  .getIncidents(activeProfile, { sort: 'latest' })
+                  .then((res) =>
+                    setRecentIncidentHints(
+                      (res.incidents || []).slice(0, 25).map((inc) => ({
+                        id: inc.incident_id,
+                        summary: inc.summary || inc.cves?.[0] || inc.threat_actor || '',
+                      }))
+                    )
+                  )
+                  .catch(() => {});
+              }
             }}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition flex items-center space-x-2 ${
               viewMode === 'admin_ops'
-                ? 'bg-purple-600 text-white shadow-md'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
             }`}
           >
             <Wrench className="w-3.5 h-3.5" />
-            <span>Quản Trị Admin Ops (agent_ops)</span>
+            <span>Quản trị CSDL & Phát hành</span>
           </button>
         </div>
       </div>
@@ -647,7 +678,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                               <span>Thất bại ({job.exit_code ?? 1})</span>
                             </span>
                           ) : job.status === 'running' ? (
-                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20 animate-pulse">
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
                               <Clock className="w-3 h-3 animate-spin" />
                               <span>Đang chạy...</span>
                             </span>
@@ -711,7 +742,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
               }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center space-x-2 ${
                 adminOpsTab === 'duplicates'
-                  ? 'bg-purple-600 text-white shadow-sm'
+                  ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -839,7 +870,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                   <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
                     <div className="flex items-center justify-between text-slate-400">
                       <span className="text-xs font-medium uppercase tracking-wider">Bản ghi nghiệp vụ</span>
-                      <Layers className="w-4 h-4 text-purple-400" />
+                      <Layers className="w-4 h-4 text-sky-400" />
                     </div>
                     <div className="text-2xl font-bold font-mono text-white">
                       {healthData.database.table_counts?.incidents ?? 0}{' '}
@@ -890,11 +921,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                         Xem trước (Dry-run)
                       </button>
                       <button
-                        onClick={() => {
-                          if (confirm('Xác nhận chạy VACUUM CSDL? Quá trình có thể mất vài giây.')) {
-                            handleVacuum(true);
-                          }
-                        }}
+                        type="button"
+                        onClick={() =>
+                          setPendingAdminConfirm({
+                            title: 'Chạy VACUUM tối ưu CSDL?',
+                            message: 'Hệ thống sẽ chạy PRAGMA optimize và VACUUM để thu gọn dung lượng đĩa và tái lập chỉ mục SQLite. Quá trình có thể mất vài giây.',
+                            targetUnit: 'state.sqlite (VACUUM)',
+                            confirmText: 'Thực thi VACUUM',
+                            variant: 'warning',
+                            run: () => handleVacuum(true),
+                          })
+                        }
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm"
                       >
                         Thực thi VACUUM
@@ -917,11 +954,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                         Xem trước (Dry-run)
                       </button>
                       <button
-                        onClick={() => {
-                          if (confirm('Xác nhận đồng bộ Checkpoint về tin mới nhất?')) {
-                            handleResetCheckpoint('latest', true);
-                          }
-                        }}
+                        type="button"
+                        onClick={() =>
+                          setPendingAdminConfirm({
+                            title: 'Đồng bộ Checkpoint về tin mới nhất?',
+                            message: 'Cập nhật checkpoint message_id về bản ghi mới nhất trong observations để xóa bỏ độ trễ tồn đọng.',
+                            targetUnit: 'checkpoint.last_processed_message_id',
+                            confirmText: 'Thực thi đồng bộ',
+                            variant: 'warning',
+                            run: () => handleResetCheckpoint('latest', true),
+                          })
+                        }
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition shadow-sm"
                       >
                         Thực thi Đồng Bộ
@@ -948,20 +991,27 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                 <div className="flex items-center space-x-2">
                   {duplicatesResult && duplicatesResult.eligible_merge_plans.length > 0 && (
                     <button
+                      type="button"
                       onClick={() => handleBatchMerge(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/40 transition"
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 transition"
                     >
                       Xem trước gộp hàng loạt ({duplicatesResult.eligible_merge_plans.length} cụm)
                     </button>
                   )}
                   {duplicatesResult && duplicatesResult.eligible_merge_plans.length > 0 && (
                     <button
-                      onClick={() => {
-                        if (confirm(`Xác nhận thực thi gộp hàng loạt ${duplicatesResult.eligible_merge_plans.length} cụm sự cố? Bản sao lưu an toàn sẽ tự động được tạo.`)) {
-                          handleBatchMerge(true);
-                        }
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition shadow-md flex items-center space-x-1.5"
+                      type="button"
+                      onClick={() =>
+                        setPendingAdminConfirm({
+                          title: `Gộp hàng loạt ${duplicatesResult.eligible_merge_plans.length} cụm sự cố?`,
+                          message: 'Hệ thống sẽ gộp toàn bộ các cụm trùng lặp hợp lệ và tự động tạo bản sao lưu snapshot SQLite trước khi ghi.',
+                          targetUnit: `${duplicatesResult.eligible_merge_plans.length} cụm incidents`,
+                          confirmText: 'Thực thi gộp hàng loạt',
+                          variant: 'warning',
+                          run: () => handleBatchMerge(true),
+                        })
+                      }
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
                     >
                       <GitMerge className="w-3.5 h-3.5" />
                       <span>Thực thi gộp hàng loạt</span>
@@ -1015,7 +1065,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       Đã quét {duplicatesResult.scanned_incidents} sự cố · Tìm thấy{' '}
                       <strong className="text-white">{duplicatesResult.duplicate_clusters_count}</strong> nhóm trùng lặp
                     </span>
-                    <span className="font-mono text-purple-400">
+                    <span className="font-mono text-sky-400 tabular-nums">
                       {duplicatesResult.eligible_merge_plans.length} cụm đủ điều kiện gộp
                     </span>
                   </div>
@@ -1038,7 +1088,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                                   Trùng CVE ({cluster.cve})
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20">
                                   Tương đồng ({Math.round(cluster.score * 100)}%)
                                 </span>
                               )}
@@ -1066,12 +1116,18 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                               Xem trước (Dry-run)
                             </button>
                             <button
-                              onClick={() => {
-                                if (confirm(`Xác nhận gộp ${cluster.merge_ids.length} sự cố vào ${cluster.canonical_id}?`)) {
-                                  handleMerge(cluster.canonical_id, cluster.merge_ids, true);
-                                }
-                              }}
-                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition shadow-sm flex items-center space-x-1"
+                              type="button"
+                              onClick={() =>
+                                setPendingAdminConfirm({
+                                  title: `Gộp ${cluster.merge_ids.length} sự cố vào ${cluster.canonical_id}?`,
+                                  message: 'Các tin nguồn và sự kiện sẽ được chuyển về sự cố chính, kèm bản sao lưu tự động.',
+                                  targetUnit: `${cluster.merge_ids.join(', ')} -> ${cluster.canonical_id}`,
+                                  confirmText: 'Thực thi gộp',
+                                  variant: 'warning',
+                                  run: () => handleMerge(cluster.canonical_id, cluster.merge_ids, true),
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1"
                             >
                               <GitMerge className="w-3.5 h-3.5" />
                               <span>Thực thi gộp</span>
@@ -1105,10 +1161,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                   </label>
                   <input
                     type="text"
-                    placeholder="ví dụ: inc-001234"
+                    list="mbi-ops-incident-hints"
+                    placeholder="Chọn hoặc nhập mã sự cố (ví dụ: inc-072500)"
                     value={roundupIncidentId}
                     onChange={(e) => setRoundupIncidentId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white placeholder-slate-600 focus:border-rose-500 outline-none"
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
 
@@ -1146,11 +1203,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     Xem trước loại bỏ (Dry-run)
                   </button>
                   <button
-                    onClick={() => {
-                      if (confirm(`Xác nhận xóa sự cố '${roundupIncidentId}' và đánh dấu loại trừ các tin liên quan? Thao tác sẽ tạo bản sao lưu snapshot SQLite tự động.`)) {
-                        handleCleanRoundup(true);
-                      }
-                    }}
+                    type="button"
+                    onClick={() =>
+                      setPendingAdminConfirm({
+                        title: `Xóa sự cố tổng hợp '${roundupIncidentId}'?`,
+                        message: 'Sự cố bị nhận diện nhầm sẽ bị xóa và các tin liên quan sẽ chuyển sang trạng thái excluded kèm bản sao lưu snapshot tự động.',
+                        targetUnit: roundupIncidentId,
+                        confirmText: 'Xác nhận xóa & loại trừ',
+                        variant: 'danger',
+                        run: () => handleCleanRoundup(true),
+                      })
+                    }
                     disabled={isProcessingRoundup || !roundupIncidentId.trim()}
                     className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition shadow-md flex items-center space-x-1.5 disabled:opacity-50"
                   >
@@ -1184,6 +1247,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     className="w-24 px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg font-mono text-xs text-white text-center"
                   />
                   <button
+                    type="button"
                     onClick={handleScanUncertain}
                     disabled={isScanningUncertain}
                     className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition shadow-sm flex items-center space-x-1.5"
@@ -1191,6 +1255,15 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     <Search className={`w-3.5 h-3.5 ${isScanningUncertain ? 'animate-spin' : ''}`} />
                     <span>Quét quan sát</span>
                   </button>
+                  {onNavigateIncidents && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateIncidents('review')}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition"
+                    >
+                      Mở Hàng đợi rà soát
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1241,11 +1314,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                           Xem trước (Dry-run)
                         </button>
                         <button
-                          onClick={() => {
-                            if (confirm(`Xác nhận nâng cấp Message #${cand.message_id} thành sự cố bảo mật mới?`)) {
-                              handlePromoteObservation(cand.message_id, undefined, true);
-                            }
-                          }}
+                          type="button"
+                          onClick={() =>
+                            setPendingAdminConfirm({
+                              title: `Nâng cấp bản tin #${cand.message_id} thành sự cố?`,
+                              message: 'Bản tin này sẽ được đưa vào danh sách sự cố chính thức.',
+                              targetUnit: `Message #${cand.message_id}`,
+                              confirmText: 'Nâng cấp sự cố',
+                              variant: 'primary',
+                              run: () => handlePromoteObservation(cand.message_id, undefined, true),
+                            })
+                          }
                           className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm flex items-center space-x-1"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
@@ -1304,11 +1383,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       Xem trước bản tin (Dry-run)
                     </button>
                     <button
-                      onClick={() => {
-                        if (confirm('Xác nhận phát hành bản tin 08:00 AM trực tiếp ra kênh Telegram?')) {
-                          handleMorningDigest(true);
-                        }
-                      }}
+                      type="button"
+                      onClick={() =>
+                        setPendingAdminConfirm({
+                          title: 'Phát hành bản tin 08:00 AM qua Telegram?',
+                          message: 'Hệ thống sẽ tổng hợp các sự cố mới và gửi trực tiếp bản tin 08:00 AM tới kênh Telegram đã cấu hình.',
+                          targetUnit: `Morning Digest (${activeProfile})`,
+                          confirmText: 'Phát hành ngay',
+                          variant: 'primary',
+                          run: () => handleMorningDigest(true),
+                        })
+                      }
                       disabled={isProcessingPublish}
                       className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
                     >
@@ -1350,13 +1435,19 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       Xem trước bản tin (Dry-run)
                     </button>
                     <button
-                      onClick={() => {
-                        if (confirm('Xác nhận phát hành bản tin cuối ngày 18:00 PM trực tiếp ra kênh Telegram?')) {
-                          handleEveningDigest(true);
-                        }
-                      }}
+                      type="button"
+                      onClick={() =>
+                        setPendingAdminConfirm({
+                          title: 'Phát hành bản tin cuối ngày 18:00 PM qua Telegram?',
+                          message: 'Hệ thống sẽ tổng hợp các sự cố trong ca ngày và gửi trực tiếp tới kênh Telegram đã cấu hình.',
+                          targetUnit: `Evening Digest (${activeProfile})`,
+                          confirmText: 'Phát hành ngay',
+                          variant: 'primary',
+                          run: () => handleEveningDigest(true),
+                        })
+                      }
                       disabled={isProcessingPublish}
-                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm flex items-center space-x-1.5"
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm flex items-center space-x-1.5"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>Phát hành qua Telegram</span>
@@ -1381,10 +1472,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     </label>
                     <input
                       type="text"
-                      placeholder="ví dụ: inc-001234"
+                      list="mbi-ops-incident-hints"
+                      placeholder="Chọn hoặc nhập mã sự cố (ví dụ: inc-072500)"
                       value={alertIncidentId}
                       onChange={(e) => setAlertIncidentId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white focus:border-amber-500 outline-none"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                     />
                   </div>
                   <div>
@@ -1409,11 +1501,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                       Xem trước cảnh báo (Dry-run)
                     </button>
                     <button
-                      onClick={() => {
-                        if (confirm(`Xác nhận gửi cảnh báo cho sự cố '${alertIncidentId}' qua kênh Telegram?`)) {
-                          handleTestAlert(true);
-                        }
-                      }}
+                      type="button"
+                      onClick={() =>
+                        setPendingAdminConfirm({
+                          title: `Gửi cảnh báo Telegram cho sự cố '${alertIncidentId}'?`,
+                          message: 'Tin cảnh báo sẽ được phát hành ngay lập tức tới kênh đích Telegram của profile hiện tại.',
+                          targetUnit: alertIncidentId,
+                          confirmText: 'Gửi cảnh báo ngay',
+                          variant: 'warning',
+                          run: () => handleTestAlert(true),
+                        })
+                      }
                       disabled={isProcessingPublish || !alertIncidentId.trim()}
                       className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition shadow-sm flex items-center space-x-1.5 disabled:opacity-50"
                     >
@@ -1447,64 +1545,92 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
         isLoading={isExecuting}
       />
 
+      <datalist id="mbi-ops-incident-hints">
+        {recentIncidentHints.map((inc) => (
+          <option key={inc.id} value={inc.id}>
+            {inc.summary.slice(0, 80)}
+          </option>
+        ))}
+      </datalist>
+
+      {/* Confirmation Modal for Admin Ops Actions */}
+      <ConfirmModal
+        isOpen={Boolean(pendingAdminConfirm)}
+        onClose={() => setPendingAdminConfirm(null)}
+        onConfirm={() => {
+          const action = pendingAdminConfirm;
+          setPendingAdminConfirm(null);
+          if (action) void action.run();
+        }}
+        title={pendingAdminConfirm?.title || 'Xác nhận thao tác'}
+        message={pendingAdminConfirm?.message || ''}
+        profileId={activeProfile}
+        targetUnit={pendingAdminConfirm?.targetUnit}
+        sideEffects={pendingAdminConfirm?.sideEffects}
+        confirmText={pendingAdminConfirm?.confirmText || 'Xác nhận'}
+        confirmVariant={pendingAdminConfirm?.variant || 'warning'}
+      />
+
       {/* Result Modal for Admin Ops Actions */}
-      {opsResultModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
-            {/* Header */}
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                {opsResultModal.isDryRun ? (
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                    DRY-RUN
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    THÀNH CÔNG
-                  </span>
-                )}
-                <h3 className="text-sm font-bold text-white tracking-wide">
-                  {opsResultModal.title}
-                </h3>
+      <Modal
+        isOpen={opsResultModal !== null}
+        onClose={() => setOpsResultModal(null)}
+        title={opsResultModal?.title || 'Kết quả thao tác'}
+        maxWidthClass="max-w-2xl"
+        icon={
+          opsResultModal?.isDryRun ? (
+            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              XEM TRƯỚC
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              HOÀN TẤT
+            </span>
+          )
+        }
+        footer={
+          <button
+            type="button"
+            onClick={() => setOpsResultModal(null)}
+            className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+          >
+            Đóng
+          </button>
+        }
+      >
+        {opsResultModal && (
+          <div className="text-xs text-slate-300 space-y-3">
+            {opsResultModal.data?.backup_created && (
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+                <strong>Bản sao lưu an toàn:</strong> <span className="font-mono">{opsResultModal.data.backup_created}</span>
               </div>
-              <button
-                onClick={() => setOpsResultModal(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {Object.entries(opsResultModal.data || {})
+                .filter(([, val]) => typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean')
+                .slice(0, 10)
+                .map(([key, val]) => (
+                  <div key={key} className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-slate-400 font-mono truncate">{key}</span>
+                    <span className="text-slate-100 font-semibold font-mono truncate max-w-[180px]" title={String(val)}>
+                      {String(val)}
+                    </span>
+                  </div>
+                ))}
             </div>
 
-            {/* Body */}
-            <div className="p-4 overflow-y-auto font-mono text-xs text-slate-300 space-y-3 bg-slate-950/60">
-              {opsResultModal.data.backup_created && (
-                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px]">
-                  <strong>Bản sao lưu snapshot an toàn:</strong> {opsResultModal.data.backup_created}
-                </div>
-              )}
-              {opsResultModal.data.integrity_check && (
-                <div className="p-2 rounded bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                  <span>Kiểm tra toàn vẹn CSDL:</span>
-                  <span className="text-emerald-400 font-semibold">{opsResultModal.data.integrity_check}</span>
-                </div>
-              )}
-              <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 overflow-x-auto text-[11px] leading-relaxed text-slate-200">
+            <details className="rounded-lg border border-slate-800 bg-slate-950/70">
+              <summary className="px-3 py-2 cursor-pointer text-xs font-medium text-slate-300 hover:text-white select-none">
+                Xem chi tiết JSON kỹ thuật
+              </summary>
+              <pre className="p-3 border-t border-slate-800 overflow-x-auto text-[11px] leading-relaxed text-slate-200 font-mono">
                 {JSON.stringify(opsResultModal.data, null, 2)}
               </pre>
-            </div>
-
-            {/* Footer */}
-            <div className="p-3 border-t border-slate-800 bg-slate-900/90 flex justify-end">
-              <button
-                onClick={() => setOpsResultModal(null)}
-                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-              >
-                Đóng
-              </button>
-            </div>
+            </details>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 };
