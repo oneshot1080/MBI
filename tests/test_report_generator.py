@@ -22,6 +22,7 @@ from ui._lib.report_generator.ai_adapters import (
 )
 from ui._lib.report_generator.contracts import (
     CveItem,
+    ExtractedImage,
     MalwareReportData,
     ScrapedArticle,
     Severity,
@@ -873,3 +874,78 @@ def test_drafting_adapter_inheritance_and_protocol_conformance() -> None:
         assert hasattr(inst, "is_available")
         assert hasattr(inst, "draft_vulnerability")
         assert hasattr(inst, "draft_malware")
+
+
+@pytest.mark.asyncio
+async def test_malware_auto_image_assignment_and_no_bullet_rendering(tmp_path: Path) -> None:
+    from PIL import Image as PillowImage
+
+    img1_path = tmp_path / "attack_chain.png"
+    img2_path = tmp_path / "adaptix_c2.png"
+    PillowImage.new("RGB", (400, 240), color=(20, 40, 80)).save(img1_path)
+    PillowImage.new("RGB", (400, 240), color=(80, 20, 40)).save(img2_path)
+
+    article = ScrapedArticle(
+        url="https://example.com/k0t-campaign",
+        title="k0t campaign",
+        raw_text="Chiến dịch khai thác thiết bị biên mạng và triển khai khung chỉ huy AdaptixC2.",
+        images=[
+            ExtractedImage(
+                url="https://example.com/attack_chain.png",
+                local_path=str(img1_path),
+                alt_text="Attack chain overview Fortinet FortiGate FOFA",
+                width=400,
+                height=240,
+            ),
+            ExtractedImage(
+                url="https://example.com/adaptix_c2.png",
+                local_path=str(img2_path),
+                alt_text="AdaptixC2 framework beacon MeshCentral",
+                width=400,
+                height=240,
+            ),
+        ],
+    )
+
+    adapter = ApiDraftingAdapter()
+    mock_payload = {
+        "name": "chiến dịch khai thác lỗ hổng trên các thiết bị mạng của nhóm tin tặc k0t",
+        "summary": "Sau khi chiếm quyền truy cập ban đầu, nhóm tin tặc chiếm quyền kiểm soát miền Active Directory.",
+        "region": "Toàn cầu",
+        "analysis_paragraphs": [
+            "Nhóm tin tặc sử dụng FOFA để dò quét các thiết bị biên mạng Fortinet FortiGate tồn tại lỗ hổng.",
+            "Sau khi xâm nhập, tin tặc thu thập thông tin xác thực từ LSASS và SAM.",
+            "Nhóm tin tặc triển khai khung chỉ huy và điều khiển (C2) AdaptixC2 cùng tác tử MeshCentral để duy trì kết nối.",
+        ],
+        "recommendations": "",
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=mock_payload)),
+    ):
+        drafted = await adapter.draft_malware(
+            article,
+            severity=Severity.CRITICAL,
+            date_str="1310202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert drafted.image_assignments == {0: str(img1_path), 2: str(img2_path)}
+    assert "(C2)" not in drafted.analysis_paragraphs[2]
+
+    out_docx = tmp_path / "k0t_out.docx"
+    render_malware_report(drafted, _TEMPLATES_DIR / "malware_template.docx", out_docx)
+    rendered = docx.Document(str(out_docx))
+
+    drawing_paras = [p for p in rendered.paragraphs if p._p.xpath(".//*[local-name()='drawing']")]
+    assert len(drawing_paras) == 2
+    for dp in drawing_paras:
+        assert _numbering(dp) is None
+        assert dp._p.pPr.ind.get(qn("w:left")) == "927"
+
+    summary_para_text = rendered.paragraphs[2].text
+    assert summary_para_text.count("Sau khi") == 1
+    full_text = "\n".join(p.text for p in rendered.paragraphs)
+    assert "MD5:" not in full_text
+

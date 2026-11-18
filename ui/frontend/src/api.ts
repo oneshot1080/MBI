@@ -335,22 +335,24 @@ export const api = {
     title?: string,
     url?: string,
     profileId?: string,
-    sourceUrls?: string[]
+    sourceUrls?: string[],
+    images?: any[]
   ): Promise<{ type: string; report: any }> {
     const pid = profileId ? requireProfileId(profileId) : undefined;
     return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
       method: 'POST',
-      body: JSON.stringify({ type, text, title, url, profile_id: pid, source_urls: sourceUrls }),
+      body: JSON.stringify({ type, text, title, url, profile_id: pid, source_urls: sourceUrls, images }),
     });
   },
 
   async draftCycleReport(
     body: {
-      type: 'patch_tuesday' | 'fortinet_patch';
+      type: 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch';
       profile_id?: string;
       month_id?: string;
       deep_dive_ids?: string[];
       publish_date?: string;
+      release_version?: string;
       report_code?: string;
     }
   ): Promise<{ type: string; report: any }> {
@@ -360,7 +362,10 @@ export const api = {
     });
   },
 
-  async renderReport(type: 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch', data: any): Promise<Blob> {
+  async renderReport(
+    type: 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch',
+    data: any
+  ): Promise<Blob> {
     const res = await fetch(`${API_BASE}/reports/render`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

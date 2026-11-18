@@ -11,6 +11,12 @@ from ui._lib.report_generator.patch_tuesday import (
     PatchTuesdayReportData,
 )
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
+from ui._lib.report_generator.mongodb_patch import (
+    MongoDbCveRecord,
+    MongoDbPatchError,
+    MongoDbPatchReportData,
+)
+from ui._lib.report_generator.mongodb_patch_docx import render_mongodb_patch_report
 from ui._lib.report_generator.contracts import (
     CveItem,
     ExtractedImage,

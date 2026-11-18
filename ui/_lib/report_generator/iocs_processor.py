@@ -16,16 +16,60 @@ _LOGGER = logging.getLogger(__name__)
 _MD5_PATTERN = re.compile(r"\b[a-fA-F0-9]{32}\b")
 _SHA1_PATTERN = re.compile(r"\b[a-fA-F0-9]{40}\b")
 _SHA256_PATTERN = re.compile(r"\b[a-fA-F0-9]{64}\b")
+_DOT_SEP = r"(?:[ \t]*(?:\[\.\]|\(\.\)|\{\.\})[ \t]*|\.)"
 _IPV4_PATTERN = re.compile(
-    r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(?:\s*(?:\[\.\]|\.|\(\.\)|\{\.\})\s*)){3}"
+    rf"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?){_DOT_SEP}){{3}}"
     r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
 )
 _DOMAIN_PATTERN = re.compile(
-    r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\s*(?:\[\.\]|\.|\(\.\)|\{\.\})\s*)*"
-    r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\s*(?:\[\.\]|\.|\(\.\)|\{\.\})\s*"
-    r"[a-zA-Z]{2,63}\b",
+    rf"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{{0,61}}[a-zA-Z0-9])?{_DOT_SEP})*"
+    rf"[a-zA-Z0-9](?:[a-zA-Z0-9-]{{0,61}}[a-zA-Z0-9])?{_DOT_SEP}"
+    r"[a-zA-Z]{2,24}\b",
     re.IGNORECASE,
 )
+
+_NON_TLD_EXTENSIONS = {
+    "exe", "dll", "sys", "msi", "bat", "cmd", "ps1", "vbs", "hta", "js", "jse",
+    "wsf", "lnk", "cab", "rar", "zip", "7z", "tar", "gz", "tgz", "bz2", "xz",
+    "iso", "img", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp",
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "txt", "log",
+    "csv", "json", "xml", "yaml", "yml", "html", "htm", "css", "php", "asp",
+    "aspx", "jsp", "py", "pyc", "go", "cpp", "c", "h", "rs", "java", "jar",
+    "apk", "dex", "so", "elf", "ko", "bin", "dat", "tmp", "bak", "cfg", "ini",
+    "conf", "reg", "pdb", "db", "sqlite", "sql", "md", "sh", "zsh", "bash",
+    "service", "local", "internal", "corp", "lan",
+}
+
+_VALID_TLDS = {
+    "com", "net", "org", "edu", "gov", "mil", "int", "io", "co", "me", "us",
+    "info", "biz", "top", "xyz", "vip", "online", "site", "tech", "club",
+    "shop", "live", "pro", "icu", "cc", "tv", "dev", "app", "cloud", "ai",
+    "gg", "ly", "to", "su", "pw", "ws", "bz", "tk", "ml", "ga", "cf", "gq",
+    "work", "link", "click", "sbs", "cfd", "cyou", "rest", "bar", "uno",
+    "monster", "fun", "space", "website", "press", "host", "store", "world",
+    "digital", "network", "systems", "solutions", "services", "support",
+    "center", "zone", "today", "life", "group", "company", "team", "email",
+    "asia", "mobi", "name", "aero", "coop", "museum", "onion", "bit",
+    # Common ccTLDs
+    "ac", "ad", "ae", "af", "ag", "al", "am", "ao", "ar", "as", "at", "au",
+    "az", "ba", "bd", "be", "bf", "bg", "bh", "bi", "bj", "bm", "bn", "bo",
+    "br", "bs", "bt", "bw", "by", "ca", "cd", "cg", "ch", "ci", "cl", "cm",
+    "cn", "cr", "cu", "cv", "cx", "cy", "cz", "de", "dj", "dk", "dm", "do",
+    "dz", "ec", "ee", "eg", "es", "et", "eu", "fi", "fj", "fm", "fo", "fr",
+    "ge", "gh", "gi", "gl", "gm", "gn", "gp", "gr", "gt", "gu", "gy", "hk",
+    "hn", "hr", "ht", "hu", "id", "ie", "il", "im", "in", "iq", "ir", "is",
+    "it", "je", "jm", "jo", "jp", "ke", "kg", "kh", "ki", "km", "kn", "kp",
+    "kr", "kw", "ky", "kz", "la", "lb", "lc", "li", "lk", "lr", "ls", "lt",
+    "lu", "lv", "ma", "mc", "md", "mg", "mk", "mm", "mn", "mo", "mp", "mq",
+    "mr", "ms", "mt", "mu", "mv", "mw", "mx", "my", "mz", "na", "nc", "ne",
+    "nf", "ng", "ni", "nl", "no", "np", "nr", "nu", "nz", "om", "pa", "pe",
+    "pf", "pg", "ph", "pk", "pl", "pm", "pr", "ps", "pt", "py", "qa", "re",
+    "ro", "rs", "ru", "rw", "sa", "sb", "sc", "sd", "se", "sg", "si", "sk",
+    "sl", "sm", "sn", "so", "sr", "st", "sv", "sy", "sz", "tc", "td", "tf",
+    "tg", "th", "tj", "tl", "tm", "tn", "tr", "tt", "tw", "tz", "ua", "ug",
+    "uk", "uy", "uz", "va", "vc", "ve", "vg", "vi", "vn", "vu", "wf", "ye",
+    "yt", "za", "zm", "zw",
+}
 
 _IGNORED_DOMAINS = {
     # Search engines & social
@@ -42,6 +86,7 @@ _IGNORED_DOMAINS = {
     "paloaltonetworks.com", "talosintelligence.com", "darkreading.com",
     "recordedfuture.com", "redcanary.com", "cybereason.com", "symantec.com",
     "broadcom.com", "fireeye.com", "threatpost.com", "zdnet.com", "reuters.com",
+    "checkpoint.com", "research.checkpoint.com", "welivesecurity.com", "wsj.com",
 }
 
 _COMMON_RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112"}
@@ -56,7 +101,7 @@ def clear_vt_cache() -> None:
 
 def refang(text: str) -> str:
     """Restore defanged dot notation to standard dot."""
-    cleaned = re.sub(r"\s*(?:\[\.\]|\(\.\)|\{\.\})\s*", ".", text)
+    cleaned = re.sub(r"[ \t]*(?:\[\.\]|\(\.\)|\{\.\})[ \t]*", ".", text)
     if cleaned.lower().startswith("hxxp"):
         cleaned = re.sub(r"^hxxp", "http", cleaned, flags=re.IGNORECASE)
     return cleaned.strip()
@@ -150,6 +195,16 @@ def extract_iocs(text: str) -> dict[str, list[str]]:
     defanged_domains: set[str] = set()
     for dom in raw_domains:
         clean_dom = refang(dom.lower())
+        if any(ch.isspace() for ch in clean_dom):
+            continue
+        labels = [lbl for lbl in clean_dom.split(".") if lbl]
+        if len(labels) < 2:
+            continue
+        tld = labels[-1]
+        if tld in _NON_TLD_EXTENSIONS or tld not in _VALID_TLDS:
+            continue
+        if all(lbl.isdigit() for lbl in labels[:-1]):
+            continue
         if clean_dom in _IGNORED_DOMAINS:
             continue
         if any(clean_dom.endswith(f".{ignored}") for ignored in _IGNORED_DOMAINS):

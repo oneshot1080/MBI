@@ -13,12 +13,25 @@ QUALIFIER_SENTENCES = (
 )
 
 _NON_CANONICAL_TERM = re.compile(r"nâng\s+quyền", re.IGNORECASE)
+_ATTACKER_TERM = re.compile(r"kẻ\s+tấn\s+công", re.IGNORECASE)
+_REDUNDANT_ABBR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(thực thi mã từ xa)\s*\(\s*RCE\s*\)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(leo thang đặc quyền)\s*\(\s*(?:LPE|EoP|PE|Privilege Escalation)\s*\)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(từ chối dịch vụ)\s*\(\s*(?:DoS|DDoS)\s*\)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(nhóm môi giới quyền truy cập ban đầu)\s*\(\s*IAB\s*\)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(máy chủ chỉ huy và điều khiển)\s*\(\s*C2\s*\)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(khung chỉ huy và điều khiển)\s*\(\s*C2(?:\s+framework)?\s*\)", re.IGNORECASE), r"\1"),
+)
 
 
 def canonicalize_security_terms(value: Any) -> Any:
     """Use the report's canonical Vietnamese term in nested report data."""
     if isinstance(value, str):
-        return _NON_CANONICAL_TERM.sub("leo thang đặc quyền", value)
+        text = _NON_CANONICAL_TERM.sub("leo thang đặc quyền", value)
+        text = _ATTACKER_TERM.sub("tin tặc", text)
+        for pattern, repl in _REDUNDANT_ABBR_PATTERNS:
+            text = pattern.sub(repl, text)
+        return text
     if isinstance(value, list):
         return [canonicalize_security_terms(item) for item in value]
     if isinstance(value, dict):

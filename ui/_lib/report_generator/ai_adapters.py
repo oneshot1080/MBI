@@ -119,7 +119,7 @@ _VULNERABILITY_DRAFT_SCHEMA = {
                     "cve_id": {"type": ["string", "null"]},
                     "name": {"type": ["string", "null"]},
                     "product": {"type": ["string", "null"]},
-                    "cvss": {"type": ["string", "null"]},
+                    "cvss": {"type": ["string", "null", "number"]},
                     "detail_paragraphs": {"type": "array", "items": {"type": "string"}},
                     "attack_scenarios": {"type": "array", "items": {"type": "string"}},
                 },
@@ -142,7 +142,8 @@ _MALWARE_DRAFT_SCHEMA = {
         "summary": {"type": "string"},
         "region": {"type": "string"},
         "analysis_paragraphs": {"type": "array", "items": {"type": "string"}},
-        "recommendations": {"type": "string"},
+        "recommendations": {"type": ["string", "null"]},
+        "image_assignments": {"type": "object"},
     },
 }
 
@@ -155,6 +156,31 @@ _FORTINET_PATCH_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh M�
 Biên tập phần mô tả lỗ hổng cho báo cáo Fortinet PSIRT từ dữ liệu bằng chứng FortiGuard PSIRT.
 Trả về JSON {"deep_dives": [...]} cho toàn bộ CVE đầu vào, mỗi mục gồm cve_id, title_vi,
 cvss, khai_thac_thanh_cong, nguyen_nhan, dieu_kien, phien_ban, khuyen_cao, link."""
+
+_MONGODB_PATCH_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
+Biên tập bảng mô tả lỗ hổng cho báo cáo Cảnh báo nhanh về các lỗ hổng mới trên MongoDB.
+Trả về JSON {"summary_impact": "...", "items": [{"cve_id": "...", "ten_lo_hong": "...", "mo_ta": "..."}]}."""
+
+_MONGODB_PATCH_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": ["summary_impact", "items"],
+    "properties": {
+        "summary_impact": {"type": "string"},
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["cve_id", "ten_lo_hong", "mo_ta"],
+                "properties": {
+                    "cve_id": {"type": "string"},
+                    "ten_lo_hong": {"type": "string"},
+                    "mo_ta": {"type": "string"},
+                },
+            },
+        },
+    },
+}
 
 _DEEP_DIVE_ITEM_SCHEMA = {
     "type": "object",
@@ -253,7 +279,7 @@ def _normalize_cve_item(c: dict[str, Any], default_product: str = "") -> CveItem
         detail_paras = ["Cần cập nhật chi tiết phân tích kỹ thuật của lỗ hổng."]
 
     scenarios = [str(s) for s in c.get("attack_scenarios", []) if str(s).strip()]
-    if not scenarios:
+    if not scenarios and len(detail_paras) < 3 and not any("chuỗi khai thác" in p.lower() for p in detail_paras):
         scenarios = ["Tin tặc gửi yêu cầu khai thác lỗ hổng tới hệ thống nạn nhân."]
 
     return CveItem(
@@ -264,6 +290,131 @@ def _normalize_cve_item(c: dict[str, Any], default_product: str = "") -> CveItem
         detail_paragraphs=detail_paras,
         attack_scenarios=scenarios,
     )
+
+
+_STOP_TECH_TOKENS = {
+    "anh", "minh", "hoa", "the", "and", "for", "with", "from", "png", "jpg",
+    "jpeg", "webp", "figure", "image", "file", "content", "using", "used",
+    "into", "that", "this", "are", "was", "were", "has", "have", "new",
+}
+_DIAGRAM_KEYWORDS = (
+    "attack chain",
+    "infection chain",
+    "diagram",
+    "overview",
+    "geographic distribution",
+    "distribution",
+    "architecture",
+    "workflow",
+    "flow",
+)
+
+
+def _extract_tech_tokens(text: str) -> set[str]:
+    return {
+        tok.lower()
+        for tok in re.findall(r"[a-zA-Z0-9_.\-]{3,}", text)
+        if not tok.isdigit() and tok.lower() not in _STOP_TECH_TOKENS
+    }
+
+
+def _assign_images_to_paragraphs(
+    images: list[Any],
+    analysis_paragraphs: list[str],
+    raw_assignments: Any = None,
+) -> dict[int, str]:
+    valid_images = [
+        img
+        for img in (images or [])
+        if getattr(img, "local_path", "") and str(getattr(img, "local_path", "")).strip()
+    ]
+    if not valid_images or not analysis_paragraphs:
+        return {}
+
+    n_paras = len(analysis_paragraphs)
+    max_images = min(len(valid_images), max(1, min(4, (n_paras + 1) // 2)))
+    min_gap = 2 if n_paras >= 6 else 1
+
+    ai_hints: dict[tuple[int, str], int] = {}
+    if isinstance(raw_assignments, dict) and len(raw_assignments) <= 5:
+        for k, v in raw_assignments.items():
+            try:
+                p_idx = int(str(k).strip())
+            except ValueError:
+                continue
+            if not (0 <= p_idx < n_paras):
+                continue
+            chosen_path = ""
+            if isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit()):
+                img_idx = int(v)
+                if 0 <= img_idx < len(valid_images):
+                    chosen_path = str(valid_images[img_idx].local_path)
+            elif isinstance(v, str) and v.strip():
+                v_str = v.strip()
+                for img in valid_images:
+                    if v_str in {str(img.local_path), str(img.url)}:
+                        chosen_path = str(img.local_path)
+                        break
+            if chosen_path:
+                ai_hints[(p_idx, chosen_path)] = 6
+
+    para_tokens = [_extract_tech_tokens(p) for p in analysis_paragraphs]
+    candidate_pairs: list[tuple[float, int, int, str]] = []
+
+    for img_idx, img in enumerate(valid_images):
+        img_path = str(img.local_path)
+        alt_raw = str(getattr(img, "alt_text", "") or "")
+        # Focus on the figure caption itself before the long paragraph snippet if separated by '—'
+        caption_focus = alt_raw.split("—")[0].strip() if "—" in alt_raw else alt_raw
+        stem = Path(str(getattr(img, "url", "") or img_path)).stem
+        caption_tokens = _extract_tech_tokens(f"{caption_focus} {stem}")
+        full_tokens = _extract_tech_tokens(f"{alt_raw} {stem}")
+
+        alt_lower = caption_focus.lower()
+        diagram_bonus = 5.0 if any(kw in alt_lower for kw in _DIAGRAM_KEYWORDS) else 0.0
+        if img_idx == 0 and ("distribution" in alt_lower or "overview" in alt_lower or "figure 1" in alt_lower):
+            diagram_bonus += 4.0
+
+        for p_idx, p_toks in enumerate(para_tokens):
+            cap_overlap = len(caption_tokens & p_toks)
+            full_overlap = len(full_tokens & p_toks)
+            hint_bonus = float(ai_hints.get((p_idx, img_path), 0))
+            pos_bonus = 3.0 if (img_idx == 0 and p_idx == 0 and diagram_bonus > 0) else 0.0
+            score = (cap_overlap * 12.0) + (full_overlap * 3.0) + diagram_bonus + hint_bonus + pos_bonus
+            if cap_overlap > 0 or full_overlap > 0 or hint_bonus > 0 or pos_bonus > 0:
+                candidate_pairs.append((score, -img_idx, p_idx, img_path))
+
+    candidate_pairs.sort(reverse=True)
+    assigned: dict[int, str] = {}
+    used_paths: set[str] = set()
+
+    for score, _neg_img_idx, p_idx, img_path in candidate_pairs:
+        if len(assigned) >= max_images:
+            break
+        if p_idx in assigned or img_path in used_paths:
+            continue
+        if any(abs(p_idx - existing_p) < min_gap for existing_p in assigned):
+            continue
+        assigned[p_idx] = img_path
+        used_paths.add(img_path)
+
+    # Fallback even distribution if no keyword/caption overlap matched
+    if not assigned:
+        for rank, img in enumerate(valid_images[:max_images]):
+            img_path = str(img.local_path)
+            if img_path in used_paths:
+                continue
+            target_idx = 0 if rank == 0 else min(n_paras - 1, int(round((rank * (n_paras - 1)) / max(1, max_images))))
+            for offset in range(n_paras):
+                for candidate in (target_idx + offset, target_idx - offset):
+                    if 0 <= candidate < n_paras and candidate not in assigned:
+                        assigned[candidate] = img_path
+                        used_paths.add(img_path)
+                        break
+                if img_path in used_paths:
+                    break
+
+    return dict(sorted(assigned.items()))
 
 
 def _standard_vulnerability_summary(value: str) -> str:
@@ -356,6 +507,16 @@ class BaseDraftingAdapter(abc.ABC):
         profile_id: str = "mti",
     ) -> list[dict]:
         """Draft the deep-dive section of a Fortinet PSIRT patch report."""
+        ...
+
+    @abc.abstractmethod
+    async def draft_mongodb_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft the summary impact and table descriptions of a MongoDB quick alert report."""
         ...
 
 
@@ -514,7 +675,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
             recommendations="Cách ly các máy trạm có dấu hiệu nhiễm mã độc và cập nhật chữ ký nhận diện cho hệ thống giám sát.",
-            image_assignments={},
+            image_assignments=_assign_images_to_paragraphs(article.images, paras),
         )
 
     async def draft_patch_tuesday(
@@ -588,6 +749,37 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
                 }
             )
         return dives
+
+    async def draft_mongodb_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Deterministic fallback for MongoDB quick alert report."""
+        items: list[dict[str, str]] = []
+        for ev in evidences:
+            title_lower = str(getattr(ev, "title_en", "")).lower()
+            desc_lower = str(getattr(ev, "description_en", "")).lower()
+            if "code execution" in desc_lower or "use-after-free" in title_lower:
+                loai = "thực thi mã từ xa (RCE) hoặc gây dừng dịch vụ"
+            elif "privilege" in title_lower or "authorization" in title_lower or "root user" in title_lower:
+                loai = "leo thang đặc quyền"
+            elif "certificate" in title_lower or "bypass" in title_lower:
+                loai = "vượt qua biện pháp bảo mật"
+            else:
+                loai = "từ chối dịch vụ (DoS)"
+            items.append(
+                {
+                    "cve_id": ev.cve_id,
+                    "ten_lo_hong": f"Lỗ hổng {loai} trên MongoDB Server.",
+                    "mo_ta": f"Lỗ hổng cho phép tin tặc khai thác cơ chế xử lý của MongoDB Server để {loai}.",
+                }
+            )
+        return {
+            "summary_impact": "thực thi mã từ xa, leo thang đặc quyền hoặc gây từ chối dịch vụ",
+            "items": items,
+        }
 
 
 
@@ -707,6 +899,12 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         safe_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
         malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
         prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_text}"
+        if article.images:
+            img_lines = "\n".join(
+                f"- [Ảnh {idx}]: {img.alt_text or 'Ảnh minh họa kỹ thuật'} (URL: {img.url})"
+                for idx, img in enumerate(article.images[:10])
+            )
+            prompt_input += f"\n\nDANH SÁCH ẢNH MINH HỌA TRONG BÀI VIẾT:\n{img_lines}"
         raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
         if raw_result is None:
             _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
@@ -736,6 +934,12 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
                 f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
             )
 
+        image_assignments = _assign_images_to_paragraphs(
+            article.images,
+            analysis_paragraphs,
+            parsed_json.get("image_assignments"),
+        )
+
         return MalwareReportData(
             report_id=f"{report_prefix}-{date_str}",
             date_str=date_str,
@@ -749,10 +953,8 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             sha256_list=iocs["sha256"],
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
-            recommendations=str(
-                parsed_json.get("recommendations", "Cập nhật giải pháp an ninh ATTT.")
-            ),
-            image_assignments={},
+            recommendations=str(parsed_json.get("recommendations") or ""),
+            image_assignments=image_assignments,
         )
 
     async def draft_patch_tuesday(
@@ -786,6 +988,60 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             fallback=lambda ev: self._fallback.draft_fortinet_patch(ev, profile_id=profile_id),
             profile_id=profile_id,
         )
+
+    async def draft_mongodb_patch(
+        self,
+        evidences: list[Any],
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft the MongoDB quick alert summary impact and per-CVE descriptions."""
+        if not evidences:
+            return {"summary_impact": "", "items": []}
+        if not self.is_available():
+            _LOGGER.warning("%s is unavailable; using local mongodb patch fallback", self.adapter_name)
+            return await self._fallback.draft_mongodb_patch(evidences, profile_id=profile_id)
+
+        mongo_prompt = load_prompt_file("mongodb_patch_report.md", _MONGODB_PATCH_SYSTEM_PROMPT, profile_id=profile_id)
+        evidence_payload = [
+            {
+                "cve_id": ev.cve_id,
+                "title_en": ev.title_en,
+                "description_en": ev.description_en,
+                "cvss3_score": ev.cvss3_score,
+                "cvss3_severity": ev.cvss3_severity,
+                "cwe_id": getattr(ev, "cwe_id", ""),
+            }
+            for ev in evidences
+        ]
+        prompt_input = (
+            f"{mongo_prompt}\n\n"
+            f"DANH SÁCH CVE CẦN BIÊN TẬP (thứ tự bắt buộc):\n"
+            f"{json.dumps(evidence_payload, ensure_ascii=False)}"
+        )
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
+            return await self._fallback.draft_mongodb_patch(evidences, profile_id=profile_id)
+
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _MONGODB_PATCH_DRAFT_SCHEMA):
+            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu mongodb patch không đúng schema")
+
+        items = [dict(item) for item in parsed_json.get("items", [])]
+        expected_ids = [ev.cve_id for ev in evidences]
+        returned_ids = [str(d.get("cve_id") or "") for d in items]
+        if sorted(returned_ids) != sorted(expected_ids):
+            raise RuntimeError(
+                f"{self.adapter_name} trả về danh sách CVE không khớp với danh sách được chọn: "
+                f"cần {expected_ids}, nhận được {returned_ids}"
+            )
+        order = {cve: index for index, cve in enumerate(expected_ids)}
+        items.sort(key=lambda d: order[str(d.get("cve_id"))])
+        return {
+            "summary_impact": str(parsed_json.get("summary_impact") or "").strip(),
+            "items": items,
+        }
 
     async def _draft_deep_dives(
         self,

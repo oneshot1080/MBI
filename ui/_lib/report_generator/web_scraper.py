@@ -183,15 +183,38 @@ def _download_and_validate_image(
             w, h = im.size
             if w < 180 or h < 120:
                 return None
+            img_format = (im.format or "").upper()
+            if img_format not in {"PNG", "JPEG", "JPG"} or local_img_path.suffix.lower() == ".webp":
+                png_path = cache_dir / f"{img_hash}.png"
+                converted = im.convert("RGBA" if im.mode in ("RGBA", "LA", "P") else "RGB")
+                converted.save(png_path, format="PNG")
+                if png_path != local_img_path and local_img_path.exists():
+                    local_img_path.unlink(missing_ok=True)
+                local_img_path = png_path
         return str(local_img_path), w, h
     except Exception:
         return None
 
 
+def _extract_image_context_from_markdown(markdown: str, match_start: int, alt_text: str) -> str:
+    cleaned_alt = alt_text.strip()
+    prefix = markdown[max(0, match_start - 400) : match_start].strip()
+    lines = [
+        re.sub(r"!\[[^\]]*\]\([^)]+\)", "", line).strip(" #*-_\t")
+        for line in prefix.splitlines()
+    ]
+    lines = [line for line in lines if len(line) > 15]
+    context_hint = lines[-1][:180] if lines else ""
+    if cleaned_alt and context_hint and cleaned_alt.lower() not in context_hint.lower():
+        return f"{cleaned_alt} — {context_hint}"
+    return cleaned_alt or context_hint
+
+
 def _cache_markdown_images(markdown: str, target_url: str, cache_dir: Path) -> list[ExtractedImage]:
     images: list[ExtractedImage] = []
     seen_urls: set[str] = set()
-    for alt_text, source in _MARKDOWN_IMAGE_PATTERN.findall(markdown):
+    for match in _MARKDOWN_IMAGE_PATTERN.finditer(markdown):
+        alt_text, source = match.group(1), match.group(2)
         full_img_url = urljoin(target_url, source)
         if full_img_url in seen_urls:
             continue
@@ -200,11 +223,101 @@ def _cache_markdown_images(markdown: str, target_url: str, cache_dir: Path) -> l
         if result is None:
             continue
         local_path, width, height = result
+        rich_alt = _extract_image_context_from_markdown(markdown, match.start(), alt_text)
         images.append(
             ExtractedImage(
                 url=full_img_url,
                 local_path=local_path,
-                alt_text=alt_text.strip() or f"Ảnh minh hoạ {len(images) + 1}",
+                alt_text=rich_alt or f"Ảnh minh hoạ {len(images) + 1}",
+                width=width,
+                height=height,
+            )
+        )
+    return images
+
+
+def _pick_img_tag_source(img_tag: Tag) -> str:
+    for attr in ("data-src", "data-lazy-src", "data-original", "data-actualsrc", "src"):
+        val = img_tag.get(attr)
+        if isinstance(val, str) and val.strip() and not val.strip().startswith("data:"):
+            return val.strip()
+    for srcset_attr in ("data-srcset", "srcset"):
+        srcset = img_tag.get(srcset_attr)
+        if isinstance(srcset, str) and srcset.strip():
+            candidates = [part.strip().split()[0] for part in srcset.split(",") if part.strip()]
+            if candidates:
+                best = candidates[-1]
+                if not best.startswith("data:"):
+                    return best
+    return ""
+
+
+def _extract_img_tag_context(img_tag: Tag) -> str:
+    parts: list[str] = []
+    alt = img_tag.get("alt") or img_tag.get("title") or ""
+    if isinstance(alt, str) and alt.strip():
+        parts.append(alt.strip())
+    figure = img_tag.find_parent("figure")
+    if isinstance(figure, Tag):
+        figcaption = figure.find("figcaption")
+        if isinstance(figcaption, Tag):
+            cap_text = figcaption.get_text(" ", strip=True)
+            if cap_text and cap_text not in parts:
+                parts.append(cap_text)
+    prev_block = img_tag.find_previous(["p", "h2", "h3", "h4", "li"])
+    if isinstance(prev_block, Tag):
+        prev_text = prev_block.get_text(" ", strip=True)
+        if len(prev_text) > 15:
+            parts.append(prev_text[:180])
+    return " — ".join(parts)
+
+
+def _cache_dom_images(
+    soup: BeautifulSoup,
+    target_url: str,
+    cache_dir: Path,
+    existing_images: list[ExtractedImage],
+) -> list[ExtractedImage]:
+    images = list(existing_images)
+    seen_urls = {img.url for img in images}
+    seen_paths = {img.local_path for img in images if img.local_path}
+
+    container: Tag | BeautifulSoup = soup
+    for selector in (
+        "article",
+        "[itemprop='articleBody']",
+        ".post-body",
+        ".post-content",
+        ".entry-content",
+        ".article-content",
+        "main",
+    ):
+        found = soup.select_one(selector)
+        if found is not None and found.find("img") is not None:
+            container = found
+            break
+
+    for img_tag in container.find_all("img"):
+        raw_src = _pick_img_tag_source(img_tag)
+        if not raw_src:
+            continue
+        full_img_url = urljoin(target_url, raw_src)
+        if full_img_url in seen_urls:
+            continue
+        seen_urls.add(full_img_url)
+        result = _download_and_validate_image(full_img_url, cache_dir)
+        if result is None:
+            continue
+        local_path, width, height = result
+        if local_path in seen_paths:
+            continue
+        seen_paths.add(local_path)
+        context_text = _extract_img_tag_context(img_tag)
+        images.append(
+            ExtractedImage(
+                url=full_img_url,
+                local_path=local_path,
+                alt_text=context_text or f"Ảnh minh hoạ {len(images) + 1}",
                 width=width,
                 height=height,
             )
@@ -287,6 +400,7 @@ def scrape_article(
     effective_cache_dir = cache_dir or (Path(tempfile.gettempdir()) / "mti-report-images")
     effective_cache_dir.mkdir(parents=True, exist_ok=True)
     images = _cache_markdown_images(raw_text, final_url, effective_cache_dir)
+    images = _cache_dom_images(soup, final_url, effective_cache_dir, images)
 
     return ScrapedArticle(
         url=final_url,

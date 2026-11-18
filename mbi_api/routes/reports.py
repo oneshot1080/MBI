@@ -17,6 +17,7 @@ from ui._lib.report_generator.ai_adapters import (
 )
 from ui._lib.report_generator.contracts import (
     CveItem,
+    ExtractedImage,
     MalwareReportData,
     ScrapedArticle,
     Severity,
@@ -42,6 +43,13 @@ from ui._lib.report_generator.fortinet_patch import (
     fetch_psirt_advisories,
 )
 from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+from ui._lib.report_generator.mongodb_patch import (
+    MongoDbPatchError,
+    MongoDbPatchReportData,
+    build_report_data as build_mongodb_report_data,
+    fetch_mongodb_release_cves,
+)
+from ui._lib.report_generator.mongodb_patch_docx import render_mongodb_patch_report
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
 from ui._lib.report_generator.web_scraper import scrape_article
@@ -239,6 +247,39 @@ def _render_fortinet_patch_report_file(
     return out_file, out_file.stem, None
 
 
+def _render_mongodb_patch_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "quick_alert_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Quick Alert template not found"}, status_code=500)
+
+    data = MongoDbPatchReportData(
+        release_version=_text_value(data_dict.get("release_version")) or "",
+        publish_date=_text_value(data_dict.get("publish_date")) or "",
+        publish_label=_text_value(data_dict.get("publish_label")) or "",
+        report_code=_text_value(data_dict.get("report_code")) or "",
+        title=_text_value(data_dict.get("title")) or "",
+        total_cve_count=int(data_dict.get("total_cve_count") or 0),
+        filtered_count=int(data_dict.get("filtered_count") or 0),
+        has_critical=bool(data_dict.get("has_critical", True)),
+        has_high=bool(data_dict.get("has_high", True)),
+        summary_impact=_text_value(data_dict.get("summary_impact")) or "",
+        table_rows=[r for r in data_dict.get("table_rows", []) if isinstance(r, dict)],
+        fixed_version_bullets=[str(b) for b in data_dict.get("fixed_version_bullets", [])],
+    )
+    drafted = data_dict.get("drafted") if isinstance(data_dict.get("drafted"), dict) else None
+
+    out_file = temp_dir / sanitize_filename(
+        f"{data.report_code}_Canh_bao_nhanh_MongoDB_{data.release_version}".strip("_")
+        or "mongodb_patch_report"
+    )
+    out_file = out_file.with_suffix(".docx")
+    render_mongodb_patch_report(data, drafted, template_path, out_file)
+    return out_file, out_file.stem, None
+
+
 def _render_vulnerability_report_file(
     data_dict: dict[str, Any],
     temp_dir: Path,
@@ -356,6 +397,7 @@ RENDER_DISPATCH: dict[str, Any] = {
     "malware": _render_malware_report_file,
     "patch_tuesday": _render_patch_tuesday_report_file,
     "fortinet_patch": _render_fortinet_patch_report_file,
+    "mongodb_patch": _render_mongodb_patch_report_file,
 }
 
 
@@ -434,6 +476,50 @@ async def _draft_fortinet_patch_report(body: dict[str, Any], *, profile_id: str)
     return JSONResponse({"type": "fortinet_patch", "report": payload})
 
 
+async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) -> JSONResponse:
+    """Draft report MongoDB Quick Alert: Release Notes 9.0 + MITRE CVE -> lọc High/Critical -> LLM mô tả."""
+    from datetime import datetime
+
+    release_version = _text_value(body.get("release_version")) or None
+    publish_date = _text_value(body.get("publish_date")) or None
+    now = datetime.now()
+    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+
+    try:
+        ver, pub_iso, records = await asyncio.to_thread(
+            fetch_mongodb_release_cves,
+            release_version=release_version,
+            publish_date=publish_date,
+        )
+        report = build_mongodb_report_data(
+            records,
+            release_version=ver,
+            publish_date=pub_iso,
+            report_code=report_code,
+        )
+    except MongoDbPatchError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+    adapter = get_available_drafting_adapter(profile_id=profile_id)
+    try:
+        drafted = await adapter.draft_mongodb_patch(report.cve_records, profile_id=profile_id)
+    except Exception as exc:
+        return JSONResponse({"error": f"Drafting failed: {exc}"}, status_code=500)
+
+    if isinstance(drafted, dict):
+        if drafted.get("summary_impact"):
+            report.summary_impact = str(drafted["summary_impact"]).strip()
+        by_cve = {str(item.get("cve_id")): item for item in drafted.get("items", []) if isinstance(item, dict)}
+        for row in report.table_rows:
+            d_item = by_cve.get(str(row.get("cve_id")), {})
+            if d_item.get("ten_lo_hong"):
+                row["ten_lo_hong"] = str(d_item["ten_lo_hong"])
+            if d_item.get("mo_ta"):
+                row["mo_ta"] = str(d_item["mo_ta"])
+
+    payload = asdict(report)
+    payload["drafted"] = drafted
+    return JSONResponse({"type": "mongodb_patch", "report": payload})
 
 
 async def draft_report(request: Request) -> JSONResponse:
@@ -458,13 +544,30 @@ async def draft_report(request: Request) -> JSONResponse:
     if report_type == "fortinet_patch":
         return await _draft_fortinet_patch_report(body, profile_id=profile_id)
 
+    if report_type == "mongodb_patch":
+        return await _draft_mongodb_patch_report(body, profile_id=profile_id)
+
+    supplied_images: list[ExtractedImage] = []
+    if isinstance(body.get("images"), list):
+        for img_item in body["images"]:
+            if isinstance(img_item, dict) and _text_value(img_item.get("local_path")):
+                supplied_images.append(
+                    ExtractedImage(
+                        url=_text_value(img_item.get("url")),
+                        local_path=_text_value(img_item.get("local_path")),
+                        alt_text=_text_value(img_item.get("alt_text")),
+                        width=int(img_item.get("width") or 0),
+                        height=int(img_item.get("height") or 0),
+                    )
+                )
+
     if raw_text:
         article = ScrapedArticle(
             url=url,
             title=title or "Báo cáo phân tích kỹ thuật",
             raw_text=raw_text,
             paragraphs=[p.strip() for p in raw_text.split("\n\n") if p.strip()],
-            images=[],
+            images=supplied_images,
         )
     elif url:
         article = await asyncio.to_thread(scrape_article, url, is_url=True)

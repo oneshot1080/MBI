@@ -27,11 +27,14 @@ interface ReportGeneratorPageProps {
   activeProfile: string;
 }
 
-type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch';
+type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch';
 
 const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }) => {
   if (type === 'patch_tuesday' || type === 'fortinet_patch') {
     return <CycleReportPreview type={type} data={data} />;
+  }
+  if (type === 'mongodb_patch') {
+    return <MongoDBPatchPreview data={data} />;
   }
   const versionGroups = data.affected_versions?.length
     ? data.affected_versions
@@ -49,9 +52,14 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
           </h1>
           <h2 className="mb-1 text-[14pt] font-bold">Tóm tắt cảnh báo</h2>
           <p className="mb-2 text-justify">{type === 'vulnerability'
-            ? <>TT.ATTT cảnh báo lỗ hổng mức <strong>{data.severity}</strong> trên {data.products}. {data.summary}</>
-            : data.summary}</p>
-          {data.qualifier_sentence && <p className="mb-3 font-bold">{data.qualifier_sentence}</p>}
+            ? <>TT.ATTT cảnh báo lỗ hổng mức <strong className="text-red-700">{data.severity}</strong> trên {data.products}. {data.summary}</>
+            : <>TT.ATTT cảnh báo về {data.name}. {data.summary}</>}</p>
+          {type === 'malware' && (
+            <p className="mb-2 text-justify">
+              TT.ATTT đánh giá đây là nguy cơ mức <strong className="text-red-700">{data.severity}</strong>.
+            </p>
+          )}
+          {data.qualifier_sentence && <p className="mb-3 text-red-600">{data.qualifier_sentence}</p>}
 
           {type === 'vulnerability' ? <>
             <h2 className="mb-1 text-[14pt] font-bold">Mô tả về lỗ hổng</h2>
@@ -67,8 +75,24 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
             {!!data.fixed_versions?.length && <VersionGroups title="Phiên bản vá lỗi" groups={data.fixed_versions} />}
             {!!data.recommendations_list?.length && <><h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2><ul className="mb-3 list-disc pl-6">{data.recommendations_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul></>}
           </> : <>
+            <h2 className="mb-1 text-[14pt] font-bold">Thông tin về mã độc / chiến dịch tấn công:</h2>
+            <p className="mb-2"><strong>Khu vực mục tiêu:</strong> {data.region || 'Toàn cầu'}</p>
             <h2 className="mb-1 text-[14pt] font-bold">Phân tích chi tiết</h2>
-            {(data.analysis_paragraphs || []).map((paragraph: string, index: number) => <p key={index} className="mb-2 text-justify">{paragraph}</p>)}
+            <ul className="list-disc pl-6 space-y-2 mb-3">
+              {(data.analysis_paragraphs || []).map((paragraph: string, index: number) => {
+                const assignedImg = data.image_assignments?.[index] ?? data.image_assignments?.[String(index)];
+                return (
+                  <li key={index} className="text-justify">
+                    <span>{paragraph}</span>
+                    {assignedImg && (
+                      <div className="my-2 rounded border border-sky-300 bg-sky-50 px-3 py-1.5 font-sans text-xs text-sky-900">
+                        [Ảnh minh họa tự động chèn sau đoạn #{index + 1}: <code>{assignedImg.split('/').pop()}</code>]
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
             {((data.sha256_list?.length || 0) + (data.md5_list?.length || 0) + (data.sha1_list?.length || 0) > 0) && (
               <section className="mb-3">
                 <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Mã băm tệp tin</h2>
@@ -176,6 +200,73 @@ const CycleReportPreview: React.FC<{ type: 'patch_tuesday' | 'fortinet_patch'; d
   );
 };
 
+const MongoDBPatchPreview: React.FC<{ data: any }> = ({ data }) => {
+  const severityPhrase = data.has_critical && data.has_high
+    ? 'Cao đến Nghiêm trọng'
+    : data.has_critical
+      ? 'Nghiêm trọng'
+      : 'Cao';
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold text-slate-200">Bản xem trước trong trình duyệt (Landscape Quick Alert)</h3>
+      <div className="max-h-[80vh] overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-4 sm:p-8">
+        <article className="mx-auto min-h-[210mm] w-full max-w-[297mm] bg-white px-[15mm] py-[15mm] font-serif text-[13pt] leading-7 text-black shadow-2xl">
+          <h1 className="mb-2 text-[17pt] font-bold leading-6 text-[#c69300]">{data.title}</h1>
+          <h2 className="mb-1 text-[14pt] font-bold">Tóm tắt cảnh báo</h2>
+          <p className="mb-3 text-justify">
+            TT.ATTT cảnh báo về việc phát hiện một số lỗ hổng bảo mật mới có mức độ từ{' '}
+            <strong>{severityPhrase}</strong> ảnh hưởng đến <strong>MongoDB Server</strong>. {data.summary_impact}
+          </p>
+          <h2 className="mb-2 text-[14pt] font-bold">Mô tả lỗ hổng</h2>
+          <div className="overflow-x-auto mb-4">
+            <table className="w-full border-collapse border border-slate-400 text-[11pt] text-left">
+              <thead>
+                <tr className="bg-slate-100 font-bold text-center">
+                  <th className="border border-slate-400 p-2 w-40">CVE</th>
+                  <th className="border border-slate-400 p-2 w-28">Mức độ</th>
+                  <th className="border border-slate-400 p-2">Chi tiết lỗ hổng</th>
+                  <th className="border border-slate-400 p-2 w-44">Phiên bản ảnh hưởng</th>
+                  <th className="border border-slate-400 p-2 w-36">Tham khảo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data.table_rows || []).map((row: any, idx: number) => (
+                  <tr key={row.cve_id || idx} className="align-top">
+                    <td className="border border-slate-400 p-2 text-center font-semibold">{row.cve_id}</td>
+                    <td className="border border-slate-400 p-2 text-center">{row.severity_vi}</td>
+                    <td className="border border-slate-400 p-2">
+                      <p className="mb-1"><strong>Tên lỗ hổng:</strong> {row.ten_lo_hong}</p>
+                      <p><strong>Mô tả:</strong> {row.mo_ta}</p>
+                    </td>
+                    <td className="border border-slate-400 p-2">
+                      <p className="font-semibold mb-1">{row.affected_product || 'MongoDB Server:'}</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {(row.affected_ranges || []).map((rng: string, rIdx: number) => (
+                          <li key={rIdx}>{rng}</li>
+                        ))}
+                      </ul>
+                    </td>
+                    <td className="border border-slate-400 p-2 break-all text-blue-700 text-xs">
+                      {row.reference_url}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2>
+          <p className="mb-1">Cập nhật phiên bản vá lỗi:</p>
+          <ul className="list-disc pl-6 space-y-1">
+            {(data.fixed_version_bullets || []).map((bullet: string, idx: number) => (
+              <li key={idx}>{bullet}</li>
+            ))}
+          </ul>
+        </article>
+      </div>
+    </section>
+  );
+};
+
 const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; versions: string[] }> }> = ({ title, groups }) => (
   <section className="mb-3">
     <h2 className="mb-1 text-[14pt] font-bold">{title}</h2>
@@ -189,12 +280,16 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [reportType, setReportType] = useState<ReportType>('vulnerability');
   const [sourceUrls, setSourceUrls] = useState('');
   const [scrapedArticles, setScrapedArticles] = useState<ScrapedArticle[]>([]);
-  // Tham số flow theo chu kỳ vá (Patch Tuesday / Fortinet PSIRT)
+  // Tham số flow theo chu kỳ vá (Patch Tuesday / Fortinet PSIRT / MongoDB Quick Alert)
   const [monthId, setMonthId] = useState('');
   const [deepDiveIds, setDeepDiveIds] = useState('');
   const [publishDate, setPublishDate] = useState('');
+  const [releaseVersion, setReleaseVersion] = useState('');
   const [reportCode, setReportCode] = useState('');
-  const isCycleType = reportType === 'patch_tuesday' || reportType === 'fortinet_patch';
+  const isCycleType =
+    reportType === 'patch_tuesday' ||
+    reportType === 'fortinet_patch' ||
+    reportType === 'mongodb_patch';
 
   const [isScraping, setIsScraping] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
@@ -239,7 +334,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   };
 
   const handleDraft = async () => {
-    if (reportType === 'patch_tuesday' || reportType === 'fortinet_patch') {
+    if (reportType === 'patch_tuesday' || reportType === 'fortinet_patch' || reportType === 'mongodb_patch') {
       if (reportType === 'patch_tuesday' && !monthId.trim()) {
         alert('Nhập mã tháng MSRC (dạng YYYY-Mon, ví dụ 2026-Nov).');
         return;
@@ -259,15 +354,30 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 month_id: monthId.trim(),
                 deep_dive_ids: deepDiveIds.split('\n').map((cve) => cve.trim()).filter(Boolean),
               }
-            : { publish_date: publishDate.trim() }),
+            : reportType === 'fortinet_patch'
+              ? { publish_date: publishDate.trim() }
+              : {
+                  ...(releaseVersion.trim() ? { release_version: releaseVersion.trim() } : {}),
+                  ...(publishDate.trim() ? { publish_date: publishDate.trim() } : {}),
+                }),
           ...(reportCode.trim() ? { report_code: reportCode.trim() } : {}),
         });
-        setDraftData(res.report);
-        setPreviewData(null);
-        setStatusMessage({
-          text: `Đã dựng dữ liệu ${res.report.total_count} mục và biên tập ${res.report.deep_dives?.length || 0} deep-dive.`,
-          isError: false,
-        });
+        if (reportType === 'mongodb_patch') {
+          const { drafted: _unusedDraft, ...cleanMongoReport } = res.report || {};
+          setDraftData(cleanMongoReport);
+          setPreviewData(null);
+          setStatusMessage({
+            text: `Đã dựng dữ liệu MongoDB ${res.report.release_version}: lọc ${res.report.filtered_count}/${res.report.total_cve_count} CVE mức Cao & Nghiêm trọng.`,
+            isError: false,
+          });
+        } else {
+          setDraftData(res.report);
+          setPreviewData(null);
+          setStatusMessage({
+            text: `Đã dựng dữ liệu ${res.report.total_count} mục và biên tập ${res.report.deep_dives?.length || 0} deep-dive.`,
+            isError: false,
+          });
+        }
       } catch (err: any) {
         setStatusMessage({ text: `Lỗi dựng báo cáo: ${err.message}`, isError: true });
       } finally {
@@ -282,6 +392,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
     const textToUse = scrapedArticles.map((article, index) => (
       `--- NGUỒN ${index + 1} ---\nTiêu đề: ${article.title}\nURL: ${article.url}\n\n${article.raw_text}`
     )).join('\n\n');
+    const allExtractedImages = scrapedArticles.flatMap((article) => article.images || []);
     try {
       setIsDrafting(true);
       setStatusMessage(null);
@@ -291,11 +402,18 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         `Tổng hợp ${scrapedArticles.length} nguồn kỹ thuật`,
         scrapedArticles[0].url,
         activeProfile,
-        scrapedArticles.map((article) => article.url)
+        scrapedArticles.map((article) => article.url),
+        allExtractedImages
       );
       setDraftData(res.report);
       setPreviewData(null);
-      setStatusMessage({ text: 'Bản thảo báo cáo đã được AI tạo thành công!', isError: false });
+      const assignedCount = Object.keys(res.report?.image_assignments || {}).length;
+      setStatusMessage({
+        text: assignedCount > 0
+          ? `Bản thảo báo cáo đã được AI tạo thành công (tự động chèn ${assignedCount} ảnh minh họa)!`
+          : 'Bản thảo báo cáo đã được AI tạo thành công!',
+        isError: false,
+      });
     } catch (err: any) {
       setStatusMessage({ text: `Lỗi soạn thảo AI: ${err.message}`, isError: true });
     } finally {
@@ -413,6 +531,20 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           >
             Fortinet PSIRT
           </button>
+          <button
+            onClick={() => {
+              setReportType('mongodb_patch');
+              setDraftData(null);
+              setPreviewData(null);
+            }}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+              reportType === 'mongodb_patch'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            MongoDB (Quick Alert)
+          </button>
         </div>
       </div>
 
@@ -439,7 +571,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           <Globe className="w-4 h-4 text-sky-400" />
           <span>
             Bước 1: {isCycleType
-              ? (reportType === 'patch_tuesday' ? 'Dữ liệu chu kỳ MSRC (SUG OData)' : 'Dữ liệu FortiGuard PSIRT')
+              ? reportType === 'patch_tuesday'
+                ? 'Dữ liệu chu kỳ MSRC (SUG OData)'
+                : reportType === 'fortinet_patch'
+                  ? 'Dữ liệu FortiGuard PSIRT'
+                  : 'Dữ liệu MongoDB 9.0 Release Notes & MITRE CVE API'
               : 'Nguồn Bài Viết Kỹ Thuật'}
           </span>
         </h3>
@@ -508,6 +644,52 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
               </div>
             )}
+            {reportType === 'mongodb_patch' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Phiên bản phát hành (để trống tự lấy bản mới nhất)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="9.0.7"
+                    value={releaseVersion}
+                    onChange={(e) => {
+                      setReleaseVersion(e.target.value);
+                      setDraftData(null);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Ngày công bố (tuỳ chọn, YYYY-MM-DD)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="2026-11-10"
+                    value={publishDate}
+                    onChange={(e) => {
+                      setPublishDate(e.target.value);
+                      setDraftData(null);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="MTI-1111202601"
+                    value={reportCode}
+                    onChange={(e) => setReportCode(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+            )}
             {reportType === 'patch_tuesday' && (
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -526,6 +708,15 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               <p className="text-xs text-slate-400">
                 Module tự chọn các advisory mức <strong>Critical (CVSS ≥ 9.0)</strong> cho phần phân tích sâu;
                 toàn bộ advisory của ngày công bố sẽ vào bảng tổng hợp cuối tài liệu.
+              </p>
+            )}
+            {reportType === 'mongodb_patch' && (
+              <p className="text-xs text-slate-400">
+                Module tự động trích xuất mục <strong>Fixed Issues</strong> từ{' '}
+                <span className="font-mono text-slate-300">mongodb.com/docs/manual/release-notes/9.0/</span>, đối chiếu{' '}
+                <strong>MITRE CVE 5.2 API</strong> (CVSS v3.1) và chỉ giữ các lỗ hổng mức{' '}
+                <strong>Cao &amp; Nghiêm trọng (CVSS ≥ 7.0)</strong> để kết xuất biểu mẫu{' '}
+                <strong>Cảnh báo nhanh (Landscape 5 cột)</strong> kèm đầy đủ nhánh phiên bản bị ảnh hưởng/vá lỗi.
               </p>
             )}
           </div>
@@ -781,6 +972,157 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 và chỉ hiển thị đầy đủ trong file Word.
               </p>
             </div>
+          ) : reportType === 'mongodb_patch' ? (
+            /* Form biên tập cho MongoDB Quick Alert (Landscape 5 cột) */
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Mã Báo Cáo</label>
+                  <input
+                    type="text"
+                    value={draftData.report_code || ''}
+                    onChange={(e) => setDraftData({ ...draftData, report_code: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Phiên bản phát hành</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={draftData.release_version || ''}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Ngày công bố</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={draftData.publish_label || ''}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Số CVE (Cao &amp; Nghiêm trọng)</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${draftData.filtered_count ?? 0} / ${draftData.total_cve_count ?? 0}`}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Tiêu Đề Báo Cáo</label>
+                <input
+                  type="text"
+                  value={draftData.title || ''}
+                  onChange={(e) => setDraftData({ ...draftData, title: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Câu Tóm Tắt Tác Động (Summary Impact)
+                </label>
+                <textarea
+                  rows={2}
+                  value={draftData.summary_impact || ''}
+                  onChange={(e) => setDraftData({ ...draftData, summary_impact: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                    Bảng Lỗ Hổng Mức Cao &amp; Nghiêm Trọng ({draftData.table_rows?.length || 0} CVE)
+                  </h4>
+                  <span className="text-xs text-slate-400">
+                    Nguồn: MongoDB 9.0 Release Notes + MITRE CVE 5.2 API — biên tập AI theo giọng văn TT.ATTT
+                  </span>
+                </div>
+                {draftData.table_rows?.map((row: any, idx: number) => (
+                  <div key={row.cve_id || idx} className="p-3 bg-slate-950 rounded-lg border border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center space-x-3">
+                        <span className="font-mono text-xs font-bold text-sky-400">{row.cve_id}</span>
+                        <span className="text-xs text-amber-400 font-mono">{row.severity_vi}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 font-mono truncate max-w-md">{row.reference_url}</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="md:col-span-2 space-y-2">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-400 mb-0.5">Tên lỗ hổng</label>
+                          <input
+                            type="text"
+                            value={row.ten_lo_hong || ''}
+                            onChange={(e) => {
+                              const nextRows = [...(draftData.table_rows || [])];
+                              nextRows[idx] = { ...row, ten_lo_hong: e.target.value };
+                              setDraftData({ ...draftData, table_rows: nextRows });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-400 mb-0.5">Mô tả</label>
+                          <textarea
+                            rows={2}
+                            value={row.mo_ta || ''}
+                            onChange={(e) => {
+                              const nextRows = [...(draftData.table_rows || [])];
+                              nextRows[idx] = { ...row, mo_ta: e.target.value };
+                              setDraftData({ ...draftData, table_rows: nextRows });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-400 mb-0.5">
+                          Phiên bản ảnh hưởng (mỗi dòng 1 nhánh)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={(row.affected_ranges || []).join('\n')}
+                          onChange={(e) => {
+                            const nextRows = [...(draftData.table_rows || [])];
+                            nextRows[idx] = {
+                              ...row,
+                              affected_ranges: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                            };
+                            setDraftData({ ...draftData, table_rows: nextRows });
+                          }}
+                          className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 font-mono text-[11px] text-slate-300 focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Khuyến Cáo Thực Hiện — Cập nhật phiên bản vá lỗi (mỗi dòng 1 mục)
+                </label>
+                <textarea
+                  rows={5}
+                  value={(draftData.fixed_version_bullets || []).join('\n')}
+                  onChange={(e) =>
+                    setDraftData({
+                      ...draftData,
+                      fixed_version_bullets: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                    })
+                  }
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
           ) : (
             /* Form Fields for Malware */
             <div className="space-y-4">
@@ -836,6 +1178,62 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs leading-6 text-slate-200"
                 />
               </div>
+
+              {(() => {
+                const availableImages = scrapedArticles.flatMap((article) => article.images || []);
+                if (!availableImages.length && !Object.keys(draftData.image_assignments || {}).length) {
+                  return null;
+                }
+                return (
+                  <div className="bg-slate-950/80 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
+                        <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Ảnh Minh Họa Tự Động Chèn Theo Đoạn Phân Tích</span>
+                      </span>
+                      <span className="text-[11px] text-sky-400 font-mono">
+                        Đã gán {Object.keys(draftData.image_assignments || {}).length} / {availableImages.length} ảnh trích xuất
+                      </span>
+                    </div>
+                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                      {(draftData.analysis_paragraphs || []).map((para: string, pIdx: number) => {
+                        const currentAssign = draftData.image_assignments?.[pIdx] ?? draftData.image_assignments?.[String(pIdx)] ?? '';
+                        return (
+                          <div key={pIdx} className="flex flex-col sm:flex-row sm:items-center gap-2 bg-slate-900/80 border border-slate-800/80 rounded p-2">
+                            <div className="flex-1 min-w-0">
+                              <span className="text-[11px] font-semibold text-sky-400 mr-1.5">Đoạn #{pIdx + 1}:</span>
+                              <span className="text-[11px] text-slate-300 line-clamp-1">{para}</span>
+                            </div>
+                            <select
+                              value={currentAssign}
+                              onChange={(e) => {
+                                const nextAssigns: Record<string, string> = { ...(draftData.image_assignments || {}) };
+                                delete nextAssigns[pIdx as any];
+                                delete nextAssigns[String(pIdx)];
+                                if (e.target.value) {
+                                  nextAssigns[String(pIdx)] = e.target.value;
+                                }
+                                setDraftData({ ...draftData, image_assignments: nextAssigns });
+                              }}
+                              className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 sm:w-72 shrink-0"
+                            >
+                              <option value="">-- Không chèn ảnh sau đoạn này --</option>
+                              {availableImages.map((img, iIdx) => (
+                                <option key={img.local_path || iIdx} value={img.local_path}>
+                                  [Ảnh #{iIdx + 1}] {(img.alt_text || img.url).slice(0, 55)} ({img.width}x{img.height})
+                                </option>
+                              ))}
+                              {currentAssign && !availableImages.some((img) => img.local_path === currentAssign) && (
+                                <option value={currentAssign}>{currentAssign.split('/').pop()}</option>
+                              )}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Khuyến Nghị</label>
