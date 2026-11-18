@@ -93,6 +93,8 @@ export interface IncidentReviewItem {
     canonical_summary?: string;
     published_at?: string;
     extracted_cves?: string[];
+    decision_kind?: string;
+    reason_codes?: string[];
   };
   features: Record<string, unknown>;
   version: string;

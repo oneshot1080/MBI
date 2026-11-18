@@ -325,6 +325,16 @@ export function IncidentWorkflowPanel({ profile, onChanged }: { profile: string;
                 const isHigh = item.tier === 'HIGH';
                 const cves = (item.features as any)?.identifiers || item.audit?.extracted_cves || [];
                 const malwareList = (item.features as any)?.malware || [];
+                const auditReasons = Array.isArray(item.audit?.reason_codes)
+                  ? item.audit.reason_codes.map(code => String(code).trim()).filter(Boolean)
+                  : [];
+                const combinedReasons = Array.from(
+                  new Set(
+                    [...item.reasons, ...auditReasons]
+                      .map(r => String(r).trim())
+                      .filter(r => r && r !== item.decision)
+                  )
+                );
 
                 return (
                   <div
@@ -351,7 +361,7 @@ export function IncidentWorkflowPanel({ profile, onChanged }: { profile: string;
                         <span className="px-1.5 py-0.5 rounded text-xs bg-slate-900 text-slate-300 border border-slate-700 font-mono">
                           {item.decision}
                         </span>
-                        {item.reasons.map(r => (
+                        {combinedReasons.map(r => (
                           <span key={r} className="px-1.5 py-0.5 rounded text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30">
                             {r}
                           </span>

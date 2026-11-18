@@ -640,6 +640,31 @@ def test_narrative_facts_resolve_to_duplicate_and_outrank_secondary_new_incident
     assert combined.decision.candidate_ids == ("inc-072529",)
 
 
+def test_vendor_advisory_rule_populates_advisory_id_and_vendor_from_cve_and_product() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vendor-security-advisory": DedupPolicy(
+                True, "unlimited", ("advisory_id", "vendor"), ("cve", "affected_product", "exploitation"), ()
+            ),
+        },
+        "rules",
+        exclusive_rules=frozenset({"vendor-security-advisory"}),
+    )
+    features = replace(
+        _features(90, identifiers=("CVE-2026-114938",), vendors_products=("Oracle; Java SE",)),
+        matched_rule_ids=("vendor-security-advisory",),
+        identity_by_rule={},
+    )
+    plans = resolver.resolve_rules(features, {"vendor-security-advisory": ()}, OBSERVED_AT)
+    assert len(plans) == 1
+    assert plans[0].decision.kind == "new_incident"
+    assert plans[0].observation.features.identity_by_rule["vendor-security-advisory"] == {
+        "advisory_id": "CVE-2026-114938",
+        "vendor": "Oracle",
+    }
+
+
 
 
 

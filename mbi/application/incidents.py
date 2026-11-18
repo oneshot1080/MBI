@@ -322,12 +322,19 @@ class IncidentResolver:
                 if not str(mapped.get(field, "")).strip():
                     if field == "identifiers" and features.identifiers:
                         mapped[field] = features.identifiers[0]
+                    elif field == "advisory_id" and features.identifiers:
+                        mapped[field] = features.identifiers[0]
                     elif field == "malware" and features.malware:
                         mapped[field] = features.malware[0]
                     elif field == "actors" and features.actors:
                         mapped[field] = features.actors[0]
                     elif field == "vendors_products" and features.vendors_products:
                         mapped[field] = features.vendors_products[0]
+                    elif field == "vendor" and features.vendors_products:
+                        raw_vp = features.vendors_products[0]
+                        vendor_name = raw_vp.split(";", 1)[0].strip() if ";" in raw_vp else raw_vp.strip()
+                        if vendor_name:
+                            mapped[field] = vendor_name
             if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
                 if features.vendors_products:
                     mapped["identifiers"] = "Chưa rõ"
