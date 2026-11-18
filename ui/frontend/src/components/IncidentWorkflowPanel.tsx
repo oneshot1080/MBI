@@ -36,6 +36,35 @@ type Operation = {
   undone_at: string | null;
 };
 
+const REVIEW_REASON_LABELS: Record<string, string> = {
+  uncertain: 'Cần rà soát',
+  missing_identity: 'Thiếu định danh',
+  unknown_fact: 'Fact chưa rõ loại',
+  multiple_candidates: 'Nhiều ứng viên trùng',
+  no_rule_match: 'Chưa khớp quy tắc',
+  below_duplicate_threshold: 'Dưới ngưỡng trùng lặp',
+  dedup_disabled: 'Rule tắt dedup',
+  ambiguous_identity: 'Định danh mơ hồ',
+  no_candidate: 'Chưa có ứng viên gộp',
+  invalid_audit: 'Audit chưa chuẩn',
+};
+
+const REVIEW_REASON_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'missing_identity', label: REVIEW_REASON_LABELS.missing_identity },
+  { value: 'unknown_fact', label: REVIEW_REASON_LABELS.unknown_fact },
+  { value: 'multiple_candidates', label: REVIEW_REASON_LABELS.multiple_candidates },
+  { value: 'no_rule_match', label: REVIEW_REASON_LABELS.no_rule_match },
+  { value: 'below_duplicate_threshold', label: REVIEW_REASON_LABELS.below_duplicate_threshold },
+  { value: 'uncertain', label: REVIEW_REASON_LABELS.uncertain },
+  { value: 'invalid_audit', label: REVIEW_REASON_LABELS.invalid_audit },
+];
+
+function normalizeReasonCode(code: string): string {
+  const trimmed = code.trim();
+  if (trimmed === 'unknown_fact_type') return 'unknown_fact';
+  return trimmed;
+}
+
 interface IncidentWorkflowPanelProps {
   profile: string;
   onChanged: () => void;
@@ -53,7 +82,6 @@ export function IncidentWorkflowPanel({
   const [isExpanded, setIsExpanded] = useState(embeddedAsTab);
   const [queue, setQueue] = useState<Queue>({ items: [], total: 0, high_tier_total: 0, next_cursor: null });
   const [operations, setOperations] = useState<Operation[]>([]);
-  const [tierFilter, setTierFilter] = useState<'HIGH' | 'ALL'>('HIGH');
   const [hoursFilter, setHoursFilter] = useState<'72' | 'all'>('72');
   const [reasonFilter, setReasonFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -133,7 +161,6 @@ export function IncidentWorkflowPanel({
       const params = new URLSearchParams();
       if (cursor > 0) params.set('cursor', String(cursor));
       if (reasonFilter) params.set('reason', reasonFilter);
-      if (tierFilter === 'HIGH') params.set('tier', 'HIGH');
       if (hoursFilter === '72') params.set('hours', '72');
       params.set('order', 'desc');
 
@@ -151,7 +178,7 @@ export function IncidentWorkflowPanel({
 
   useEffect(() => {
     void load();
-  }, [profile, tierFilter, hoursFilter, reasonFilter]);
+  }, [profile, hoursFilter, reasonFilter]);
 
   const executeAutoPromote = async () => {
     const hoursNum = hoursFilter === '72' ? 72 : 168;
@@ -317,28 +344,7 @@ export function IncidentWorkflowPanel({
           <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5">
             <button
               type="button"
-              className={`px-3 py-1.5 rounded font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                tierFilter === 'HIGH' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'
-              }`}
-              onClick={() => setTierFilter('HIGH')}
-            >
-              Ưu tiên cao ({queue.high_tier_total ?? 0})
-            </button>
-            <button
-              type="button"
-              className={`px-3 py-1.5 rounded font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                tierFilter === 'ALL' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
-              }`}
-              onClick={() => setTierFilter('ALL')}
-            >
-              Toàn bộ ({queue.total})
-            </button>
-          </div>
-
-          <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5">
-            <button
-              type="button"
-              className={`px-2.5 py-1.5 rounded transition-colors ${
+              className={`px-2.5 py-1.5 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 hoursFilter === '72' ? 'bg-slate-800 text-white font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
               onClick={() => setHoursFilter('72')}
@@ -347,7 +353,7 @@ export function IncidentWorkflowPanel({
             </button>
             <button
               type="button"
-              className={`px-2.5 py-1.5 rounded transition-colors ${
+              className={`px-2.5 py-1.5 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 hoursFilter === 'all' ? 'bg-slate-800 text-white font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
               onClick={() => setHoursFilter('all')}
@@ -363,11 +369,11 @@ export function IncidentWorkflowPanel({
             className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:ring-2 focus-visible:ring-sky-500"
           >
             <option value="">Lý do: Tất cả</option>
-            <option value="uncertain">Cần rà soát (uncertain)</option>
-            <option value="multiple_candidates">Nhiều ứng viên trùng</option>
-            <option value="missing_identity">Thiếu định danh</option>
-            <option value="unknown_fact">Fact chưa rõ loại</option>
-            <option value="invalid_audit">Audit chưa chuẩn</option>
+            {REVIEW_REASON_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -458,15 +464,16 @@ export function IncidentWorkflowPanel({
             const cves = (item.features as any)?.identifiers || item.audit?.extracted_cves || [];
             const malwareList = (item.features as any)?.malware || [];
             const auditReasons = Array.isArray(item.audit?.reason_codes)
-              ? item.audit.reason_codes.map((code) => String(code).trim()).filter(Boolean)
+              ? item.audit.reason_codes.map((code) => normalizeReasonCode(String(code))).filter(Boolean)
               : [];
             const combinedReasons = Array.from(
               new Set(
-                [...item.reasons, ...auditReasons]
-                  .map((r) => String(r).trim())
-                  .filter((r) => r && r !== item.decision)
+                [...item.reasons.map(normalizeReasonCode), ...auditReasons].filter(
+                  (r) => r && r !== item.decision
+                )
               )
             );
+            const displayReasons = combinedReasons.length > 0 ? combinedReasons : ['uncertain'];
             const checked = selectedIds.includes(item.message_id);
 
             return (
@@ -503,11 +510,24 @@ export function IncidentWorkflowPanel({
                       </span>
                     )}
                     <span className="font-mono text-xs text-slate-300 tabular-nums">#{item.message_id}</span>
-                    {combinedReasons.map((r) => (
-                      <span key={r} className="px-2 py-0.5 rounded text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30 font-mono">
-                        {r}
-                      </span>
-                    ))}
+                    {displayReasons.map((r) => {
+                      const isActiveFilter = reasonFilter === r;
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setReasonFilter(isActiveFilter ? '' : r)}
+                          title={`Lọc theo: ${REVIEW_REASON_LABELS[r] || r} (${r})`}
+                          className={`px-2 py-0.5 rounded text-xs border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                            isActiveFilter
+                              ? 'bg-amber-500/25 text-amber-200 border-amber-400 font-semibold'
+                              : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                          }`}
+                        >
+                          {REVIEW_REASON_LABELS[r] || r}
+                        </button>
+                      );
+                    })}
                   </div>
                   {item.published_at && (
                     <span className="text-xs text-slate-400 tabular-nums">

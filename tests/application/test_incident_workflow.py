@@ -427,3 +427,42 @@ def test_resolve_redirect_recovers_legacy_merged_candidate_without_redirect_row(
         incident_id="inc-072585",
     )
     assert res["incident_id"] == "inc-072585"
+
+
+def test_list_review_queue_filters_align_with_audit_reason_codes(tmp_path):
+    from mbi.adapters.state.incident_workflow import list_review_queue
+
+    db = tmp_path / "db.sqlite"
+    SQLiteOperationalStore(db).initialize()
+    with sqlite3.connect(db) as c:
+        # Item with non-empty vendors_products yet tagged missing_identity in audit reason_codes
+        c.execute(
+            "INSERT INTO observations VALUES (101,NULL,?,'uncertain',?)",
+            (
+                json.dumps({"vendors_products": ["Acme; Server"], "facts": []}),
+                json.dumps({"reason_codes": ["missing_identity"], "candidate_ids": []}),
+            ),
+        )
+        # Item tagged unknown_fact_type and no_rule_match
+        c.execute(
+            "INSERT INTO observations VALUES (102,NULL,?,'uncertain',?)",
+            (
+                json.dumps({"identifiers": ["CVE-2026-9"], "facts": []}),
+                json.dumps({"reason_codes": ["unknown_fact_type", "no_rule_match"], "candidate_ids": []}),
+            ),
+        )
+    c.close()
+
+    mi = list_review_queue(db, reason="missing_identity")
+    assert mi["total"] == 1
+    assert [it["message_id"] for it in mi["items"]] == [101]
+    assert "missing_identity" in mi["items"][0]["reasons"]
+
+    uf = list_review_queue(db, reason="unknown_fact")
+    assert uf["total"] == 1
+    assert [it["message_id"] for it in uf["items"]] == [102]
+    assert "unknown_fact" in uf["items"][0]["reasons"]
+
+    nrm = list_review_queue(db, reason="no_rule_match")
+    assert nrm["total"] == 1
+    assert [it["message_id"] for it in nrm["items"]] == [102]

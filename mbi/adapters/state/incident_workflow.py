@@ -203,24 +203,36 @@ def list_review_queue(
             AND COALESCE(o.decision, '') != 'excluded'
           ), flagged AS (SELECT *,
           (decision='uncertain' OR (incident_id IS NULL AND COALESCE(decision, '') != 'excluded')) uncertain,
-          (incident_id IS NULL AND COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) multiple_candidates,
-          (incident_id IS NULL AND COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND COALESCE(json_array_length(f,'$.vendors_products'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) missing_identity,
-          (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL)) unknown_fact,
+          ((incident_id IS NULL AND COALESCE(json_array_length(a,'$.candidate_ids'),0)>1) OR EXISTS(SELECT 1 FROM json_each(a,'$.reason_codes') rc WHERE rc.value IN ('multiple_candidates','ambiguous_identity'))) multiple_candidates,
+          ((incident_id IS NULL AND COALESCE(json_array_length(f,'$.identifiers'),0)=0 AND COALESCE(json_array_length(f,'$.actors'),0)=0 AND COALESCE(json_array_length(f,'$.malware'),0)=0 AND COALESCE(json_array_length(f,'$.victims'),0)=0 AND COALESCE(json_array_length(f,'$.vendors_products'),0)=0 AND NOT EXISTS(SELECT 1 FROM json_each(f,'$.identity_by_rule'))) OR EXISTS(SELECT 1 FROM json_each(a,'$.reason_codes') rc WHERE rc.value='missing_identity')) missing_identity,
+          (EXISTS(SELECT 1 FROM json_each(f,'$.facts') fact WHERE json_extract(fact.value,'$.claim_status')='unknown' OR json_extract(fact.value,'$.type') IS NULL) OR EXISTS(SELECT 1 FROM json_each(a,'$.reason_codes') rc WHERE rc.value IN ('unknown_fact','unknown_fact_type'))) unknown_fact,
           (COALESCE(json_array_length(f,'$.identifiers'),0)>0 OR COALESCE(json_array_length(f,'$.matched_rule_ids'),0)>0) is_high_tier
           FROM pending) SELECT message_id,incident_id,features_json,decision,audit_json,is_high_tier FROM flagged
           WHERE (uncertain OR multiple_candidates OR missing_identity OR unknown_fact OR invalid_audit)"""
-        allowed = {
+        allowed_flags = {
             "uncertain",
             "multiple_candidates",
             "missing_identity",
             "unknown_fact",
             "invalid_audit",
         }
+        allowed_audit_codes = {
+            "no_rule_match",
+            "below_duplicate_threshold",
+            "dedup_disabled",
+            "ambiguous_identity",
+            "no_candidate",
+            "unknown_fact_type",
+        }
         params = []
         if reason:
-            if reason not in allowed:
+            if reason in allowed_flags:
+                query += f" AND {reason}"
+            elif reason in allowed_audit_codes:
+                query += " AND EXISTS(SELECT 1 FROM json_each(a,'$.reason_codes') rc WHERE rc.value = ?)"
+                params.append(reason)
+            else:
                 raise ValueError("invalid review reason")
-            query += f" AND {reason}"
         if tier == "HIGH":
             query += " AND is_high_tier = 1"
         elif tier == "MEDIUM":
@@ -255,22 +267,35 @@ def list_review_queue(
         rows = c.execute(rows_query, rows_params).fetchall()
         items = []
         for row in rows:
+            reason_codes_list: list[str] = []
             try:
                 features, audit = json.loads(row[2]), json.loads(row[4])
+                reason_codes_list = [
+                    str(code).strip()
+                    for code in (audit.get("reason_codes", []) if isinstance(audit, dict) else [])
+                    if str(code).strip()
+                ]
                 reasons = []
                 if row[3] == "uncertain" or (row[1] is None and row[3] != "excluded"):
                     reasons.append("uncertain")
-                if row[1] is None and len(audit.get("candidate_ids", [])) > 1:
-                    reasons.append("multiple_candidates")
-                if row[1] is None and not any(
-                    features.get(key)
-                    for key in ("identifiers", "actors", "malware", "victims", "vendors_products", "identity_by_rule")
+                if (
+                    (row[1] is None and len(audit.get("candidate_ids", [])) > 1)
+                    or "multiple_candidates" in reason_codes_list
+                    or "ambiguous_identity" in reason_codes_list
                 ):
+                    reasons.append("multiple_candidates")
+                if (
+                    row[1] is None
+                    and not any(
+                        features.get(key)
+                        for key in ("identifiers", "actors", "malware", "victims", "vendors_products", "identity_by_rule")
+                    )
+                ) or "missing_identity" in reason_codes_list:
                     reasons.append("missing_identity")
                 if any(
                     f.get("claim_status") == "unknown" or not f.get("type")
                     for f in features.get("facts", [])
-                ):
+                ) or "unknown_fact" in reason_codes_list or "unknown_fact_type" in reason_codes_list:
                     reasons.append("unknown_fact")
                 version = _review_version(c, row[:5])
                 raw_candidates = audit.get("candidate_ids", [])
@@ -288,7 +313,7 @@ def list_review_queue(
             except (ValueError, TypeError, AttributeError):
                 features, audit, reasons = {}, {}, ["invalid_audit"]
                 version = _digest(list(row[:5]))
-            if reasons and (not reason or reason in reasons):
+            if reasons and (not reason or reason in reasons or reason in reason_codes_list):
                 item_tier = "HIGH" if bool(row[5]) else "MEDIUM"
                 summary = extract_observation_summary(features, audit)
                 published_at = audit.get("published_at") if isinstance(audit, dict) else None
