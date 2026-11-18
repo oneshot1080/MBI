@@ -44,6 +44,55 @@ __all__ = ["IncidentResolver"]
 
 _CVE_RE = re.compile(r"^(?:CVE-\d{4}-\d+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$", re.IGNORECASE)
 _AUTHORITATIVE_ROLES = frozenset({"official", "authoritative", "government"})
+_GENERIC_MALWARE_ENTITIES = frozenset({
+    "malware", "ransomware", "trojan", "infostealer", "stealer",
+    "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
+    "worm", "c2", "c&c", "card skimmer", "card skimmers",
+    "cryptocurrency clipper", "cryptocurrency clippers",
+    "crypto clipper", "crypto clippers", "exploit kit", "exploit kits",
+})
+_UMBRELLA_VENDORS = frozenset({
+    "microsoft", "google", "apple", "linux", "apache", "cisco",
+    "oracle", "ibm", "adobe", "vmware", "red hat", "canonical",
+    "debian", "ubuntu", "amazon web services", "aws",
+})
+_PLACEHOLDER_ENTITIES = frozenset({"chưa rõ", "chua ro", "unknown", "none", "n/a", ""})
+_NON_MATERIAL_FACT_TYPES = frozenset({
+    "impact", "vulnerability", "vulnerability_impact", "vulnerability_type",
+    "vulnerability_description", "security_incident", "security_event",
+    "security_update", "incident", "remediation", "mitigation", "recommendation",
+    "patch", "patch_status", "technique", "attack_technique", "attack_vector",
+    "malware_behavior", "malware_capability", "malicious_capability", "capability",
+    "campaign", "campaign_name", "malware_campaign", "supply_chain",
+    "supply_chain_compromise", "ios_exploit_kit", "target", "targeting",
+    "objective", "affected_products", "affected_versions", "affected_pages",
+    "affected_scope", "affected_scale", "affected_entities",
+    "affected_victim_count", "affected_organizations_count",
+    "data_breach", "data_exposure", "ransomware_claim", "ransomware_attack_claim",
+    "law_enforcement_action", "attribution", "content_type", "topic",
+    "product_release", "observation", "summary", "description", "details",
+})
+
+
+def _merge_incident_identity_keys(
+    existing_keys: tuple[str, ...], features: ObservationFeatures
+) -> tuple[str, ...]:
+    """Merge new non-placeholder, non-generic identity keys onto existing keys."""
+    existing_norm = {_normalize_identifier(k) for k in existing_keys}
+    extra_keys: list[str] = []
+    for raw_key in (
+        *features.identifiers,
+        *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
+        *features.vendors_products,
+    ):
+        cleaned = raw_key.strip()
+        if not cleaned or _is_placeholder_identifier(cleaned):
+            continue
+        norm = _normalize_identifier(cleaned)
+        if norm not in existing_norm:
+            existing_norm.add(norm)
+            extra_keys.append(cleaned)
+    return (*existing_keys, *extra_keys) if extra_keys else existing_keys
 
 
 def _normalize_identifier(value: str) -> str:
@@ -128,7 +177,11 @@ def _identity_confidence(
     mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
     feature_ids = {
         _normalize_identifier(v)
-        for v in (*features.identifiers, *mapped.values())
+        for v in (
+            *features.identifiers,
+            *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
+            *mapped.values(),
+        )
         if v and not _is_placeholder_identifier(v)
     }
     incident_ids = {
@@ -139,27 +192,60 @@ def _identity_confidence(
     overlap = feature_ids & incident_ids
     if overlap:
         return (1.0, True) if any(_is_stable_identifier(v) for v in overlap) else (0.99, False)
+
+    feature_stable = {v for v in feature_ids if _is_stable_identifier(v)}
+    incident_stable = {v for v in incident_ids if _is_stable_identifier(v)}
+    if not (feature_stable and incident_stable and feature_stable.isdisjoint(incident_stable)):
+        feature_vp_pairs = [
+            (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
+            for raw in (*features.vendors_products, mapped.get("vendors_products", ""))
+            if ";" in raw
+            for vendor, product in (raw.split(";", 1),)
+        ]
+        incident_vp_pairs = [
+            (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
+            for raw in incident.identity_keys
+            if ";" in raw
+            for vendor, product in (raw.split(";", 1),)
+        ]
+        for vendor_norm, product_norm in feature_vp_pairs:
+            if vendor_norm in _PLACEHOLDER_ENTITIES or len(vendor_norm) < 3:
+                continue
+            for inc_vendor_norm, inc_product_norm in incident_vp_pairs:
+                if vendor_norm != inc_vendor_norm:
+                    continue
+                if (
+                    vendor_norm == product_norm
+                    or inc_vendor_norm == inc_product_norm
+                    or (
+                        bool(product_norm)
+                        and bool(inc_product_norm)
+                        and (product_norm in inc_product_norm or inc_product_norm in product_norm)
+                    )
+                    or vendor_norm not in _UMBRELLA_VENDORS
+                ):
+                    return (0.98, False)
+
     incident_entities = {_normalize_entity(v, aliases) for v in incident.identity_keys}
-    _placeholder_entities = {"chưa rõ", "chua ro", "unknown", "none", "n/a", ""}
     malware = {
         _normalize_entity(v, aliases)
         for v in features.malware
-        if _normalize_entity(v, aliases) not in _placeholder_entities
+        if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
     }
     actors = {
         _normalize_entity(v, aliases)
         for v in features.actors
-        if _normalize_entity(v, aliases) not in _placeholder_entities
+        if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
     }
     victims = {
         _normalize_entity(v, aliases)
         for v in features.victims
-        if _normalize_entity(v, aliases) not in _placeholder_entities
+        if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
     }
     vendors = {
         _normalize_entity(v, aliases)
         for v in features.vendors_products
-        if _normalize_entity(v, aliases) not in _placeholder_entities
+        if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
     }
     if malware and (malware & incident_entities):
         return (0.97, False)
@@ -218,6 +304,42 @@ class IncidentResolver:
     def identity_fields(self, rule_id: str) -> tuple[str, ...]:
         return tuple(self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).identity_fields)
 
+    def populate_rule_identities(self, features: ObservationFeatures) -> ObservationFeatures:
+        """Backfill missing per-rule identity fields from top-level observation features."""
+        if not features.matched_rule_ids:
+            return features
+        updated_ibr = dict(features.identity_by_rule)
+        changed = False
+        for rule_id in dict.fromkeys(features.matched_rule_ids):
+            rule_policy = (
+                self._rule_policies.get(rule_id)
+                or next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
+            )
+            if not rule_policy.enabled:
+                continue
+            mapped = dict(updated_ibr.get(rule_id, {}))
+            for field in rule_policy.identity_fields:
+                if not str(mapped.get(field, "")).strip():
+                    if field == "identifiers" and features.identifiers:
+                        mapped[field] = features.identifiers[0]
+                    elif field == "malware" and features.malware:
+                        mapped[field] = features.malware[0]
+                    elif field == "actors" and features.actors:
+                        mapped[field] = features.actors[0]
+                    elif field == "vendors_products" and features.vendors_products:
+                        mapped[field] = features.vendors_products[0]
+            if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
+                if features.vendors_products:
+                    mapped["identifiers"] = "Chưa rõ"
+            if "malware" in rule_policy.identity_fields and not str(mapped.get("malware", "")).strip():
+                mapped["malware"] = "Chưa rõ"
+            if mapped != updated_ibr.get(rule_id, {}):
+                updated_ibr[rule_id] = mapped
+                changed = True
+        if not changed:
+            return features
+        return replace(features, identity_by_rule=updated_ibr)
+
     def resolve_rules(
         self,
         features: ObservationFeatures,
@@ -261,14 +383,25 @@ class IncidentResolver:
             )
             for rule_id in rule_ids
         )
-        rank = {
-            "uncertain": 0,
-            "new_incident": 1,
-            "duplicate_observation": 2,
-            "authoritative_confirmation": 3,
-            "material_update": 4,
+        rank: dict[str, float] = {
+            "uncertain": 0.0,
+            "new_incident": 1.0,
+            "duplicate_observation": 2.0,
+            "authoritative_confirmation": 3.0,
+            "material_update": 4.0,
         }
-        selected = max(plans, key=lambda item: rank[item.decision.kind])
+
+        def _plan_score(item: IncidentMutationPlan) -> tuple[float, float]:
+            base = rank[item.decision.kind]
+            if (
+                item.decision.kind == "uncertain"
+                and item.decision.candidate_ids
+                and item.decision.identity_confidence >= self._policy.identity_threshold
+            ):
+                base = 1.5
+            return (base, item.decision.identity_confidence)
+
+        selected = max(plans, key=_plan_score)
         decision = replace(
             selected.decision,
             candidate_ids=tuple(sorted({candidate_id for item in plans for candidate_id in item.decision.candidate_ids})),
@@ -345,32 +478,15 @@ class IncidentResolver:
             else None
         ) or next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
         if rule_policy.enabled and features.matched_rule_ids:
+            updated_features = self.populate_rule_identities(features)
+            if updated_features is not features:
+                features = updated_features
+                observation = replace(observation, features=features)
             rule_id = features.matched_rule_ids[0]
             mapped = dict(features.identity_by_rule.get(rule_id, {}))
-            for field in rule_policy.identity_fields:
-                if not str(mapped.get(field, "")).strip():
-                    if field == "identifiers" and features.identifiers:
-                        mapped[field] = features.identifiers[0]
-                    elif field == "malware" and features.malware:
-                        mapped[field] = features.malware[0]
-                    elif field == "actors" and features.actors:
-                        mapped[field] = features.actors[0]
-                    elif field == "vendors_products" and features.vendors_products:
-                        mapped[field] = features.vendors_products[0]
-            if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
-                if features.vendors_products:
-                    mapped["identifiers"] = "Chưa rõ"
-            if "malware" in rule_policy.identity_fields and not str(mapped.get("malware", "")).strip():
-                mapped["malware"] = "Chưa rõ"
             missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
             if missing:
                 return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)
-            if mapped != features.identity_by_rule.get(rule_id, {}):
-                features = replace(
-                    features,
-                    identity_by_rule={**features.identity_by_rule, rule_id: mapped},
-                )
-                observation = replace(observation, features=features)
         if not ordered:
             incident = self._new_incident(features, observed_at)
             decision = IncidentDecision(
@@ -463,7 +579,11 @@ class IncidentResolver:
             unknown = []
             material = []
         else:
-            unknown = [fact for fact in new_facts if fact.type.strip().lower() not in allowlist]
+            unknown = [
+                fact for fact in new_facts
+                if fact.type.strip().lower() not in allowlist
+                and fact.type.strip().lower() not in _NON_MATERIAL_FACT_TYPES
+            ]
             material = sorted(
                 (fact for fact in new_facts if fact.type.strip().lower() in allowlist),
                 key=_fact_key,
@@ -479,7 +599,7 @@ class IncidentResolver:
                 incident_id=item.incident_id,
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
-                identity_keys=item.identity_keys,
+                identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
                 current_facts=tuple(merged),
             )
             revision = IncidentRevision(
@@ -508,7 +628,7 @@ class IncidentResolver:
                 incident_id=item.incident_id,
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
-                identity_keys=item.identity_keys,
+                identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
                 current_facts=item.current_facts,
             )
             revision = IncidentRevision(
@@ -542,7 +662,14 @@ class IncidentResolver:
             material_facts=(),
         )
         return IncidentMutationPlan(
-            observation=observation, decision=decision, incident=replace(item, last_seen_at=max(item.last_seen_at, observed_at)), revision=None
+            observation=observation,
+            decision=decision,
+            incident=replace(
+                item,
+                last_seen_at=max(item.last_seen_at, observed_at),
+                identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
+            ),
+            revision=None,
         )
 
     def _uncertain(

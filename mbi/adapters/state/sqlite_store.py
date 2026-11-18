@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import asdict, fields, is_dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
@@ -299,6 +299,14 @@ _JUNK_PUNCTUATION_RE = re.compile(r"^[:\s,;\[\]\{\}\(\)\"\'\\/]+$")
 _JUNK_IDENTITY_WORDS = frozenset({
     "attacker", "attackers", "kẻ tấn công", "unknown", "invalid", "none", ":none", "null",
     "actors", "identifiers", "malware", "victim", "victims", ":[]}},", ":[", "[]", "{}",
+    "chưa rõ", "chua ro", "n/a",
+})
+_GENERIC_MALWARE_TERMS = frozenset({
+    "malware", "ransomware", "trojan", "infostealer", "stealer",
+    "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
+    "worm", "c2", "c&c", "card skimmer", "card skimmers",
+    "cryptocurrency clipper", "cryptocurrency clippers",
+    "crypto clipper", "crypto clippers", "exploit kit", "exploit kits",
 })
 
 
@@ -475,6 +483,26 @@ class SQLiteIncidentRepository:
                     ):
                         sanitized_identity[clean_k] = clean_v
             with self._session() as connection:
+                if (
+                    "malware" in sanitized_identity
+                    and sanitized_identity["malware"].lower() in _GENERIC_MALWARE_TERMS
+                ):
+                    existing_row = connection.execute(
+                        "SELECT identity_json FROM incident_rule_state WHERE incident_id = ? AND rule_id = ?",
+                        (incident_id, rule_id),
+                    ).fetchone()
+                    if existing_row and existing_row[0]:
+                        try:
+                            existing_malware = json.loads(existing_row[0]).get("malware")
+                            if (
+                                isinstance(existing_malware, str)
+                                and existing_malware.strip()
+                                and existing_malware.strip().lower() not in _JUNK_IDENTITY_WORDS
+                                and existing_malware.strip().lower() not in _GENERIC_MALWARE_TERMS
+                            ):
+                                sanitized_identity["malware"] = existing_malware.strip()
+                        except (ValueError, TypeError):
+                            pass
                 connection.execute(
                     """INSERT INTO incident_rule_state
                        (incident_id, rule_id, first_seen_at, last_seen_at, identity_json)
@@ -555,31 +583,108 @@ class SQLiteIncidentRepository:
         semantics are owned by the Task 6 candidate-matching slice.
         """
         del as_of
-        stable_cves = [
-            v.strip().upper() for v in features.identifiers
-            if re.match(r"^CVE-\d{4}-\d+$", v.strip().upper())
-        ]
+        cross_field_raw: list[str] = []
+        for raw_val in features.identifiers:
+            cleaned = raw_val.strip()
+            upper = cleaned.upper()
+            if re.match(r"^(?:CVE-\d{4}-\d+|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$", upper):
+                cross_field_raw.append(upper)
+            elif (
+                "." not in cleaned
+                and ":" not in cleaned
+                and len(cleaned) >= 4
+                and cleaned.lower() not in _JUNK_IDENTITY_WORDS
+            ):
+                cross_field_raw.append(upper)
+        for raw_malware in features.malware:
+            cleaned = raw_malware.strip()
+            lower = cleaned.lower()
+            if (
+                len(cleaned) >= 4
+                and lower not in _JUNK_IDENTITY_WORDS
+                and lower not in _GENERIC_MALWARE_TERMS
+            ):
+                cross_field_raw.append(cleaned.upper())
+        cross_field_keys = list(dict.fromkeys(cross_field_raw))
+
         if rule_id:
-            mapped = features.identity_by_rule.get(rule_id, {})
-            mapped_identity = {
-                field: mapped[field] for field in identity_fields
-                if field in mapped and str(mapped[field]).strip() and not _JUNK_PUNCTUATION_RE.match(str(mapped[field]).strip())
-            }
-            if not mapped_identity and not stable_cves:
+            mapped = dict(features.identity_by_rule.get(rule_id, {}))
+            for field in identity_fields:
+                if not str(mapped.get(field, "")).strip():
+                    if field == "identifiers" and features.identifiers and str(features.identifiers[0]).strip():
+                        mapped[field] = str(features.identifiers[0]).strip()
+                    elif field == "malware" and features.malware and str(features.malware[0]).strip():
+                        mapped[field] = str(features.malware[0]).strip()
+                    elif field == "actors" and features.actors and str(features.actors[0]).strip():
+                        mapped[field] = str(features.actors[0]).strip()
+                    elif field == "vendors_products" and features.vendors_products and str(features.vendors_products[0]).strip():
+                        mapped[field] = str(features.vendors_products[0]).strip()
+
+            mapped_identity: dict[str, str] = {}
+            for field in identity_fields:
+                if field not in mapped:
+                    continue
+                val_str = str(mapped[field]).strip()
+                val_lower = val_str.lower()
+                if (
+                    not val_str
+                    or _JUNK_PUNCTUATION_RE.match(val_str)
+                    or val_lower in _JUNK_IDENTITY_WORDS
+                ):
+                    continue
+                if field == "malware" and val_lower in _GENERIC_MALWARE_TERMS:
+                    continue
+                mapped_identity[field] = val_str
+
+            if not mapped_identity and not cross_field_keys:
                 return ()
-            match_clauses = [
-                "EXISTS (SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
-                "WHERE identity_pair.key = ? AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%'))))"
-                for _ in mapped_identity.items()
-            ]
-            rule_params = [x for k, v in mapped_identity.items() for x in (k, v, v, v, v)]
+
+            match_clauses: list[str] = []
+            rule_params: list[str] = []
+            for k, v in mapped_identity.items():
+                if k == "vendors_products" and ";" in v and len(v.split(";", 1)[0].strip()) >= 4:
+                    vendor_prefix = v.split(";", 1)[0].strip()
+                    match_clauses.append(
+                        "EXISTS ("
+                        "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                        "WHERE identity_pair.key = ? "
+                        "AND ("
+                        "identity_pair.value = ? "
+                        "OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')) "
+                        "OR lower(identity_pair.value) LIKE lower(?) || ';%'"
+                        ")"
+                        ")"
+                    )
+                    rule_params.extend((k, v, v, v, v, vendor_prefix))
+                elif k == "identifiers" and "vendors_products" in mapped_identity:
+                    match_clauses.append(
+                        "("
+                        "EXISTS ("
+                        "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                        "WHERE identity_pair.key = ? "
+                        "AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')))"
+                        ") "
+                        "OR json_extract(rule_state.identity_json, '$.identifiers') IS NULL "
+                        "OR lower(json_extract(rule_state.identity_json, '$.identifiers')) IN ('chưa rõ', 'chua ro', 'unknown', 'none', 'n/a')"
+                        ")"
+                    )
+                    rule_params.extend((k, v, v, v, v))
+                else:
+                    match_clauses.append(
+                        "EXISTS ("
+                        "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                        "WHERE identity_pair.key = ? "
+                        "AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')))"
+                        ")"
+                    )
+                    rule_params.extend((k, v, v, v, v))
             rule_match = " AND ".join(match_clauses) if match_clauses else "0 = 1"
 
-            if stable_cves:
-                cve_placeholders = ",".join("?" for _ in stable_cves)
-                cve_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE identity_key IN ({cve_placeholders}))"  # nosec B608
+            if cross_field_keys:
+                cve_placeholders = ",".join("?" for _ in cross_field_keys)
+                cve_match = f"incidents.incident_id IN (SELECT incident_id FROM incident_identities WHERE UPPER(identity_key) IN ({cve_placeholders}))"  # nosec B608
                 where_match = f"(({rule_match}) AND rule_state.incident_id IS NOT NULL) OR ({cve_match})"
-                identity_params = [*rule_params, *stable_cves]
+                identity_params = [*rule_params, *cross_field_keys]
             else:
                 where_match = f"({rule_match}) AND rule_state.incident_id IS NOT NULL"
                 identity_params = rule_params
@@ -613,22 +718,24 @@ class SQLiteIncidentRepository:
                 ).fetchall()
         except sqlite3.OperationalError as op_err:
             if "incident_identities" in str(op_err):
-                if rule_id and stable_cves:
+                if rule_id and cross_field_keys:
                     cve_clauses = [
-                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
-                        for _ in stable_cves
+                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE UPPER(json_each.value) = ?)"
+                        for _ in cross_field_keys
                     ]
                     cve_match = " OR ".join(cve_clauses)
                     fallback_where = f"(({rule_match}) AND rule_state.incident_id IS NOT NULL) OR ({cve_match})"
-                    fallback_params = [*rule_params, *stable_cves]
+                    fallback_params = [*rule_params, *cross_field_keys]
                 else:
                     fallback_clauses = [
-                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
-                        for _ in (identity_keys if not rule_id else stable_cves)
+                        "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE UPPER(json_each.value) = ?)"
+                        if rule_id
+                        else "EXISTS (SELECT 1 FROM json_each(incidents.identity_json) WHERE json_each.value = ?)"
+                        for _ in (identity_keys if not rule_id else cross_field_keys)
                     ]
                     fallback_match = " OR ".join(fallback_clauses) if fallback_clauses else "0 = 1"
                     fallback_where = fallback_match
-                    fallback_params = (identity_keys if not rule_id else stable_cves)
+                    fallback_params = (identity_keys if not rule_id else cross_field_keys)
                 with self._session() as connection:
                     fallback_sql = f"""
                         SELECT incidents.incident_id,
@@ -704,6 +811,69 @@ class SQLiteIncidentRepository:
                     pass
 
         return tuple(_incident_from_row(row) for row in rows)
+
+    def active_context_digest(self, *, limit: int = 40, lookback_days: int = 14) -> str:
+        """Build a compact canonical summary of recent active incidents for LLM context."""
+        try:
+            with self._session() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT incident_id, last_seen_at, identity_json, current_facts_json
+                    FROM incidents
+                    ORDER BY last_seen_at DESC, incident_id ASC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                if not rows:
+                    return ""
+                newest_dt = _parse_timestamp(rows[0][1])
+                cutoff = newest_dt - timedelta(days=lookback_days)
+                recent_rows = [row for row in rows if _parse_timestamp(row[1]) >= cutoff]
+                if not recent_rows:
+                    return ""
+                incident_ids = [row[0] for row in recent_rows]
+                placeholders = ",".join("?" for _ in incident_ids)
+                rule_rows = connection.execute(
+                    f"""
+                    SELECT incident_id, rule_id
+                    FROM incident_rule_state
+                    WHERE incident_id IN ({placeholders})
+                    ORDER BY rule_id ASC
+                    """,  # nosec B608
+                    incident_ids,
+                ).fetchall()
+        except sqlite3.Error:
+            return ""
+
+        rules_by_inc: dict[str, list[str]] = {}
+        for inc_id, r_id in rule_rows:
+            rules_by_inc.setdefault(inc_id, []).append(r_id)
+
+        lines: list[str] = []
+        for inc_id, last_seen_at, identity_json, facts_json in recent_rows:
+            rules_str = ", ".join(rules_by_inc.get(inc_id, ())) or "none"
+            fact_values: list[str] = []
+            try:
+                raw_facts = json.loads(facts_json)
+                if isinstance(raw_facts, list):
+                    for fact in raw_facts:
+                        if isinstance(fact, dict):
+                            val = str(fact.get("value", "")).strip()
+                            if val:
+                                fact_values.append(val)
+                                if len(fact_values) >= 3:
+                                    break
+            except (ValueError, TypeError):
+                pass
+            facts_str = "; ".join(fact_values)[:240]
+            lines.append(
+                f"- [{inc_id}] (last_seen: {last_seen_at} | rules: {rules_str}) | identities: {identity_json} | facts: {facts_str}"
+            )
+        return (
+            "Các hồ sơ sự việc đang theo dõi gần đây (Active Incident Knowledge Base - nếu tin nhắn mới cùng thuộc một sự việc/chiến dịch dưới đây, BẮT BUỘC tái sử dụng đúng chuỗi định danh canonical trong identities cho vendors_products, malware, identifiers):\n"
+            + "\n".join(lines)
+        )
 
     def add_source(self, incident_id: str, observation: Observation) -> None:
         try:

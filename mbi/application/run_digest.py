@@ -370,6 +370,14 @@ class RunDigest:
         observations: list[ObservationFeatures] = []
         policies_by_message: dict[int, AnalysisPolicy] = {}
 
+        if dependencies.operational_store is not None and hasattr(dependencies.analyzer, "set_active_context_digest"):
+            digest_fn = getattr(dependencies.operational_store.incidents, "active_context_digest", None)
+            if callable(digest_fn):
+                try:
+                    dependencies.analyzer.set_active_context_digest(digest_fn())
+                except Exception:
+                    pass
+
         async def extract_chunk(index: int, chunk: object) -> tuple[object, AnalysisPolicy]:
             policy = request.policy_loader(index) if request.policy_loader is not None else request.policy
             batch_dir = run_dir / f"extract-{index:04d}"
@@ -442,6 +450,7 @@ class RunDigest:
             try:
                 snapshot = policies_by_message.get(features.message_id)
                 active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver
+                features = active_resolver.populate_rule_identities(features)
                 if features.matched_rule_ids:
                     feature_stable_ids = {
                         v.strip().upper() for v in features.identifiers
@@ -451,12 +460,22 @@ class RunDigest:
                         inc for inc in planned_incidents.values()
                         if any(k.strip().upper() in feature_stable_ids for k in inc.identity_keys)
                     )
+                    raw_by_rule = {
+                        rule_id: store.incidents.candidates(
+                            features, feature_observed_at, rule_id,
+                            identity_fields=active_resolver.identity_fields(rule_id),
+                        )
+                        for rule_id in dict.fromkeys(features.matched_rule_ids)
+                    }
+                    shared_persisted = tuple({
+                        item.incident_id: item
+                        for rows in raw_by_rule.values()
+                        for item in rows
+                    }.values())
                     candidates_by_rule = {
                         rule_id: tuple({item.incident_id: item for item in (
-                            *store.incidents.candidates(
-                                features, feature_observed_at, rule_id,
-                                identity_fields=active_resolver.identity_fields(rule_id),
-                            ),
+                            *raw_by_rule[rule_id],
+                            *shared_persisted,
                             *planned_by_rule.get(rule_id, {}).values(),
                             *extra_planned,
                         )}.values())
@@ -534,14 +553,25 @@ class RunDigest:
     def _combine_rule_plans(rule_plans: tuple[IncidentMutationPlan, ...]) -> IncidentMutationPlan:
         if not rule_plans:
             raise ValueError("matched rules produced no plans")
-        rank = {
-            "uncertain": 0,
-            "new_incident": 1,
-            "duplicate_observation": 2,
-            "authoritative_confirmation": 3,
-            "material_update": 4,
+        rank: dict[str, float] = {
+            "uncertain": 0.0,
+            "new_incident": 1.0,
+            "duplicate_observation": 2.0,
+            "authoritative_confirmation": 3.0,
+            "material_update": 4.0,
         }
-        selected = max(rule_plans, key=lambda item: rank.get(item.decision.kind, -1))
+
+        def _plan_score(item: IncidentMutationPlan) -> tuple[float, float]:
+            base = rank.get(item.decision.kind, -1.0)
+            if (
+                item.decision.kind == "uncertain"
+                and item.decision.candidate_ids
+                and item.decision.identity_confidence >= 0.95
+            ):
+                base = 1.5
+            return (base, item.decision.identity_confidence)
+
+        selected = max(rule_plans, key=_plan_score)
         selected_target_id = selected.decision.incident_id
         adjusted_rule_plans = []
         for plan in rule_plans:

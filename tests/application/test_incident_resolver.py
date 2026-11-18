@@ -427,4 +427,219 @@ def test_ghsa_identifier_is_stable_and_resolves() -> None:
     assert "GHSA-c968-33g3-wh7p" in plan.incident.identity_keys
 
 
+def test_populate_rule_identities_backfills_before_candidates() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "software-supply-chain": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact",), ()
+            ),
+            "new-malware-analysis": DedupPolicy(
+                True, "unlimited", ("malware",), ("scope_impact",), ()
+            ),
+        },
+        "rules",
+    )
+    features = replace(
+        _features(54, malware=("OPTIMJACK",), vendors_products=("Optimizely; Web Experimentation",)),
+        matched_rule_ids=("software-supply-chain", "new-malware-analysis"),
+        identifiers=(),
+        identity_by_rule={},
+    )
+    populated = resolver.populate_rule_identities(features)
+    assert populated.identity_by_rule["software-supply-chain"] == {
+        "vendors_products": "Optimizely; Web Experimentation",
+        "identifiers": "Chưa rõ",
+    }
+    assert populated.identity_by_rule["new-malware-analysis"] == {
+        "malware": "OPTIMJACK",
+    }
+
+
+def test_optimizely_vendor_product_variations_and_cross_field_malware_merge() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "software-supply-chain": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact", "exfiltration_leak"), ()
+            ),
+            "new-malware-analysis": DedupPolicy(
+                True, "unlimited", ("malware",), ("scope_impact", "exfiltration_leak"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-072529",
+        identity_keys=("Optimizely; Optimizely", "OPTIMJACK"),
+        current_facts=(_background_fact(),),
+    )
+
+    for idx, vp in enumerate(
+        (
+            "Optimizely; Optimizely",
+            "Optimizely; Web Experimentation",
+            "Optimizely; Project JavaScript",
+            "Optimizely; Optimizely Web Experimentation",
+        ),
+        start=60,
+    ):
+        features = replace(
+            _features(idx, vendors_products=(vp,), facts=(_exfiltration_fact(),)),
+            matched_rule_ids=("software-supply-chain",),
+            identifiers=(),
+            identity_by_rule={"software-supply-chain": {"vendors_products": vp, "identifiers": "Chưa rõ"}},
+        )
+        plan = resolver.resolve(features, (existing,), OBSERVED_AT)
+        assert plan.decision.kind == "material_update"
+        assert plan.decision.incident_id == "inc-072529"
+        assert plan.decision.identity_confidence >= 0.98
+
+    cross_field_features = replace(
+        _features(65, malware=("OPTIMJACK",), vendors_products=("Optimizely; Web Experimentation",), facts=(_exfiltration_fact(),)),
+        matched_rule_ids=("software-supply-chain",),
+        identifiers=(),
+        identity_by_rule={"software-supply-chain": {"identifiers": "OPTIMJACK", "vendors_products": "Optimizely; Web Experimentation"}},
+    )
+    cross_plan = resolver.resolve(cross_field_features, (existing,), OBSERVED_AT)
+    assert cross_plan.decision.kind == "material_update"
+    assert cross_plan.decision.incident_id == "inc-072529"
+    assert cross_plan.decision.identity_confidence >= 0.98
+
+
+def test_umbrella_vendor_different_products_do_not_merge() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "popular-products": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact", "exfiltration_leak"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-ms-paint",
+        identity_keys=("Microsoft; Windows Paint",),
+        current_facts=(_background_fact(),),
+    )
+    features = replace(
+        _features(70, vendors_products=("Microsoft; Exchange Server",), facts=(_exfiltration_fact(),)),
+        matched_rule_ids=("popular-products",),
+        identifiers=(),
+        identity_by_rule={"popular-products": {"vendors_products": "Microsoft; Exchange Server", "identifiers": "Chưa rõ"}},
+    )
+    plan = resolver.resolve(features, (existing,), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+
+
+def test_material_update_accumulates_specific_identity_keys() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "software-supply-chain": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact", "exfiltration_leak"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-072529",
+        identity_keys=("Optimizely; Optimizely",),
+        current_facts=(_background_fact(),),
+    )
+    features = replace(
+        _features(
+            75,
+            identifiers=("Chưa rõ",),
+            malware=("cryptocurrency clippers", "OPTIMJACK"),
+            vendors_products=("Optimizely; Web Experimentation",),
+            facts=(_exfiltration_fact(),),
+        ),
+        matched_rule_ids=("software-supply-chain",),
+        identity_by_rule={"software-supply-chain": {"vendors_products": "Optimizely; Web Experimentation", "identifiers": "Chưa rõ"}},
+    )
+    plan = resolver.resolve(features, (existing,), OBSERVED_AT)
+    assert plan.decision.kind == "material_update"
+    assert plan.incident is not None
+    assert "Optimizely; Optimizely" in plan.incident.identity_keys
+    assert "OPTIMJACK" in plan.incident.identity_keys
+    assert "Optimizely; Web Experimentation" in plan.incident.identity_keys
+    assert "cryptocurrency clippers" not in plan.incident.identity_keys
+    assert "Chưa rõ" not in plan.incident.identity_keys
+
+
+def test_narrative_facts_resolve_to_duplicate_and_outrank_secondary_new_incident() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "software-supply-chain": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), ()
+            ),
+            "popular-products": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-072529",
+        identity_keys=("Optimizely; Optimizely", "OPTIMJACK"),
+        current_facts=(
+            ObservationFact(type="affected_product", value="Optimizely", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+
+    narrative_facts = (
+        ObservationFact(type="attack_vector", value="Malicious JS injection", claim_status="confirmed", evidence=("m2",)),
+        ObservationFact(type="remediation", value="Rotate Optimizely keys", claim_status="confirmed", evidence=("m2",)),
+        ObservationFact(type="campaign", value="OPTIMJACK clipper", claim_status="confirmed", evidence=("m2",)),
+    )
+    features = replace(
+        _features(80, malware=("OPTIMJACK",), vendors_products=("Optimizely; Web Experimentation",), facts=narrative_facts),
+        matched_rule_ids=("software-supply-chain", "popular-products"),
+        identifiers=(),
+        identity_by_rule={
+            "software-supply-chain": {"vendors_products": "Optimizely; Web Experimentation", "identifiers": "Chưa rõ"},
+            "popular-products": {"vendors_products": "Optimizely; Web Experimentation", "identifiers": "Chưa rõ"},
+        },
+    )
+    plans = resolver.resolve_rules(
+        features,
+        {"software-supply-chain": (existing,), "popular-products": ()},
+        OBSERVED_AT,
+    )
+    assert len(plans) == 1
+    assert plans[0].decision.kind == "duplicate_observation"
+    assert plans[0].decision.incident_id == "inc-072529"
+    assert plans[0].incident is not None
+    assert "Optimizely; Web Experimentation" in plans[0].incident.identity_keys
+
+    # Unrecognized fact type (alien_telemetry) still degrades to uncertain, and candidate-matched
+    # uncertain outranks secondary rule's new_incident.
+    alien_features = replace(
+        features,
+        message_id=81,
+        facts=(
+            ObservationFact(type="alien_telemetry", value="novel signal", claim_status="confirmed", evidence=("m3",)),
+        ),
+    )
+    alien_plans = resolver.resolve_rules(
+        alien_features,
+        {"software-supply-chain": (existing,), "popular-products": ()},
+        OBSERVED_AT,
+    )
+    assert len(alien_plans) == 1
+    assert alien_plans[0].decision.kind == "uncertain"
+    assert alien_plans[0].decision.candidate_ids == ("inc-072529",)
+
+    combined = RunDigest._combine_rule_plans((
+        resolver.resolve(replace(alien_features, matched_rule_ids=("software-supply-chain",)), (existing,), OBSERVED_AT),
+        resolver.resolve(replace(alien_features, matched_rule_ids=("popular-products",)), (), OBSERVED_AT),
+    ))
+    assert combined.decision.kind == "uncertain"
+    assert combined.decision.candidate_ids == ("inc-072529",)
+
+
+
+
 

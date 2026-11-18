@@ -153,7 +153,8 @@ def format_dynamic_rules(
             "`rules.json` (trường `rules`); hãy đọc tệp đó trước khi phân loại.\n"
             "1. CHỈ ĐƯỢC PHÉP gán các Rule ID nằm trong danh sách kích hoạt ở trên vào `matched_rule_ids`.\n"
             "2. Nếu tin nhắn không khớp bất kỳ quy tắc nào trong danh sách trên, BẮT BUỘC phân loại tin là `excluded` và để `matched_rule_ids: []`.\n"
-            "3. Đối với mỗi tin `matched`, chỉ gán Rule ID khi nội dung tin nhắn thỏa mãn đầy đủ mô tả, tiêu chí và điều kiện admission của quy tắc đó."
+            "3. Đối với mỗi tin `matched`, chỉ gán Rule ID khi nội dung tin nhắn thỏa mãn đầy đủ mô tả, tiêu chí và điều kiện admission của quy tắc đó.\n"
+            "4. Đối với mỗi Rule ID trong `matched_rule_ids`, trích xuất đầy đủ `identity_by_rule[rule_id]` tương ứng (ví dụ: `identifiers` và `vendors_products` cho các quy tắc lỗ hổng/chuỗi cung ứng/sản phẩm; `malware` cho các quy tắc mã độc; `release_cycle` hoặc `advisory_id` khi có)."
         )
     formatted_entries = [
         format_rule_entry(r, catalogs)

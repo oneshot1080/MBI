@@ -135,6 +135,12 @@ class FallbackAnalysisBackend:
             return await warmer(policy)
         return False
 
+    def set_active_context_digest(self, digest: str | None) -> None:
+        for _, backend in self._backends:
+            setter = getattr(backend, "set_active_context_digest", None)
+            if callable(setter):
+                setter(digest)
+
 
 class FallbackAnalysisAdapter:
     """Composition-facing analyzer assembled from FallbackAnalysisBackend and AnalysisPipeline."""
@@ -149,6 +155,9 @@ class FallbackAnalysisAdapter:
 
     def telemetry(self) -> dict[str, int]:
         return self._backend.telemetry()
+
+    def set_active_context_digest(self, digest: str | None) -> None:
+        self._backend.set_active_context_digest(digest)
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return await self._backend.warm(policy)

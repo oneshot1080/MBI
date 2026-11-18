@@ -738,3 +738,52 @@ def test_normalize_extraction_dict_format() -> None:
     assert res["accounts"][0]["message_id"] == 71843
     assert res["accounts"][1]["message_id"] == 71844
 
+
+@pytest.mark.asyncio
+async def test_api_backend_injects_active_context_digest_into_request_payload(tmp_path: Path) -> None:
+    models = (ModelConfig(id="qwen-coder", name="Qwen Coder"),)
+    config = ApiConfig(
+        base_url="https://api.test/v1",
+        api_key="sk-test",
+        timeout_seconds=30.0,
+        max_retries_per_model=1,
+        cooldown_seconds=300.0,
+        strategy="priority",
+        sticky=True,
+        models=models,
+    )
+    recorded_calls: list[dict[str, Any]] = []
+    response_body = json.dumps({
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps({
+                        "accounts": [{"message_id": 101, "disposition": "excluded", "matched_rule_ids": []}]
+                    }),
+                }
+            }
+        ]
+    })
+
+    def mock_post(url: str, **kwargs: Any) -> MockHttpResponse:
+        recorded_calls.append(kwargs.get("json", {}))
+        return MockHttpResponse(200, response_body)
+
+    mock_session = MagicMock()
+    mock_session.closed = False
+    mock_session.post.side_effect = mock_post
+
+    backend = ApiAnalysisBackend(config, session=mock_session)
+    kb_digest = "- [inc-072529] (last_seen: 2026-11-18T00:00:00Z | rules: software-supply-chain) | identities: [\"Optimizely; Optimizely\", \"OPTIMJACK\"]"
+    backend.set_active_context_digest(kb_digest)
+
+    await backend.extract(_dummy_extraction_call(), tmp_path)
+
+    assert len(recorded_calls) == 1
+    user_msg = recorded_calls[0]["messages"][1]["content"]
+    assert "[PREVIOUS ACTIVE CONTEXT SNAPSHOT]" in user_msg
+    assert "[inc-072529]" in user_msg
+    assert "Optimizely; Optimizely" in user_msg
+
+

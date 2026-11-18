@@ -167,6 +167,9 @@ class ApiAnalysisBackend:
     def telemetry(self) -> dict[str, int]:
         return dict(self._telemetry)
 
+    def set_active_context_digest(self, digest: str | None) -> None:
+        self._active_context_digest = digest.strip() if isinstance(digest, str) and digest.strip() else None
+
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             timeout_setting = aiohttp.ClientTimeout(total=self._config.timeout_seconds)
@@ -480,7 +483,6 @@ class ApiAnalysisBackend:
             self._session_tokens = 0
             self._session_events = 0
             self._session_started_at = now
-            self._active_context_digest = None
 
     def _generic_schema(self, stage: str, schema_dir: object) -> JsonObject:
         dir_path = Path(str(schema_dir)) if schema_dir else self._schemas
@@ -811,6 +813,9 @@ class ApiAnalysisAdapter:
 
     def telemetry(self) -> dict[str, int]:
         return self._backend.telemetry()
+
+    def set_active_context_digest(self, digest: str | None) -> None:
+        self._backend.set_active_context_digest(digest)
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return True

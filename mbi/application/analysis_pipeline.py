@@ -68,6 +68,10 @@ class AnalysisPipeline:
         self._configuration = configuration or PipelineConfiguration()
         self._validate_stage_order()
 
+    def set_active_context_digest(self, digest: str | None) -> None:
+        if hasattr(self._backend, "set_active_context_digest"):
+            self._backend.set_active_context_digest(digest)
+
     async def analyze(
         self, messages: Sequence[Message], policy: AnalysisPolicy, batch: BatchWindow, run_dir: Path
     ) -> AnalysisResult:

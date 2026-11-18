@@ -884,3 +884,137 @@ def test_rule_candidates_include_matching_stable_cve_identifiers(tmp_path: Path)
     assert candidates[0].incident_id == "inc-cve"
 
 
+def test_rule_candidates_match_vendor_prefix_placeholder_and_cross_field_malware(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    incident = replace(
+        _incident("inc-072529"),
+        identity_keys=("Optimizely; Optimizely", "OPTIMJACK"),
+    )
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.upsert_rule_state(
+            incident.incident_id,
+            "software-supply-chain",
+            _now(),
+            _now(),
+            {"identifiers": "Chưa rõ", "vendors_products": "Optimizely; Optimizely"},
+        )
+        uow.commit()
+
+    vp_variant = replace(
+        _features(),
+        identifiers=("OPTIMJACK",),
+        vendors_products=("Optimizely; Web Experimentation",),
+        matched_rule_ids=("software-supply-chain",),
+        identity_by_rule={
+            "software-supply-chain": {
+                "identifiers": "OPTIMJACK",
+                "vendors_products": "Optimizely; Web Experimentation",
+            }
+        },
+    )
+    candidates = store.incidents.candidates(
+        vp_variant,
+        _now(),
+        "software-supply-chain",
+        identity_fields=("identifiers", "vendors_products"),
+    )
+    assert [c.incident_id for c in candidates] == ["inc-072529"]
+
+    malware_cross = replace(
+        _features(identifiers=()),
+        malware=("OPTIMJACK",),
+        matched_rule_ids=("new-malware-analysis",),
+        identity_by_rule={"new-malware-analysis": {"malware": "OPTIMJACK"}},
+    )
+    cross_candidates = store.incidents.candidates(
+        malware_cross,
+        _now(),
+        "new-malware-analysis",
+        identity_fields=("malware",),
+    )
+    assert [c.incident_id for c in cross_candidates] == ["inc-072529"]
+
+
+def test_upsert_rule_state_preserves_specific_malware_over_generic_term(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    incident = replace(_incident("inc-072529"), identity_keys=("Optimizely; Optimizely", "OPTIMJACK"))
+    with store.transaction() as uow:
+        uow.incidents.create(incident)
+        uow.incidents.upsert_rule_state(
+            incident.incident_id,
+            "new-malware-analysis",
+            _now(),
+            _now(),
+            {"malware": "OPTIMJACK"},
+        )
+        uow.incidents.upsert_rule_state(
+            incident.incident_id,
+            "new-malware-analysis",
+            _now(),
+            _now() + timedelta(hours=1),
+            {"malware": "cryptocurrency clippers"},
+        )
+        uow.commit()
+
+    with sqlite3.connect(tmp_path / "state.sqlite") as conn:
+        row = conn.execute(
+            "SELECT identity_json FROM incident_rule_state WHERE incident_id = ? AND rule_id = ?",
+            ("inc-072529", "new-malware-analysis"),
+        ).fetchone()
+    assert row is not None
+    assert json.loads(row[0])["malware"] == "OPTIMJACK"
+
+
+def test_active_context_digest_formats_recent_incidents(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    assert store.incidents.active_context_digest() == ""
+
+    recent = Incident(
+        incident_id="inc-072529",
+        first_seen_at=_now() - timedelta(days=1),
+        last_seen_at=_now(),
+        identity_keys=("Optimizely; Optimizely", "OPTIMJACK"),
+        current_facts=(
+            ObservationFact(type="impact", value="Cryptocurrency clipper injected into JS snippet", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    stale = Incident(
+        incident_id="inc-stale",
+        first_seen_at=_now() - timedelta(days=30),
+        last_seen_at=_now() - timedelta(days=20),
+        identity_keys=("OldVendor; OldProduct",),
+        current_facts=(
+            ObservationFact(type="impact", value="Old incident", claim_status="confirmed", evidence=("m0",)),
+        ),
+    )
+    with store.transaction() as uow:
+        uow.incidents.create(recent)
+        uow.incidents.create(stale)
+        uow.incidents.upsert_rule_state(
+            recent.incident_id,
+            "software-supply-chain",
+            recent.first_seen_at,
+            recent.last_seen_at,
+            {"vendors_products": "Optimizely; Optimizely"},
+        )
+        uow.commit()
+
+    digest = store.incidents.active_context_digest(limit=40, lookback_days=14)
+    assert "Active Incident Knowledge Base" in digest
+    assert "[inc-072529]" in digest
+    assert "software-supply-chain" in digest
+    assert "Optimizely; Optimizely" in digest
+    assert "OPTIMJACK" in digest
+    assert "Cryptocurrency clipper injected into JS snippet" in digest
+    assert "inc-stale" not in digest
+
+
+
