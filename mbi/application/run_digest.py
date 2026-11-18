@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from mbi.application.incident_ports import (
@@ -746,15 +746,12 @@ class RunDigest:
                             for f in incident.current_facts
                         ]
                         identities = list(incident.identity_keys)
-                        features_list = []
-                        matched_rules = []
+                        features_list: list[dict[str, Any]] = []
+                        matched_rules: list[str] = []
                         if hasattr(sub.observation, "features") and sub.observation.features:
-                            feat = sub.observation.features
-                            matched_rules = list(getattr(feat, "matched_rule_ids", ()) or getattr(feat, "rules_matched", ()))
-                            features_list.append({
-                                "priority": getattr(feat, "priority", None),
-                                "rules_matched": matched_rules,
-                            })
+                            payload = _alert_feature_payload(sub.observation.features)
+                            matched_rules = list(payload["rules_matched"])
+                            features_list.append(payload)
                         if not matched_rules and hasattr(sub, "rule_decisions") and sub.rule_decisions:
                             matched_rules = [r.rule_id for r in sub.rule_decisions if getattr(r, "rule_id", None)]
                         alert = realtime_uc.evaluate_new_incident(
@@ -777,6 +774,9 @@ class RunDigest:
                     elif sub.decision.kind in ("material_update", "authoritative_confirmation"):
                         title = (sub.observation.canonical_summary or "").strip()
                         new_facts_dict = []
+                        features_list = []
+                        if hasattr(sub.observation, "features") and sub.observation.features:
+                            features_list.append(_alert_feature_payload(sub.observation.features))
                         if hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts") and sub.observation.features.facts:
                             new_facts_dict = [
                                 {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": getattr(f, "evidence", ())}
@@ -803,6 +803,7 @@ class RunDigest:
                             identities=identities,
                             source_link=sub.observation.canonical_url,
                             title=title,
+                            features_list=features_list,
                         )
                         if alert is not None:
                             await realtime_uc.execute(alert, publisher, tracker=tracker)
@@ -1101,6 +1102,22 @@ def _aware(value: datetime) -> datetime:
     if value.tzinfo is None:
         raise DigestError("clock returned a naive datetime")
     return value.astimezone(UTC)
+
+
+def _alert_feature_payload(feat: object) -> dict[str, Any]:
+    """Serialize extracted observation entities into the realtime alert feature dictionary."""
+    matched_rules = list(getattr(feat, "matched_rule_ids", ()) or getattr(feat, "rules_matched", ()))
+    raw_ibr = getattr(feat, "identity_by_rule", {}) or {}
+    return {
+        "identifiers": list(getattr(feat, "identifiers", ()) or ()),
+        "actors": list(getattr(feat, "actors", ()) or ()),
+        "malware": list(getattr(feat, "malware", ()) or ()),
+        "victims": list(getattr(feat, "victims", ()) or ()),
+        "vendors_products": list(getattr(feat, "vendors_products", ()) or ()),
+        "identity_by_rule": {str(k): dict(v) for k, v in raw_ibr.items() if isinstance(v, Mapping)},
+        "priority": getattr(feat, "priority", None),
+        "rules_matched": matched_rules,
+    }
 
 
 def _error_category(error: Exception) -> str:

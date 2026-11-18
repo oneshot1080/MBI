@@ -591,3 +591,86 @@ async def test_realtime_alert_tracks_and_replies_to_initial_alert(tmp_path: Path
     assert len(notifier.sent_htmls) == 2
     # Verify the update alert replied to message ID 1!
     assert notifier.sent_replies[1] == 1
+
+
+@pytest.mark.asyncio
+async def test_dispatch_incident_alerts_forwards_actors_malware_and_victims() -> None:
+    """Verify RunDigest forwards actors, malware, and victims to Telegram campaign alerts."""
+    from unittest.mock import MagicMock
+
+    from mbi.application.run_digest import RunDigest, RunDigestDependencies
+    from mbi.domain.incidents import (
+        Incident,
+        IncidentDecision,
+        IncidentMutationPlan,
+        Observation,
+        ObservationFact,
+        ObservationFeatures,
+    )
+
+    notifier_mock = MockTelegramNotifier()
+    deps = MagicMock(spec=RunDigestDependencies)
+    deps.publisher = notifier_mock
+    deps.operational_store = None
+
+    fact = ObservationFact(
+        type="campaign",
+        value="Chiến dịch gián điệp TGR-STA-0049 dùng PerfectPioneer RAT và KUKURAT nhắm vào các chính phủ Đông Nam Á",
+        claim_status="unverified",
+        evidence=("Unit 42 phát hiện chiến dịch gián điệp TGR-STA-0049",),
+    )
+    obs = Observation(
+        message_id=72632,
+        canonical_url="https://t.me/c/1640733377/72632",
+        content_hash="56e333",
+        canonical_summary="",
+        features=ObservationFeatures(
+            message_id=72632,
+            identifiers=(),
+            actors=("TGR-STA-0049",),
+            malware=("PerfectPioneer RAT", "KUKURAT"),
+            victims=("Southeast Asian governments", "Asian governments"),
+            vendors_products=(),
+            event_time=None,
+            facts=(fact,),
+            impact=("Political espionage targeting government agencies",),
+            exploitation=(),
+            source_role="news",
+            confidence=0.6,
+            matched_rule_ids=("asia-malware", "novel-malware"),
+            priority="high",
+            identity_by_rule={
+                "asia-malware": {"malware": "PerfectPioneer RAT"},
+                "novel-malware": {"malware": "PerfectPioneer RAT"},
+            },
+        ),
+    )
+    inc = Incident(
+        incident_id="inc-072632",
+        first_seen_at=datetime.now(timezone.utc),
+        last_seen_at=datetime.now(timezone.utc),
+        identity_keys=("KUKURAT", "PerfectPioneer RAT", "TGR-STA-0049"),
+        current_facts=(fact,),
+    )
+    plan = IncidentMutationPlan(
+        observation=obs,
+        decision=IncidentDecision(
+            kind="new_incident",
+            incident_id="inc-072632",
+            candidate_ids=(),
+            reason_codes=("no_candidate",),
+            identity_confidence=0.0,
+            material_facts=(),
+        ),
+        incident=inc,
+        revision=None,
+    )
+
+    await RunDigest()._dispatch_incident_alerts((plan,), deps)
+
+    assert len(notifier_mock.sent_htmls) == 1
+    html = notifier_mock.sent_htmls[0]
+    assert "• <b>Mã độc:</b> PerfectPioneer RAT, KUKURAT" in html
+    assert "• <b>Tác nhân:</b> TGR-STA-0049" in html
+    assert "• <b>Mục tiêu:</b> Southeast Asian governments, Asian governments" in html
+    assert "• <b>Rules matched:</b> asia-malware, novel-malware" in html

@@ -136,6 +136,8 @@ class PublishRealtimeIncidentAlertUseCase:
         cands: list[str] = []
         for f in facts:
             txt = f"{f.get('value', '')} {f.get('evidence', '')}".lower()
+            if "đông nam á" in txt or "southeast asia" in txt:
+                cands.append("Các chính phủ Đông Nam Á" if ("chính phủ" in txt or "government" in txt) else "Các tổ chức tại Đông Nam Á")
             if "trung á" in txt or "central asia" in txt:
                 cands.append("Chính phủ các nước Trung Á")
             if "ukraine" in txt:
@@ -281,13 +283,14 @@ class PublishRealtimeIncidentAlertUseCase:
         identities: list[str] | None = None,
         source_link: str | None = None,
         title: str | None = None,
+        features_list: list[dict[str, Any]] | None = None,
     ) -> RealtimeIncidentAlert | None:
         """Evaluate new facts on an existing incident and build a concise update alert."""
         if not new_facts and not previous_facts:
             return None
 
         actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
-            new_facts, identity_keys=identities
+            new_facts, identity_keys=identities, features_list=features_list
         )
         update_summary = _derive_quick_summary(
             title or "update",

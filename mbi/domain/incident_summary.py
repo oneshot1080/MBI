@@ -365,7 +365,10 @@ def extract_incident_entities(
                     if clean_ik in feat.get("malware", []):
                         _add_malware(clean_ik)
                 lower_ik = clean_ik.lower()
-                if any(term in lower_ik for term in ("ransomware", "stealer", "trojan", "botnet", "loader", "backdoor", "wiper", "rootkit")):
+                if re.search(
+                    r"\b(?:ransomware|stealer|infostealer|trojan|botnet|loader|backdoor|wiper|rootkit|rat|implant|dropper|spyware)\b",
+                    lower_ik,
+                ):
                     _add_malware(clean_ik)
 
     malware_set = {m.lower() for m in malware}
