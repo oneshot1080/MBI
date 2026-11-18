@@ -13,7 +13,9 @@ from mbi.application.run_digest import (
     RunDigest,
     RunDigestDependencies,
     RunDigestRequest,
+    _has_security_signals,
 )
+from mbi.domain.incidents import ObservationFact, ObservationFeatures
 from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
@@ -331,3 +333,81 @@ async def test_commit_failure_is_reported_as_delivered_uncommitted(tmp_path: Pat
 
     assert state.checkpoint.last_processed_message_id == 10
     assert state.manifests[-1].status == "delivered_uncommitted"
+
+
+def _obs_features(**kwargs) -> ObservationFeatures:
+    defaults = dict(
+        message_id=72000,
+        identifiers=(),
+        actors=(),
+        malware=(),
+        victims=(),
+        vendors_products=(),
+        event_time=None,
+        facts=(),
+        impact=(),
+        exploitation=(),
+        source_role="third_party_report",
+        confidence=0.9,
+        matched_rule_ids=(),
+    )
+    defaults.update(kwargs)
+    return ObservationFeatures(**defaults)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(
+            message_id=72623,
+            vendors_products=("Microsoft; Windows 11",),
+            facts=(ObservationFact("telemetry_behavior", "Windows 11 telemetry collects AI tool usage", "unverified", ()),),
+            impact=("Privacy risk",),
+        ),
+        dict(
+            message_id=72555,
+            victims=("Meta", "Facebook"),
+            vendors_products=("Meta; Facebook",),
+            facts=(ObservationFact("regulatory_fine", "Italy fines Meta 805M EUR", "confirmed", ()),),
+            impact=("GDPR compliance risk",),
+        ),
+        dict(
+            message_id=72552,
+            vendors_products=("Apple; macOS 27.3 Beta 2",),
+            facts=(ObservationFact("security_feature_change", "macOS beta adds folder Full Disk Access", "confirmed", ()),),
+        ),
+        dict(
+            message_id=72548,
+            vendors_products=("Microsoft; Microsoft 365",),
+            facts=(ObservationFact("incident_cause", "Internal lock contention outage, not an external attack", "unverified", ()),),
+            impact=("Global M365 outage",),
+        ),
+        dict(
+            message_id=72512,
+            malware=("XMRig", "Gh0st RAT"),
+            facts=(ObservationFact("roundup_report", "Weekly roundup covering Chrome, Windows, and older botnets", "unverified", ()),),
+        ),
+        dict(
+            message_id=72568,
+            victims=("District hospital",),
+            facts=(ObservationFact("incident", "IT disruption", "unverified", ()),),
+            impact=("Hospital IT outage",),
+        ),
+    ],
+)
+def test_has_security_signals_excludes_non_security_noise_and_roundups(kwargs: dict) -> None:
+    assert _has_security_signals(_obs_features(**kwargs)) is False
+
+
+def test_has_security_signals_keeps_genuine_unmatched_security_threats() -> None:
+    assert _has_security_signals(_obs_features(identifiers=("CVE-2026-114938",))) is True
+    assert _has_security_signals(_obs_features(malware=("KUKURAT",))) is True
+    assert _has_security_signals(_obs_features(actors=("Lazarus Group",))) is True
+    assert _has_security_signals(
+        _obs_features(
+            vendors_products=("Bitcoin Core; Bitcoin Core",),
+            victims=("Bitcoin Core nodes",),
+            exploitation=("Unauthenticated TCP socket crash",),
+        )
+    ) is True
+    assert _has_security_signals(_obs_features(matched_rule_ids=("rce-lpe-vulnerability",))) is True

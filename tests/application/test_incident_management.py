@@ -10,6 +10,7 @@ import pytest
 
 from mbi.adapters.state.incident_management import (
     auto_merge_eligible_uncertain,
+    compute_eligible_merge_plans,
     get_incident_detail,
     merge_incidents,
     prune_non_security_uncertain_noise,
@@ -130,6 +131,85 @@ def test_split_all_observations_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="cannot split all observations"):
         split_incident(db_path, incident_id="inc-1", observation_ids=[101, 102])
+
+
+def test_compute_eligible_merge_plans_clusters_campaigns_and_avoids_placeholder_cve(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-campaign-merge.sqlite"
+    store = SQLiteOperationalStore(db_path)
+    store.initialize()
+
+    with sqlite3.connect(db_path) as conn:
+        rows = [
+            ("inc-sea-1", "2026-11-16T23:00:00Z", "2026-11-16T23:00:00Z", ["KUKURAT", "PerfectPioneer RAT", "Squidoor"]),
+            ("inc-sea-2", "2026-11-18T08:00:00Z", "2026-11-18T08:00:00Z", ["KUKURAT", "PerfectPioneer RAT", "TGR-STA-0049"]),
+            ("inc-java-1", "2026-11-17T00:00:00Z", "2026-11-18T05:00:00Z", ["CVE-2026-114938", "Java4Shell"]),
+            ("inc-java-2", "2026-11-18T11:00:00Z", "2026-11-18T11:00:00Z", ["Java4Shell", "Eclipse; Temurin"]),
+            ("inc-ms-1", "2026-11-10T22:00:00Z", "2026-11-10T22:00:00Z", ["CVE-2026-124194", "Microsoft:2026-11"]),
+            ("inc-ms-2", "2026-11-10T23:30:00Z", "2026-11-10T23:30:00Z", ["Microsoft:2026-11", "Microsoft; SharePoint Server"]),
+            ("inc-ot-1", "2026-11-10T09:00:00Z", "2026-11-10T09:00:00Z", ["Danfoss; refrigeration controllers", "IRGC", "Shahid Kaveh"]),
+            ("inc-ot-2", "2026-11-10T16:30:00Z", "2026-11-10T16:30:00Z", ["Danfoss; refrigeration controller", "IRGC"]),
+            # Unrelated incidents sharing placeholder CVE-2026-XXXX must stay separate
+            ("inc-ph-1", "2026-11-04T12:00:00Z", "2026-11-04T12:00:00Z", ["CVE-2026-XXXX", "Xen; Xen Hypervisor"]),
+            ("inc-ph-2", "2026-11-04T12:15:00Z", "2026-11-04T12:15:00Z", ["CVE-2026-XXXX", "Ruby on Rails; Active Storage"]),
+        ]
+        for idx, (iid, fs, ls, idents) in enumerate(rows, start=1):
+            conn.execute(
+                "INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+                (iid, fs, ls, json.dumps(idents), json.dumps([{"type": "impact", "value": "Test"}])),
+            )
+            conn.execute(
+                "INSERT INTO observations VALUES (?, ?, ?, 'new_incident', '{}')",
+                (idx, iid, json.dumps({"identifiers": idents, "facts": []})),
+            )
+        conn.commit()
+
+    plans = compute_eligible_merge_plans(db_path)
+    clusters = {frozenset([p["canonical"], *p["merges"]]) for p in plans}
+
+    assert frozenset({"inc-sea-1", "inc-sea-2"}) in clusters
+    assert frozenset({"inc-java-1", "inc-java-2"}) in clusters
+    assert frozenset({"inc-ms-1", "inc-ms-2"}) in clusters
+    assert frozenset({"inc-ot-1", "inc-ot-2"}) in clusters
+    assert all("inc-ph-1" not in c and "inc-ph-2" not in c for c in clusters)
+
+
+def test_prune_noise_handles_roundups_actors_and_reviewed_rows(tmp_path: Path) -> None:
+    db_path = tmp_path / "test-prune-v2.sqlite"
+    store = SQLiteOperationalStore(db_path)
+    store.initialize()
+
+    with sqlite3.connect(db_path) as conn:
+        obs = [
+            # Roundup mentioning malware -> prune
+            (901, {"malware": ["XMRig"], "facts": [{"type": "roundup_report", "value": "Weekly recap", "evidence": ["XMRig mentioned"]}]}),
+            # Regulatory fine mentioning exploit word in evidence -> prune
+            (902, {"vendors_products": ["Meta; Facebook"], "facts": [{"type": "regulatory_fine", "value": "GDPR fine", "evidence": ["privacy exploit debate"]}]}),
+            # Actor without CVE -> keep
+            (903, {"actors": ["The Com/Scattered Spider"], "facts": [{"type": "incident", "value": "Ransomware wave", "evidence": ["extortion"]}]}),
+            # Already reviewed row -> skip scanning
+            (904, {"vendors_products": ["App"], "facts": [{"type": "telemetry_behavior", "value": "Telemetry", "evidence": ["telemetry"]}]}),
+        ]
+        for mid, feat in obs:
+            conn.execute(
+                "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) VALUES (?, NULL, ?, 'uncertain', '{}')",
+                (mid, json.dumps(feat)),
+            )
+        conn.execute(
+            "INSERT INTO observation_reviews(message_id, action, reason, actor, created_at, version) VALUES (904, 'dismiss', 'legacy', 'admin', '2026-11-18T00:00:00Z', 'v1')"
+        )
+        conn.commit()
+
+    dry = prune_non_security_uncertain_noise(db_path, execute=False)
+    assert dry["total_uncertain_scanned"] == 3
+    assert dry["noise_count"] == 2
+    assert dry["retained_uncertain_count"] == 1
+
+    res = prune_non_security_uncertain_noise(db_path, execute=True)
+    assert res["status"] == "success"
+    assert res["pruned_noise_count"] == 2
+    with sqlite3.connect(db_path) as conn:
+        decisions = dict(conn.execute("SELECT message_id, decision FROM observations ORDER BY message_id").fetchall())
+    assert decisions == {901: "excluded", 902: "excluded", 903: "uncertain", 904: "uncertain"}
 
 
 def test_auto_merge_eligible_uncertain(tmp_path: Path) -> None:

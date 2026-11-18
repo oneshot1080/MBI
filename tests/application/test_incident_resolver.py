@@ -665,6 +665,62 @@ def test_vendor_advisory_rule_populates_advisory_id_and_vendor_from_cve_and_prod
     }
 
 
+def test_exclusive_rule_missing_identity_falls_back_to_non_exclusive_rules() -> None:
+    features = replace(
+        _features(
+            72637,
+            identifiers=("CVE-2026-114938",),
+            vendors_products=(),
+        ),
+        matched_rule_ids=("vendor-security-advisory", "rce-lpe-vulnerability"),
+    )
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vendor-security-advisory": DedupPolicy(True, "unlimited", ("advisory_id", "vendor"), (), ()),
+            "rce-lpe-vulnerability": DedupPolicy(True, "unlimited", ("identifiers",), (), ()),
+        },
+        "rules",
+        exclusive_rules=frozenset({"vendor-security-advisory"}),
+    )
+
+    plans = resolver.resolve_rules(
+        features,
+        {"vendor-security-advisory": (), "rce-lpe-vulnerability": ()},
+        OBSERVED_AT,
+    )
+
+    assert len(plans) == 1
+    assert plans[0].decision.kind == "new_incident"
+    assert plans[0].incident is not None
+    assert plans[0].observation.features.matched_rule_ids == ("vendor-security-advisory", "rce-lpe-vulnerability")
+    assert {item.rule_id for item in plans[0].rule_decisions} == {
+        "rce-lpe-vulnerability",
+        "vendor-security-advisory",
+    }
+
+
+def test_technical_detail_and_trigger_facts_are_non_material() -> None:
+    candidate = _incident(
+        "inc-java",
+        identity_keys=("CVE-2026-114938",),
+        current_facts=(
+            ObservationFact(type="vulnerability", value="Java Base64 heap corruption", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    features = _features(
+        72643,
+        identifiers=("CVE-2026-114938",),
+        facts=(
+            ObservationFact(type="technical_detail", value="Decoder offset bug", claim_status="confirmed", evidence=("m2",)),
+            ObservationFact(type="trigger", value="Crafted input stream", claim_status="confirmed", evidence=("m2",)),
+        ),
+    )
+    plan = _resolver().resolve(features, (candidate,), OBSERVED_AT)
+    assert plan.decision.kind == "duplicate_observation"
+    assert plan.decision.incident_id == "inc-java"
+
+
 
 
 

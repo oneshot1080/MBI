@@ -70,7 +70,7 @@ _NON_MATERIAL_FACT_TYPES = frozenset({
     "affected_victim_count", "affected_organizations_count",
     "data_breach", "data_exposure", "ransomware_claim", "ransomware_attack_claim",
     "law_enforcement_action", "attribution", "content_type", "topic",
-    "product_release", "observation", "summary", "description", "details",
+    "product_release", "observation", "summary", "description", "details", "technical_detail", "trigger",
 })
 
 
@@ -364,6 +364,53 @@ class IncidentResolver:
                 observed_at,
                 source_url,
             )
+            non_exclusive = tuple(rule_id for rule_id in rule_ids if rule_id not in self._exclusive_rules)
+            if (
+                plan.decision.kind == "uncertain"
+                and "missing_identity" in plan.decision.reason_codes
+                and non_exclusive
+            ):
+                fallback_plans = self.resolve_rules(
+                    replace(features, matched_rule_ids=non_exclusive),
+                    candidates_by_rule,
+                    observed_at,
+                    source_url,
+                )
+                resolved_idx = next(
+                    (idx for idx, item in enumerate(fallback_plans) if item.decision.kind != "uncertain"),
+                    None,
+                )
+                if resolved_idx is not None:
+                    resolved = fallback_plans[resolved_idx]
+                    exclusive_rules = tuple(r for r in rule_ids if r in self._exclusive_rules)
+                    extra_decisions = (
+                        tuple(
+                            replace(resolved.rule_decisions[0], rule_id=rule_id)
+                            for rule_id in exclusive_rules
+                        )
+                        if resolved.rule_decisions
+                        else ()
+                    )
+                    updated = replace(
+                        resolved,
+                        observation=replace(
+                            resolved.observation,
+                            features=replace(
+                                resolved.observation.features,
+                                matched_rule_ids=rule_ids,
+                                identity_by_rule={
+                                    **features.identity_by_rule,
+                                    **resolved.observation.features.identity_by_rule,
+                                },
+                            ),
+                        ),
+                        rule_decisions=resolved.rule_decisions + extra_decisions,
+                    )
+                    return (
+                        *fallback_plans[:resolved_idx],
+                        updated,
+                        *fallback_plans[resolved_idx + 1:],
+                    )
             decisions = tuple(
                 replace(item, rule_id=rule_id)
                 for rule_id in rule_ids

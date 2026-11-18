@@ -890,17 +890,61 @@ _GENERIC_NOISE_TERMS = frozenset({
     "worm", "c2", "c&c"
 })
 _CVE_SIGNAL_RE = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
+_ROUNDUP_FACT_TYPES = frozenset({
+    "roundup_report",
+    "aggregate_report",
+    "recap_summary",
+    "aggregate_apt_report",
+    "threat_report_statistics",
+    "weekly_roundup",
+})
+_NON_SECURITY_FACT_TYPES = frozenset({
+    "telemetry_behavior",
+    "regulatory_fine",
+    "regulatory_proposal",
+    "security_feature_change",
+    "program_expansion",
+    "law_enforcement_action",
+    "policy_change",
+    "product_update",
+    "product_feature",
+    "product_integration",
+    "service_change",
+    "issue_description",
+    "incident_cause",
+    "tool_introduction",
+    "tool_overview",
+    "tool_features",
+    "defensive_tool",
+    "methodology",
+    "research_topic",
+    "conviction_sentencing",
+})
 
 
 def _has_security_signals(features: ObservationFeatures) -> bool:
     """Return True if observation contains authentic cybersecurity threat indicators."""
-    # 1. Explicit CVE/GHSA in identifiers
+    # 1. Explicit rule match always enters incident resolution
+    if features.matched_rule_ids:
+        return True
+
+    fact_types = {
+        str(fact.type or "").strip().lower()
+        for fact in features.facts
+        if str(fact.type or "").strip()
+    }
+
+    # 2. Unmatched roundup / aggregate recaps are noise, even if they list malware names
+    if fact_types & _ROUNDUP_FACT_TYPES:
+        return False
+
+    # 3. Explicit CVE/GHSA in identifiers
     for ident in features.identifiers:
         u = ident.strip().upper()
         if u.startswith(("CVE-", "GHSA-")):
             return True
 
-    # 2. Fact texts or evidence contain CVE
+    # 4. Fact texts or evidence contain CVE
     for fact in features.facts:
         if _CVE_SIGNAL_RE.search(fact.value or ""):
             return True
@@ -908,17 +952,17 @@ def _has_security_signals(features: ObservationFeatures) -> bool:
             if _CVE_SIGNAL_RE.search(ev or ""):
                 return True
 
-    # 3. Specific malware or threat actors (not generic keywords alone)
+    # 5. Specific malware or threat actors (not generic keywords alone)
     specific_malware = [m for m in features.malware if str(m).strip().lower() not in _GENERIC_NOISE_TERMS]
     if specific_malware or features.actors:
         return True
 
-    # 4. Enterprise vendors/products paired with exploitation/impact
-    if (features.vendors_products or features.victims) and (features.exploitation or features.impact):
-        return True
+    # 6. Non-security informational/regulatory/outage/tool news without CVE/malware/actor
+    if fact_types & _NON_SECURITY_FACT_TYPES:
+        return False
 
-    # 5. Matched security rules
-    if features.matched_rule_ids:
+    # 7. Enterprise vendors/products or victims paired with explicit exploitation activity
+    if (features.vendors_products or features.victims) and features.exploitation:
         return True
 
     return False

@@ -1147,7 +1147,23 @@ def _match_uncertain_observations(
         full_text = " ".join(evidence_texts)
 
         unique_vendors = {p.split(";")[0].strip().lower() for p in products if ";" in p}
-        if len(unique_vendors) >= 4 or len(identifiers) >= 6 or any(rt in full_text for rt in roundup_terms):
+        cve_ident_count = sum(
+            1 for ident in identifiers
+            if re.match(r"^(CVE-\d{4}-\d+|GHSA-[A-Z0-9\-]+)$", str(ident).strip(), re.IGNORECASE)
+        )
+        is_roundup_fact = any(
+            str(f.get("type", "")).lower() in {
+                "roundup_report", "aggregate_report", "recap_summary",
+                "aggregate_apt_report", "threat_report_statistics", "weekly_roundup",
+            }
+            for f in facts if isinstance(f, dict)
+        )
+        if (
+            is_roundup_fact
+            or (len(unique_vendors) >= 4 and not (1 <= cve_ident_count <= 2))
+            or len(identifiers) >= 6
+            or any(rt in full_text for rt in roundup_terms)
+        ):
             skipped_roundup += 1
             continue
 
@@ -1279,14 +1295,33 @@ def auto_merge_eligible_uncertain(
     try:
         cur = conn.cursor()
         ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc, inc_info = _build_incident_indexes(cur)
-        obs_rows = cur.execute(
-            """
-            SELECT message_id, features_json, audit_json
-            FROM observations
-            WHERE decision = 'uncertain' AND incident_id IS NULL
-            ORDER BY message_id ASC
-            """
-        ).fetchall()
+        has_reviews = (
+            cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='observation_reviews'"
+            ).fetchone()
+            is not None
+        )
+        if has_reviews:
+            obs_rows = cur.execute(
+                """
+                SELECT message_id, features_json, audit_json
+                FROM observations
+                WHERE decision = 'uncertain' AND incident_id IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM observation_reviews r WHERE r.message_id = observations.message_id
+                  )
+                ORDER BY message_id ASC
+                """
+            ).fetchall()
+        else:
+            obs_rows = cur.execute(
+                """
+                SELECT message_id, features_json, audit_json
+                FROM observations
+                WHERE decision = 'uncertain' AND incident_id IS NULL
+                ORDER BY message_id ASC
+                """
+            ).fetchall()
         merges, skipped_roundup = _match_uncertain_observations(
             obs_rows, ident_to_inc, product_to_inc, malware_to_inc, actor_to_inc
         )
@@ -1347,18 +1382,51 @@ def prune_non_security_uncertain_noise(
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.cursor()
-        rows = cur.execute(
-            """
-            SELECT message_id, features_json, audit_json
-            FROM observations
-            WHERE decision = 'uncertain' AND incident_id IS NULL
-            ORDER BY message_id ASC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+        has_reviews = (
+            cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='observation_reviews'"
+            ).fetchone()
+            is not None
+        )
+        if has_reviews:
+            rows = cur.execute(
+                """
+                SELECT message_id, features_json, audit_json
+                FROM observations
+                WHERE decision = 'uncertain' AND incident_id IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM observation_reviews r WHERE r.message_id = observations.message_id
+                  )
+                ORDER BY message_id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        else:
+            rows = cur.execute(
+                """
+                SELECT message_id, features_json, audit_json
+                FROM observations
+                WHERE decision = 'uncertain' AND incident_id IS NULL
+                ORDER BY message_id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
 
         generic_malware = _load_generic_malware_terms()
+        roundup_fact_types = {
+            "roundup_report", "aggregate_report", "recap_summary",
+            "aggregate_apt_report", "threat_report_statistics", "weekly_roundup",
+        }
+        non_security_fact_types = {
+            "telemetry_behavior", "regulatory_fine", "regulatory_proposal",
+            "security_feature_change", "program_expansion", "law_enforcement_action",
+            "policy_change", "product_update", "product_feature", "product_integration",
+            "service_change", "issue_description", "incident_cause",
+            "tool_introduction", "tool_overview", "tool_features", "defensive_tool",
+            "methodology", "research_topic", "conviction_sentencing",
+        }
         noise_ids: list[int] = []
         noise_samples: list[dict[str, Any]] = []
 
@@ -1366,11 +1434,18 @@ def prune_non_security_uncertain_noise(
             mid = row["message_id"]
             feat = json.loads(row["features_json"]) if row["features_json"] else {}
             facts = feat.get("facts", [])
+            fact_types = {
+                str(f.get("type", "")).strip().lower()
+                for f in facts
+                if isinstance(f, dict) and str(f.get("type", "")).strip()
+            }
             ev_text = " ".join(str(e) for f in facts for e in f.get("evidence", [])).lower()
 
             has_cve = any(str(i).upper().startswith(("CVE-", "GHSA-")) for i in feat.get("identifiers", []))
             matched_rules = bool(feat.get("matched_rule_ids"))
             specific_malware = [m for m in feat.get("malware", []) if str(m).strip().lower() not in generic_malware]
+            actors = [a for a in feat.get("actors", []) if str(a).strip()]
+            exploitation = [e for e in feat.get("exploitation", []) if str(e).strip()]
             has_kw = any(kw in ev_text for kw in (
                 "vulnerability", "exploit", "cve-", "remote code execution",
                 "privilege escalation", "zero-day", "0-day", "poc", "proof-of-concept",
@@ -1378,7 +1453,25 @@ def prune_non_security_uncertain_noise(
                 "botnet", "credential dumping", "sql injection", "buffer overflow",
             ))
 
-            if not has_cve and not matched_rules and not specific_malware and not has_kw:
+            is_unmatched_roundup = (not matched_rules) and bool(fact_types & roundup_fact_types)
+            is_non_security_fact = (
+                (not matched_rules)
+                and (not has_cve)
+                and (not specific_malware)
+                and (not actors)
+                and (not exploitation)
+                and bool(fact_types & non_security_fact_types)
+            )
+            is_generic_noise = (
+                not has_cve
+                and not matched_rules
+                and not specific_malware
+                and not actors
+                and not exploitation
+                and not has_kw
+            )
+
+            if is_unmatched_roundup or is_non_security_fact or is_generic_noise:
                 noise_ids.append(mid)
                 if len(noise_samples) < 5:
                     fact_preview = "; ".join(str(f.get("value", "")) for f in facts if isinstance(f, dict))[:100]
@@ -1558,6 +1651,135 @@ def _cluster_by_ttl_and_campaigns(
             union_fn(teams_adcs[0], teams_adcs[idx])
 
 
+_UBIQUITOUS_CAMPAIGN_TOKENS = frozenset({
+    "inc", "tor", "api", "ai", "llm", "unknown", "n/a", "none", "null",
+    "cobalt strike", "xmrig", "gh0st rat", "asyncrat", "remcos", "redline",
+    "lumma", "agent tesla", "mimikatz", "metasploit", "sliver", "adaptixc2",
+    "nmap", "powershell", "python", "anydesk", "impacket", "adrecon",
+    "microsoft; windows", "microsoft; windows 10", "microsoft; windows 11",
+    "microsoft; microsoft 365", "microsoft; exchange server", "microsoft; azure",
+    "microsoft; onedrive", "microsoft; powershell", "microsoft; microsoft defender",
+    "microsoft; ad cs", "anydesk; anydesk",
+    "github; github", "github; github actions", "github; github enterprise server",
+    "gitlab; gitlab", "node.js; node.js", "hashicorp; terraform",
+    "google; chrome", "google; android", "google; google cloud",
+    "google; google kubernetes engine", "kubernetes; kubernetes",
+    "apple; ios", "apple; macos", "linux; linux", "linux; linux kernel",
+    "oracle; oracle", "cisa; cisa kev",
+})
+_RELEASE_CYCLE_KEY_RE = re.compile(r"^[a-z0-9-]+:\d{4}-\d{2}$", re.IGNORECASE)
+_EXPLOIT_NICK_RE = re.compile(r"^[a-z0-9]+(?:2shell|4shell|bleed|pocalypse)$", re.IGNORECASE)
+_PLACEHOLDER_CVE_RE = re.compile(r"^CVE-\d{4}-(?:X+|0{4,})$", re.IGNORECASE)
+_EXACT_CVE_RE = re.compile(r"^CVE-\d{4}-\d+$", re.IGNORECASE)
+
+
+def _parse_iso_ts(raw: str) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt
+
+
+def _normalize_campaign_token(raw: str) -> str:
+    token = " ".join(str(raw or "").strip().lower().split())
+    if ";" in token and token.endswith("s") and not token.endswith(("ss", "us", "is", "windows", "macos", "ios")):
+        prefix, product = token.split(";", 1)
+        if len(product.strip()) >= 8 and " " in product.strip():
+            token = f"{prefix.strip()}; {product.strip()[:-1]}"
+    return token
+
+
+def _within_window_days(
+    a_start: datetime | None,
+    a_end: datetime | None,
+    b_start: datetime | None,
+    b_end: datetime | None,
+    max_days: int = 14,
+) -> bool:
+    if a_start is None or b_start is None:
+        return True
+    a_hi = a_end or a_start
+    b_hi = b_end or b_start
+    if a_hi < b_start:
+        gap = (b_start - a_hi).total_seconds()
+    elif b_hi < a_start:
+        gap = (a_start - b_hi).total_seconds()
+    else:
+        gap = 0.0
+    return gap <= max_days * 86400
+
+
+def _cluster_by_campaign_entities(
+    incidents_meta: dict[str, dict[str, Any]],
+    union_fn: Any,
+    max_gap_days: int = 14,
+) -> None:
+    """Cluster non-CVE and split campaign incidents via shared rare entities or release/exploit keys."""
+    generic_malware = _load_generic_malware_terms()
+    skip_tokens = generic_malware | _UBIQUITOUS_CAMPAIGN_TOKENS
+
+    extracted: dict[str, tuple[set[str], set[str], set[str], datetime | None, datetime | None]] = {}
+    token_index: dict[str, list[str]] = defaultdict(list)
+
+    for inc_id, meta in incidents_meta.items():
+        cves = {c.upper() for c in meta.get("cves", []) if not _PLACEHOLDER_CVE_RE.match(c)}
+        idents = meta.get("identities", [])
+        if len(cves) > 4 or len(idents) >= 25:
+            continue
+
+        specific_tokens: set[str] = set()
+        campaign_keys: set[str] = set()
+        for raw_ident in idents:
+            raw_str = str(raw_ident or "").strip()
+            if not raw_str or _PLACEHOLDER_CVE_RE.match(raw_str) or _EXACT_CVE_RE.match(raw_str):
+                continue
+            norm = _normalize_campaign_token(raw_str)
+            if len(norm) < 4 or norm in skip_tokens:
+                continue
+            if _RELEASE_CYCLE_KEY_RE.match(norm) or _EXPLOIT_NICK_RE.match(norm):
+                campaign_keys.add(norm)
+            else:
+                specific_tokens.add(norm)
+
+        if not specific_tokens and not campaign_keys:
+            continue
+
+        start_dt = _parse_iso_ts(meta.get("first_seen", ""))
+        end_dt = _parse_iso_ts(meta.get("last_seen", ""))
+        extracted[inc_id] = (specific_tokens, campaign_keys, cves, start_dt, end_dt)
+        for tok in specific_tokens | campaign_keys:
+            token_index[tok].append(inc_id)
+
+    candidate_pairs: set[tuple[str, str]] = set()
+    for members in token_index.values():
+        if not (2 <= len(members) <= 10):
+            continue
+        sorted_members = sorted(members)
+        for idx, left in enumerate(sorted_members):
+            for right in sorted_members[idx + 1:]:
+                candidate_pairs.add((left, right))
+
+    for left, right in candidate_pairs:
+        toks_a, keys_a, cves_a, start_a, end_a = extracted[left]
+        toks_b, keys_b, cves_b, start_b, end_b = extracted[right]
+        if cves_a and cves_b and cves_a.isdisjoint(cves_b):
+            continue
+        if not _within_window_days(start_a, end_a, start_b, end_b, max_days=max_gap_days):
+            continue
+        shared_keys = keys_a & keys_b
+        shared_tokens = toks_a & toks_b
+        if shared_keys or len(shared_tokens) >= 2:
+            union_fn(left, right)
+
+
 def compute_eligible_merge_plans(
     db_path: Path,
     hours: int = 0,
@@ -1584,6 +1806,7 @@ def compute_eligible_merge_plans(
 
         _cluster_by_cve(incidents_meta, union)
         _cluster_by_ttl_and_campaigns(conn, incidents_meta, union)
+        _cluster_by_campaign_entities(incidents_meta, union)
     finally:
         conn.close()
 
