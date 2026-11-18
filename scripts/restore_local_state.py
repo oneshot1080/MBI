@@ -1,4 +1,4 @@
-"""Restore one Windows profile offline, retaining a verified backup of its current state."""
+"""Restore one local profile offline, retaining a verified backup of its current state."""
 
 from __future__ import annotations
 

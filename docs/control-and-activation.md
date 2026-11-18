@@ -2,9 +2,9 @@
 
 ## 1. Trạng thái hiện tại (Current Environment Status)
 
-MTI_LOCAL executes on a Windows development workstation (default repository root `<repo-root>`, e.g., `<repo-root>`), with the management console available at `http://127.0.0.1:8501`. `start.py` initiates in-process realtime message processing for profile `mti` by default. In the repository configuration, `mti` is enabled while `sni` and `x-mti-news` are disabled, and all three define `service.mode = "realtime"`. Configuration files represent deployment intent; actual worker operational status must be inspected via the runtime API.
+MTI_LOCAL executes natively on Linux or inside Docker at repository root `<repo-root>`, with the management console available at `http://127.0.0.1:8501`. `start.py` initiates in-process realtime message processing for profile `mti` by default. In the repository configuration, `mti` is enabled while `sni` and `x-mti-news` are disabled, and all three define `service.mode = "realtime"`. Configuration files represent deployment intent; actual worker operational status must be inspected via the runtime API.
 
-The environment variable `MBI_LOCAL_MANUAL_ONLY=1` disables external daemon integrations and returns an empty scheduled timer list, without disabling in-session realtime message listening. The Windows launcher does not register systemd timers or Windows Scheduled Tasks.
+The environment variable `MBI_LOCAL_MANUAL_ONLY=1` disables external daemon integrations and returns an empty scheduled timer list, without disabling in-session realtime message listening. The launcher does not register host systemd timers.
 
 ---
 
@@ -20,13 +20,13 @@ The `enabled` boolean in `profile.toml` dictates whether a profile is initialize
 
 ### 2.3 Runtime control
 
-`SessionRealtimeManager` coordinates background worker tasks. The `RealtimeRuntime` engine manages message catch-up, channel listening, and micro-batch dispatching. Manual CLI invocations (`run`) are one-shot executions. Declaring `service.trigger` batch rules does not install automatic OS timers on Windows.
+`SessionRealtimeManager` coordinates background worker tasks. The `RealtimeRuntime` engine manages message catch-up, channel listening, and micro-batch dispatching. Manual CLI invocations (`run`) are one-shot executions. Declaring `service.trigger` batch rules does not install automatic OS timers.
 
 ### 2.4 Activation control
 
-Modifying configuration files and activating them in runtime are two separate operations. In Windows local development, restarting the session (`start.py` or `Start-MBI.ps1`) applies new provider and runtime configurations. In containerized deployments, restarting the container (`docker compose restart`) applies changes. While certain analysis policies reload per chunk, dynamic hot-reloading is not assumed for all parameters.
+Modifying configuration files and activating them in runtime are two separate operations. In local development, restarting the session (`python start.py`) or triggering a profile reload applies new provider and runtime configurations. In containerized deployments, restarting the container (`docker compose restart`) applies changes. While certain analysis policies reload per chunk, dynamic hot-reloading is not assumed for all parameters.
 
-The Admin Runbook provides procedures for running in Console-Only mode (`-NoRealtime`), which launches the Starlette web console without initiating background message listeners.
+The Admin Runbook provides procedures for running in Console-Only mode (`MBI_SESSION_REALTIME=0`), which launches the Starlette web console without initiating background message listeners.
 
 ### 2.5 State control
 
@@ -78,7 +78,7 @@ CLI commands execute from the repository root scoped to a target profile. The la
 | `bootstrap --profile <id>` | Initializes checkpoint to latest channel message, skipping backlog |
 | `probe-delivery --profile <id>` | Generates and delivers an actual test message and attachment to Telegram |
 | `merge` / `split` (Console or `agent_ops.py`) | Mutates incident identities, observations, revisions, and semantic vectors |
-| `Setup-Local.ps1` | Copies initial seed snapshot; `-Replace` overwrites local destination data |
+| `scripts.setup_local_snapshot` | Copies initial seed snapshot; `--replace` overwrites local destination data |
 
 Inspect command arguments using `uv run python -m mbi <command> --help`.
 
@@ -128,7 +128,7 @@ Code and configuration updates do not automatically alter the database. Never ro
 
 ## 12. Local Launcher Constraints (Giới hạn launcher)
 
-- The `-NoRealtime` flag allows opening the Web Console without background message listeners.
+- Setting `MBI_SESSION_REALTIME=0` allows opening the Web Console without background message listeners.
 - Readiness warnings indicate missing non-critical assets (e.g., secondary profile sessions) without halting the entire console.
 - Keep repository paths consistent with local configuration declarations.
 
@@ -140,7 +140,7 @@ Code and configuration updates do not automatically alter the database. Never ro
 - Worker status: `http://127.0.0.1:8501/api/realtime/status`
 - Profile enablement: `config/profiles/<id>/profile.toml`
 - Job execution logs: `data/admin/jobs.sqlite`
-- Checkpoints & Outbox: `data/<profile>/<profile>-state.sqlite`
+- Checkpoints & Outbox: `data/<profile>/state.sqlite`
 
 Never rely on remote server states to verify the health of local development instances.
 
@@ -151,4 +151,4 @@ Never rely on remote server states to verify the health of local development ins
 Configured in `config/profiles/<id>/incidents.toml`:
 - `shadow`: Computes and records deduplication decisions in the audit log without suppressing reports; uncertain decisions fail open.
 - `enforce`: Applies suppression logic according to matching policies, updating incident entities and delivery outbox projections.
-- Deduplication TTLs define correlation windows, not data retention limits. Transitioning modes requires auditing policy snapshots and outbox states as outlined in the [Windows Operations Runbook](operations-runbook.md).
+- Deduplication TTLs define correlation windows, not data retention limits. Transitioning modes requires auditing policy snapshots and outbox states as outlined in the [Operations Runbook](operations-runbook.md).

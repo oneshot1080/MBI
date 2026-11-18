@@ -95,7 +95,7 @@ worktrees/
 .profile-backups/
 config/profiles/.staging/
 
-# # Windows MBI_local runtime state (never synchronize or commit)
+# Local runtime state templates
 # data/**
 # !data/.gitkeep
 # secrets/**

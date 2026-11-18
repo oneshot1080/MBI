@@ -40,7 +40,7 @@ def _normalize_image_for_docx(path: str) -> str:
 
 
 def sanitize_filename(filename: str, max_bytes: int = 240) -> str:
-    """Remove unsafe characters for Windows/Linux file systems and cap UTF-8 byte length."""
+    """Remove unsafe characters for file systems and cap UTF-8 byte length."""
     cleaned = re.sub(r'[\\/*?:"<>|]', "_", filename).strip()
     if len(cleaned.encode("utf-8")) <= max_bytes:
         return cleaned

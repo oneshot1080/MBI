@@ -15,7 +15,7 @@ from mbi_api.profile_transactions import (
 )
 
 
-def test_new_local_profile_has_windows_runtime_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_new_local_profile_has_local_runtime_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     shutil.copytree(Path("config/templates/profile"), tmp_path / "config/templates/profile")
     tx = ProfileConfigTransaction(tmp_path, {"MBI_LOCAL_BUNDLE": "1", "MBI_LOCAL_ROOT": str(tmp_path)})
     monkeypatch.setattr(tx, "_run_git", lambda *a: "abc")

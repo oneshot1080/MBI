@@ -1,10 +1,10 @@
 # MTI_LOCAL — môi trường hiện hành
 
-- Repository này chạy native trên Linux (đã chuyển từ Windows sang Linux native) hoặc containerized qua Docker.
-- Dữ liệu hiện hành: `data/<profile>/`; job history: `data/admin/jobs.sqlite`. Tra cứu hệ thống này dùng DB local, không SSH tới host cũ.
-- Entry points: `python start.py` (Linux/Docker); `Start-MBI.ps1` chỉ dành cho máy Windows cũ. Console loopback `127.0.0.1:8501`, realtime theo phiên mặc định cho `mti`.
+- Repository này chạy native trên Linux hoặc containerized qua Docker Compose.
+- Dữ liệu hiện hành: `data/<profile>/`; job history: `data/admin/jobs.sqlite`. Tra cứu hệ thống này dùng DB local, không SSH tới host từ xa.
+- Entry points: `python start.py` (Linux native) và `docker compose up -d` (Docker). Console loopback `127.0.0.1:8501`, realtime theo phiên mặc định cho `mti`.
 - Local/offline không đồng nghĩa không mạng hoặc không side effects: Telegram/analyzer/web vẫn dùng providers; không khởi runtime để kiểm tra docs.
-- Deployment chuẩn hoá bằng Docker/Compose; production-named types/helpers và plan/spec cũ là capability/tài liệu kế thừa.
+- Deployment chuẩn hoá bằng Docker/Compose; production-named types/helpers là capability tương thích.
 - Giữ nguyên các thay đổi chưa commit của người dùng; không đồng bộ source/state hoặc sửa runtime chỉ để cập nhật docs.
 
 # CodeGraph — Code Intelligence

@@ -1,6 +1,6 @@
 # Bản đồ tài liệu kỹ thuật MTI (Documentation Index)
 
-Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc, cơ chế vận hành và chuẩn mực thiết kế của nền tảng **MTI (MB Threat Intelligence)** tại thư mục gốc `<repo-root>`. Hệ thống hỗ trợ chạy trực tiếp trên máy trạm Windows cũng như triển khai đóng gói container qua Docker / Docker Compose.
+Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc, cơ chế vận hành và chuẩn mực thiết kế của nền tảng **MTI (MB Threat Intelligence)** tại thư mục gốc `<repo-root>`. Hệ thống hỗ trợ chạy trực tiếp trên Linux cũng như triển khai đóng gói container qua Docker / Docker Compose.
 
 ---
 
@@ -32,7 +32,7 @@ Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc,
 
 | Miền thông tin | Nguồn chân lý có thẩm quyền |
 | :--- | :--- |
-| Tham số khởi động, bind cổng mạng | `start.py`, `Start-MBI.ps1`, `docker-compose.yml` |
+| Tham số khởi động, bind cổng mạng | `start.py`, `docker-compose.yml` |
 | Vòng đời tiến trình realtime | `SessionRealtimeManager` (`mbi/runtime/session_realtime.py`) |
 | Bật/tắt profile, chọn analyzer, mode | `profile.toml`, `components.toml`, `service.toml` trong từng thư mục profile |
 | Đường dẫn lưu trữ DB, reports, locks | `runtime.toml` trong từng thư mục profile |

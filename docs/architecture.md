@@ -1,10 +1,10 @@
 # Kiến trúc hệ thống MBI (MBI System Architecture)
 
-## 1. Local Windows Execution Context (Bối cảnh Windows hiện hành)
+## 1. Local Linux & Container Execution Context (Bối cảnh vận hành hiện hành)
 
-MTI_LOCAL executes natively on a Windows development workstation (default repository root `<repo-root>`, e.g., `<repo-root>`). The Starlette ASGI REST API, React Admin Console, and session realtime workers run inside a single Python process. Environment configurations (`.env`), profile configurations, local SQLite databases, and report artifacts reside entirely on the local filesystem. Reading local data does not require remote hosts; outbound Telegram publishing, LLM analysis, and web scraping connect to their respective external network providers.
+MTI_LOCAL executes natively on a Linux workstation or containerized via Docker Compose at repository root `<repo-root>`. The Starlette ASGI REST API, React Admin Console, and session realtime workers run inside a single Python process. Environment configurations (`.env`), profile configurations, local SQLite databases, and report artifacts reside entirely on the local filesystem. Reading local data does not require remote hosts; outbound Telegram publishing, LLM analysis, and web scraping connect to their respective external network providers.
 
-In the active checkout, profile `mti` is enabled with the `fallback` analyzer (supporting Command Code REST API, OpenAI, Codex), while `sni` and `x-mti-news` are disabled with `agy`. All three profile bundles specify `service.mode = "realtime"`. Configuration specifies intent; actual worker health must be verified at runtime.
+In the active checkout, profile `mti` is enabled with the `api` analyzer (`ApiAnalysisBackend` / `FallbackAnalysisBackend` via OpenAI-compatible HTTP REST API), while `sni` and `x-mti-news` are disabled by default. All three profile bundles specify `service.mode = "realtime"`. Configuration specifies intent; actual worker health must be verified at runtime.
 
 ---
 
@@ -49,7 +49,7 @@ The codebase is structured as a **Modular Monolith** adhering to the **Ports and
 
 | Path | Architectural Subsystem & Responsibility |
 | --- | --- |
-| `start.py`, `Start-MBI.ps1` | Windows application bootstrap and entry points |
+| `start.py` | Application bootstrap and entry point |
 | `mbi/local_runtime.py` | Local environment initialization, `.env` loading, workspace readiness verification |
 | `config/platform.toml` | Shared platform storage paths under `data/` |
 | `config/profiles/<id>/profile.toml` | Profile metadata and enablement flag |
@@ -84,7 +84,7 @@ The codebase is structured as a **Modular Monolith** adhering to the **Ports and
 ## 4. Lifecycle & Runtime Initialization (Entry point và lifecycle)
 
 1. `start.py` invokes `prepare_local_environment()` in `mbi/local_runtime.py` before importing the web application. Environment variables in `.env` are loaded safely without overriding preexisting system variables.
-2. The runtime ensures local directory trees exist under `data/` and sets `MBI_LOCAL_WINDOWS=1`, `MBI_LOCAL_MANUAL_ONLY=1`, and root configuration paths. Missing `.env` is fatal; missing SQLite databases or Telegram sessions trigger warnings without blocking startup.
+2. The runtime ensures local directory trees exist under `data/` and sets `MBI_LOCAL_BUNDLE=1`, `MBI_LOCAL_MANUAL_ONLY=1`, and root configuration paths. Missing `.env` is fatal; missing SQLite databases or Telegram sessions trigger warnings without blocking startup.
 3. `start.py` sets `MBI_SESSION_REALTIME=1` and binds the server to `127.0.0.1:8501`. `MBI_REALTIME_PROFILES` defaults to `mti`.
 4. Starlette application lifespan (`mbi_api/app.py`) instantiates the `SessionRealtimeManager`.
 5. The session manager skips disabled profiles, constructs background asyncio tasks for enabled profiles, bootstraps uninitialized checkpoints to the newest channel message, and invokes `app.realtime()`.
@@ -214,13 +214,13 @@ The Starlette API exposes endpoints for profile inspection, configuration manage
 Host deployment scripts (`deploy.sh`) and bare-metal service templates (`systemd/`) have been retired and superseded by modern containerization via `Dockerfile` and `docker-compose.yml`. 
 The legacy compiler in `mbi/deployment/systemd_compiler.py` and `scripts/migrate_mbi_layout.py` represent historical capabilities.
 
-The primary operational runtime uses native Windows execution (`start.py` / `Start-MBI.ps1`) for development and Docker containers for server environments, completely eliminating dependencies on host systemd or root shell deployment scripts.
+The primary operational runtime uses native Linux execution (`python start.py`) for development and Docker containers for server environments, completely eliminating dependencies on host systemd or root shell deployment scripts.
 
 ---
 
 ## 13. Security Boundaries & Trust Model (Security và trust boundary)
 
-1. **Local Access Boundary**: The Web Console binds to `127.0.0.1:8501` and runs under the privileges of the active Windows user.
+1. **Local Access Boundary**: The Web Console binds to `127.0.0.1:8501` by default and runs under the privileges of the active unprivileged user.
 2. **Untrusted External Data**: Ingested messages from Telegram channels are treated as untrusted external inputs.
 3. **Structured Validation**: All LLM outputs must pass strict JSON schema validation and message accounting checks.
 4. **Isolated Analyzer Execution**: The Command Code REST API client uses scoped API keys; CLI-based analyzers run in ephemeral, read-only sandboxes without access to user configs or arbitrary networking.

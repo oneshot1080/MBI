@@ -1,6 +1,6 @@
 # Hướng dẫn Thiết lập & Vận hành Cục bộ (Local Setup & Operations Guide)
 
-Tài liệu này cung cấp hướng dẫn chi tiết để thiết lập, kiểm thử và vận hành nền tảng **MTI** trên môi trường phát triển cục bộ. Toàn bộ cơ sở dữ liệu vận hành, nhật ký công việc và các artifact được lưu trữ độc lập tại thư mục `data/` trong thư mục gốc của dự án (`<repo-root>`).
+Tài liệu này cung cấp hướng dẫn chi tiết để thiết lập, kiểm thử và vận hành nền tảng **MTI** trên môi trường Linux cục bộ hoặc Docker. Toàn bộ cơ sở dữ liệu vận hành, nhật ký công việc và các artifact được lưu trữ độc lập tại thư mục `data/` trong thư mục gốc của dự án (`<repo-root>`).
 
 Để có cái nhìn tổng quan về hệ thống, vui lòng tham khảo [README chính](README.md) và [Runbook vận hành](docs/operations-runbook.md).
 
@@ -8,11 +8,11 @@ Tài liệu này cung cấp hướng dẫn chi tiết để thiết lập, kiể
 
 ## 1. Cài đặt & Chuẩn bị môi trường (Prerequisites & Installation)
 
-Đảm bảo máy trạm đã cài đặt **Python 3.12+** và công cụ quản lý gói **`uv`**.
+Đảm bảo máy trạm Linux đã cài đặt **Python 3.12+** và công cụ quản lý gói **`uv`**.
 
-```powershell
+```bash
 # Chuyển đến thư mục gốc của repository
-Set-Location <repo-root>
+cd <repo-root>
 
 # Đồng bộ môi trường ảo và cài đặt đầy đủ các gói phụ thuộc cho phát triển
 uv sync --group dev
@@ -20,11 +20,11 @@ uv sync --group dev
 
 ### Cấu hình biến môi trường (`.env`)
 Nếu chưa có file `.env`, hãy sao chép từ file mẫu `.env.example`:
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```bash
+[ -f .env ] || cp .env.example .env
 ```
 Điền các giá trị xác thực cần thiết:
-- API Key cho LLM Analyzer (`COMMANDCODE_API_KEY` hoặc `OPENAI_API_KEY`).
+- API Key cho LLM Analyzer (`OPENAI_API_KEY` / `MBI_API_KEY`).
 - Telegram API ID và API Hash của tài khoản thu thập/phát tin.
 - **Lưu ý an toàn:** Tuyệt đối không commit file `.env` hoặc API keys vào hệ thống quản lý phiên bản (Git).
 
@@ -38,10 +38,10 @@ Dữ liệu vận hành cục bộ được duy trì liên tục qua các lần 
 ```text
 <snapshot-path>/
 ├── mti/
-│   ├── mti-state.sqlite
+│   ├── state.sqlite
 │   └── telegram.session
 ├── sni/
-│   ├── sni-state.sqlite
+│   ├── state.sqlite
 │   └── telegram.session
 └── x-mti-news/
     ├── state.sqlite
@@ -49,12 +49,12 @@ Dữ liệu vận hành cục bộ được duy trì liên tục qua các lần 
 ```
 
 ### Khởi tạo dữ liệu từ snapshot:
-```powershell
-.\Setup-Local.ps1 -Snapshot <snapshot-path>
+```bash
+uv run python -m scripts.setup_local_snapshot --snapshot <snapshot-path>
 ```
 
-- Sử dụng `-SessionFile` nếu muốn sao chép một file session Telegram dùng chung cho các profile.
-- Luôn dừng các tiến trình đang chạy trước khi thực hiện khởi tạo lại với cờ `-Replace`.
+- Sử dụng `--shared-session` nếu muốn sao chép một file session Telegram dùng chung cho các profile.
+- Luôn dừng các tiến trình đang chạy trước khi thực hiện khởi tạo lại với cờ `--replace`.
 - Hệ thống hỗ trợ cơ chế tự động bootstrap vị trí tin nhắn mới nhất nếu phát hiện checkpoint chưa được khởi tạo, bỏ qua khối lượng tin nhắn tồn đọng cũ.
 
 ---
@@ -62,16 +62,16 @@ Dữ liệu vận hành cục bộ được duy trì liên tục qua các lần 
 ## 3. Khởi chạy hệ thống (Running Locally)
 
 ### Khởi chạy Console quản trị kèm Realtime Worker:
-```powershell
-.\Start-MBI.ps1 -Profile mti -NoBrowser
+```bash
+uv run python start.py
 ```
 
 Truy cập giao diện quản trị Web tại: `http://127.0.0.1:8501`.
 
-### Các tham số tùy chỉnh:
-- `-NoRealtime`: Khởi chạy Web Console ở chế độ chỉ đọc / thao tác thủ công, tắt các worker lắng nghe nền.
-- `-NoBrowser`: Không tự động mở tab trình duyệt sau khi máy chủ khởi động thành công.
-- `MBI_PORT`: Tùy chỉnh cổng mạng lắng nghe (mặc định `8501`).
+### Các biến môi trường tùy chỉnh:
+- `MBI_SESSION_REALTIME=0`: Khởi chạy Web Console ở chế độ chỉ đọc / thao tác thủ công, tắt các worker lắng nghe nền.
+- `MBI_REALTIME_PROFILES=mti`: Danh sách các profile chạy realtime (phân tách bằng dấu phẩy).
+- `MBI_PORT=8501`: Tùy chỉnh cổng mạng lắng nghe (mặc định `8501`).
 
 Để dừng dịch vụ, nhấn `Ctrl+C` tại cửa sổ dòng lệnh terminal. Việc đóng trình duyệt web sẽ không làm dừng tiến trình xử lý nền của Python.
 

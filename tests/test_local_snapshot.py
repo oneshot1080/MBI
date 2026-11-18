@@ -61,8 +61,3 @@ def test_seed_snapshot_refuses_existing_state_without_explicit_restore(tmp_path:
     with pytest.raises(SnapshotError, match="state.sqlite"):
         seed_snapshot(_snapshot(tmp_path / "snapshot"), layout, replace=False)
 
-
-def test_setup_powershell_runs_snapshot_as_a_module() -> None:
-    wrapper = Path("Setup-Local.ps1").read_text(encoding="utf-8")
-
-    assert '"-m", "scripts.setup_local_snapshot"' in wrapper

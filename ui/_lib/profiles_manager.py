@@ -110,7 +110,7 @@ def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
 
 
 def read_env_var_from_system_files(key: str) -> str | None:
-    """Return None as system /etc/mbi environment files are not used in local Windows/Docker."""
+    """Return None as system /etc/mbi environment files are not used in local/Docker runtime."""
     return None
 
 

@@ -21,7 +21,7 @@ def _visible_operations() -> list[OperationSpec]:
 
 
 def _profile_timer_status(profile_id: str) -> list[dict[str, str]]:
-    """Return empty timer status as systemd timers are not used in container/Windows runtime."""
+    """Return empty timer status as systemd timers are not used in container/local runtime."""
     return []
 
 

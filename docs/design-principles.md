@@ -1,6 +1,6 @@
 # Nguyên lý và tư duy thiết kế (System Design Principles & Patterns)
 
-Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `<repo-root>`) for local development, and via Docker containerization for deployment.
+Scope: MTI_LOCAL executes natively on Linux at repository root `<repo-root>` for local development, and via Docker containerization for deployment.
 
 This document articulates **why** the codebase is structured as it is. It connects design principles and patterns to concrete architectural decisions, trade-offs, and boundary violation indicators.
 
@@ -42,7 +42,7 @@ Each category of system decision has exactly one authoritative owner:
 | Batch transaction ordering & boundaries | `RunDigest.execute()` |
 | Message accounting contract | JSON schemas + `application/stages.py` |
 | Dependency injection wiring | `mbi/composition/` |
-| Windows in-session worker lifecycle | `start.py` + API lifespan + `SessionRealtimeManager` |
+| In-session worker lifecycle | `start.py` + API lifespan + `SessionRealtimeManager` |
 | Committed source position | Checkpoint repository in SQLite |
 | Run manifests & telemetry | Runs repository in SQLite |
 

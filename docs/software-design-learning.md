@@ -1,6 +1,6 @@
 # Học tập và mở rộng hệ thống (Software Design & System Extension Guide)
 
-Scope: MTI_LOCAL executes on a Windows development workstation at repository root `<repo-root>` (e.g., `<repo-root>`), using local SQLite databases and in-session realtime workers. Server deployment is containerized via Docker and Docker Compose (`Dockerfile` and `docker-compose.yml`).
+Scope: MTI_LOCAL executes natively on Linux at repository root `<repo-root>`, using local SQLite databases and in-session realtime workers. Server deployment is containerized via Docker and Docker Compose (`Dockerfile` and `docker-compose.yml`).
 
 This document serves both as an onboarding guide for new developers and as a tactical playbook for extending the codebase. The objective is not merely to memorize pattern names, but to understand **how to introduce changes into the correct architectural boundary, protect critical invariants, and run targeted tests proportional to risk**.
 
@@ -25,7 +25,7 @@ Upon completing this guide, a developer should be able to:
 Do not navigate the codebase alphabetically. Follow this top-down path from high-level abstractions to concrete implementations:
 
 ### Session 1: Business Ubiquitous Language & Execution Flow
-1. [README.md](../README.md): Understand the Windows operational environment and profile layout.
+1. [README.md](../README.md): Understand the Linux/Docker operational environment and profile layout.
 2. `mbi/domain/models.py`: Read pure domain models (`Message`, `ObservationFeatures`, `Incident`, `IncidentRevision`).
 3. `mbi/application/ports.py`: Inspect the abstract Protocol definitions representing ports.
 4. `mbi/application/run_digest.py`: Trace `RunDigest.execute()` to understand the end-to-end batch transaction lifecycle.
@@ -61,11 +61,11 @@ Do not navigate the codebase alphabetically. Follow this top-down path from high
 - Where are concrete adapter instances created and wired together?
 
 ### Session 4: Runtime, API & Operational Control
-1. `start.py`, `Start-MBI.ps1`, and `mbi/local_runtime.py`: Trace Windows environment initialization.
+1. `start.py` and `mbi/local_runtime.py`: Trace local environment initialization.
 2. `mbi_api/app.py` and `mbi/runtime/session_realtime.py`: Understand how `SessionRealtimeManager` manages background workers.
 3. `mbi/runtime/realtime.py` & `triggered.py`: Compare realtime dispatch policies with batch runs.
 4. `mbi_api/`: Inspect Starlette route handlers and the background job runner (`data/admin/jobs.sqlite`).
-5. `docs/control-and-activation.md` and [Windows Operations Runbook](operations-runbook.md).
+5. `docs/control-and-activation.md` and [Operations Runbook](operations-runbook.md).
 
 *Self-Check Questions*:
 - Where are session workers started, retried, and cancelled?
@@ -359,7 +359,7 @@ Execute tests proportional to the scope of your changes:
 | Telegram source / publisher | `pytest tests/contracts/test_source_contract.py tests/contracts/test_publisher_contract.py` |
 | Transaction logic (`RunDigest`) | `pytest tests/application/test_run_digest.py` |
 | State store / Schema migrations | `pytest tests/contracts/test_state_store_contract.py` |
-| Windows runtime & workers | `pytest tests/test_local_runtime.py tests/test_session_realtime.py` |
+| Local runtime & workers | `pytest tests/test_local_runtime.py tests/test_session_realtime.py` |
 | Documentation & Traceability | `pytest tests/docs/test_traceability.py tests/ui/test_docs.py` |
 
 ---

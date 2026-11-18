@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-# Fix Windows console UTF-8 output
+# Ensure UTF-8 console output
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 

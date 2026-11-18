@@ -14,7 +14,7 @@ _DEFAULT_STATE_ROOT = (
     if Path("/var/lib/mbi").is_dir()
     else (
         _PROJECT_ROOT / "data"
-        if (_PROJECT_ROOT / "data").is_dir() or os.name == "nt"
+        if (_PROJECT_ROOT / "data").is_dir()
         else Path("/var/lib/mti-digest")
     )
 )

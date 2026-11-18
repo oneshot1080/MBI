@@ -1,8 +1,8 @@
 # Đặc tả Incident Registry và loại trùng xuyên batch (Incident Registry and Cross-Batch Deduplication Specification)
 
-## 1. Local Windows Execution Scope (Phạm vi Windows)
+## 1. Local Execution Scope (Phạm vi vận hành)
 
-The authoritative Incident Registry resides in local SQLite operational databases located at `<repo-root>/data/<profile>/` (default repository root `<repo-root>`, e.g., `<repo-root>`), with independent database files for `mti`, `sni`, and `x-mti-news`. In active checkout, only `mti` is enabled. The configured incident mode does not imply a running listener; process health must be checked via the runtime status API.
+The authoritative Incident Registry resides in local SQLite operational databases located at `<repo-root>/data/<profile>/` (default repository root `<repo-root>`), with independent database files for `mti`, `sni`, and `x-mti-news`. In active checkout, only `mti` is enabled. The configured incident mode does not imply a running listener; process health must be checked via the runtime status API.
 
 - `Message`: Raw input message received from an external source channel.
 - `Observation`: Structured intelligence features and claims extracted from a message.
@@ -119,13 +119,13 @@ The system records operational counters: total input messages, analyzed messages
 
 ## 7. Deferred Capabilities (Thiết kế chưa là hiện trạng)
 
-Historical design specifications (e.g., standalone canonical key verifiers or complex graph campaign taxonomies) represent conceptual proposals archived in `docs/superpowers/`. Current operations rely on Schema Version 7.
+Conceptual proposals such as standalone canonical key verifiers or complex graph campaign taxonomies are deferred. Current operations rely on Schema Version 7.
 
 ---
 
 ## 8. State Backup & Migration (Backup/migration)
 
-Refer to the [Windows Operations Runbook](operations-runbook.md). Back up databases using the online SQLite backup API or copy snapshots while writer processes are halted. Never maintain dual JSON and SQLite authorities simultaneously.
+Refer to the [Operations Runbook](operations-runbook.md). Back up databases using the online SQLite backup API or copy snapshots while writer processes are halted. Never maintain dual JSON and SQLite authorities simultaneously.
 
 ---
 

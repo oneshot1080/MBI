@@ -6,7 +6,7 @@ Tài liệu này cung cấp đặc tả kỹ thuật chi tiết cho toàn bộ c
 
 ## 1. Tổng quan & Phương thức xác thực
 
-- **Base URL cục bộ:** `http://127.0.0.1:8501` (Windows native development hoặc Docker container loopback).
+- **Base URL cục bộ:** `http://127.0.0.1:8501` (Linux native hoặc Docker container loopback).
 - **Định dạng dữ liệu:** Mặc định gửi và nhận qua `Content-Type: application/json`.
 - **Ranh giới an toàn:** Web Console phục vụ trong mạng nội bộ / loopback máy trạm; các thay đổi nhạy cảm (như xoá hồ sơ, gộp sự cố không phục hồi, đổi checkpoint) đều yêu cầu cờ xác nhận tường minh (`confirmed: true` hoặc `execute: true`).
 - **Phân tách hồ sơ (Multi-profile):** Hầu hết các tài nguyên hoạt động được gắn với định danh hồ sơ giám sát qua đường dẫn `/api/profiles/{profile_id}/...` (ví dụ `mti`, `sni`, `x-mti-news`).

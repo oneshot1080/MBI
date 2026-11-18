@@ -779,7 +779,7 @@ _DEFAULT_STATE_ROOT = (
     if Path("/var/lib/mbi").is_dir()
     else (
         Path(__file__).resolve().parents[2] / "data"
-        if (Path(__file__).resolve().parents[2] / "data").is_dir() or os.name == "nt"
+        if (Path(__file__).resolve().parents[2] / "data").is_dir()
         else Path("/var/lib/mti-digest")
     )
 )

@@ -1,39 +1,39 @@
-# Runbook vận hành MTI_LOCAL trên Windows (MTI_LOCAL Operations Runbook on Windows)
+# Runbook vận hành MTI_LOCAL (MTI_LOCAL Operations Runbook)
 
 ## 1. Scope & Execution Parameters (Phạm vi)
 
-MTI_LOCAL operations execute natively on a local Windows workstation at repository root `<repo-root>` (default: `<repo-root>`). All operational data and logs reside under `data/`. Do not use SSH, `deploy.sh`, or systemd commands to manage local Windows sessions.
+MTI_LOCAL operations execute natively on Linux or containerized via Docker Compose at repository root `<repo-root>`. All operational data and logs reside under `data/`. Do not use SSH, `deploy.sh`, or host systemd commands to manage local sessions.
 
-- Setting `MBI_SESSION_REALTIME=0` or starting with `Start-MBI.ps1 -NoRealtime` opens the Admin Console with background realtime listeners disabled.
-- The `MBI_PORT` parameter configures the listen port within range 1–65535 (default: `8501`). The launcher automatically waits for `/health` before launching the default browser.
+- Setting `MBI_SESSION_REALTIME=0` opens the Admin Console with background realtime listeners disabled.
+- The `MBI_PORT` parameter configures the listen port within range 1–65535 (default: `8501`).
 - "Local" does not mean side-effect free: manual `run`, realtime processing, and `probe-delivery` can send real messages to external Telegram channels.
 
 ---
 
 ## 2. Setup & System Startup (Thiết lập và khởi động)
 
-```powershell
+```bash
 # Navigate to repository root
-Set-Location <repo-root>
+cd <repo-root>
 
 # Sync development environment
 uv sync --group dev
 
 # Launch MTI console and realtime worker
-.\Start-MBI.ps1 -Profile mti
+uv run python start.py
 ```
 
 Create `.env` from `.env.example` if it does not already exist; never overwrite an existing `.env`. A missing `.env` file causes the launcher to terminate with exit code 2. Missing profile databases, session files, or configs generate warnings in the console rather than hard crashes.
-- Profile `mti` is enabled with analyzer `fallback` (supporting Command Code REST API / OpenAI / Codex).
+- Profile `mti` is enabled with analyzer `api` (`ApiAnalysisBackend` / `FallbackAnalysisBackend`).
 - Profiles `sni` and `x-mti-news` are disabled by default.
-- The Admin Console binds to `http://127.0.0.1:8501`. Use `-NoBrowser` to prevent automatic browser launch. Press `Ctrl+C` in your terminal to cleanly terminate the Python process.
+- The Admin Console binds to `http://127.0.0.1:8501`. Press `Ctrl+C` in your terminal to cleanly terminate the Python process.
 
 ### Console-Only Mode
 
 To launch the Admin Console without enabling realtime message ingestion:
 
-```powershell
-.\Start-MBI.ps1 -NoRealtime
+```bash
+MBI_SESSION_REALTIME=0 uv run python start.py
 ```
 
 In Console-Only mode, manual administrative operations can still be triggered. The console holds an exclusive lock file at `data/admin/.console.lock` until all workers and jobs stop. Offline database restorations are rejected while this lock is active.
@@ -44,15 +44,15 @@ In Console-Only mode, manual administrative operations can still be triggered. T
 
 Execute these operational health checks regularly:
 
-```powershell
+```bash
 # Verify web API readiness
-Invoke-RestMethod http://127.0.0.1:8501/health
+curl -s http://127.0.0.1:8501/health
 
 # Verify realtime session worker status
-Invoke-RestMethod http://127.0.0.1:8501/api/realtime/status
+curl -s http://127.0.0.1:8501/api/realtime/status
 
 # List available profiles and their configured statuses
-Invoke-RestMethod http://127.0.0.1:8501/api/profiles
+curl -s http://127.0.0.1:8501/api/profiles
 
 # Comprehensive health check via Agent Ops (checkpoint lag, DB, API):
 uv run python scripts/agent_ops.py health --profile mti
@@ -69,7 +69,7 @@ Understanding worker status from `/api/realtime/status`:
 
 Inspecting SQLite databases and checkpoints locally (read-only):
 
-```powershell
+```bash
 uv run python -c "import sqlite3; from pathlib import Path; p=Path('data/mti/state.sqlite').resolve(); c=sqlite3.connect(p.as_uri()+'?mode=ro', uri=True); c.execute('PRAGMA query_only=ON'); print('checkpoint:',c.execute('SELECT message_id, updated_at FROM checkpoint').fetchall()); print('decisions:',c.execute('SELECT decision, COUNT(*) FROM observations GROUP BY decision').fetchall()); print('outbox:',c.execute('SELECT status, COUNT(*) FROM delivery_outbox GROUP BY status').fetchall()); c.close()"
 ```
 
@@ -106,7 +106,7 @@ Executing `probe-delivery` dispatches a real test message and summary attachment
 Background jobs record logs and return codes in `data/admin/jobs.sqlite`. Closing a browser tab does not terminate a running job.
 Using dry-run allows you to test extraction, rules, and synthesis without committing checkpoints or publishing to Telegram:
 
-```powershell
+```bash
 # Inspect CLI run capabilities
 uv run python -m mbi run --help
 
@@ -135,7 +135,7 @@ Profile `runtime.toml` defines the actual paths. Telegram session files and oper
 
 ## 8. Seeding from Snapshots (Seed snapshot)
 
-`Setup-Local.ps1` can seed local databases from a verified snapshot directory. Always stop active processes before running with `-Replace`. The script copies files directly and does not reconcile conflicting checkpoints or in-flight receipts.
+`python -m scripts.setup_local_snapshot` can seed local databases from a verified snapshot directory. Always stop active processes before running with `--replace`. The script copies files directly and does not reconcile conflicting checkpoints or in-flight receipts.
 
 ---
 
@@ -186,12 +186,11 @@ MTI uses a standardized exit code taxonomy:
 
 If port 8501 is occupied or an exclusive lock is left behind:
 
-```powershell
+```bash
 # Identify process using port 8501
-Get-NetTCPConnection -LocalPort 8501 -ErrorAction SilentlyContinue | Select-Object OwningProcess
-
-# Verify whether the process is an active Python instance before terminating
-Get-Process -Id <OwningProcess>
+ss -tlnp | grep 8501
+# or:
+lsof -i :8501
 ```
 
 Never delete `run.lock` while a background worker or writer process is running.
@@ -238,9 +237,9 @@ Checkpoints are committed before reports are delivered.
 
 The backend runs on port 8501. The Vite development server runs on port 5173, proxying API and `/health` requests to `http://127.0.0.1:8501`:
 
-```powershell
+```bash
 # Navigate to frontend directory
-Set-Location ui\frontend
+cd ui/frontend
 
 # Install dependencies and start Vite dev server
 npm ci
@@ -256,7 +255,7 @@ npm run build
 
 When addressing fragmented incidents or LLM misclassifications:
 
-```powershell
+```bash
 # 1. Scan for duplicate/fragmented incidents over the last 72 hours (via CVE and TF-IDF)
 uv run python scripts/agent_ops.py scan-duplicates --hours 72 --profile mti
 
@@ -282,7 +281,7 @@ The Admin Console provides a **Backup State** function (Console -> Incidents -> 
 
 Restore procedures must only run when the Admin Console and all worker processes are completely stopped:
 
-```powershell
+```bash
 # Restore profile operational database
 uv run python scripts/restore_local_state.py --profile mti --backup data/mti/backups/<BACKUP>.sqlite --confirm-outbox-replay-risk
 
@@ -296,7 +295,7 @@ The restoration script verifies SHA256 integrity, schema compatibility, and ensu
 
 To create a timestamped backup of the MTI operational database without stopping writers:
 
-```powershell
+```bash
 uv run python -c "import sqlite3; from datetime import datetime; from pathlib import Path; src=Path('data/mti/state.sqlite').resolve(); out=Path('data/backups')/datetime.now().strftime('%Y%m%d-%H%M%S-%f'); out.mkdir(parents=True); a=sqlite3.connect(src.as_uri()+'?mode=ro', uri=True); b=sqlite3.connect(out/'state.sqlite'); a.backup(b); print('Integrity:', b.execute('PRAGMA integrity_check').fetchone()[0]); b.close(); a.close(); print('Backup written to:', out)"
 ```
 
@@ -306,10 +305,10 @@ uv run python -c "import sqlite3; from datetime import datetime; from pathlib im
 
 To verify the integrity of the documentation, runtime contracts, and API endpoints:
 
-```powershell
+```bash
 uv run pytest tests/docs tests/ui/test_docs.py tests/test_local_runtime.py tests/test_session_realtime.py tests/api/test_local_profile_status.py -q
 ```
 
 Running these test suites does not require active Telegram listeners, external LLM analyzers, or modifying operational databases.
-`deploy.sh` and `systemd/` represent capability Linux kế thừa (legacy Linux capabilities), which are excluded from Windows local runtime.
+`deploy.sh` and `systemd/` represent capability Linux kế thừa (legacy bare-metal capabilities), superseded by native Linux / Docker execution.
 `config/platform.toml` defines the shared local platform inventory; preserve it alongside profile configurations when backing up.

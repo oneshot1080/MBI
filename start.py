@@ -34,13 +34,11 @@ def server_options() -> dict[str, object]:
 def main() -> int:
     if "--help" in sys.argv or "-h" in sys.argv:
         print("Usage: python start.py")
-        print("\nStarts the MBI Windows Native Console and Session-based Realtime Engine.")
+        print("\nStarts the MBI Admin Console and Session-based Realtime Engine.")
         print("\nOptions / Environment Variables:")
         print("  MBI_SESSION_REALTIME=1       Enable in-process realtime listener (default: 1)")
         print("  MBI_REALTIME_PROFILES=mti    Comma-separated profiles to monitor (default: mti)")
         print("  MBI_PORT=8501                Web Console port (default: 8501)")
-        print("\nPowerShell Launcher:")
-        print("  .\\Start-MBI.ps1 [-Profile mti] [-NoBrowser] [-NoRealtime]")
         return 0
 
     root = Path(__file__).resolve().parent

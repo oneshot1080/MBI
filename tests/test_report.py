@@ -311,7 +311,6 @@ def test_prune_old_runs(tmp_path):
     assert new_file.exists()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlink cần quyền đặc biệt trên Windows")
 def test_prune_removes_symlinks_but_keeps_external_targets(tmp_path):
     import time
 

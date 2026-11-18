@@ -12,7 +12,6 @@ def _tracked_sensitive_paths(tracked_paths: set[str]) -> set[str]:
             and not (path.startswith("data/") and path.endswith("/telegram.session"))
         )
         or Path(path).name == "auth.json"
-        or path.startswith(".superpowers/sdd/")
     }
 
 

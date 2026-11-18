@@ -10,12 +10,8 @@ LOCAL_PROFILES = ("mti", "sni", "x-mti-news")
 
 
 def is_local_bundle(environ: Mapping[str, str]) -> bool:
-    """True when running from the local bundle (start.py), as opposed to a container.
-
-    MBI_LOCAL_WINDOWS is the legacy name from the Windows-only era and stays
-    readable so existing environments keep working.
-    """
-    return environ.get("MBI_LOCAL_BUNDLE") == "1" or environ.get("MBI_LOCAL_WINDOWS") == "1"
+    """True when running from the local bundle (start.py), as opposed to a container."""
+    return environ.get("MBI_LOCAL_BUNDLE") == "1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,19 +131,3 @@ def check_local_readiness(
 def fatal_readiness_errors(errors: list[str]) -> list[str]:
     return [error for error in errors if error == "missing .env"]
 
-
-def is_windows_local_artifact(
-    artifacts: Path,
-    environ: Mapping[str, str],
-    platform: str,
-) -> bool:
-    if platform != "nt" or not is_local_bundle(environ):
-        return False
-    configured_root = environ.get("MBI_LOCAL_ROOT")
-    if not configured_root:
-        return False
-    try:
-        artifacts.resolve().relative_to(Path(configured_root).resolve() / "data")
-    except ValueError:
-        return False
-    return True

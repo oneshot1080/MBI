@@ -74,14 +74,8 @@ _CODEX_ENV_ALLOWLIST = (
     "all_proxy",
     "NO_PROXY",
     "no_proxy",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "SYSTEMROOT",
     "TEMP",
     "TMP",
-    "COMSPEC",
-    "PATHEXT",
 )
 _JOB_HISTORY_SUPPRESS_ENV = "MBI_JOB_HISTORY_SUPPRESS"
 _JOB_TRIGGER_ENV = "MBI_JOB_TRIGGER"

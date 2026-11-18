@@ -1,4 +1,4 @@
-"""In-process realtime session manager for local Windows runtime."""
+"""In-process realtime session manager for local and container runtime."""
 
 from __future__ import annotations
 
