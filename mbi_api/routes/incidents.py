@@ -15,9 +15,9 @@ from pathlib import Path
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from mbi.adapters.state.profile_paths import resolve_state_dir
 from mbi.configuration.discovery import load_profile
 from mbi.errors import ConfigError
-from ui._lib.config_bundle import resolve_state_dir
 from ui._lib.incident_feed import load_incident_cards, severity_rank
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -367,16 +367,24 @@ async def api_merge_incidents(request: Request) -> JSONResponse:
     if not db_path or not db_path.is_file():
         return JSONResponse({"error": "Database not found for profile"}, status_code=404)
 
+    from starlette.concurrency import run_in_threadpool
+
+    from mbi.adapters.state.checkpoint import FilesystemRunLock
+    from mbi.adapters.state.incident_management import get_profile_lock_path
     from mbi.adapters.state.incident_workflow import apply_operation
 
+    def _do_merge() -> dict[str, object]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            return apply_operation(
+                db_path,
+                "merge",
+                {"canonical_id": canonical_id, "merge_ids": merge_ids},
+                version=payload.get("version"),
+                reason=payload.get("reason"),
+            )
+
     try:
-        res = apply_operation(
-            db_path,
-            "merge",
-            {"canonical_id": canonical_id, "merge_ids": merge_ids},
-            version=payload.get("version"),
-            reason=payload.get("reason"),
-        )
+        res = await run_in_threadpool(_do_merge)
         return JSONResponse(res)
     except Exception as err:
         return JSONResponse({"error": str(err)}, status_code=409 if "changed" in str(err) else 400)
@@ -409,20 +417,28 @@ async def api_split_incident(request: Request) -> JSONResponse:
     if not db_path or not db_path.is_file():
         return JSONResponse({"error": "Database not found for profile"}, status_code=404)
 
+    from starlette.concurrency import run_in_threadpool
+
+    from mbi.adapters.state.checkpoint import FilesystemRunLock
+    from mbi.adapters.state.incident_management import get_profile_lock_path
     from mbi.adapters.state.incident_workflow import apply_operation
 
+    def _do_split() -> dict[str, object]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            return apply_operation(
+                db_path,
+                "split",
+                {
+                    "incident_id": incident_id,
+                    "observation_ids": observation_ids,
+                    "new_incident_id": new_incident_id,
+                },
+                version=payload.get("version"),
+                reason=payload.get("reason"),
+            )
+
     try:
-        res = apply_operation(
-            db_path,
-            "split",
-            {
-                "incident_id": incident_id,
-                "observation_ids": observation_ids,
-                "new_incident_id": new_incident_id,
-            },
-            version=payload.get("version"),
-            reason=payload.get("reason"),
-        )
+        res = await run_in_threadpool(_do_split)
         return JSONResponse(res)
     except Exception as err:
         return JSONResponse({"error": str(err)}, status_code=409 if "changed" in str(err) else 400)

@@ -22,7 +22,7 @@ from mbi.application.publishing.models import EveningDigestReport, MorningDigest
 from mbi.composition.application import build_profile_application
 from mbi.configuration.loader import load_profile_config
 from mbi.errors import AnalysisError, CheckpointNotInitialized, ConfigError, ValidationError
-from ui._lib.redaction import redact_text
+from mbi.redaction import redact_text
 
 logger = logging.getLogger("mbi.session_realtime")
 
@@ -384,8 +384,9 @@ class SessionRealtimeManager:
 
     def _resolve_telegram_config(self, profile_id: str) -> TelegramNotifierConfig | None:
         """Resolve Telegram bot credentials for the profile from env or configuration."""
-        bot_token = self._environ.get(f"{profile_id.upper()}_BOT_TOKEN") or self._environ.get("MTI_BOT_TOKEN")
-        chat_id = self._environ.get(f"{profile_id.upper()}_DESTINATION_CHAT") or self._environ.get("MTI_DESTINATION_CHAT")
+        env_prefix = profile_id.upper().replace("-", "_")
+        bot_token = self._environ.get(f"{env_prefix}_BOT_TOKEN")
+        chat_id = self._environ.get(f"{env_prefix}_DESTINATION_CHAT")
         if bot_token and chat_id:
             return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
         try:

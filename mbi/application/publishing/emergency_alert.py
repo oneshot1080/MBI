@@ -16,45 +16,39 @@ from .ports import TelegramNotifierProtocol
 
 logger = logging.getLogger(__name__)
 
-def _load_vietnam_targets() -> tuple[str, ...]:
-    targets = [
-        "vietnam",
-        "việt nam",
-        "vietnamese",
-        ".gov.vn",
-        "chính phủ",
-        "nhà nước",
-        "cơ quan nhà nước",
-        "bộ công an",
-        "bộ quốc phòng",
-        "bộ thông tin",
-        "bộ tài chính",
-        "ngân hàng nhà nước",
-        "vncert",
-        "evn",
-        "tập đoàn điện lực",
-        "petrovietnam",
-        "viettel",
-        "vnpt",
-        "mobifone",
-        "vietcombank",
-        "bidv",
-        "vietinbank",
-        "agribank",
-    ]
-    try:
-        import tomllib
-        from pathlib import Path
-        rules_path = Path("config/profiles/mti/rules.toml")
-        if rules_path.is_file():
-            with open(rules_path, "rb") as f:
-                data = tomllib.load(f)
-                catalog = data.get("rules", {}).get("catalogs", {}).get("vietnam_critical_targets", [])
-                if catalog:
-                    return tuple(str(k).strip().lower() for k in catalog if str(k).strip())
-    except Exception:
-        pass
-    return tuple(targets)
+_DEFAULT_VIETNAM_TARGETS: tuple[str, ...] = (
+    "vietnam",
+    "việt nam",
+    "vietnamese",
+    ".gov.vn",
+    "chính phủ",
+    "nhà nước",
+    "cơ quan nhà nước",
+    "bộ công an",
+    "bộ quốc phòng",
+    "bộ thông tin",
+    "bộ tài chính",
+    "ngân hàng nhà nước",
+    "vncert",
+    "evn",
+    "tập đoàn điện lực",
+    "petrovietnam",
+    "viettel",
+    "vnpt",
+    "mobifone",
+    "vietcombank",
+    "bidv",
+    "vietinbank",
+    "agribank",
+)
+
+
+def _load_vietnam_targets(extra_targets: tuple[str, ...] | list[str] | None = None) -> tuple[str, ...]:
+    if extra_targets:
+        cleaned = tuple(str(k).strip().lower() for k in extra_targets if str(k).strip())
+        if cleaned:
+            return cleaned
+    return _DEFAULT_VIETNAM_TARGETS
 
 
 _VIETNAM_TARGET_KEYWORDS: tuple[str, ...] = _load_vietnam_targets()
@@ -62,6 +56,9 @@ _VIETNAM_TARGET_KEYWORDS: tuple[str, ...] = _load_vietnam_targets()
 
 class PublishEmergencyAlertUseCase:
     """Evaluates and immediately publishes Critical & Vietnam-targeting Flash Alerts."""
+
+    def __init__(self, target_keywords: tuple[str, ...] | list[str] | None = None) -> None:
+        self._target_keywords = _load_vietnam_targets(target_keywords)
 
     def evaluate(
         self,
@@ -93,7 +90,7 @@ class PublishEmergencyAlertUseCase:
         all_text = f"{title.lower()} {ident_text} {' '.join(fact_texts)}"
 
         # Check Condition 1: Targeting Vietnam State / Infrastructure
-        is_vietnam_target = any(kw in all_text for kw in _VIETNAM_TARGET_KEYWORDS)
+        is_vietnam_target = any(kw in all_text for kw in self._target_keywords)
 
         # Check Condition 2: Critical Severity
         is_critical = p_lower == "critical" or is_in_the_wild or has_critical_cvss

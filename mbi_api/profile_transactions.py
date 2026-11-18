@@ -22,9 +22,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from mbi.adapters.state.audit import AuditEvent, append_audit_event
 from mbi.configuration.loader import load_profile_config
 from mbi.local_runtime import is_local_bundle
-from ui._lib.audit import AuditEvent, append_audit_event
 
 _PROFILE_ID_REGEX = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _PROFILE_UNIT_SUFFIXES = (

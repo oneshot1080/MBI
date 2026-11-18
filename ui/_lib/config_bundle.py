@@ -10,22 +10,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-BUNDLE_FILES: tuple[str, ...] = (
-    "service.toml",
-    "runtime.toml",
-    "components.toml",
-    "pipeline.toml",
-    "providers.toml",
-    "resilience.toml",
-    "retention.toml",
-    "incidents.toml",
-    "profiles/mti/runtime.toml",
-    "profiles/mti/providers.toml",
-    "profiles/mti/rules.toml",
-    "profiles/sni/runtime.toml",
-    "profiles/sni/providers.toml",
-    "profiles/sni/rules.toml",
-)
+def _discover_bundle_files() -> tuple[str, ...]:
+    base = [
+        "service.toml",
+        "runtime.toml",
+        "components.toml",
+        "pipeline.toml",
+        "providers.toml",
+        "resilience.toml",
+        "retention.toml",
+        "incidents.toml",
+    ]
+    profiles_dir = Path(__file__).resolve().parents[2] / "config" / "profiles"
+    profile_ids = (
+        sorted(p.name for p in profiles_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
+        if profiles_dir.is_dir()
+        else ["mti", "sni", "x-mti-news"]
+    )
+    for pid in profile_ids:
+        for member in ("runtime.toml", "providers.toml", "rules.toml"):
+            base.append(f"profiles/{pid}/{member}")
+    return tuple(base)
+
+
+BUNDLE_FILES: tuple[str, ...] = _discover_bundle_files()
 
 BUNDLE_DOCS: dict[str, dict[str, Any]] = {
     "vulnerability_report.md": {
@@ -865,130 +873,11 @@ def is_safe_config_text(content: str, environ: Mapping[str, str]) -> bool:
     )
 
 
-def resolve_state_dir(configured: str, environ: Mapping[str, str]) -> Path:
-    """Resolve the effective state directory without touching secrets."""
-    if configured.strip():
-        return Path(configured.strip())
-    raw = environ.get("MBI_STATE_DIR") or environ.get(_STATE_DIR_ENV, str(_DEFAULT_STATE_ROOT))
-    return Path(raw) if raw.strip() else _DEFAULT_STATE_ROOT
-
-
-def resolve_profile_database(
-    profile_id: str,
-    environ: Mapping[str, str] | None = None,
-    state_dir: Path | None = None,
-) -> Path | None:
-    """Resolve SQLite database path for a given profile."""
-    import os
-
-    env = os.environ if environ is None else environ
-
-    raw_sdir = env.get("MBI_STATE_DIR") or env.get(_STATE_DIR_ENV)
-    sdir_override = state_dir or (Path(raw_sdir.strip()) if raw_sdir and raw_sdir.strip() else None)
-    if sdir_override is not None:
-        local_candidates = [
-            sdir_override / profile_id / "state.sqlite",
-            sdir_override / profile_id / f"{profile_id}-state.sqlite",
-            sdir_override / f"{profile_id}-state.sqlite",
-            sdir_override / profile_id / "mti-state.sqlite",
-            sdir_override / "mti-state.sqlite" if profile_id == "mti" else None,
-        ]
-        found_local = next((p for p in local_candidates if p is not None and p.is_file()), None)
-        if found_local is not None:
-            return found_local
-        return None
-
-    # 1. Inspect profile runtime.toml
-    configured_root = env.get("MBI_CONFIG_ROOT", "").strip()
-    candidate_dirs = [Path(configured_root)] if configured_root else []
-    candidate_dirs.extend((Path("config/profiles"), Path(__file__).resolve().parents[2] / "config" / "profiles"))
-    for cdir in candidate_dirs:
-        rt_file = cdir / profile_id / "runtime.toml"
-        if rt_file.is_file():
-            try:
-                data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-                db_val = data.get("runtime", {}).get("database")
-                if db_val:
-                    candidate_p = Path(db_val) if Path(db_val).is_absolute() else (Path.cwd() / db_val).resolve()
-                    if candidate_p.is_file():
-                        return candidate_p
-            except Exception:
-                pass
-
-    # 2. Check candidate paths on disk
-    sdir = state_dir or resolve_state_dir("", env)
-    candidates = [
-        sdir / profile_id / "state.sqlite",
-        sdir / profile_id / f"{profile_id}-state.sqlite",
-        sdir / f"{profile_id}-state.sqlite",
-        sdir / profile_id / "mti-state.sqlite",
-        sdir / "mti-state.sqlite" if profile_id == "mti" else None,
-        Path(f"/var/lib/{profile_id}/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/mbi/{profile_id}/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/mbi/{profile_id}-state.sqlite"),
-        Path(f"/var/lib/mti-digest/{profile_id}/mti-state.sqlite"),
-    ]
-    for c in candidates:
-        if c and c.is_file():
-            return c
-    return None
-
-
-def resolve_profile_reports_dir(
-    profile_id: str,
-    environ: Mapping[str, str] | None = None,
-    state_dir: Path | None = None,
-) -> Path:
-    """Resolve reports directory for a given profile."""
-    import os
-
-    env = os.environ if environ is None else environ
-
-    # Check explicit state_dir or MBI_STATE_DIR first if provided
-    sdir_override = state_dir or (Path(env["MBI_STATE_DIR"]) if env.get("MBI_STATE_DIR") else None)
-    if sdir_override is not None:
-        local_candidates = [
-            sdir_override / profile_id / "state.sqlite",
-            sdir_override / profile_id / f"{profile_id}-state.sqlite",
-            sdir_override / f"{profile_id}-state.sqlite",
-            sdir_override / profile_id / "mti-state.sqlite",
-            sdir_override / "mti-state.sqlite" if profile_id == "mti" else None,
-        ]
-        found_local = next((p for p in local_candidates if p is not None and p.is_file()), None)
-        if found_local is not None:
-            return found_local
-
-    # 1. Inspect profile runtime.toml
-    configured_root = env.get("MBI_CONFIG_ROOT", "").strip()
-    candidate_dirs = [Path(configured_root)] if configured_root else []
-    candidate_dirs.extend((Path("config/profiles"), Path(__file__).resolve().parents[2] / "config" / "profiles"))
-    for cdir in candidate_dirs:
-        rt_file = cdir / profile_id / "runtime.toml"
-        if rt_file.is_file():
-            try:
-                data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-                rep_val = data.get("runtime", {}).get("report_directory")
-                if rep_val and Path(rep_val).is_dir():
-                    return Path(rep_val)
-            except Exception:
-                pass
-
-    # 2. Check candidate paths on disk
-    sdir = state_dir or resolve_state_dir("", env)
-    candidates = [
-        Path(f"/var/lib/{profile_id}/reports"),
-        Path(f"/var/lib/mbi/{profile_id}/reports"),
-        sdir / profile_id / "reports",
-        sdir / f"reports_{profile_id}",
-        sdir / "reports" if profile_id == "mti" else None,
-        Path(f"/var/lib/mti-digest/{profile_id}/reports"),
-        Path("/var/lib/mti-digest/reports") if profile_id == "mti" else None,
-    ]
-    for c in candidates:
-        if c and c.is_dir():
-            return c
-    return sdir / profile_id / "reports" if profile_id != "mti" else sdir / "reports"
+from mbi.adapters.state.profile_paths import (
+    resolve_profile_database,
+    resolve_profile_reports_dir,
+    resolve_state_dir,
+)
 
 
 def summarize_config(config_path: Path, environ: Mapping[str, str]) -> dict[str, str]:

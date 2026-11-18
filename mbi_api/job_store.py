@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-_DEFAULT_STATE_DIR = Path(os.environ.get("MBI_ADMIN_STATE_DIR") or (Path(__file__).resolve().parents[1] / "data" / "admin" if os.name == "nt" else "/var/lib/mbi/admin"))
+_DEFAULT_STATE_DIR = Path(
+    os.environ.get("MBI_ADMIN_STATE_DIR")
+    or (Path(__file__).resolve().parents[1] / "data" / "admin")
+)
 
 
 def _resolve_db_path(state_dir: Path | None = None) -> Path:

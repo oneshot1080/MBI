@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-import tomllib
-from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 # Regular expressions and fact classification sets
@@ -112,25 +111,26 @@ _VERB_MARKERS = (
 )
 
 
-def load_catalog_vendors() -> set[str]:
-    vendors = {
-        "php", "windows", "linux", "apple", "oracle", "microsoft", "cisco",
-        "wordpress", "apache", "google", "adobe", "atlassian", "gitlab",
-        "vmware", "ivanti", "sonicwall", "fortinet", "palo alto", "palo alto networks",
-        "canonical", "drupal", "qualcomm", "node.js", "nodejs", "arista", "axis",
-        "beyondtrust", "ahsay", "prestashop", "keycloak", "magento", "redis",
-    }
-    try:
-        rules_path = Path("config/profiles/mti/rules.toml")
-        if rules_path.is_file():
-            with open(rules_path, "rb") as f:
-                data = tomllib.load(f)
-                catalog_vendors = data.get("rules", {}).get("catalogs", {}).get("technology_vendors", [])
-                for v in catalog_vendors:
-                    if isinstance(v, str):
-                        vendors.add(v.strip().lower())
-    except Exception:
-        pass
+_DEFAULT_TECH_VENDORS: frozenset[str] = frozenset({
+    "php", "windows", "linux", "apple", "oracle", "microsoft", "cisco",
+    "wordpress", "apache", "google", "adobe", "atlassian", "gitlab",
+    "vmware", "ivanti", "sonicwall", "fortinet", "palo alto", "palo alto networks",
+    "canonical", "drupal", "qualcomm", "node.js", "nodejs", "arista", "axis",
+    "beyondtrust", "ahsay", "prestashop", "keycloak", "magento", "redis",
+    "amazon web services", "aws", "ibm", "red hat", "broadcom", "sap",
+    "salesforce", "servicenow", "cloudflare", "check point", "citrix", "f5",
+    "github", "hashicorp", "elastic", "mongodb", "confluent", "okta",
+    "ping identity", "cyberark", "thales", "utimaco", "nvidia", "intel",
+    "amd", "docker", "linux foundation",
+})
+
+
+def load_catalog_vendors(extra_vendors: Iterable[str] | None = None) -> set[str]:
+    vendors = set(_DEFAULT_TECH_VENDORS)
+    if extra_vendors:
+        for v in extra_vendors:
+            if isinstance(v, str) and v.strip():
+                vendors.add(v.strip().lower())
     return vendors
 
 

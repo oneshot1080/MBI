@@ -36,8 +36,14 @@ from mbi.adapters.analysis.semantic_matcher import (  # noqa: E402
     cosine_similarity,
 )
 from mbi.adapters.state.incident_management import (  # noqa: E402
+    _cluster_by_cve,
+    _cluster_by_ttl_and_campaigns,
+    _load_incidents_meta,
     auto_merge_eligible_uncertain,
+    compute_eligible_merge_plans,
+    create_safety_backup,
     get_incident_detail,
+    get_profile_db_path,
     merge_incidents,
     promote_observation,
     prune_non_security_uncertain_noise,
@@ -45,47 +51,6 @@ from mbi.adapters.state.incident_management import (  # noqa: E402
 )
 
 _CVE_PATTERN = re.compile(r"CVE-\d{4}-\d+", re.IGNORECASE)
-
-
-def get_profile_db_path(profile: str = "mti") -> Path:
-    """Resolve database path from profile runtime.toml or fallback default."""
-    rt_file = PROJECT_ROOT / f"config/profiles/{profile}/runtime.toml"
-    if rt_file.is_file():
-        try:
-            data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-            db_val = data.get("runtime", {}).get("database")
-            if db_val:
-                candidate = Path(db_val)
-                if candidate.is_absolute():
-                    return candidate
-                return PROJECT_ROOT / candidate
-        except Exception:
-            pass
-    std = PROJECT_ROOT / f"data/{profile}/state.sqlite"
-    if std.is_file():
-        return std
-    legacy = PROJECT_ROOT / f"data/{profile}/{profile}-state.sqlite"
-    if legacy.is_file():
-        return legacy
-    return std
-
-
-def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
-    """Create a timestamped safety backup before destructive operations."""
-    backup_dir = db_path.parent / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
-
-    # Use SQLite online backup API for active WAL consistency
-    src_conn = sqlite3.connect(db_path)
-    dst_conn = sqlite3.connect(backup_path)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
-    return backup_path
 
 
 def output_result(data: dict[str, Any], as_json: bool = False, title: str | None = None) -> None:
@@ -333,147 +298,6 @@ def _update_incident_semantic_vector(
         conn.commit()
     finally:
         conn.close()
-
-
-def _load_incidents_meta(
-    conn: sqlite3.Connection, hours: int = 0
-) -> dict[str, dict[str, Any]]:
-    c = conn.cursor()
-    query = """
-        SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
-               COUNT(o.message_id) as obs_count
-        FROM incidents i
-        LEFT JOIN observations o ON i.incident_id = o.incident_id
-    """
-    params: list[Any] = []
-    if hours > 0:
-        cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
-        query += " WHERE i.last_seen_at >= ?"
-        params.append(cutoff)
-    query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
-
-    rows = c.execute(query, params).fetchall()
-    incidents_meta: dict[str, dict[str, Any]] = {}
-    for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
-        idents = json.loads(id_json) if id_json else []
-        facts = json.loads(facts_json) if facts_json else []
-        full_text = " ".join(
-            [str(x) for x in idents]
-            + [str(f.get("value", "")) for f in facts if isinstance(f, dict)]
-        )
-        cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
-        incidents_meta[inc_id] = {
-            "incident_id": inc_id,
-            "first_seen": first_seen,
-            "last_seen": last_seen,
-            "identities": idents,
-            "cves": cves,
-            "obs_count": obs_count,
-            "text": full_text,
-        }
-    return incidents_meta
-
-
-def _cluster_by_cve(
-    incidents_meta: dict[str, dict[str, Any]],
-    union_fn: Callable[[str, str], None],
-) -> None:
-    cve_to_ids: dict[str, set[str]] = defaultdict(set)
-    for inc_id, meta in incidents_meta.items():
-        if 0 < len(meta["cves"]) <= 4:
-            for cve in meta["cves"]:
-                cve_to_ids[cve].add(inc_id)
-
-    for cve, ids in cve_to_ids.items():
-        if len(ids) > 1:
-            id_list = sorted(ids)
-            for idx in range(1, len(id_list)):
-                union_fn(id_list[0], id_list[idx])
-
-
-def _cluster_by_ttl_and_campaigns(
-    conn: sqlite3.Connection,
-    incidents_meta: dict[str, dict[str, Any]],
-    union_fn: Callable[[str, str], None],
-) -> None:
-    c = conn.cursor()
-    ttl_rows = c.execute("""
-        SELECT message_id, incident_id, audit_json
-        FROM observations
-        WHERE audit_json LIKE '%ttl_expired%' AND incident_id IS NOT NULL
-    """).fetchall()
-
-    for mid, inc_id, audit_raw in ttl_rows:
-        if inc_id not in incidents_meta:
-            continue
-        audit = json.loads(audit_raw) if audit_raw else {}
-        cands = [cand for cand in audit.get("candidate_ids", []) if cand in incidents_meta]
-        if len(cands) == 1:
-            cand_id = cands[0]
-            if len(incidents_meta[inc_id]["cves"]) <= 4 and len(incidents_meta[cand_id]["cves"]) <= 4:
-                union_fn(inc_id, cand_id)
-
-    teams_adcs = [
-        inc_id for inc_id, meta in incidents_meta.items()
-        if any("teams" in str(x).lower() for x in meta["identities"])
-        and any("ad cs" in str(x).lower() or "certificate services" in str(x).lower() for x in meta["identities"])
-    ]
-    if len(teams_adcs) > 1:
-        for idx in range(1, len(teams_adcs)):
-            union_fn(teams_adcs[0], teams_adcs[idx])
-
-
-def compute_eligible_merge_plans(
-    db_path: Path,
-    hours: int = 0,
-    threshold: float = 0.72,
-) -> list[dict[str, Any]]:
-    conn = sqlite3.connect(db_path)
-    try:
-        incidents_meta = _load_incidents_meta(conn, hours=hours)
-        parent = {inc_id: inc_id for inc_id in incidents_meta}
-
-        def find(i: str) -> str:
-            if parent[i] == i:
-                return i
-            parent[i] = find(parent[i])
-            return parent[i]
-
-        def union(i: str, j: str) -> None:
-            root_i = find(i)
-            root_j = find(j)
-            if root_i != root_j:
-                parent[root_i] = root_j
-
-        _cluster_by_cve(incidents_meta, union)
-        _cluster_by_ttl_and_campaigns(conn, incidents_meta, union)
-    finally:
-        conn.close()
-
-    groups: dict[str, list[str]] = defaultdict(list)
-    for inc_id in incidents_meta:
-        root = find(inc_id)
-        groups[root].append(inc_id)
-
-    merge_plans: list[dict[str, Any]] = []
-    for root, members in groups.items():
-        if len(members) > 1:
-            canonical = max(
-                members,
-                key=lambda m: (incidents_meta[m]["obs_count"], -len(incidents_meta[m]["first_seen"])),
-            )
-            merges = [m for m in members if m != canonical]
-            merge_plans.append({
-                "canonical": canonical,
-                "merges": merges,
-                "cves": sorted(set(cve for m in members for cve in incidents_meta[m]["cves"])),
-                "identities": list(
-                    dict.fromkeys(ident for m in members for ident in incidents_meta[m]["identities"])
-                ),
-                "member_count": len(members),
-            })
-
-    return merge_plans
 
 
 def _execute_batch_merge(
@@ -1052,10 +876,11 @@ def _get_telegram_notifier(profile: str = "mti") -> Any:
                 k, v = line.split("=", 1)
                 env_vars.setdefault(k.strip(), v.strip())
 
-    bot_token = env_vars.get(f"{profile.upper()}_BOT_TOKEN") or env_vars.get("MTI_BOT_TOKEN")
-    chat_id = env_vars.get(f"{profile.upper()}_DESTINATION_CHAT") or env_vars.get("MTI_DESTINATION_CHAT")
+    env_prefix = profile.upper().replace("-", "_")
+    bot_token = env_vars.get(f"{env_prefix}_BOT_TOKEN")
+    chat_id = env_vars.get(f"{env_prefix}_DESTINATION_CHAT")
     if not (bot_token and chat_id):
-        raise ValueError(f"Missing {profile.upper()}_BOT_TOKEN or {profile.upper()}_DESTINATION_CHAT in environment")
+        raise ValueError(f"Missing {env_prefix}_BOT_TOKEN or {env_prefix}_DESTINATION_CHAT in environment")
 
     return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
 

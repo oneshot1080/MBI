@@ -123,6 +123,11 @@ data/**/locks/*
 !data/**/locks/.gitkeep
 data/**/work/*
 !data/**/work/.gitkeep
+data/**/reports/*
+!data/**/reports/.gitkeep
+data/**/recent-analysis*.md
+data/admin/report-images/
+data/admin/report-images/**
 data/**/.console.lock
 data/**/*.lock
 data/admin/auth.sqlite

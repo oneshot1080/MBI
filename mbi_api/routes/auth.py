@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -26,7 +27,17 @@ from mbi_api.auth.store import (
 
 _LOGIN_MAX_FAILURES = 5
 _LOGIN_LOCKOUT_SECONDS = 300.0
+_LOGIN_MAX_TRACKED_CLIENTS = 2048
 _login_failures: dict[str, tuple[int, float]] = {}
+
+
+def _prune_expired_login_failures(now: float) -> None:
+    expired = [cid for cid, (_, until) in _login_failures.items() if now >= until]
+    for cid in expired:
+        _login_failures.pop(cid, None)
+    while len(_login_failures) >= _LOGIN_MAX_TRACKED_CLIENTS:
+        oldest_key = next(iter(_login_failures))
+        _login_failures.pop(oldest_key, None)
 
 
 def _login_blocked(client_id: str, now: float) -> bool:
@@ -43,6 +54,7 @@ def _login_blocked(client_id: str, now: float) -> bool:
 
 
 def _record_login_failure(client_id: str, now: float) -> None:
+    _prune_expired_login_failures(now)
     failures, _ = _login_failures.get(client_id, (0, 0.0))
     _login_failures[client_id] = (failures + 1, now + _LOGIN_LOCKOUT_SECONDS)
 
@@ -69,14 +81,14 @@ async def auth_login(request: Request) -> Response:
             status_code=429,
         )
 
-    user = authenticate_user(username, password)
+    user = await run_in_threadpool(authenticate_user, username, password)
     if not user:
         _record_login_failure(client_id, now)
         return JSONResponse({"error": "Tên đăng nhập hoặc mật khẩu không chính xác"}, status_code=401)
 
     _login_failures.pop(client_id, None)
 
-    session_token = create_session(user["id"])
+    session_token = await run_in_threadpool(create_session, user["id"])
     response = JSONResponse(
         {
             "status": "success",

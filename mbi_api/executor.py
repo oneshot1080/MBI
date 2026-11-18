@@ -7,9 +7,9 @@ import subprocess as subprocess
 from io import StringIO
 from pathlib import Path
 
+from mbi.adapters.state.audit import AuditEvent, append_audit_event
 from mbi.cli import CliDependencies
 from mbi.cli import main as cli_main
-from ui._lib.audit import AuditEvent, append_audit_event
 from ui._lib.operations import (
     OperationExecutor,
     OperationSpec,

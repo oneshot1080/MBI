@@ -63,7 +63,7 @@ _DEFAULT_POLICIES = [
     ("operator", "/api/operations/*", "(GET)|(POST)"),
     ("operator", "/api/rules/*", "(GET)|(POST)|(PUT)|(DELETE)"),
     ("operator", "/api/docs/*", "GET"),
-    ("operator", "/api/config/*", "(GET)|(PUT)"),
+    ("operator", "/api/config/*", "GET"),
 ]
 
 

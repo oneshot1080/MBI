@@ -17,12 +17,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from mbi.adapters.analysis.semantic_matcher import TFIDFVectorEncoder, cosine_similarity
+from mbi.adapters.state.checkpoint import FilesystemRunLock
 from mbi.adapters.state.incident_management import (
+    compute_eligible_merge_plans,
+    create_safety_backup,
     get_incident_detail,
+    get_profile_db_path,
+    get_profile_lock_path,
     merge_incidents,
     promote_observation,
     scan_uncertain_observations,
@@ -30,168 +36,6 @@ from mbi.adapters.state.incident_management import (
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CVE_PATTERN = re.compile(r"CVE-\d{4}-\d+", re.IGNORECASE)
-
-
-def get_profile_db_path(profile: str = "mti") -> Path:
-    """Resolve database path from profile runtime.toml or fallback default."""
-    rt_file = _PROJECT_ROOT / f"config/profiles/{profile}/runtime.toml"
-    if rt_file.is_file():
-        try:
-            data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-            db_val = data.get("runtime", {}).get("database")
-            if db_val:
-                candidate = Path(db_val)
-                if candidate.is_absolute():
-                    return candidate
-                return _PROJECT_ROOT / candidate
-        except Exception:
-            pass
-    std = _PROJECT_ROOT / f"data/{profile}/state.sqlite"
-    if std.is_file():
-        return std
-    legacy = _PROJECT_ROOT / f"data/{profile}/{profile}-state.sqlite"
-    if legacy.is_file():
-        return legacy
-    return std
-
-
-def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
-    """Create a timestamped safety backup using SQLite online backup API."""
-    backup_dir = db_path.parent / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
-
-    src_conn = sqlite3.connect(db_path)
-    dst_conn = sqlite3.connect(backup_path)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
-    return backup_path
-
-
-def compute_eligible_merge_plans(  # noqa: C901
-    db_path: Path,
-    hours: int = 0,
-    threshold: float = 0.72,
-) -> list[dict[str, Any]]:
-    """Compute eligible merge clusters using CVE overlap and graph union-find."""
-    conn = sqlite3.connect(db_path)
-    c = conn.cursor()
-
-    query = """
-        SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
-               COUNT(o.message_id) as obs_count
-        FROM incidents i
-        LEFT JOIN observations o ON i.incident_id = o.incident_id
-    """
-    params: list[Any] = []
-    if hours > 0:
-        cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
-        query += " WHERE i.last_seen_at >= ?"
-        params.append(cutoff)
-    query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
-
-    rows = c.execute(query, params).fetchall()
-
-    incidents_meta: dict[str, dict[str, Any]] = {}
-    for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
-        idents = json.loads(id_json) if id_json else []
-        facts = json.loads(facts_json) if facts_json else []
-        full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
-        cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
-
-        incidents_meta[inc_id] = {
-            "incident_id": inc_id,
-            "first_seen": first_seen,
-            "last_seen": last_seen,
-            "identities": idents,
-            "cves": cves,
-            "obs_count": obs_count,
-            "text": full_text,
-        }
-
-    parent = {inc_id: inc_id for inc_id in incidents_meta}
-
-    def find(i: str) -> str:
-        if parent[i] == i:
-            return i
-        parent[i] = find(parent[i])
-        return parent[i]
-
-    def union(i: str, j: str) -> None:
-        root_i = find(i)
-        root_j = find(j)
-        if root_i != root_j:
-            parent[root_i] = root_j
-
-    # 1. Cluster by exact CVE overlap (Anti-Roundup Guard: max 4 CVEs)
-    cve_to_ids: dict[str, set[str]] = defaultdict(set)
-    for inc_id, meta in incidents_meta.items():
-        if 0 < len(meta["cves"]) <= 4:
-            for cve in meta["cves"]:
-                cve_to_ids[cve].add(inc_id)
-
-    for cve, ids in cve_to_ids.items():
-        if len(ids) > 1:
-            id_list = sorted(ids)
-            for idx in range(1, len(id_list)):
-                union(id_list[0], id_list[idx])
-
-    # 2. Cluster by ttl_expired observations
-    try:
-        ttl_rows = c.execute("""
-            SELECT message_id, incident_id, audit_json
-            FROM observations
-            WHERE audit_json LIKE '%ttl_expired%' AND incident_id IS NOT NULL
-        """).fetchall()
-
-        for mid, inc_id, audit_raw in ttl_rows:
-            if inc_id not in incidents_meta:
-                continue
-            audit = json.loads(audit_raw) if audit_raw else {}
-            cands = [cand for cand in audit.get("candidate_ids", []) if cand in incidents_meta]
-            if len(cands) == 1:
-                cand_id = cands[0]
-                if len(incidents_meta[inc_id]["cves"]) <= 4 and len(incidents_meta[cand_id]["cves"]) <= 4:
-                    union(inc_id, cand_id)
-    except sqlite3.OperationalError:
-        pass
-
-    # 3. Cluster specific campaign overlaps (e.g. Teams & AD CS)
-    teams_adcs = [
-        inc_id for inc_id, meta in incidents_meta.items()
-        if any("teams" in str(x).lower() for x in meta["identities"])
-        and any("ad cs" in str(x).lower() or "certificate services" in str(x).lower() for x in meta["identities"])
-    ]
-    if len(teams_adcs) > 1:
-        for idx in range(1, len(teams_adcs)):
-            union(teams_adcs[0], teams_adcs[idx])
-
-    conn.close()
-
-    # Group all connected components
-    groups: dict[str, list[str]] = defaultdict(list)
-    for inc_id in incidents_meta:
-        root = find(inc_id)
-        groups[root].append(inc_id)
-
-    merge_plans: list[dict[str, Any]] = []
-    for root, members in groups.items():
-        if len(members) > 1:
-            canonical = max(members, key=lambda m: (incidents_meta[m]["obs_count"], -len(incidents_meta[m]["first_seen"])))
-            merges = [m for m in members if m != canonical]
-            merge_plans.append({
-                "canonical": canonical,
-                "merges": merges,
-                "cves": sorted(set(cve for m in members for cve in incidents_meta[m]["cves"])),
-                "identities": list(dict.fromkeys(ident for m in members for ident in incidents_meta[m]["identities"])),
-                "member_count": len(members),
-            })
-
-    return merge_plans
 
 
 def _refresh_semantic_vector(db_path: Path, canonical_id: str) -> None:
@@ -239,10 +83,11 @@ def _get_telegram_notifier(profile: str = "mti"):
                 k, v = line.split("=", 1)
                 env_vars.setdefault(k.strip(), v.strip())
 
-    bot_token = env_vars.get(f"{profile.upper()}_BOT_TOKEN") or env_vars.get("MTI_BOT_TOKEN")
-    chat_id = env_vars.get(f"{profile.upper()}_DESTINATION_CHAT") or env_vars.get("MTI_DESTINATION_CHAT")
+    env_prefix = profile.upper().replace("-", "_")
+    bot_token = env_vars.get(f"{env_prefix}_BOT_TOKEN")
+    chat_id = env_vars.get(f"{env_prefix}_DESTINATION_CHAT")
     if not (bot_token and chat_id):
-        raise ValueError(f"Missing {profile.upper()}_BOT_TOKEN or {profile.upper()}_DESTINATION_CHAT in environment")
+        raise ValueError(f"Missing {env_prefix}_BOT_TOKEN or {env_prefix}_DESTINATION_CHAT in environment")
 
     return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
 
@@ -546,35 +391,45 @@ async def merge_ops_incidents(request: Request) -> JSONResponse:
         })
 
     # EXECUTE MERGE
-    backup_path = create_safety_backup(db_path, tag="merge")
-    try:
-        res = merge_incidents(db_path, canonical_id=canonical_id, merge_ids=merge_ids)
-        _refresh_semantic_vector(db_path, canonical_id)
+    def _do_merge() -> dict[str, Any]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            backup_path = create_safety_backup(db_path, tag="merge")
+            try:
+                res = merge_incidents(db_path, canonical_id=canonical_id, merge_ids=merge_ids)
+                _refresh_semantic_vector(db_path, canonical_id)
 
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
-        fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
-        integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
-        total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
-        conn.close()
+                conn = sqlite3.connect(db_path)
+                c = conn.cursor()
+                fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
+                integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
+                total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+                conn.close()
 
-        return JSONResponse({
-            "status": "success",
-            "action": "merge_executed",
-            "profile": profile_id,
-            "canonical_id": canonical_id,
-            "merged_ids": merge_ids,
-            "backup_created": str(backup_path),
-            "foreign_key_errors": len(fk_check),
-            "integrity_check": integrity,
-            "total_incidents_remaining": total_inc,
-            "details": res,
-        })
-    except Exception as err:
-        return JSONResponse(
-            {"status": "error", "action": "merge_failed", "error": str(err), "backup": str(backup_path)},
-            status_code=500,
-        )
+                return {
+                    "_code": 200,
+                    "status": "success",
+                    "action": "merge_executed",
+                    "profile": profile_id,
+                    "canonical_id": canonical_id,
+                    "merged_ids": merge_ids,
+                    "backup_created": str(backup_path),
+                    "foreign_key_errors": len(fk_check),
+                    "integrity_check": integrity,
+                    "total_incidents_remaining": total_inc,
+                    "details": res,
+                }
+            except Exception as err:
+                return {
+                    "_code": 500,
+                    "status": "error",
+                    "action": "merge_failed",
+                    "error": str(err),
+                    "backup": str(backup_path),
+                }
+
+    payload = await run_in_threadpool(_do_merge)
+    status_code = payload.pop("_code", 200)
+    return JSONResponse(payload, status_code=status_code)
 
 
 async def batch_merge_ops_duplicates(request: Request) -> JSONResponse:
@@ -593,7 +448,7 @@ async def batch_merge_ops_duplicates(request: Request) -> JSONResponse:
     threshold = float(body.get("threshold", 0.72))
     execute = bool(body.get("execute", False))
 
-    plans = compute_eligible_merge_plans(db_path, hours=hours, threshold=threshold)
+    plans = await run_in_threadpool(compute_eligible_merge_plans, db_path, hours, threshold)
     total_merges = sum(len(p["merges"]) for p in plans)
 
     if not execute:
@@ -605,46 +460,50 @@ async def batch_merge_ops_duplicates(request: Request) -> JSONResponse:
             "plans": plans,
         })
 
-    backup_path = create_safety_backup(db_path, tag="batch_merge")
-    executed_merges: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
+    def _do_batch_merge() -> dict[str, Any]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            backup_path = create_safety_backup(db_path, tag="batch_merge")
+            executed_merges: list[dict[str, Any]] = []
+            errors: list[dict[str, Any]] = []
 
-    for p in plans:
-        c_id = p["canonical"]
-        m_ids = p["merges"]
-        try:
-            res = merge_incidents(db_path, canonical_id=c_id, merge_ids=m_ids)
-            executed_merges.append({
-                "canonical": c_id,
-                "merged_ids": m_ids,
-                "cves": p["cves"],
-                "details": res,
-            })
-            _refresh_semantic_vector(db_path, c_id)
-        except Exception as exc:
-            errors.append({"canonical": c_id, "merges": m_ids, "error": str(exc)})
+            for p in plans:
+                c_id = p["canonical"]
+                m_ids = p["merges"]
+                try:
+                    res = merge_incidents(db_path, canonical_id=c_id, merge_ids=m_ids)
+                    executed_merges.append({
+                        "canonical": c_id,
+                        "merged_ids": m_ids,
+                        "cves": p["cves"],
+                        "details": res,
+                    })
+                    _refresh_semantic_vector(db_path, c_id)
+                except Exception as exc:
+                    errors.append({"canonical": c_id, "merges": m_ids, "error": str(exc)})
 
-    conn = sqlite3.connect(db_path)
-    c = conn.cursor()
-    fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
-    integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
-    total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
-    conn.close()
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            fk_check = c.execute("PRAGMA foreign_key_check").fetchall()
+            integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
+            total_inc = c.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+            conn.close()
 
-    return JSONResponse({
-        "status": "success" if not errors else "partial_success",
-        "action": "batch_merge_executed",
-        "profile": profile_id,
-        "backup_created": str(backup_path),
-        "total_plans_executed": len(executed_merges),
-        "total_duplicates_merged": sum(len(x["merged_ids"]) for x in executed_merges),
-        "errors_count": len(errors),
-        "errors": errors,
-        "foreign_key_errors": len(fk_check),
-        "integrity_check": integrity,
-        "total_incidents_remaining": total_inc,
-        "executed_plans": executed_merges,
-    })
+            return {
+                "status": "success" if not errors else "partial_success",
+                "action": "batch_merge_executed",
+                "profile": profile_id,
+                "backup_created": str(backup_path),
+                "total_plans_executed": len(executed_merges),
+                "total_duplicates_merged": sum(len(x["merged_ids"]) for x in executed_merges),
+                "errors_count": len(errors),
+                "errors": errors,
+                "foreign_key_errors": len(fk_check),
+                "integrity_check": integrity,
+                "total_incidents_remaining": total_inc,
+                "executed_plans": executed_merges,
+            }
+
+    return JSONResponse(await run_in_threadpool(_do_batch_merge))
 
 
 async def clean_ops_roundup(request: Request) -> JSONResponse:
@@ -694,67 +553,77 @@ async def clean_ops_roundup(request: Request) -> JSONResponse:
         })
 
     # EXECUTE CLEANUP
-    backup_path = create_safety_backup(db_path, tag="clean_roundup")
-    conn = sqlite3.connect(db_path)
-    c = conn.cursor()
-    try:
-        c.execute("PRAGMA foreign_keys = ON")
-        c.execute("BEGIN IMMEDIATE")
+    def _do_clean_roundup() -> dict[str, Any]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            backup_path = create_safety_backup(db_path, tag="clean_roundup")
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            try:
+                c.execute("PRAGMA foreign_keys = ON")
+                c.execute("BEGIN IMMEDIATE")
 
-        c.execute("DELETE FROM incident_sources WHERE incident_id = ?", (inc_id,))
-        c.execute("DELETE FROM incident_rule_state WHERE incident_id = ?", (inc_id,))
-        c.execute("DELETE FROM incident_revisions WHERE incident_id = ?", (inc_id,))
-        try:
-            c.execute("DELETE FROM incident_identities WHERE incident_id = ?", (inc_id,))
-        except sqlite3.OperationalError:
-            pass
-        try:
-            c.execute("DELETE FROM incident_semantic_vectors WHERE incident_id = ?", (inc_id,))
-        except sqlite3.OperationalError:
-            pass
-        c.execute("DELETE FROM incidents WHERE incident_id = ?", (inc_id,))
+                c.execute("DELETE FROM incident_sources WHERE incident_id = ?", (inc_id,))
+                c.execute("DELETE FROM incident_rule_state WHERE incident_id = ?", (inc_id,))
+                c.execute("DELETE FROM incident_revisions WHERE incident_id = ?", (inc_id,))
+                try:
+                    c.execute("DELETE FROM incident_identities WHERE incident_id = ?", (inc_id,))
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    c.execute("DELETE FROM incident_semantic_vectors WHERE incident_id = ?", (inc_id,))
+                except sqlite3.OperationalError:
+                    pass
+                c.execute("DELETE FROM incidents WHERE incident_id = ?", (inc_id,))
 
-        for mid in all_msgs:
-            c.execute(
-                """
-                UPDATE observations
-                SET incident_id = NULL,
-                    decision = 'excluded',
-                    audit_json = json_set(audit_json, '$.decision_kind', 'excluded', '$.reason_codes', json(?))
-                WHERE message_id = ?
-                """,
-                (json.dumps([reason]), mid),
-            )
-            c.execute(
-                """
-                UPDATE observation_rule_decisions
-                SET incident_id = NULL,
-                    decision_kind = 'excluded',
-                    matched_rule_ids = '[]'
-                WHERE message_id = ?
-                """,
-                (mid,),
-            )
+                for mid in all_msgs:
+                    c.execute(
+                        """
+                        UPDATE observations
+                        SET incident_id = NULL,
+                            decision = 'excluded',
+                            audit_json = json_set(audit_json, '$.decision_kind', 'excluded', '$.reason_codes', json(?))
+                        WHERE message_id = ?
+                        """,
+                        (json.dumps([reason]), mid),
+                    )
+                    c.execute(
+                        """
+                        UPDATE observation_rule_decisions
+                        SET incident_id = NULL,
+                            decision_kind = 'excluded',
+                            matched_rule_ids = '[]'
+                        WHERE message_id = ?
+                        """,
+                        (mid,),
+                    )
 
-        conn.commit()
-        conn.close()
+                conn.commit()
+                conn.close()
 
-        return JSONResponse({
-            "status": "success",
-            "action": "clean_roundup_executed",
-            "profile": profile_id,
-            "deleted_incident": inc_id,
-            "excluded_messages": all_msgs,
-            "reason": reason,
-            "backup_created": str(backup_path),
-        })
-    except Exception as err:
-        conn.rollback()
-        conn.close()
-        return JSONResponse(
-            {"status": "error", "action": "clean_roundup_failed", "error": str(err), "backup": str(backup_path)},
-            status_code=500,
-        )
+                return {
+                    "_code": 200,
+                    "status": "success",
+                    "action": "clean_roundup_executed",
+                    "profile": profile_id,
+                    "deleted_incident": inc_id,
+                    "excluded_messages": all_msgs,
+                    "reason": reason,
+                    "backup_created": str(backup_path),
+                }
+            except Exception as err:
+                conn.rollback()
+                conn.close()
+                return {
+                    "_code": 500,
+                    "status": "error",
+                    "action": "clean_roundup_failed",
+                    "error": str(err),
+                    "backup": str(backup_path),
+                }
+
+    clean_payload = await run_in_threadpool(_do_clean_roundup)
+    clean_code = clean_payload.pop("_code", 200)
+    return JSONResponse(clean_payload, status_code=clean_code)
 
 
 async def review_ops_uncertain(request: Request) -> JSONResponse:
@@ -775,7 +644,7 @@ async def review_ops_uncertain(request: Request) -> JSONResponse:
     except ValueError:
         limit = 20
 
-    candidates = scan_uncertain_observations(db_path, hours=hours, limit=limit)
+    candidates = await run_in_threadpool(scan_uncertain_observations, db_path, hours=hours, limit=limit)
     return JSONResponse({
         "status": "ok",
         "profile": profile_id,
@@ -837,7 +706,7 @@ async def promote_ops_observation(request: Request) -> JSONResponse:
         or audit.get("event_time")
         or datetime.now(UTC).isoformat().replace("+00:00", "Z")
     )
-    canonical_url = audit.get("canonical_url") or f"https://t.me/c/1640733377/{mid}"
+    canonical_url = audit.get("canonical_url") or ""
 
     idents: list[str] = []
     seen_lower: set[str] = set()
@@ -871,17 +740,27 @@ async def promote_ops_observation(request: Request) -> JSONResponse:
             "canonical_url": canonical_url,
         })
 
-    backup_path = create_safety_backup(db_path, tag="promote")
-    try:
-        res = promote_observation(db_path, mid, target_inc_id)
-        res["profile"] = profile_id
-        res["backup_created"] = str(backup_path)
-        return JSONResponse(res)
-    except Exception as err:
-        return JSONResponse(
-            {"status": "error", "action": "promote_failed", "error": str(err), "backup": str(backup_path)},
-            status_code=500,
-        )
+    def _do_promote() -> dict[str, Any]:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            backup_path = create_safety_backup(db_path, tag="promote")
+            try:
+                res = promote_observation(db_path, mid, target_inc_id)
+                res["profile"] = profile_id
+                res["backup_created"] = str(backup_path)
+                res["_code"] = 200
+                return res
+            except Exception as err:
+                return {
+                    "_code": 500,
+                    "status": "error",
+                    "action": "promote_failed",
+                    "error": str(err),
+                    "backup": str(backup_path),
+                }
+
+    promote_payload = await run_in_threadpool(_do_promote)
+    promote_code = promote_payload.pop("_code", 200)
+    return JSONResponse(promote_payload, status_code=promote_code)
 
 
 async def reset_ops_checkpoint(request: Request) -> JSONResponse:
@@ -899,38 +778,52 @@ async def reset_ops_checkpoint(request: Request) -> JSONResponse:
     to_target = str(body.get("to", "latest"))
     execute = bool(body.get("execute", False))
 
-    conn = sqlite3.connect(db_path)
-    c = conn.cursor()
-    curr_cp = c.execute("SELECT message_id FROM checkpoint LIMIT 1").fetchone()
-    old_id = curr_cp[0] if curr_cp else 0
-    max_msg = c.execute("SELECT MAX(message_id) FROM observations").fetchone()[0] or 0
+    def _do_reset() -> dict[str, Any]:
+        lock_ctx = (
+            FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path))
+            if execute
+            else None
+        )
+        if lock_ctx is not None:
+            lock_ctx.__enter__()
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            curr_cp = c.execute("SELECT message_id FROM checkpoint LIMIT 1").fetchone()
+            old_id = curr_cp[0] if curr_cp else 0
+            max_msg = c.execute("SELECT MAX(message_id) FROM observations").fetchone()[0] or 0
 
-    target_id = max_msg if to_target == "latest" else int(to_target)
+            target_id = max_msg if to_target == "latest" else int(to_target)
 
-    if not execute:
-        conn.close()
-        return JSONResponse({
-            "mode": "dry_run",
-            "status": "preview",
-            "profile": profile_id,
-            "current_checkpoint": old_id,
-            "target_checkpoint": target_id,
-            "max_observed_message": max_msg,
-        })
+            if not execute:
+                conn.close()
+                return {
+                    "mode": "dry_run",
+                    "status": "preview",
+                    "profile": profile_id,
+                    "current_checkpoint": old_id,
+                    "target_checkpoint": target_id,
+                    "max_observed_message": max_msg,
+                }
 
-    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    c.execute("UPDATE checkpoint SET message_id = ?, updated_at = ?", (target_id, now_iso))
-    conn.commit()
-    conn.close()
+            now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            c.execute("UPDATE checkpoint SET message_id = ?, updated_at = ?", (target_id, now_iso))
+            conn.commit()
+            conn.close()
 
-    return JSONResponse({
-        "status": "success",
-        "action": "checkpoint_reset",
-        "profile": profile_id,
-        "previous_checkpoint": old_id,
-        "new_checkpoint": target_id,
-        "updated_at": now_iso,
-    })
+            return {
+                "status": "success",
+                "action": "checkpoint_reset",
+                "profile": profile_id,
+                "previous_checkpoint": old_id,
+                "new_checkpoint": target_id,
+                "updated_at": now_iso,
+            }
+        finally:
+            if lock_ctx is not None:
+                lock_ctx.__exit__(None, None, None)
+
+    return JSONResponse(await run_in_threadpool(_do_reset))
 
 
 async def vacuum_ops_database(request: Request) -> JSONResponse:
@@ -958,12 +851,15 @@ async def vacuum_ops_database(request: Request) -> JSONResponse:
             "size_mb": round(size_before / (1024 * 1024), 2),
         })
 
-    conn = sqlite3.connect(db_path)
-    conn.execute("PRAGMA optimize")
-    conn.execute("VACUUM")
-    conn.close()
+    def _do_vacuum() -> int:
+        with FilesystemRunLock(get_profile_lock_path(profile_id, db_path=db_path)):
+            conn = sqlite3.connect(db_path)
+            conn.execute("PRAGMA optimize")
+            conn.execute("VACUUM")
+            conn.close()
+            return db_path.stat().st_size
 
-    size_after = db_path.stat().st_size
+    size_after = await run_in_threadpool(_do_vacuum)
     return JSONResponse({
         "status": "success",
         "action": "vacuum_executed",
@@ -1005,7 +901,7 @@ async def publish_ops_morning_digest(request: Request) -> JSONResponse:
         end_time = datetime.now()
         start_time = end_time - timedelta(days=days)
 
-    report = use_case.compile_digest(start_time=start_time, end_time=end_time)
+    report = await run_in_threadpool(use_case.compile_digest, start_time, end_time)
     html_chunks = use_case.render_telegram_html(report)
 
     if not execute:
@@ -1092,7 +988,7 @@ async def publish_ops_evening_digest(request: Request) -> JSONResponse:
         end_time = datetime.now()
         start_time = end_time - timedelta(days=days)
 
-    report = use_case.compile_digest(start_time=start_time, end_time=end_time)
+    report = await run_in_threadpool(use_case.compile_digest, start_time, end_time)
     html_chunks = use_case.render_telegram_html(report)
 
     if not execute:
