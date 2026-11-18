@@ -159,6 +159,16 @@ async def test_uncertain_radar_endpoint(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_uncertain_radar_manual_scan_works_without_realtime_manager(client: AsgiClient) -> None:
+    response = await client.post("/api/realtime/uncertain-radar/scan", json={"profile_id": "mti"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "success"
+    assert data["mode"] == "manual"
+    assert "radar" in data
+
+
+@pytest.mark.asyncio
 async def test_operations_specs(client: AsgiClient) -> None:
     response = await client.get("/api/operations/specs")
     assert response.status_code == 200

@@ -109,11 +109,31 @@ _FRONTEND_DIST = _PROJECT_ROOT / "ui" / "frontend" / "dist"
 
 
 
+def _offline_radar_manager(request: Request, profile_id: str | None = None) -> SessionRealtimeManager:
+    """Return a non-network local radar scanner when realtime listeners are disabled."""
+    cached: SessionRealtimeManager | None = getattr(request.app.state, "offline_radar_manager", None)
+    if cached is not None:
+        return cached
+    profiles_str = os.environ.get("MBI_REALTIME_PROFILES", "mti")
+    profile_ids = [p.strip() for p in profiles_str.split(",") if p.strip()]
+    if profile_id and profile_id not in profile_ids:
+        profile_ids.append(profile_id)
+    config_root = Path(os.environ.get("MBI_CONFIG_ROOT", "config/profiles"))
+    cached = SessionRealtimeManager(profile_ids, os.environ, config_root=config_root)
+    request.app.state.offline_radar_manager = cached
+    return cached
+
+
 async def get_realtime_status(request: Request) -> JSONResponse:
     """Status of in-process session realtime monitoring and periodic uncertain radar."""
     manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
     if manager is None:
-        return JSONResponse({"active": False, "workers": {}, "uncertain_radar": {}})
+        offline: SessionRealtimeManager | None = getattr(request.app.state, "offline_radar_manager", None)
+        return JSONResponse({
+            "active": False,
+            "workers": {},
+            "uncertain_radar": dict(offline.uncertain_radar) if offline is not None else {},
+        })
     return JSONResponse({
         "active": True,
         "workers": manager.status_summary(),
@@ -125,7 +145,16 @@ async def get_uncertain_radar(request: Request) -> JSONResponse:
     """Get latest findings from the uncertain observation radar."""
     manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
     if manager is None:
-        return JSONResponse({"active": False, "mode": "manual", "radar": {}})
+        offline: SessionRealtimeManager | None = getattr(request.app.state, "offline_radar_manager", None)
+        if request.query_params.get("scan") == "1" or request.query_params.get("refresh") == "1":
+            pid = request.query_params.get("profile_id")
+            offline = _offline_radar_manager(request, pid)
+            offline.refresh_uncertain_radar(pid)
+        return JSONResponse({
+            "active": False,
+            "mode": "manual",
+            "radar": dict(offline.uncertain_radar) if offline is not None else {},
+        })
     if request.query_params.get("scan") == "1" or request.query_params.get("refresh") == "1" or not manager.uncertain_radar:
         pid = request.query_params.get("profile_id")
         manager.refresh_uncertain_radar(pid)
@@ -139,14 +168,21 @@ async def get_uncertain_radar(request: Request) -> JSONResponse:
 
 async def trigger_uncertain_radar_scan(request: Request) -> JSONResponse:
     """Trigger manual on-demand scan of uncertain observations for a profile."""
-    manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
-    if manager is None:
-        return JSONResponse({"error": "Realtime manager is not active"}, status_code=503)
     try:
         body = await request.json() if request.method == "POST" else {}
     except Exception:
         body = {}
     pid = body.get("profile_id") or request.query_params.get("profile_id")
+    manager: SessionRealtimeManager | None = getattr(request.app.state, "realtime_manager", None)
+    if manager is None:
+        scanner = _offline_radar_manager(request, pid)
+        scanner.refresh_uncertain_radar(pid)
+        return JSONResponse({
+            "status": "success",
+            "mode": "manual",
+            "profile_id": pid or "all",
+            "radar": dict(scanner.uncertain_radar),
+        })
     manager.refresh_uncertain_radar(pid)
     return JSONResponse({
         "status": "success",
