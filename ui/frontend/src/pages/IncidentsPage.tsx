@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { IncidentWorkflowPanel } from '../components/IncidentWorkflowPanel';
 import { Modal } from '../components/Modal';
 import { useToast } from '../lib/ToastContext';
 import {
@@ -16,7 +15,6 @@ import {
   Split,
   X,
   Loader2,
-  ClipboardList,
 } from 'lucide-react';
 import { api } from '../api';
 import { IncidentDetail, IncidentOperationPreview, IncidentPage, IncidentQuery } from '../types';
@@ -28,9 +26,6 @@ interface IncidentsPageProps {
   timezone?: string;
   onLoad: (query: IncidentQuery) => void;
   isLoading?: boolean;
-  activeView?: 'feed' | 'review';
-  onViewChange?: (view: 'feed' | 'review') => void;
-  onReviewCountChange?: (total: number) => void;
 }
 
 const SEVERITY_OPTIONS = [
@@ -47,9 +42,6 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   timezone,
   onLoad,
   isLoading = false,
-  activeView = 'feed',
-  onViewChange,
-  onReviewCountChange,
 }) => {
   const toast = useToast();
   const [searchTerm, setSearchTerm] = useState('');
@@ -59,7 +51,6 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
   const [sort, setSort] = useState<'severity' | 'latest'>('severity');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
-  const [reviewCount, setReviewCount] = useState<number | null>(null);
 
   // Merge & Split state
   const [selectedIncidents, setSelectedIncidents] = useState<string[]>([]);
@@ -112,11 +103,6 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
     setCursorHistory([]);
     setSelectedIncidents([]);
   }, [activeProfile]);
-
-  const handleReviewCountUpdate = (total: number) => {
-    setReviewCount(total);
-    onReviewCountChange?.(total);
-  };
 
   const handleMerge = async () => {
     if (!canonicalId || selectedIncidents.length < 2) return;
@@ -298,65 +284,25 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2">
-            <h2 className="text-xl font-bold text-white tracking-tight">
-              Sự Cố & Hàng Đợi Rà Soát
+            <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
+              <Layers className="w-5 h-5 text-sky-400" />
+              <span>Danh Sách Sự Cố</span>
             </h2>
             <span className="px-2 py-0.5 rounded text-xs font-semibold uppercase bg-sky-500/15 text-sky-300 border border-sky-500/30">
               {activeProfile.toUpperCase()}
             </span>
+            <span className="px-2 py-0.5 rounded text-xs font-semibold tabular-nums bg-slate-800 text-slate-200 border border-slate-700">
+              {page.total} sự cố
+            </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Theo dõi sự cố đã xác nhận hoặc rà soát các bản tin nghi ngờ cần quyết định thủ công.
+            Theo dõi, lọc và quản lý hợp nhất hoặc tách các sự cố bảo mật đã được xác nhận.
           </p>
-        </div>
-
-        <div role="tablist" aria-label="Chế độ xem sự cố" className="inline-flex bg-slate-900 border border-slate-800 rounded-xl p-1 shrink-0">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'feed'}
-            onClick={() => onViewChange?.('feed')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-              activeView === 'feed'
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Sự cố chính thức ({page.total})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'review'}
-            onClick={() => onViewChange?.('review')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-              activeView === 'review'
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <ClipboardList className="w-3.5 h-3.5" />
-            <span>
-              Hàng đợi rà soát
-              {reviewCount !== null ? ` (${reviewCount})` : ''}
-            </span>
-          </button>
         </div>
       </div>
 
-      {activeView === 'review' ? (
-        <IncidentWorkflowPanel
-          key={activeProfile}
-          profile={activeProfile}
-          embeddedAsTab
-          onQueueCountChange={handleReviewCountUpdate}
-          onChanged={() => onLoad(buildQuery())}
-        />
-      ) : (
-        <>
-          {/* Filter Bar */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+      {/* Filter Bar */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Search + Unread toggle */}
               <div className="flex flex-wrap items-center gap-3">
@@ -719,8 +665,6 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
               </button>
             </div>
           )}
-        </>
-      )}
 
       {/* Merge Modal */}
       <Modal

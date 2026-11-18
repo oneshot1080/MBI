@@ -47,7 +47,7 @@ interface OperationsPageProps {
   timezone?: string;
   onRunOperation: (key: string, confirmed: boolean) => Promise<void>;
   onViewJobLogs: (jobId: string) => void;
-  onNavigateIncidents?: (view: 'feed' | 'review') => void;
+  onNavigateReview?: () => void;
   isRunningAny: boolean;
 }
 
@@ -85,7 +85,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
   timezone,
   onRunOperation,
   onViewJobLogs,
-  onNavigateIncidents,
+  onNavigateReview,
   isRunningAny,
 }) => {
   const toast = useToast();
@@ -1255,10 +1255,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({
                     <Search className={`w-3.5 h-3.5 ${isScanningUncertain ? 'animate-spin' : ''}`} />
                     <span>Quét quan sát</span>
                   </button>
-                  {onNavigateIncidents && (
+                  {onNavigateReview && (
                     <button
                       type="button"
-                      onClick={() => onNavigateIncidents('review')}
+                      onClick={onNavigateReview}
                       className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition"
                     >
                       Mở Hàng đợi rà soát

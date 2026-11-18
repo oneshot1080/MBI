@@ -21,7 +21,7 @@ interface OverviewPageProps {
   profiles: Profile[];
   isLoading?: boolean;
   onSelectProfile: (id: string) => void;
-  onNavigate: (tab: ActiveTab, view?: 'feed' | 'review') => void;
+  onNavigate: (tab: ActiveTab) => void;
   onTriggerQuickOp: (key: string) => void;
 }
 
@@ -353,7 +353,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onNavigate('incidents', 'review')}
+                    onClick={() => onNavigate('review')}
                     className="flex items-center gap-1 px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition"
                   >
                     <span>Mở hàng đợi</span>

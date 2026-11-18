@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Terminal,
   AlertOctagon,
+  ClipboardList,
   Sliders,
   FileText,
   Settings,
@@ -18,6 +19,7 @@ export type ActiveTab =
   | 'overview'
   | 'operations'
   | 'incidents'
+  | 'review'
   | 'rules'
   | 'reports'
   | 'config'
@@ -75,10 +77,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'incidents',
-          label: 'Sự cố & Rà soát',
+          label: 'Sự cố',
           icon: AlertOctagon,
-          badge: reviewQueueCount > 0 ? reviewQueueCount : unreadIncidentsCount > 0 ? unreadIncidentsCount : undefined,
-          badgeTone: reviewQueueCount > 0 ? 'amber' : 'rose',
+          badge: unreadIncidentsCount > 0 ? unreadIncidentsCount : undefined,
+          badgeTone: 'rose',
+        },
+        {
+          id: 'review',
+          label: 'Rà soát',
+          icon: ClipboardList,
+          badge: reviewQueueCount > 0 ? reviewQueueCount : undefined,
+          badgeTone: 'amber',
         },
         {
           id: 'reports',

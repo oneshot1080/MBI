@@ -10,6 +10,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { OverviewPage } from './pages/OverviewPage';
 import { OperationsPage } from './pages/OperationsPage';
 import { IncidentsPage } from './pages/IncidentsPage';
+import { ReviewPage } from './pages/ReviewPage';
 import { RulesPage } from './pages/RulesPage';
 import { ReportGeneratorPage } from './pages/ReportGeneratorPage';
 import { ConfigPage } from './pages/ConfigPage';
@@ -32,6 +33,7 @@ const VALID_TABS: readonly ActiveTab[] = [
   'overview',
   'operations',
   'incidents',
+  'review',
   'rules',
   'reports',
   'config',
@@ -40,13 +42,16 @@ const VALID_TABS: readonly ActiveTab[] = [
   'users',
 ];
 
-function readUrlNavigation(): { tab: ActiveTab; profile: string; view: 'feed' | 'review' } {
+function readUrlNavigation(): { tab: ActiveTab; profile: string } {
   const params = new URLSearchParams(window.location.search);
   const rawTab = params.get('tab') as ActiveTab | null;
-  const tab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview';
+  let tab: ActiveTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview';
+  // Backwards compatibility for legacy ?tab=incidents&view=review bookmarks
+  if (tab === 'incidents' && params.get('view') === 'review') {
+    tab = 'review';
+  }
   const profile = params.get('profile')?.trim() || 'mti';
-  const view = params.get('view') === 'review' ? 'review' : 'feed';
-  return { tab, profile, view };
+  return { tab, profile };
 }
 
 const DashboardApp: React.FC = () => {
@@ -55,7 +60,6 @@ const DashboardApp: React.FC = () => {
   const initialNav = useRef(readUrlNavigation()).current;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialNav.tab);
-  const [incidentsView, setIncidentsView] = useState<'feed' | 'review'>(initialNav.view);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string>(initialNav.profile);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
@@ -94,19 +98,15 @@ const DashboardApp: React.FC = () => {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirtyReason]);
 
-  // Keep URL synchronized with current tab/profile/view
+  // Keep URL synchronized with current tab/profile
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     params.set('tab', activeTab);
     params.set('profile', activeProfile);
-    if (activeTab === 'incidents' && incidentsView === 'review') {
-      params.set('view', 'review');
-    } else {
-      params.delete('view');
-    }
+    params.delete('view');
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
     window.history.replaceState(null, '', nextUrl);
-  }, [activeTab, activeProfile, incidentsView]);
+  }, [activeTab, activeProfile]);
 
   const guardedNavigate = useCallback(
     (label: string, action: () => void) => {
@@ -120,15 +120,14 @@ const DashboardApp: React.FC = () => {
   );
 
   const handleSelectTab = useCallback(
-    (tab: ActiveTab, view?: 'feed' | 'review') => {
-      if (tab === activeTab && (!view || view === incidentsView)) return;
+    (tab: ActiveTab) => {
+      if (tab === activeTab) return;
       guardedNavigate(`chuyển sang mục "${tab}"`, () => {
         setDirtyReason(null);
         setActiveTab(tab);
-        if (view) setIncidentsView(view);
       });
     },
-    [activeTab, incidentsView, guardedNavigate]
+    [activeTab, guardedNavigate]
   );
 
   const handleSelectProfile = useCallback(
@@ -299,7 +298,7 @@ const DashboardApp: React.FC = () => {
               profiles={profiles}
               isLoading={isInitialLoading && !telemetry}
               onSelectProfile={handleSelectProfile}
-              onNavigate={(tab, view) => handleSelectTab(tab, view)}
+              onNavigate={(tab) => handleSelectTab(tab)}
               onTriggerQuickOp={(key) => handleRunOperation(key, false)}
             />
           )}
@@ -316,7 +315,7 @@ const DashboardApp: React.FC = () => {
                 setActiveJobIdModal(id);
                 setIsJobModalOpen(true);
               }}
-              onNavigateIncidents={(view) => handleSelectTab('incidents', view)}
+              onNavigateReview={() => handleSelectTab('review')}
               isRunningAny={runningJobsCount > 0}
             />
           )}
@@ -328,9 +327,15 @@ const DashboardApp: React.FC = () => {
               timezone={currentProfileObj?.timezone}
               onLoad={handleLoadIncidents}
               isLoading={isIncidentsLoading}
-              activeView={incidentsView}
-              onViewChange={setIncidentsView}
-              onReviewCountChange={setReviewQueueCount}
+            />
+          )}
+
+          {activeTab === 'review' && (
+            <ReviewPage
+              activeProfile={activeProfile}
+              onQueueCountChange={setReviewQueueCount}
+              onChanged={loadProfileSpecificData}
+              onNavigateIncidents={() => handleSelectTab('incidents')}
             />
           )}
 
