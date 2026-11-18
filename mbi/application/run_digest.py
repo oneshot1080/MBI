@@ -665,6 +665,10 @@ class RunDigest:
                     snapshot_policy.rules_hash,
                     json.dumps(_json_projection(snapshot_policy.projection()), sort_keys=True),
                 )
+            save_raw = getattr(unit_of_work.incidents, "save_raw_message", None)
+            if save_raw is not None:
+                for message in messages:
+                    save_raw(message)
             for plan in plans:
                 self._stage_plan(unit_of_work, plan)
             unit_of_work.checkpoints.put(Checkpoint(messages[-1].id))

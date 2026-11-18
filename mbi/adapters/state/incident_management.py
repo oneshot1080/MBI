@@ -411,6 +411,24 @@ def split_incident(
             connection.close()
 
 
+def load_raw_message_texts(
+    connection: sqlite3.Connection, message_ids: list[int]
+) -> dict[int, str]:
+    """Fetch stored raw message text keyed by message_id (safe on legacy schemas)."""
+    unique_ids = list(dict.fromkeys(int(mid) for mid in message_ids if mid is not None))
+    if not unique_ids:
+        return {}
+    placeholders = ",".join("?" for _ in unique_ids)
+    try:
+        rows = connection.execute(
+            f"SELECT message_id, raw_text FROM raw_messages WHERE message_id IN ({placeholders})",  # nosec B608
+            unique_ids,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {int(r[0]): str(r[1]) for r in rows if r[1] is not None}
+
+
 def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | None:
     """Fetch full incident detail including observations, sources, and revisions."""
     connection = sqlite3.connect(db_path)
@@ -433,6 +451,7 @@ def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | Non
             """,
             (incident_id,),
         ).fetchall()
+        raw_texts = load_raw_message_texts(connection, [r[0] for r in obs_rows])
         observations = []
         for r in obs_rows:
             audit = json.loads(r[2]) if r[2] else {}
@@ -442,6 +461,7 @@ def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | Non
                 "decision": r[1],
                 "canonical_url": audit.get("canonical_url"),
                 "canonical_summary": audit.get("canonical_summary"),
+                "raw_text": raw_texts.get(r[0]),
                 "features": features,
                 "reason_codes": audit.get("reason_codes", []),
                 "candidate_ids": audit.get("candidate_ids", []),

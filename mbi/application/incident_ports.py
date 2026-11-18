@@ -16,7 +16,7 @@ from mbi.domain.incidents import (
     ObservationFeatures,
     RuleIncidentDecision,
 )
-from mbi.domain.models import Checkpoint, RunManifest
+from mbi.domain.models import Checkpoint, Message, RunManifest
 
 
 @runtime_checkable
@@ -67,6 +67,8 @@ class IncidentRepository(Protocol):
         *,
         decision: IncidentDecision | None = None,
     ) -> None: ...
+
+    def save_raw_message(self, message: Message) -> None: ...
 
     def record_observation_decision(self, message_id: int, decision: IncidentDecision) -> None: ...
 

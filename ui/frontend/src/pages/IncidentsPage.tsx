@@ -860,6 +860,16 @@ export const IncidentsPage: React.FC<IncidentsPageProps> = ({
                     {obs.canonical_summary && (
                       <p className="text-slate-200 leading-relaxed">{obs.canonical_summary}</p>
                     )}
+                    {obs.raw_text && (
+                      <details className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-xs">
+                        <summary className="cursor-pointer select-none font-medium text-sky-300 hover:text-sky-200">
+                          Xem nội dung tin gốc đã đọc
+                        </summary>
+                        <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-slate-300 leading-relaxed max-h-60 overflow-y-auto">
+                          {obs.raw_text}
+                        </pre>
+                      </details>
+                    )}
                     {obs.canonical_url && (
                       <a
                         href={obs.canonical_url}

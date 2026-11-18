@@ -466,3 +466,58 @@ def test_list_review_queue_filters_align_with_audit_reason_codes(tmp_path):
     nrm = list_review_queue(db, reason="no_rule_match")
     assert nrm["total"] == 1
     assert [it["message_id"] for it in nrm["items"]] == [102]
+
+
+def test_raw_messages_persisted_and_returned_in_detail_and_review_queue(tmp_path):
+    from datetime import UTC, datetime
+
+    from mbi.adapters.state.incident_management import get_incident_detail
+    from mbi.adapters.state.incident_workflow import list_review_queue
+    from mbi.domain.models import Message
+
+    db = tmp_path / "db.sqlite"
+    store = SQLiteOperationalStore(db)
+    store.initialize()
+
+    msg_inc = Message(
+        id=201,
+        timestamp=datetime(2026, 11, 18, 12, 0, tzinfo=UTC),
+        text="Full original raw text for confirmed incident #201",
+        url="https://t.me/c/1640733377/201",
+        media_type=None,
+        reply_to_id=None,
+        forwarded_from=None,
+    )
+    msg_rev = Message(
+        id=202,
+        timestamp=datetime(2026, 11, 18, 12, 5, tzinfo=UTC),
+        text="Full original raw text for review item #202",
+        url="https://t.me/c/1640733377/202",
+        media_type="photo",
+        reply_to_id=201,
+        forwarded_from="ThreatFeed",
+    )
+
+    with store.transaction() as uow:
+        uow.incidents.save_raw_message(msg_inc)
+        uow.incidents.save_raw_message(msg_rev)
+        uow.commit()
+
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO incidents VALUES ('inc-000201','2026-11-18T12:00:00Z','2026-11-18T12:00:00Z','[]','[]')")
+        c.execute(
+            "INSERT INTO observations VALUES (201,'inc-000201',?,'new_incident',?)",
+            (json.dumps({"identifiers": ["CVE-2026-10"]}), json.dumps({"canonical_url": msg_inc.url})),
+        )
+        c.execute(
+            "INSERT INTO observations VALUES (202,NULL,?,'uncertain',?)",
+            (json.dumps({"identifiers": []}), json.dumps({"canonical_url": msg_rev.url, "reason_codes": ["missing_identity"]})),
+        )
+    c.close()
+
+    detail = get_incident_detail(db, "inc-000201")
+    assert detail is not None
+    assert detail["observations"][0]["raw_text"] == "Full original raw text for confirmed incident #201"
+
+    queue = list_review_queue(db)
+    assert queue["items"][0]["raw_text"] == "Full original raw text for review item #202"

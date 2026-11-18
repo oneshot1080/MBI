@@ -555,6 +555,17 @@ export function IncidentWorkflowPanel({
                   {getReviewItemSummary(item)}
                 </div>
 
+                {item.raw_text && (
+                  <details className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-xs">
+                    <summary className="cursor-pointer select-none font-medium text-sky-300 hover:text-sky-200">
+                      Xem nội dung tin gốc đã đọc
+                    </summary>
+                    <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-slate-300 leading-relaxed max-h-60 overflow-y-auto">
+                      {item.raw_text}
+                    </pre>
+                  </details>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                   <div>
                     {item.audit.canonical_url ? (

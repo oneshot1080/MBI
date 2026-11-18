@@ -235,6 +235,9 @@ async def test_shadow_persists_duplicate_decision_without_removing_report_conten
     observations, incidents = _rows(path)
     assert observations == [(42, "inc-000042")]
     assert incidents == [("inc-000042",)]
+    with sqlite3.connect(path) as connection:
+        raw_rows = connection.execute("SELECT message_id, raw_text FROM raw_messages").fetchall()
+    assert raw_rows == [(42, _message().text)]
 
     candidates = store.incidents.candidates(_features(), datetime(2026, 8, 25, tzinfo=UTC))
     plan = IncidentResolver(

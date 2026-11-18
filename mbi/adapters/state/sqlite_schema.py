@@ -133,6 +133,18 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS raw_messages(
+        message_id INTEGER PRIMARY KEY,
+        canonical_url TEXT,
+        published_at TEXT,
+        media_type TEXT,
+        reply_to_id INTEGER,
+        forwarded_from TEXT,
+        raw_text TEXT NOT NULL,
+        ingested_at TEXT NOT NULL
+    )
+    """,
     "CREATE INDEX incident_last_seen ON incidents(last_seen_at)",
     "CREATE INDEX incident_rule_last_seen ON incident_rule_state(rule_id, last_seen_at)",
     "CREATE INDEX observation_incident ON observations(incident_id)",

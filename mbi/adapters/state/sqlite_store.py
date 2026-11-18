@@ -37,12 +37,24 @@ from mbi.domain.incidents import (
     ObservationFeatures,
     RuleIncidentDecision,
 )
-from mbi.domain.models import Checkpoint, RunManifest, RunTelemetry
+from mbi.domain.models import Checkpoint, Message, RunManifest, RunTelemetry
 from mbi.errors import CheckpointNotInitialized, StateError
 
 _PENDING_STATUS = "pending"
 _DELIVERED_STATUS = "delivered"
 _FAILED_STATUS = "failed"
+_RAW_MESSAGES_CREATE_SQL = """
+    CREATE TABLE IF NOT EXISTS raw_messages(
+        message_id INTEGER PRIMARY KEY,
+        canonical_url TEXT,
+        published_at TEXT,
+        media_type TEXT,
+        reply_to_id INTEGER,
+        forwarded_from TEXT,
+        raw_text TEXT NOT NULL,
+        ingested_at TEXT NOT NULL
+    )
+"""
 _AMBIGUOUS_STATUS = "ambiguous"
 _UNASSIGNED_DECISION = "unassigned"
 _DECISION_KINDS = frozenset(
@@ -966,6 +978,45 @@ class SQLiteIncidentRepository:
         except sqlite3.Error as error:
             raise _raise_state_error("observation write", error) from error
 
+    def save_raw_message(self, message: Message) -> None:
+        """Persist raw source text and provenance idempotently by message_id."""
+        sql = """
+            INSERT INTO raw_messages(
+                message_id, canonical_url, published_at, media_type,
+                reply_to_id, forwarded_from, raw_text, ingested_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+              canonical_url = COALESCE(excluded.canonical_url, raw_messages.canonical_url),
+              published_at = COALESCE(excluded.published_at, raw_messages.published_at),
+              media_type = COALESCE(excluded.media_type, raw_messages.media_type),
+              reply_to_id = COALESCE(excluded.reply_to_id, raw_messages.reply_to_id),
+              forwarded_from = COALESCE(excluded.forwarded_from, raw_messages.forwarded_from),
+              raw_text = excluded.raw_text,
+              ingested_at = excluded.ingested_at
+        """
+        params = (
+            message.id,
+            message.url,
+            _timestamp(message.timestamp),
+            message.media_type,
+            message.reply_to_id,
+            message.forwarded_from,
+            message.text,
+            _utc_now(),
+        )
+        try:
+            with self._session() as connection:
+                try:
+                    connection.execute(sql, params)
+                except sqlite3.OperationalError as error:
+                    if "no such table" not in str(error).lower():
+                        raise
+                    connection.execute(_RAW_MESSAGES_CREATE_SQL)
+                    connection.execute(sql, params)
+        except sqlite3.Error as error:
+            raise _raise_state_error("raw message write", error) from error
+
     def record_observation_decision(self, message_id: int, decision: IncidentDecision) -> None:
         """Backfill or correct the stored decision for one observation.
 
@@ -1268,6 +1319,7 @@ class SQLiteOperationalStore:
                         self._upgrade_v6(connection)
                     else:
                         self._verify_schema_version(connection)
+                    connection.execute(_RAW_MESSAGES_CREATE_SQL)
                     self._backfill_rule_state()
                     return
                 connection.execute("BEGIN IMMEDIATE")

@@ -9,7 +9,11 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from mbi.adapters.state.incident_management import merge_incidents, split_incident
+from mbi.adapters.state.incident_management import (
+    load_raw_message_texts,
+    merge_incidents,
+    split_incident,
+)
 from mbi.adapters.state.sqlite_store import SQLiteIncidentRepository, _facts_from_json
 from mbi.domain.incidents import Incident
 
@@ -332,6 +336,9 @@ def list_review_queue(
                     }
                 )
         page = items[:limit]
+        raw_texts = load_raw_message_texts(c, [entry["message_id"] for entry in page])
+        for entry in page:
+            entry["raw_text"] = raw_texts.get(entry["message_id"])
         return {
             "items": page,
             "total": total,

@@ -63,6 +63,7 @@ export interface RealtimeStatus {
 export interface IncidentFact { type: string; value: string; claim_status?: string; evidence?: string[]; fact_id?: string; supersedes?: string; retracts?: string; status?: string }
 export interface IncidentObservation {
   message_id: number; decision: string; canonical_url: string | null; canonical_summary: string | null;
+  raw_text?: string | null;
   features: Record<string, unknown>; reason_codes: string[]; candidate_ids: string[];
   identity_confidence: number | null; material_fact_types: string[]; matched_rule_ids: string[];
   event_time: string | null; published_at: string | null; ingested_at: string | null;
@@ -100,6 +101,7 @@ export interface IncidentReviewItem {
   version: string;
   tier?: 'HIGH' | 'MEDIUM';
   summary?: string;
+  raw_text?: string | null;
   published_at?: string | null;
 }
 
