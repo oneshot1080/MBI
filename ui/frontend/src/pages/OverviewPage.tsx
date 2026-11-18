@@ -140,7 +140,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <div className="flex items-center justify-between">
             <h2 className="font-semibold flex items-center gap-2">
               <Radio className="w-4 h-4 text-sky-400 animate-pulse" />
-              Realtime trong phiên Windows
+              Realtime theo phiên
             </h2>
             <span className="text-xs font-mono text-slate-400">Daemon Active</span>
           </div>
@@ -259,18 +259,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <p className="font-mono text-xs text-slate-400">
             {telemetry.last_run.run_id} · {telemetry.last_run.status} · {telemetry.last_run.started_at}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono text-slate-300">
-            <div>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs font-mono text-slate-300">
+            <div className="whitespace-nowrap">
               Lượt gọi AI: {telemetry.last_run.telemetry?.codex_invocations ?? 0} lần
               {' / '}{telemetry.last_run.telemetry?.analysis_attempts ?? 0} attempt
             </div>
-            <div>Prompt: {formatBytes(telemetry.last_run.telemetry?.prompt_bytes)}</div>
-            <div>
+            <div className="whitespace-nowrap">Prompt: {formatBytes(telemetry.last_run.telemetry?.prompt_bytes)}</div>
+            <div className="whitespace-nowrap">
               Input: {formatBytes(telemetry.last_run.telemetry?.input_bytes)}{' · '}
               Rules: {formatBytes(telemetry.last_run.telemetry?.rules_bytes)}{' · '}
               Schema: {formatBytes(telemetry.last_run.telemetry?.schema_bytes)}
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               Output: {formatBytes(telemetry.last_run.telemetry?.bytes_out)}{' · '}
               {((telemetry.last_run.telemetry?.duration_ms ?? 0) / 1000).toFixed(1)}s
             </div>
