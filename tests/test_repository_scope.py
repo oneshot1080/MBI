@@ -8,10 +8,7 @@ def _tracked_sensitive_paths(tracked_paths: set[str]) -> set[str]:
         for path in tracked_paths
         if path in {".env", "config.json", "state.json", "app.log"}
         or path.endswith((".sqlite", ".sqlite-journal", ".sqlite-wal", ".sqlite-shm"))
-        or (
-            path.endswith((".session", ".session-journal"))
-            and not (path.startswith("data/") and path.endswith("/telegram.session"))
-        )
+        or path.endswith((".session", ".session-journal", ".session-wal", ".session-shm"))
         or Path(path).name == "auth.json"
     }
 

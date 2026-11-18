@@ -137,9 +137,8 @@ data/**/*.lock
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
-*.session-journal
-
+*.session
+*.session*
 *.session-journal
 *.session-wal
 *.session-shm
-!data/**/telegram.session
