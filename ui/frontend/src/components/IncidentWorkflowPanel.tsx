@@ -12,10 +12,13 @@ import {
   Database,
   RotateCcw,
   Trash2,
+  Loader2,
+  GitMerge,
 } from 'lucide-react';
 import { api } from '../api';
-import { IncidentReviewItem } from '../types';
+import { IncidentDetail, IncidentReviewItem } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { Modal } from './Modal';
 import { useToast } from '../lib/ToastContext';
 
 type Queue = {
@@ -59,6 +62,66 @@ export function IncidentWorkflowPanel({
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<Operation | null>(null);
   const [confirmKind, setConfirmKind] = useState<'auto_promote' | 'dismiss_legacy' | null>(null);
+  const [linkTarget, setLinkTarget] = useState<{ item: IncidentReviewItem; incidentId: string } | null>(null);
+  const [linkDetail, setLinkDetail] = useState<IncidentDetail | null>(null);
+  const [linkDetailLoading, setLinkDetailLoading] = useState(false);
+  const [linkDetailError, setLinkDetailError] = useState('');
+  const [linkReason, setLinkReason] = useState('Linked by operator');
+
+  const getReviewItemSummary = (item: IncidentReviewItem): string =>
+    item.summary ||
+    item.audit?.canonical_summary ||
+    (item.features as any)?.summary ||
+    (item.features as any)?.facts?.[0]?.evidence?.[0] ||
+    (item.features as any)?.facts?.[0]?.value ||
+    (item.features as any)?.impact?.[0] ||
+    'Chưa có thông tin tóm tắt';
+
+  const openLinkPreview = async (item: IncidentReviewItem, incidentId: string) => {
+    setLinkTarget({ item, incidentId });
+    setLinkDetail(null);
+    setLinkDetailError('');
+    setLinkReason('Linked by operator');
+    setLinkDetailLoading(true);
+    try {
+      const detail = await api.getIncidentDetail(profile, incidentId);
+      setLinkDetail(detail);
+    } catch (e) {
+      setLinkDetailError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLinkDetailLoading(false);
+    }
+  };
+
+  const confirmLinkToIncident = async () => {
+    if (!linkTarget) return;
+    const { item, incidentId } = linkTarget;
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      await api.incidentWorkflow(profile, `review/${item.message_id}`, {
+        action: 'link',
+        reason: linkReason.trim() || 'Linked by operator',
+        version: item.version,
+        incident_id: incidentId,
+      });
+      const successMsg = `Đã gắn bản tin #${item.message_id} vào sự cố ${incidentId}.`;
+      setLinkTarget(null);
+      setLinkDetail(null);
+      setMessage(successMsg);
+      toast.success(successMsg);
+      setUndo(null);
+      await load();
+      onChanged();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (embeddedAsTab) setIsExpanded(true);
@@ -468,13 +531,7 @@ export function IncidentWorkflowPanel({
                 )}
 
                 <div className="text-sm text-slate-200 leading-relaxed">
-                  {item.summary ||
-                    item.audit?.canonical_summary ||
-                    (item.features as any)?.summary ||
-                    (item.features as any)?.facts?.[0]?.evidence?.[0] ||
-                    (item.features as any)?.facts?.[0]?.value ||
-                    (item.features as any)?.impact?.[0] ||
-                    'Chưa có thông tin tóm tắt'}
+                  {getReviewItemSummary(item)}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
@@ -542,14 +599,7 @@ export function IncidentWorkflowPanel({
                         type="button"
                         className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition disabled:opacity-50"
                         disabled={busy}
-                        onClick={() =>
-                          handleAct(`review/${item.message_id}`, {
-                            action: 'link',
-                            reason: 'Linked by operator',
-                            version: item.version,
-                            incident_id: cid,
-                          })
-                        }
+                        onClick={() => void openLinkPreview(item, cid)}
                       >
                         Gắn vào {cid}
                       </button>
@@ -640,6 +690,231 @@ export function IncidentWorkflowPanel({
           </div>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(linkTarget)}
+        onClose={() => {
+          if (busy) return;
+          setLinkTarget(null);
+          setLinkDetail(null);
+          setLinkDetailError('');
+        }}
+        disableClose={busy}
+        title={linkTarget ? `Xác nhận gắn vào sự cố ${linkTarget.incidentId}` : ''}
+        subtitle={
+          linkTarget
+            ? `Kiểm tra chi tiết sự cố đích trước khi gắn bản tin #${linkTarget.item.message_id} (profile ${profile.toUpperCase()})`
+            : undefined
+        }
+        icon={<GitMerge className="w-5 h-5 text-sky-400" />}
+        maxWidthClass="max-w-2xl"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setLinkTarget(null);
+                setLinkDetail(null);
+                setLinkDetailError('');
+              }}
+              className="px-3.5 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              disabled={busy || linkDetailLoading || !linkDetail}
+              onClick={() => void confirmLinkToIncident()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitMerge className="w-3.5 h-3.5" />}
+              <span>{busy ? 'Đang gắn...' : `Xác nhận gộp vào ${linkTarget?.incidentId || ''}`}</span>
+            </button>
+          </div>
+        }
+      >
+        {linkTarget && (
+          <div className="space-y-4 text-xs">
+            {/* Bản tin đang chờ rà soát */}
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/15 p-3.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-amber-200">
+                  Bản tin đang rà soát (#{linkTarget.item.message_id})
+                </span>
+                {linkTarget.item.published_at && (
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {new Date(linkTarget.item.published_at).toLocaleString('vi-VN')}
+                  </span>
+                )}
+              </div>
+              <p className="text-slate-200 leading-relaxed">
+                {getReviewItemSummary(linkTarget.item)}
+              </p>
+              {(linkTarget.item.audit.extracted_cves || []).length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {linkTarget.item.audit.extracted_cves!.map((cve) => (
+                    <span
+                      key={cve}
+                      className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-mono text-[11px]"
+                    >
+                      {cve}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {linkTarget.item.audit.canonical_url && (
+                <a
+                  href={linkTarget.item.audit.canonical_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline pt-0.5"
+                >
+                  <ExternalLink size={11} />
+                  <span>Xem nguồn bản tin</span>
+                </a>
+              )}
+            </div>
+
+            {/* Chi tiết sự cố đích */}
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="font-semibold text-sky-300 flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Chi tiết sự cố đích: {linkTarget.incidentId}</span>
+                </span>
+                {linkDetail && (
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {linkDetail.observations.length} quan sát · Cập nhật{' '}
+                    {new Date(linkDetail.last_seen_at).toLocaleString('vi-VN')}
+                  </span>
+                )}
+              </div>
+
+              {linkDetailLoading && (
+                <div className="py-8 flex items-center justify-center gap-2 text-slate-300">
+                  <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                  <span>Đang tải chi tiết sự cố {linkTarget.incidentId}...</span>
+                </div>
+              )}
+
+              {!linkDetailLoading && linkDetailError && (
+                <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-rose-200 flex items-center justify-between gap-3">
+                  <span>Không tải được chi tiết sự cố: {linkDetailError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void openLinkPreview(linkTarget.item, linkTarget.incidentId)}
+                    className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold shrink-0"
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              )}
+
+              {!linkDetailLoading && linkDetail && (
+                <div className="space-y-3">
+                  {linkDetail.identity_keys.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Định danh sự cố
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {linkDetail.identity_keys.map((key) => (
+                          <span
+                            key={key}
+                            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-200"
+                          >
+                            {key}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {linkDetail.current_facts.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Thực thể & dữ kiện hiện có ({linkDetail.current_facts.length})
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {linkDetail.current_facts.slice(0, 8).map((fact, idx) => (
+                          <div
+                            key={`${fact.type}-${fact.value}-${idx}`}
+                            className="rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 flex items-start justify-between gap-2"
+                          >
+                            <span className="text-slate-400 font-mono text-[11px] shrink-0">
+                              {fact.type}:
+                            </span>
+                            <span className="text-slate-100 text-right break-words">
+                              {fact.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {linkDetail.observations.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        Bản tin đã ghi nhận trong sự cố ({linkDetail.observations.length})
+                      </div>
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {linkDetail.observations.slice(0, 5).map((obs) => (
+                          <div
+                            key={obs.message_id}
+                            className="rounded border border-slate-800 bg-slate-900/60 p-2.5 space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span className="font-mono text-sky-300">#{obs.message_id}</span>
+                              <span>
+                                {obs.published_at || obs.event_time || obs.ingested_at
+                                  ? new Date(
+                                      (obs.published_at || obs.event_time || obs.ingested_at) as string
+                                    ).toLocaleString('vi-VN')
+                                  : 'Chưa rõ thời gian'}
+                              </span>
+                            </div>
+                            <p className="text-slate-200 leading-relaxed">
+                              {obs.canonical_summary || '(Không có bản tóm tắt)'}
+                            </p>
+                            {obs.canonical_url && (
+                              <a
+                                href={obs.canonical_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 underline"
+                              >
+                                <ExternalLink size={10} />
+                                <span>Nguồn #{obs.message_id}</span>
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="mbi-link-reason-input" className="block text-slate-300 font-medium mb-1">
+                Lý do gắn vào sự cố này
+              </label>
+              <input
+                id="mbi-link-reason-input"
+                type="text"
+                value={linkReason}
+                onChange={(e) => setLinkReason(e.target.value)}
+                disabled={busy}
+                placeholder="Linked by operator"
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200 outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmModal
         isOpen={confirmKind !== null}
