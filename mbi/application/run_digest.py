@@ -573,6 +573,34 @@ class RunDigest:
 
         selected = max(rule_plans, key=_plan_score)
         selected_target_id = selected.decision.incident_id
+        merged_incident = selected.incident
+        if merged_incident is not None and selected_target_id is not None:
+            same_target_incidents = [
+                p.incident
+                for p in rule_plans
+                if p.incident is not None and p.incident.incident_id == selected_target_id
+            ]
+            if len(same_target_incidents) > 1:
+                combined_keys: list[str] = []
+                seen_keys: set[str] = set()
+                for inc in (merged_incident, *same_target_incidents):
+                    for k in inc.identity_keys:
+                        norm = k.strip().upper()
+                        if norm and norm not in seen_keys:
+                            seen_keys.add(norm)
+                            combined_keys.append(k)
+                facts_by_key = {
+                    (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower()): f
+                    for inc in (merged_incident, *same_target_incidents)
+                    for f in inc.current_facts
+                }
+                merged_incident = replace(
+                    merged_incident,
+                    first_seen_at=min(inc.first_seen_at for inc in same_target_incidents),
+                    last_seen_at=max(inc.last_seen_at for inc in same_target_incidents),
+                    identity_keys=tuple(combined_keys),
+                    current_facts=tuple(sorted(facts_by_key.values(), key=lambda f: (f.type.strip().lower(), f.value.strip(), f.claim_status.strip().lower()))),
+                )
         adjusted_rule_plans = []
         for plan in rule_plans:
             if plan.decision.kind == "new_incident" and selected.decision.kind != "new_incident":
@@ -581,6 +609,12 @@ class RunDigest:
                     for rd in plan.rule_decisions
                 )
                 adjusted_rule_plans.append(replace(plan, incident=None, rule_decisions=remapped_decisions))
+            elif (
+                merged_incident is not None
+                and plan.incident is not None
+                and plan.incident.incident_id == selected_target_id
+            ):
+                adjusted_rule_plans.append(replace(plan, incident=merged_incident))
             else:
                 adjusted_rule_plans.append(plan)
 
@@ -589,10 +623,18 @@ class RunDigest:
             candidate_ids=tuple(sorted({cid for item in rule_plans for cid in item.decision.candidate_ids})),
             reason_codes=tuple(sorted({reason for item in rule_plans for reason in item.decision.reason_codes})),
             identity_confidence=max(item.decision.identity_confidence for item in rule_plans),
-            material_facts=tuple(fact for item in rule_plans for fact in item.decision.material_facts),
+            material_facts=tuple(
+                {
+                    (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower()): f
+                    for item in rule_plans
+                    for f in item.decision.material_facts
+                }.values()
+            ),
         )
         return replace(
-            selected, decision=decision,
+            selected,
+            incident=merged_incident,
+            decision=decision,
             rule_decisions=tuple(item for plan in adjusted_rule_plans for item in plan.rule_decisions),
             per_rule_plans=tuple(adjusted_rule_plans),
         )
@@ -607,10 +649,34 @@ class RunDigest:
             subplans = plan.per_rule_plans or (plan,)
             for subplan in subplans:
                 if subplan.incident is not None:
-                    if unit_of_work.incidents.get(subplan.incident.incident_id) is None:
+                    existing = unit_of_work.incidents.get(subplan.incident.incident_id)
+                    if existing is None:
                         unit_of_work.incidents.create(subplan.incident)
                     else:
-                        unit_of_work.incidents.update(subplan.incident)
+                        combined_keys = list(existing.identity_keys)
+                        seen_norms = {k.strip().upper() for k in combined_keys}
+                        for k in subplan.incident.identity_keys:
+                            norm = k.strip().upper()
+                            if norm and norm not in seen_norms:
+                                seen_norms.add(norm)
+                                combined_keys.append(k)
+                        merged_facts_map = {
+                            (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower()): f
+                            for f in (*existing.current_facts, *subplan.incident.current_facts)
+                        }
+                        merged_inc = replace(
+                            subplan.incident,
+                            first_seen_at=min(existing.first_seen_at, subplan.incident.first_seen_at),
+                            last_seen_at=max(existing.last_seen_at, subplan.incident.last_seen_at),
+                            identity_keys=tuple(combined_keys),
+                            current_facts=tuple(
+                                sorted(
+                                    merged_facts_map.values(),
+                                    key=lambda f: (f.type.strip().lower(), f.value.strip(), f.claim_status.strip().lower()),
+                                )
+                            ),
+                        )
+                        unit_of_work.incidents.update(merged_inc)
                 if subplan.revision is not None:
                     unit_of_work.incidents.add_revision(subplan.revision)
         unit_of_work.incidents.add_observation(
@@ -781,23 +847,31 @@ class RunDigest:
                         features_list = []
                         if hasattr(sub.observation, "features") and sub.observation.features:
                             features_list.append(_alert_feature_payload(sub.observation.features))
-                        if hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts") and sub.observation.features.facts:
-                            new_facts_dict = [
-                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
-                                for f in sub.observation.features.facts
-                            ]
-                        if not new_facts_dict:
-                            new_facts = list(sub.revision.material_facts) if sub.revision else list(sub.decision.material_facts)
-                            if not new_facts:
-                                new_facts = list(incident.current_facts)
-                            new_facts_dict = [
-                                {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
-                                for f in new_facts
-                            ]
+                        delta_source_facts = (
+                            list(sub.revision.material_facts)
+                            if sub.revision and sub.revision.material_facts
+                            else list(sub.decision.material_facts)
+                        )
+                        if not delta_source_facts and hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts"):
+                            delta_source_facts = list(sub.observation.features.facts or ())
+                        if not delta_source_facts:
+                            delta_source_facts = list(incident.current_facts)
+                        new_facts_dict = [
+                            {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
+                            for f in delta_source_facts
+                        ]
+                        new_fact_keys = {
+                            (str(d.get("type", "")).strip().lower(), " ".join(str(d.get("value", "")).strip().split()))
+                            for d in new_facts_dict
+                        }
                         prev_facts_dict = [
                             {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                             for f in incident.current_facts
-                            if f not in new_facts_dict
+                            if (
+                                str(getattr(f, "type", "")).strip().lower(),
+                                " ".join(str(getattr(f, "value", "")).strip().split()),
+                            )
+                            not in new_fact_keys
                         ]
                         identities = list(incident.identity_keys)
                         alert = realtime_uc.evaluate_update(

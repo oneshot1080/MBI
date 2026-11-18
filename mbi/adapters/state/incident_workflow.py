@@ -15,7 +15,7 @@ from mbi.adapters.state.incident_management import (
     split_incident,
 )
 from mbi.adapters.state.sqlite_store import SQLiteIncidentRepository, _facts_from_json
-from mbi.domain.incidents import Incident
+from mbi.domain.incidents import Incident, IncidentRevision
 
 _TABLES = (
     "incidents",
@@ -359,6 +359,13 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
         if row is None or _review_version(c, row) != version:
             raise ValueError("observation or candidates changed; reload review")
         features, audit = json.loads(row[2]), json.loads(row[4])
+        @contextmanager
+        def session():
+            yield c
+
+        repository = SQLiteIncidentRepository(session)
+        now = datetime.now(UTC)
+
         if action == "link":
             allowed_candidates = {
                 _resolve_incident_id(c, cid)
@@ -380,15 +387,105 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
             ):
                 raise ValueError("select an existing candidate from the preview")
             incident_id = resolved_target
+            existing_inc = repository.get(incident_id)
+            if existing_inc is not None:
+                placeholders = {"chưa rõ", "chua ro", "unknown", "none", "n/a", ""}
+                combined_keys = list(existing_inc.identity_keys)
+                seen_norms = {k.strip().upper() for k in combined_keys if k}
+                rule_vals = [
+                    v
+                    for mapping in (features.get("identity_by_rule") or {}).values()
+                    if isinstance(mapping, dict)
+                    for v in mapping.values()
+                    if isinstance(v, str)
+                ]
+                for raw_val in (
+                    *(features.get("identifiers") or ()),
+                    *(features.get("actors") or ()),
+                    *(features.get("malware") or ()),
+                    *(features.get("vendors_products") or ()),
+                    *rule_vals,
+                ):
+                    if not isinstance(raw_val, str):
+                        continue
+                    cleaned = raw_val.strip()
+                    if not cleaned or cleaned.lower() in placeholders:
+                        continue
+                    norm = cleaned.upper()
+                    if norm not in seen_norms:
+                        seen_norms.add(norm)
+                        combined_keys.append(cleaned)
+                raw_facts_list = [
+                    f for f in (features.get("facts") or ())
+                    if isinstance(f, dict) and str(f.get("type") or "").strip() and str(f.get("value") or "").strip()
+                ]
+                obs_facts = _facts_from_json(json.dumps(raw_facts_list)) if raw_facts_list else ()
+                existing_fact_keys = {
+                    (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower())
+                    for f in existing_inc.current_facts
+                }
+                added_facts = tuple(
+                    f for f in obs_facts
+                    if (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower())
+                    not in existing_fact_keys
+                )
+                merged_facts_map = {
+                    (f.type.strip().lower(), " ".join(f.value.strip().split()), f.claim_status.strip().lower()): f
+                    for f in (*existing_inc.current_facts, *obs_facts)
+                }
+                merged_facts = tuple(
+                    sorted(
+                        merged_facts_map.values(),
+                        key=lambda f: (f.type.strip().lower(), f.value.strip(), f.claim_status.strip().lower()),
+                    )
+                )
+                existing_first = (
+                    existing_inc.first_seen_at
+                    if existing_inc.first_seen_at.tzinfo is not None
+                    else existing_inc.first_seen_at.replace(tzinfo=UTC)
+                )
+                existing_last = (
+                    existing_inc.last_seen_at
+                    if existing_inc.last_seen_at.tzinfo is not None
+                    else existing_inc.last_seen_at.replace(tzinfo=UTC)
+                )
+                updated_last_seen = max(existing_last, now)
+                repository.update(
+                    Incident(
+                        incident_id=incident_id,
+                        first_seen_at=existing_first,
+                        last_seen_at=updated_last_seen,
+                        identity_keys=tuple(combined_keys),
+                        current_facts=merged_facts,
+                    )
+                )
+                if added_facts:
+                    repository.add_revision(
+                        IncidentRevision(
+                            revision_id=f"{incident_id}-r{int(message_id):06d}",
+                            incident_id=incident_id,
+                            observed_at=now,
+                            source_message_id=int(message_id),
+                            material_facts=added_facts,
+                        )
+                    )
+                for rule_id in dict.fromkeys(
+                    (*(features.get("matched_rule_ids") or ()), *(features.get("identity_by_rule") or {}))
+                ):
+                    if isinstance(rule_id, str) and rule_id:
+                        repository.upsert_rule_state(
+                            incident_id,
+                            rule_id,
+                            existing_first,
+                            updated_last_seen,
+                            (features.get("identity_by_rule") or {}).get(rule_id, {}),
+                        )
+                c.execute(
+                    "UPDATE observation_rule_decisions SET incident_id=? WHERE message_id=? AND incident_id IS NULL",
+                    (incident_id, message_id),
+                )
         elif action == "create":
             incident_id = "inc-review-" + uuid.uuid4().hex
-
-            @contextmanager
-            def session():
-                yield c
-
-            repository = SQLiteIncidentRepository(session)
-            now = datetime.now(UTC)
             identities = tuple(
                 dict.fromkeys(
                     value

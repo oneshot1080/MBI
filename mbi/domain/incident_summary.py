@@ -718,23 +718,101 @@ def build_fallback_summary(
     return f"Ghi nhận sự việc an toàn thông tin liên quan đến {rule_label}."
 
 
+def _is_usable_summary_text(raw: str) -> bool:
+    if len(raw) < 20:
+        return False
+    low = raw.lower()
+    if any(low.startswith(rec) for rec in _RECOMMENDATION_STARTS):
+        return False
+    if low.startswith(("ghi nhận sự việc", "cảnh báo nguy cơ", "cập nhật diễn biến")):
+        return False
+    return True
+
+
+def combine_incident_summaries(
+    summaries_desc: list[str],
+    entities: Iterable[str] | None = None,
+) -> str | None:
+    """Select or combine root context summary with newest update summary across observations.
+
+    ``summaries_desc`` is ordered newest-first (index 0 = latest, index -1 = earliest/origin).
+    """
+    valid: list[str] = []
+    seen_low: set[str] = set()
+    for raw in summaries_desc:
+        cleaned = str(raw or "").strip()
+        if not _is_usable_summary_text(cleaned):
+            continue
+        norm = cleaned.rstrip(".").strip().lower()
+        if norm not in seen_low:
+            seen_low.add(norm)
+            valid.append(cleaned)
+    if not valid:
+        return None
+    if len(valid) == 1:
+        return valid[0]
+
+    entity_tokens = [
+        str(e).strip().lower()
+        for e in (entities or ())
+        if isinstance(e, str) and len(str(e).strip()) >= 3 and str(e).strip().lower() not in ("chưa rõ", "unknown", "none")
+    ]
+
+    def _score(text: str, idx: int) -> int:
+        low = text.lower()
+        score = 0
+        if _CVE_REGEX.search(text):
+            score += 25
+        for tok in entity_tokens:
+            for part in tok.split(";"):
+                p = part.strip()
+                if len(p) >= 3 and p in low:
+                    score += 10
+                    break
+        if 60 <= len(text) <= 240:
+            score += 15
+        elif len(text) < 55:
+            score -= 15
+        if not any(low.startswith(p) for p in (*_ANAPHORIC_STARTS, "cập nhật", "theo cập nhật", "bản vá")):
+            score += 10
+        if idx == len(valid) - 1:
+            score += 5
+        return score
+
+    scored = [(_score(text, idx), idx, text) for idx, text in enumerate(valid)]
+    # Pick highest score; on tie prefer earlier/origin index (larger idx)
+    _, anchor_idx, anchor = max(scored, key=lambda item: (item[0], item[1]))
+    latest = valid[0]
+    if anchor_idx != 0:
+        anchor_clean = anchor.rstrip(".").strip()
+        latest_clean = latest.rstrip(".").strip()
+        if (
+            latest_clean.lower() not in anchor_clean.lower()
+            and anchor_clean.lower() not in latest_clean.lower()
+        ):
+            combined = f"{anchor_clean} (Cập nhật: {latest_clean})."
+            if len(combined) <= 320:
+                return combined
+    return anchor
+
+
 def extract_llm_summary(features_list: list[dict[str, Any]] | None) -> str | None:
-    """Return the newest non-boilerplate LLM-authored summary from feature payloads if usable."""
+    """Return a context-preserving LLM-authored summary across observation feature payloads."""
     if not features_list:
         return None
+    raw_summaries: list[str] = []
+    entities: list[str] = []
     for feat in features_list:
         if not isinstance(feat, dict):
             continue
         raw = str(feat.get("summary") or "").strip()
-        if len(raw) < 20:
-            continue
-        low = raw.lower()
-        if any(low.startswith(rec) for rec in _RECOMMENDATION_STARTS):
-            continue
-        if low.startswith(("ghi nhận sự việc", "cảnh báo nguy cơ", "cập nhật diễn biến")):
-            continue
-        return raw
-    return None
+        if raw:
+            raw_summaries.append(raw)
+        for key in ("identifiers", "actors", "malware", "vendors_products", "victims"):
+            vals = feat.get(key)
+            if isinstance(vals, (list, tuple)):
+                entities.extend(str(v) for v in vals if v)
+    return combine_incident_summaries(raw_summaries, entities)
 
 
 def derive_quick_summary(

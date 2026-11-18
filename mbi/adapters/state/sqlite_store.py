@@ -495,26 +495,34 @@ class SQLiteIncidentRepository:
                     ):
                         sanitized_identity[clean_k] = clean_v
             with self._session() as connection:
-                if (
-                    "malware" in sanitized_identity
-                    and sanitized_identity["malware"].lower() in _GENERIC_MALWARE_TERMS
-                ):
-                    existing_row = connection.execute(
-                        "SELECT identity_json FROM incident_rule_state WHERE incident_id = ? AND rule_id = ?",
-                        (incident_id, rule_id),
-                    ).fetchone()
-                    if existing_row and existing_row[0]:
-                        try:
-                            existing_malware = json.loads(existing_row[0]).get("malware")
-                            if (
-                                isinstance(existing_malware, str)
-                                and existing_malware.strip()
-                                and existing_malware.strip().lower() not in _JUNK_IDENTITY_WORDS
-                                and existing_malware.strip().lower() not in _GENERIC_MALWARE_TERMS
-                            ):
-                                sanitized_identity["malware"] = existing_malware.strip()
-                        except (ValueError, TypeError):
-                            pass
+                existing_row = connection.execute(
+                    "SELECT identity_json FROM incident_rule_state WHERE incident_id = ? AND rule_id = ?",
+                    (incident_id, rule_id),
+                ).fetchone()
+                merged_identity: dict[str, str] = {}
+                if existing_row and existing_row[0]:
+                    try:
+                        parsed_existing = json.loads(existing_row[0])
+                        if isinstance(parsed_existing, dict):
+                            for ek, ev in parsed_existing.items():
+                                if isinstance(ek, str) and isinstance(ev, str) and ev.strip():
+                                    merged_identity[ek] = ev.strip()
+                    except (ValueError, TypeError):
+                        pass
+                for k, v in sanitized_identity.items():
+                    existing_val = merged_identity.get(k, "").strip()
+                    is_existing_specific = (
+                        bool(existing_val)
+                        and existing_val.lower() not in _JUNK_IDENTITY_WORDS
+                        and (k != "malware" or existing_val.lower() not in _GENERIC_MALWARE_TERMS)
+                    )
+                    is_new_generic_or_junk = (
+                        v.lower() in _JUNK_IDENTITY_WORDS
+                        or (k == "malware" and v.lower() in _GENERIC_MALWARE_TERMS)
+                    )
+                    if is_existing_specific and is_new_generic_or_junk:
+                        continue
+                    merged_identity[k] = v
                 connection.execute(
                     """INSERT INTO incident_rule_state
                        (incident_id, rule_id, first_seen_at, last_seen_at, identity_json)
@@ -524,13 +532,13 @@ class SQLiteIncidentRepository:
                        last_seen_at=MAX(last_seen_at, excluded.last_seen_at),
                        identity_json=CASE WHEN excluded.identity_json != '{}' THEN excluded.identity_json ELSE identity_json END""",
                     (incident_id, rule_id, _timestamp(first_seen_at), _timestamp(last_seen_at),
-                     _json_encode(sanitized_identity, "rule identity")),
+                     _json_encode(merged_identity, "rule identity")),
                 )
-                if sanitized_identity:
+                if merged_identity:
                     _safe_insert_identities(
                         connection,
                         incident_id,
-                        sanitized_identity.values(),
+                        merged_identity.values(),
                         rule_id=rule_id,
                         first_seen=_timestamp(first_seen_at),
                         last_seen=_timestamp(last_seen_at),

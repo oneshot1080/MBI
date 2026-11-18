@@ -521,3 +521,59 @@ def test_raw_messages_persisted_and_returned_in_detail_and_review_queue(tmp_path
 
     queue = list_review_queue(db)
     assert queue["items"][0]["raw_text"] == "Full original raw text for review item #202"
+
+
+def test_review_link_updates_target_incident_identities_facts_and_revisions(tmp_path):
+    from mbi.adapters.state.incident_management import get_incident_detail
+    from mbi.adapters.state.incident_workflow import list_review_queue, review_observation
+
+    db = tmp_path / "db.sqlite"
+    store = SQLiteOperationalStore(db)
+    store.initialize()
+
+    with sqlite3.connect(db) as c:
+        c.execute(
+            "INSERT INTO incidents VALUES ('inc-000300','2026-11-18T10:00:00Z','2026-11-18T10:00:00Z',?,?)",
+            (
+                json.dumps(["Acme; Portal"]),
+                json.dumps([{"type": "vulnerability", "value": "Auth bypass in Portal", "claim_status": "confirmed", "evidence": []}]),
+            ),
+        )
+        c.execute(
+            "INSERT INTO observations VALUES (301,NULL,?,'uncertain',?)",
+            (
+                json.dumps({
+                    "identifiers": ["CVE-2026-3001"],
+                    "actors": ["UNC9999"],
+                    "malware": ["PortalBackdoor"],
+                    "vendors_products": ["Acme; Portal"],
+                    "matched_rule_ids": ["rce-lpe-vulnerability"],
+                    "identity_by_rule": {"rce-lpe-vulnerability": {"identifiers": "CVE-2026-3001"}},
+                    "facts": [
+                        {"type": "patch", "value": "Fixed in Portal 4.2", "claim_status": "confirmed", "evidence": ["Advisory"]}
+                    ],
+                }),
+                json.dumps({"candidate_ids": ["inc-000300"], "reason_codes": ["below_duplicate_threshold"]}),
+            ),
+        )
+    c.close()
+
+    item = list_review_queue(db)["items"][0]
+    review_observation(
+        db,
+        301,
+        action="link",
+        reason="Operator confirmed same incident",
+        version=item["version"],
+        incident_id="inc-000300",
+    )
+
+    detail = get_incident_detail(db, "inc-000300")
+    assert detail is not None
+    assert "CVE-2026-3001" in detail["identity_keys"]
+    assert "UNC9999" in detail["identity_keys"]
+    assert "PortalBackdoor" in detail["identity_keys"]
+    fact_types = {f["type"] for f in detail["current_facts"]}
+    assert {"vulnerability", "patch"} <= fact_types
+    assert len(detail["revisions"]) == 1
+    assert detail["revisions"][0]["source_message_id"] == 301

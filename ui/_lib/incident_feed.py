@@ -19,8 +19,10 @@ from mbi.domain.incident_summary import (
     _is_invalid_product_name,
     build_fallback_summary,
     clean_product_name,
+    combine_incident_summaries,
     derive_quick_summary,
     extract_incident_entities,
+    extract_llm_summary,
     is_invalid_product_name,
 )
 from ui._lib.config_bundle import resolve_profile_database, resolve_state_dir
@@ -258,21 +260,30 @@ def _query_observation_features(cursor: sqlite3.Cursor, inc_id: str) -> list[dic
         return []
 
 
-def _query_canonical_summary(cursor: sqlite3.Cursor, inc_id: str) -> str | None:
+def _query_canonical_summary(
+    cursor: sqlite3.Cursor,
+    inc_id: str,
+    entities: list[str] | None = None,
+) -> str | None:
     try:
         cursor.execute(
             """
-            SELECT audit_json FROM observations
+            SELECT audit_json, features_json FROM observations
             WHERE incident_id = ?
             ORDER BY message_id DESC
             """,
             (inc_id,),
         )
+        summaries: list[str] = []
         for row in cursor.fetchall():
             audit = json.loads(row[0]) if row[0] else {}
             summary = audit.get("canonical_summary") if isinstance(audit, dict) else None
+            if not (isinstance(summary, str) and summary.strip()) and row[1]:
+                features = json.loads(row[1]) if row[1] else {}
+                summary = features.get("summary") if isinstance(features, dict) else None
             if isinstance(summary, str) and summary.strip():
-                return summary.strip()
+                summaries.append(summary.strip())
+        return combine_incident_summaries(summaries, entities)
     except (sqlite3.Error, json.JSONDecodeError, TypeError):
         pass
     return None
@@ -525,7 +536,14 @@ def load_incident_cards(
 
             msg_id, canon_url = _query_source_info(cursor, inc_id)
             direct_url = format_source_url(source_channel, msg_id, canon_url)
-            summary = _query_canonical_summary(cursor, inc_id) or _derive_quick_summary(
+            summary_entities = [
+                *( [threat_actor] if threat_actor else [] ),
+                *cves,
+                *products,
+                *malware,
+                *targets,
+            ]
+            summary = _query_canonical_summary(cursor, inc_id, summary_entities) or _derive_quick_summary(
                 ", ".join(rule["id"] for rule in matched_rules) or "incident",
                 facts,
                 threat_actor,
@@ -535,6 +553,7 @@ def load_incident_cards(
                 is_service=is_service,
                 is_sni=(profile_id == "sni"),
                 malware=list(malware),
+                llm_summary=extract_llm_summary(obs_features),
             )
 
             cards.append(

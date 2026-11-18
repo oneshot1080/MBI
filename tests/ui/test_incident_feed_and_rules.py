@@ -1018,3 +1018,24 @@ def test_quick_summary_prefers_informative_root_cause_over_vague_consequence() -
         malware=[],
     )
     assert summary == "TeamViewer client có lỗ hổng nghiêm trọng cho phép máy từ xa đã bị xâm nhập gây memory corruption và thực thi mã tùy ý trên thiết bị quản trị viên."
+
+
+def test_combine_incident_summaries_preserves_root_context_when_update_is_brief() -> None:
+    from mbi.domain.incident_summary import extract_llm_summary
+
+    features_desc = [
+        {
+            "summary": "CISA vừa bổ sung lỗ hổng này vào danh mục KEV và yêu cầu vá khẩn cấp.",
+            "identifiers": ["CVE-2026-4444"],
+            "vendors_products": ["Fortinet; FortiOS"],
+        },
+        {
+            "summary": "Lỗ hổng thực thi mã từ xa CVE-2026-4444 trên Fortinet FortiOS cho phép tin tặc chiếm quyền điều khiển thiết bị qua gói tin đặc biệt.",
+            "identifiers": ["CVE-2026-4444"],
+            "vendors_products": ["Fortinet; FortiOS"],
+        },
+    ]
+    combined = extract_llm_summary(features_desc)
+    assert combined is not None
+    assert "CVE-2026-4444 trên Fortinet FortiOS" in combined
+    assert "Cập nhật: CISA vừa bổ sung lỗ hổng này vào danh mục KEV" in combined

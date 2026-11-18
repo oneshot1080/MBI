@@ -74,19 +74,156 @@ _NON_MATERIAL_FACT_TYPES = frozenset({
 })
 
 
+_MATERIAL_FACT_SYNONYMS: dict[str, frozenset[str]] = {
+    "cve": frozenset({"cve", "identifier", "identifiers"}),
+    "identifiers": frozenset({"identifiers", "identifier", "cve"}),
+    "affected_product": frozenset({"affected_product", "affected_products"}),
+    "affected_products": frozenset({"affected_product", "affected_products"}),
+    "exploitation": frozenset({"exploitation", "exploitation_status"}),
+    "exploitation_status": frozenset({"exploitation", "exploitation_status"}),
+    "actors": frozenset({"actors", "actor", "threat_actor", "attribution"}),
+    "victims": frozenset({"victims", "victim"}),
+    "malware": frozenset({"malware", "malware_family"}),
+}
+
+
+def _expand_material_allowlist(raw_types: tuple[str, ...]) -> set[str]:
+    expanded: set[str] = set()
+    for entry in raw_types:
+        cleaned = entry.strip().lower()
+        if not cleaned:
+            continue
+        expanded.add(cleaned)
+        expanded.update(_MATERIAL_FACT_SYNONYMS.get(cleaned, ()))
+    return expanded
+
+
+def _merge_incident_facts(
+    existing_facts: tuple[ObservationFact, ...],
+    *extra_groups: tuple[ObservationFact, ...] | list[ObservationFact],
+) -> tuple[ObservationFact, ...]:
+    merged = {
+        _fact_key(fact): fact
+        for group in (existing_facts, *extra_groups)
+        for fact in group
+    }
+    return tuple(sorted(merged.values(), key=_fact_key))
+
+
+def _synthesize_feature_material_facts(
+    features: ObservationFeatures,
+    item: Incident,
+    raw_allowlist: set[str],
+) -> list[ObservationFact]:
+    """Synthesize material facts when top-level feature entities introduce new material values."""
+    if not raw_allowlist:
+        return []
+    existing_id_norms = {_normalize_identifier(k) for k in item.identity_keys if k}
+    existing_entity_norms = {_collapse_entity(k) for k in item.identity_keys if k}
+    for fact in item.current_facts:
+        if fact.value:
+            existing_id_norms.add(_normalize_identifier(fact.value))
+            existing_entity_norms.add(_collapse_entity(fact.value))
+    obs_fact_values = {_collapse_entity(f.value) for f in features.facts if f.value}
+    synthesized: list[ObservationFact] = []
+
+    if "cve" in raw_allowlist or "identifiers" in raw_allowlist:
+        fact_type = "cve" if "cve" in raw_allowlist else "identifiers"
+        for raw_id in features.identifiers:
+            cleaned = raw_id.strip()
+            if (
+                not cleaned
+                or _is_placeholder_identifier(cleaned)
+                or not _is_stable_identifier(_normalize_identifier(cleaned))
+            ):
+                continue
+            norm = _normalize_identifier(cleaned)
+            if norm not in existing_id_norms and _collapse_entity(cleaned) not in obs_fact_values:
+                existing_id_norms.add(norm)
+                synthesized.append(
+                    ObservationFact(type=fact_type, value=cleaned, claim_status="confirmed", evidence=())
+                )
+
+    if "actors" in raw_allowlist:
+        for actor in features.actors:
+            cleaned = actor.strip()
+            norm = _collapse_entity(cleaned)
+            if (
+                not cleaned
+                or norm in _PLACEHOLDER_ENTITIES
+                or _is_placeholder_identifier(cleaned)
+                or norm in existing_entity_norms
+                or norm in obs_fact_values
+            ):
+                continue
+            existing_entity_norms.add(norm)
+            synthesized.append(
+                ObservationFact(type="actors", value=cleaned, claim_status="confirmed", evidence=())
+            )
+
+    if "malware" in raw_allowlist:
+        for mal in features.malware:
+            cleaned = mal.strip()
+            norm = _collapse_entity(cleaned)
+            if (
+                not cleaned
+                or norm in _PLACEHOLDER_ENTITIES
+                or norm in _GENERIC_MALWARE_ENTITIES
+                or _is_placeholder_identifier(cleaned)
+                or norm in existing_entity_norms
+                or norm in obs_fact_values
+            ):
+                continue
+            existing_entity_norms.add(norm)
+            synthesized.append(
+                ObservationFact(type="malware", value=cleaned, claim_status="confirmed", evidence=())
+            )
+
+    if "victims" in raw_allowlist:
+        for victim in features.victims:
+            cleaned = victim.strip()
+            norm = _collapse_entity(cleaned)
+            if (
+                not cleaned
+                or norm in _PLACEHOLDER_ENTITIES
+                or _is_placeholder_identifier(cleaned)
+                or norm in existing_entity_norms
+                or norm in obs_fact_values
+            ):
+                continue
+            existing_entity_norms.add(norm)
+            synthesized.append(
+                ObservationFact(type="victims", value=cleaned, claim_status="confirmed", evidence=())
+            )
+
+    return synthesized
+
+
 def _merge_incident_identity_keys(
     existing_keys: tuple[str, ...], features: ObservationFeatures
 ) -> tuple[str, ...]:
     """Merge new non-placeholder, non-generic identity keys onto existing keys."""
     existing_norm = {_normalize_identifier(k) for k in existing_keys}
     extra_keys: list[str] = []
+    rule_mapped_values = (
+        val
+        for mapping in features.identity_by_rule.values()
+        for val in mapping.values()
+        if isinstance(val, str)
+    )
     for raw_key in (
         *features.identifiers,
+        *features.actors,
         *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
         *features.vendors_products,
+        *rule_mapped_values,
     ):
         cleaned = raw_key.strip()
-        if not cleaned or _is_placeholder_identifier(cleaned):
+        if (
+            not cleaned
+            or _is_placeholder_identifier(cleaned)
+            or _collapse_entity(cleaned) in _GENERIC_MALWARE_ENTITIES
+        ):
             continue
         norm = _normalize_identifier(cleaned)
         if norm not in existing_norm:
@@ -456,9 +593,47 @@ class IncidentResolver:
             return (base, item.decision.identity_confidence)
 
         selected = max(plans, key=_plan_score)
+        target_inc_id = selected.decision.incident_id
+        same_target_plans = [
+            p for p in plans
+            if target_inc_id is not None and p.decision.incident_id == target_inc_id
+        ]
+        merged_material_facts = tuple(
+            sorted(
+                {
+                    _fact_key(fact): fact
+                    for p in same_target_plans
+                    for fact in p.decision.material_facts
+                }.values(),
+                key=_fact_key,
+            )
+        )
+        merged_incident = selected.incident
+        if merged_incident is not None and len(same_target_plans) > 1:
+            all_fact_groups = [
+                p.incident.current_facts for p in same_target_plans if p.incident is not None
+            ]
+            combined_keys = list(merged_incident.identity_keys)
+            seen_key_norms = {_normalize_identifier(k) for k in combined_keys}
+            for p in same_target_plans:
+                if p.incident is not None:
+                    for k in p.incident.identity_keys:
+                        norm = _normalize_identifier(k)
+                        if norm not in seen_key_norms:
+                            seen_key_norms.add(norm)
+                            combined_keys.append(k)
+            merged_incident = replace(
+                merged_incident,
+                identity_keys=tuple(combined_keys),
+                current_facts=_merge_incident_facts(merged_incident.current_facts, *all_fact_groups),
+            )
+        merged_revision = selected.revision
+        if merged_revision is not None and merged_material_facts:
+            merged_revision = replace(merged_revision, material_facts=merged_material_facts)
         decision = replace(
             selected.decision,
             candidate_ids=tuple(sorted({candidate_id for item in plans for candidate_id in item.decision.candidate_ids})),
+            material_facts=merged_material_facts or selected.decision.material_facts,
         )
         decisions = tuple(
             RuleIncidentDecision(
@@ -484,6 +659,8 @@ class IncidentResolver:
             selected,
             observation=replace(selected.observation, features=combined_features),
             decision=decision,
+            incident=merged_incident,
+            revision=merged_revision,
             rule_decisions=decisions,
         ),)
 
@@ -626,7 +803,8 @@ class IncidentResolver:
     ) -> IncidentMutationPlan:
         if not rule_policy.enabled:
             return self._uncertain(observation, candidate_ids, ("dedup_disabled",), confidence)
-        allowlist = {entry.strip().lower() for entry in rule_policy.material_fact_types}
+        raw_allowlist = {entry.strip().lower() for entry in rule_policy.material_fact_types if entry.strip()}
+        allowlist = _expand_material_allowlist(rule_policy.material_fact_types)
         existing = {_fact_key(fact) for fact in item.current_facts}
         new_facts = [fact for fact in features.facts if _fact_key(fact) not in existing]
         if not allowlist:
@@ -638,23 +816,27 @@ class IncidentResolver:
                 if fact.type.strip().lower() not in allowlist
                 and fact.type.strip().lower() not in _NON_MATERIAL_FACT_TYPES
             ]
+            synthesized_material = _synthesize_feature_material_facts(features, item, raw_allowlist)
             material = sorted(
-                (fact for fact in new_facts if fact.type.strip().lower() in allowlist),
+                {
+                    _fact_key(fact): fact
+                    for fact in (
+                        *(fact for fact in new_facts if fact.type.strip().lower() in allowlist),
+                        *synthesized_material,
+                    )
+                }.values(),
                 key=_fact_key,
             )
         if unknown and not material:
             return self._uncertain(observation, candidate_ids, ("unknown_fact_type",), confidence)
         if material:
-            merged = sorted(
-                {_fact_key(fact): fact for fact in (*item.current_facts, *material)}.values(),
-                key=_fact_key,
-            )
+            merged_facts = _merge_incident_facts(item.current_facts, new_facts, material)
             updated = Incident(
                 incident_id=item.incident_id,
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
                 identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
-                current_facts=tuple(merged),
+                current_facts=merged_facts,
             )
             revision = IncidentRevision(
                 revision_id=f"{item.incident_id}-r{features.message_id:06d}",
@@ -683,7 +865,7 @@ class IncidentResolver:
                 first_seen_at=item.first_seen_at,
                 last_seen_at=max(item.last_seen_at, observed_at),
                 identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
-                current_facts=item.current_facts,
+                current_facts=_merge_incident_facts(item.current_facts, new_facts),
             )
             revision = IncidentRevision(
                 revision_id=f"{item.incident_id}-r{features.message_id:06d}",
@@ -722,6 +904,7 @@ class IncidentResolver:
                 item,
                 last_seen_at=max(item.last_seen_at, observed_at),
                 identity_keys=_merge_incident_identity_keys(item.identity_keys, features),
+                current_facts=_merge_incident_facts(item.current_facts, new_facts),
             ),
             revision=None,
         )

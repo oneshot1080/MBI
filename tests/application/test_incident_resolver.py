@@ -719,6 +719,170 @@ def test_technical_detail_and_trigger_facts_are_non_material() -> None:
     plan = _resolver().resolve(features, (candidate,), OBSERVED_AT)
     assert plan.decision.kind == "duplicate_observation"
     assert plan.decision.incident_id == "inc-java"
+    # Non-material facts from duplicate observation are still accumulated into current_facts
+    assert plan.incident is not None
+    fact_types = {f.type for f in plan.incident.current_facts}
+    assert {"vulnerability", "technical_detail", "trigger"} <= fact_types
+
+
+def test_feature_level_material_delta_and_fact_synonyms_trigger_material_update() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "asia-malware": DedupPolicy(
+                True, "unlimited", ("malware",), ("victims", "actors", "malware"), ()
+            ),
+            "rce-lpe-vulnerability": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), ()
+            ),
+        },
+        "rules",
+    )
+    campaign_inc = _incident(
+        "inc-camp-1",
+        identity_keys=("ValleyRAT",),
+        current_facts=(
+            ObservationFact(type="campaign", value="Phishing campaign", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    # New actor and victim extracted at top-level features without fact.type == 'actors'
+    update_features = replace(
+        _features(
+            72700,
+            malware=("ValleyRAT",),
+            actors=("Silver Fox",),
+            victims=("Finance Sector Vietnam",),
+            facts=(),
+        ),
+        matched_rule_ids=("asia-malware",),
+        identity_by_rule={"asia-malware": {"malware": "ValleyRAT"}},
+    )
+    plan = resolver.resolve(update_features, (campaign_inc,), OBSERVED_AT)
+    assert plan.decision.kind == "material_update"
+    assert "Silver Fox" in plan.incident.identity_keys
+    assert {f.type for f in plan.decision.material_facts} == {"actors", "victims"}
+
+    # Plural/variant fact types ('affected_products', 'exploitation_status') match allowlist ('affected_product', 'exploitation')
+    vuln_inc = _incident(
+        "inc-vuln-1",
+        identity_keys=("CVE-2026-5555",),
+        current_facts=(),
+    )
+    vuln_features = replace(
+        _features(
+            72701,
+            identifiers=("CVE-2026-5555",),
+            vendors_products=("Fortinet; FortiOS",),
+            facts=(
+                ObservationFact(type="affected_products", value="FortiOS 7.4", claim_status="confirmed", evidence=("m2",)),
+                ObservationFact(type="exploitation_status", value="Exploited in the wild", claim_status="confirmed", evidence=("m2",)),
+            ),
+        ),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identity_by_rule={"rce-lpe-vulnerability": {"identifiers": "CVE-2026-5555", "vendors_products": "Fortinet; FortiOS"}},
+    )
+    vuln_plan = resolver.resolve(vuln_features, (vuln_inc,), OBSERVED_AT)
+    assert vuln_plan.decision.kind == "material_update"
+    assert len(vuln_plan.decision.material_facts) == 2
+
+
+def test_combine_rule_plans_merges_facts_and_identities_across_same_target_subplans() -> None:
+    candidate = _incident(
+        "inc-shared",
+        identity_keys=("CVE-2026-7777",),
+        current_facts=(_background_fact(),),
+    )
+    exfil = _exfiltration_fact()
+    extra_fact = ObservationFact(
+        type="remediation",
+        value="Upgrade to 2.0.1",
+        claim_status="confirmed",
+        evidence=("m2",),
+    )
+    plan_material = IncidentResolver(
+        _policy(),
+        {"r1": DedupPolicy(True, "unlimited", ("identifiers",), ("exfiltration_leak",), ())},
+    ).resolve(
+        replace(_features(90, identifiers=("CVE-2026-7777",), actors=("APT41",), facts=(exfil,)), matched_rule_ids=("r1",)),
+        (candidate,),
+        OBSERVED_AT,
+    )
+    plan_dup = IncidentResolver(
+        _policy(),
+        {"r2": DedupPolicy(True, "unlimited", ("identifiers",), (), ())},
+    ).resolve(
+        replace(_features(90, identifiers=("CVE-2026-7777",), vendors_products=("Acme; Gateway",), facts=(extra_fact,)), matched_rule_ids=("r2",)),
+        (candidate,),
+        OBSERVED_AT,
+    )
+    combined = RunDigest._combine_rule_plans((plan_material, plan_dup))
+    assert combined.incident is not None
+    for sub in combined.per_rule_plans:
+        if sub.incident is not None:
+            assert {f.type for f in sub.incident.current_facts} == {"scope_impact", "exfiltration_leak", "remediation"}
+            assert "APT41" in sub.incident.identity_keys
+            assert "Acme; Gateway" in sub.incident.identity_keys
+
+
+def test_dispatch_incident_alerts_separates_previous_and_new_facts(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from mbi.domain.incidents import IncidentDecision, IncidentRevision, Observation
+
+    old_fact = _background_fact()
+    new_fact = _exfiltration_fact()
+    inc = _incident(
+        "inc-alert-1",
+        identity_keys=("CVE-2026-0001",),
+        current_facts=(old_fact, new_fact),
+    )
+    obs = Observation(
+        message_id=99,
+        canonical_url="https://t.me/c/1/99",
+        content_hash="h",
+        features=_features(99, identifiers=("CVE-2026-0001",), facts=(old_fact, new_fact)),
+        canonical_summary="Exfiltration update",
+    )
+    rev = IncidentRevision(
+        revision_id="inc-alert-1-r000099",
+        incident_id="inc-alert-1",
+        observed_at=OBSERVED_AT,
+        source_message_id=99,
+        material_facts=(new_fact,),
+    )
+    decision = IncidentDecision(
+        kind="material_update",
+        incident_id="inc-alert-1",
+        candidate_ids=("inc-alert-1",),
+        reason_codes=("identity_match", "material_delta:exfiltration_leak"),
+        identity_confidence=1.0,
+        material_facts=(new_fact,),
+    )
+    plan = IncidentMutationPlan(observation=obs, decision=decision, incident=inc, revision=rev)
+
+    captured: dict[str, object] = {}
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    orig_eval = PublishRealtimeIncidentAlertUseCase.evaluate_update
+
+    def spy_eval(self, **kwargs):
+        captured.update(kwargs)
+        return orig_eval(self, **kwargs)
+
+    monkeypatch.setattr(PublishRealtimeIncidentAlertUseCase, "evaluate_update", spy_eval)
+
+    class DummyPublisher:
+        async def send_html(self, html: str, reply_to_message_id: int | None = None) -> int:
+            return 500
+
+    deps = SimpleNamespace(publisher=DummyPublisher(), operational_store=None)
+    asyncio.run(RunDigest()._dispatch_incident_alerts((plan,), deps))  # type: ignore[arg-type]
+
+    prev_types = [f["type"] for f in captured["previous_facts"]]  # type: ignore[index]
+    new_types = [f["type"] for f in captured["new_facts"]]  # type: ignore[index]
+    assert new_types == ["exfiltration_leak"]
+    assert prev_types == ["scope_impact"]
 
 
 

@@ -1017,4 +1017,47 @@ def test_active_context_digest_formats_recent_incidents(tmp_path: Path) -> None:
     assert "inc-stale" not in digest
 
 
+def test_upsert_rule_state_merges_fields_and_does_not_regress_specific_identity_to_placeholder(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    inc = Incident(
+        incident_id="inc-merge-rule",
+        first_seen_at=_now() - timedelta(hours=2),
+        last_seen_at=_now(),
+        identity_keys=("CVE-2026-8888", "Fortinet; FortiOS"),
+        current_facts=(),
+    )
+    with store.transaction() as uow:
+        uow.incidents.create(inc)
+        uow.incidents.upsert_rule_state(
+            inc.incident_id,
+            "rce-lpe-vulnerability",
+            inc.first_seen_at,
+            inc.last_seen_at,
+            {"identifiers": "CVE-2026-8888", "vendors_products": "Fortinet; FortiOS"},
+        )
+        # Follow-up observation has placeholder identifier and adds actor
+        uow.incidents.upsert_rule_state(
+            inc.incident_id,
+            "rce-lpe-vulnerability",
+            inc.first_seen_at,
+            inc.last_seen_at,
+            {"identifiers": "Chưa rõ", "actors": "UNC1234"},
+        )
+        uow.commit()
+
+    with sqlite3.connect(tmp_path / "state.sqlite") as conn:
+        row = conn.execute(
+            "SELECT identity_json FROM incident_rule_state WHERE incident_id = ? AND rule_id = ?",
+            (inc.incident_id, "rce-lpe-vulnerability"),
+        ).fetchone()
+    assert row is not None
+    stored = json.loads(row[0])
+    assert stored["identifiers"] == "CVE-2026-8888"
+    assert stored["vendors_products"] == "Fortinet; FortiOS"
+    assert stored["actors"] == "UNC1234"
+
+
 
