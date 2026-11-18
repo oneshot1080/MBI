@@ -785,10 +785,6 @@ export const RulesPage: React.FC<RulesPageProps> = ({
 
   return (
     <div className="space-y-6">
-      {(rulesData?.warnings || []).length > 0 && <div role="status" className="rounded-xl border border-amber-700/70 bg-amber-950/20 p-4 text-sm text-amber-200 space-y-1">
-        <h2 className="font-semibold">Cảnh báo chính sách gộp trùng lặp (dedup policy)</h2>
-        {rulesData?.warnings?.map(warning => <p key={`${warning.rule_id}-${warning.code}`} className="text-xs leading-relaxed">{warning.rule_id}: {warning.message}</p>)}
-      </div>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
