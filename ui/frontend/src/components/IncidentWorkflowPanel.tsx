@@ -129,17 +129,27 @@ export function IncidentWorkflowPanel({
     setMessage('');
     setError('');
     try {
-      await api.incidentWorkflow(profile, `review/${item.message_id}`, {
+      const res = await api.incidentWorkflow<{
+        incident_id?: string;
+        telegram_alert?: { sent?: boolean; skipped?: boolean; error?: string };
+      }>(profile, `review/${item.message_id}`, {
         action: 'link',
         reason: linkReason.trim() || 'Linked by operator',
         version: item.version,
         incident_id: targetIncidentId,
       });
-      const successMsg = `Đã gắn bản tin #${item.message_id} vào sự cố ${targetIncidentId}.`;
+      const tg = res?.telegram_alert;
+      const tgNote = tg?.sent
+        ? ' và đã gửi cập nhật tới Telegram.'
+        : tg?.error
+          ? ` (chưa gửi được Telegram: ${tg.error}).`
+          : '.';
+      const successMsg = `Đã gắn bản tin #${item.message_id} vào sự cố ${targetIncidentId}${tgNote}`;
       setLinkTarget(null);
       setLinkDetail(null);
       setMessage(successMsg);
-      toast.success(successMsg);
+      if (tg?.error) toast.warning(successMsg);
+      else toast.success(successMsg);
       setUndo(null);
       await load();
       onChanged();
@@ -186,11 +196,19 @@ export function IncidentWorkflowPanel({
     setMessage('');
     setError('');
     try {
-      const res = await api.autoPromoteHighTier(profile, hoursNum);
+      const res: any = await api.autoPromoteHighTier(profile, hoursNum);
       if (res.promoted_count > 0) {
-        const msg = `Đã tự động duyệt ${res.promoted_count} tin quan trọng thành sự cố chính thức.`;
+        const tg = res.telegram_alerts;
+        const tgNote =
+          tg && typeof tg.sent_count === 'number'
+            ? tg.failed_count > 0
+              ? ` (đã gửi ${tg.sent_count} tin Telegram, lỗi ${tg.failed_count}).`
+              : ` và đã gửi ${tg.sent_count} cảnh báo tới Telegram.`
+            : '.';
+        const msg = `Đã tự động duyệt ${res.promoted_count} tin quan trọng thành sự cố chính thức${tgNote}`;
         setMessage(msg);
-        toast.success(msg);
+        if (tg?.failed_count > 0) toast.warning(msg);
+        else toast.success(msg);
       } else {
         setMessage(`Không có tin quan trọng nào mới cần duyệt trong ${hoursNum} giờ qua.`);
       }
@@ -232,10 +250,17 @@ export function IncidentWorkflowPanel({
     setMessage('');
     setError('');
     try {
-      const res = await api.promoteObservation(profile, item.message_id);
-      const msg = `Đã chuyển bản tin #${item.message_id} thành sự cố ${res.incident_id}.`;
+      const res: any = await api.promoteObservation(profile, item.message_id);
+      const tg = res?.telegram_alert;
+      const tgNote = tg?.sent
+        ? ' và đã gửi cảnh báo tới Telegram.'
+        : tg?.error
+          ? ` (chưa gửi được Telegram: ${tg.error}).`
+          : '.';
+      const msg = `Đã chuyển bản tin #${item.message_id} thành sự cố ${res.incident_id}${tgNote}`;
       setMessage(msg);
-      toast.success(msg);
+      if (tg?.error) toast.warning(msg);
+      else toast.success(msg);
       await load();
       onChanged();
     } catch (e: any) {
@@ -284,7 +309,22 @@ export function IncidentWorkflowPanel({
     setError('');
     const effectiveReason = (payload.reason || 'Duyệt bởi operator').trim();
     try {
-      await api.incidentWorkflow(profile, suffix, { ...payload, reason: effectiveReason });
+      const res = await api.incidentWorkflow<{
+        incident_id?: string;
+        telegram_alert?: { sent?: boolean; skipped?: boolean; error?: string };
+      }>(profile, suffix, { ...payload, reason: effectiveReason });
+      if (payload.action === 'create' && res?.incident_id) {
+        const tg = res.telegram_alert;
+        const tgNote = tg?.sent
+          ? ' và đã gửi cảnh báo tới Telegram.'
+          : tg?.error
+            ? ` (chưa gửi được Telegram: ${tg.error}).`
+            : '.';
+        const msg = `Đã tạo sự cố mới ${res.incident_id}${tgNote}`;
+        setMessage(msg);
+        if (tg?.error) toast.warning(msg);
+        else toast.success(msg);
+      }
       setUndo(null);
       await load();
       onChanged();

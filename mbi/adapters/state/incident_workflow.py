@@ -489,7 +489,7 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
             identities = tuple(
                 dict.fromkeys(
                     value
-                    for key in ("identifiers", "actors", "malware", "victims")
+                    for key in ("identifiers", "actors", "malware", "vendors_products", "victims")
                     for value in features.get(key, [])
                 )
             )

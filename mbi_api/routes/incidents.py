@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -11,6 +12,7 @@ import tomllib
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -20,6 +22,7 @@ from mbi.configuration.discovery import load_profile
 from mbi.errors import ConfigError
 from ui._lib.incident_feed import load_incident_cards, severity_rank
 
+_LOGGER = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 _PAGE_SIZE = 12
@@ -444,8 +447,248 @@ async def api_split_incident(request: Request) -> JSONResponse:
         return JSONResponse({"error": str(err)}, status_code=409 if "changed" in str(err) else 400)
 
 
+def _resolve_telegram_notifier_config(profile_id: str) -> Any:
+    """Resolve TelegramNotifierConfig from providers.toml or profile-prefixed env vars."""
+    from mbi.adapters.publishing.telegram import TelegramNotifierConfig
+
+    env_vars = dict(os.environ)
+    env_file = _PROJECT_ROOT / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env_vars.setdefault(k.strip(), v.strip())
+
+    def _expand(raw: str | None) -> str:
+        text = str(raw or "").strip()
+        if text.startswith("${") and text.endswith("}"):
+            return str(env_vars.get(text[2:-1], "") or "").strip()
+        return text
+
+    bot_token = ""
+    chat_id = ""
+    providers_toml = _PROFILES_DIR / profile_id / "providers.toml"
+    if providers_toml.is_file():
+        try:
+            parsed = tomllib.loads(providers_toml.read_text(encoding="utf-8"))
+            tg = parsed.get("providers", {}).get("telegram", {})
+            if isinstance(tg, dict):
+                bot_token = _expand(tg.get("bot_token"))
+                chat_id = _expand(tg.get("destination_chat"))
+        except Exception:
+            pass
+
+    env_prefix = profile_id.upper().replace("-", "_")
+    if not bot_token:
+        bot_token = str(env_vars.get(f"{env_prefix}_BOT_TOKEN", "") or "").strip()
+    if not chat_id:
+        chat_id = str(env_vars.get(f"{env_prefix}_DESTINATION_CHAT", "") or "").strip()
+
+    if not (bot_token and chat_id):
+        raise ValueError(
+            f"Missing Telegram bot_token or destination_chat for profile '{profile_id}'"
+        )
+    return TelegramNotifierConfig(bot_token=bot_token, destination_chat=chat_id)
+
+
+def _create_review_telegram_notifier(cfg: Any, http: Any) -> Any:
+    """Factory wrapper for Telegram notifier creation (patchable in tests)."""
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+
+    return create_telegram_notifier(cfg, http=http)
+
+
+async def dispatch_review_telegram_alert(
+    profile_id: str,
+    db_path: Path,
+    incident_id: str,
+    *,
+    message_id: int,
+    is_new: bool,
+    skip_if_already_sent: bool = False,
+) -> dict[str, Any]:
+    """Immediately broadcast a newly approved/linked review queue item to Telegram."""
+    import aiohttp
+
+    from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+    from mbi.adapters.state.incident_management import get_incident_detail
+    from mbi.application.publishing.realtime_alert import (
+        PublishRealtimeIncidentAlertUseCase,
+        RealtimeIncidentAlert,
+    )
+
+    # Guard against accidental real Telegram sends during automated pytest runs
+    # unless the caller explicitly monkeypatched _create_review_telegram_notifier.
+    if (
+        os.environ.get("PYTEST_CURRENT_TEST")
+        and getattr(_create_review_telegram_notifier, "__module__", "") == __name__
+        and not os.environ.get("MBI_ALLOW_TEST_TELEGRAM_SEND")
+    ):
+        return {
+            "sent": False,
+            "skipped": True,
+            "reason": "test_environment",
+            "incident_id": incident_id,
+        }
+
+    try:
+        tracker = SQLiteAlertTracker(db_path)
+        if is_new and skip_if_already_sent and tracker.get_initial_alert_message_id(incident_id) is not None:
+            return {
+                "sent": False,
+                "skipped": True,
+                "reason": "already_published",
+                "incident_id": incident_id,
+            }
+
+        detail = get_incident_detail(db_path, incident_id)
+        if not detail:
+            return {
+                "sent": False,
+                "incident_id": incident_id,
+                "error": f"Incident '{incident_id}' not found",
+            }
+
+        # Load the approved observation's own features/audit for accurate update delta & source link
+        obs_features: dict[str, Any] = {}
+        obs_audit: dict[str, Any] = {}
+        obs_raw_url: str | None = None
+        try:
+            conn = sqlite3.connect(db_path)
+            row = conn.execute(
+                "SELECT features_json, audit_json FROM observations WHERE message_id = ?",
+                (int(message_id),),
+            ).fetchone()
+            if row:
+                obs_features = json.loads(row[0] or "{}") if row[0] else {}
+                obs_audit = json.loads(row[1] or "{}") if row[1] else {}
+            try:
+                raw_row = conn.execute(
+                    "SELECT canonical_url FROM raw_messages WHERE message_id = ?",
+                    (int(message_id),),
+                ).fetchone()
+                if raw_row and raw_row[0]:
+                    obs_raw_url = str(raw_row[0])
+            except sqlite3.OperationalError:
+                pass
+            conn.close()
+        except Exception:
+            pass
+
+        sources = detail.get("sources", []) or []
+        source_url = (
+            obs_audit.get("canonical_url")
+            or obs_raw_url
+            or (sources[0].get("canonical_url") if sources else None)
+        )
+        facts = detail.get("current_facts", []) or []
+        identities = detail.get("identity_keys", []) or []
+        obs_summary = str(
+            obs_features.get("summary")
+            or obs_features.get("summary_vi")
+            or obs_audit.get("summary")
+            or ""
+        ).strip()
+        title = obs_summary or (identities[0] if identities else f"Sự cố {incident_id}")
+
+        matched_rules = list(
+            dict.fromkeys(
+                [
+                    *(r for r in (obs_features.get("matched_rule_ids") or ()) if r),
+                    *(r for r in (obs_features.get("identity_by_rule") or {}).keys() if r),
+                    *(
+                        r
+                        for o in (detail.get("observations") or [])
+                        for r in (o.get("matched_rule_ids") or [])
+                        if r
+                    ),
+                ]
+            )
+        )
+
+        use_case = PublishRealtimeIncidentAlertUseCase()
+        features_list = [obs_features] if obs_features else None
+
+        if is_new:
+            alert = use_case.evaluate_new_incident(
+                incident_id=incident_id,
+                facts=facts,
+                identities=identities,
+                source_link=source_url,
+                title=title,
+                features_list=features_list,
+                rules_matched=matched_rules,
+            )
+        else:
+            obs_facts = [f for f in (obs_features.get("facts") or []) if isinstance(f, dict)]
+            new_facts = obs_facts or facts
+            new_keys = {
+                (str(f.get("type", "")).strip().lower(), " ".join(str(f.get("value", "")).strip().split()))
+                for f in new_facts
+            }
+            prev_facts = [
+                f
+                for f in facts
+                if (
+                    str(f.get("type", "")).strip().lower(),
+                    " ".join(str(f.get("value", "")).strip().split()),
+                )
+                not in new_keys
+            ]
+            alert = use_case.evaluate_update(
+                incident_id=incident_id,
+                previous_facts=prev_facts,
+                new_facts=new_facts,
+                identities=identities,
+                source_link=source_url,
+                title=obs_summary or title,
+                features_list=features_list,
+            )
+            if alert is None:
+                fallback_summary = (
+                    obs_summary
+                    or next(
+                        (str(f.get("value", "")).strip() for f in new_facts if str(f.get("value", "")).strip()),
+                        f"Bổ sung thông tin mới từ bản tin #{message_id} cho sự cố {incident_id}.",
+                    )
+                )
+                alert = RealtimeIncidentAlert(
+                    incident_id=incident_id,
+                    is_new=False,
+                    category="update",
+                    summary=fallback_summary,
+                    source_link=source_url,
+                )
+
+        cfg = _resolve_telegram_notifier_config(profile_id)
+        timeout = aiohttp.ClientTimeout(total=30.0)
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            notifier = _create_review_telegram_notifier(cfg, http)
+            sent_ok = await use_case.execute(alert, notifier, tracker=tracker)
+
+        return {
+            "sent": bool(sent_ok),
+            "incident_id": incident_id,
+            "alert_type": "new" if is_new else "update",
+            "category": alert.category,
+        }
+    except Exception as exc:
+        _LOGGER.warning(
+            "[review_alert] Failed to broadcast approved message #%s (incident=%s): %s",
+            message_id,
+            incident_id,
+            exc,
+        )
+        return {
+            "sent": False,
+            "incident_id": incident_id,
+            "error": str(exc),
+        }
+
+
 async def incident_workflow(request: Request) -> JSONResponse:
-    """Profile-scoped local workflow; never starts ingestion or publishes messages."""
+    """Profile-scoped incident workflow; broadcasts approved items to Telegram immediately."""
     import uuid
     from contextlib import closing
     from datetime import UTC
@@ -478,11 +721,12 @@ async def incident_workflow(request: Request) -> JSONResponse:
             )
         elif "/review/" in path:
             mid_val = int(request.path_params["message_id"])
+            action_val = payload.get("action")
             result = await run_in_threadpool(
                 workflow.review_observation,
                 db,
                 mid_val,
-                action=payload.get("action"),
+                action=action_val,
                 reason=payload.get("reason"),
                 version=payload.get("version"),
                 incident_id=payload.get("incident_id"),
@@ -492,6 +736,18 @@ async def incident_workflow(request: Request) -> JSONResponse:
             if manager is not None:
                 manager.remove_candidate_from_radar(pid, mid_val)
                 manager.refresh_uncertain_radar(pid)
+            if (
+                action_val in {"create", "link"}
+                and result.get("incident_id")
+                and payload.get("publish_telegram", True)
+            ):
+                result["telegram_alert"] = await dispatch_review_telegram_alert(
+                    pid,
+                    db,
+                    str(result["incident_id"]),
+                    message_id=mid_val,
+                    is_new=(action_val == "create"),
+                )
         elif path.endswith("/auto-promote"):
             from mbi.adapters.state.incident_management import auto_promote_high_tier_observations
             hours_val = int(payload.get("hours", 72)) if payload else 72
@@ -500,6 +756,24 @@ async def incident_workflow(request: Request) -> JSONResponse:
             manager = getattr(request.app.state, "realtime_manager", None)
             if manager is not None:
                 manager.refresh_uncertain_radar(pid)
+            if payload.get("publish_telegram", True) and result.get("promoted"):
+                tg_details: list[dict[str, Any]] = []
+                for item in result["promoted"]:
+                    tg_res = await dispatch_review_telegram_alert(
+                        pid,
+                        db,
+                        str(item["incident_id"]),
+                        message_id=int(item["message_id"]),
+                        is_new=True,
+                        skip_if_already_sent=(item.get("action") == "confirmed"),
+                    )
+                    tg_details.append({"message_id": item["message_id"], **tg_res})
+                result["telegram_alerts"] = {
+                    "sent_count": sum(1 for d in tg_details if d.get("sent")),
+                    "skipped_count": sum(1 for d in tg_details if d.get("skipped")),
+                    "failed_count": sum(1 for d in tg_details if not d.get("sent") and not d.get("skipped")),
+                    "details": tg_details,
+                }
         elif path.endswith("/dismiss-legacy"):
             from mbi.adapters.state.incident_management import dismiss_legacy_observations
             older_hours = int(payload.get("older_than_hours", 72)) if payload else 72
@@ -521,6 +795,15 @@ async def incident_workflow(request: Request) -> JSONResponse:
             if manager is not None:
                 manager.remove_candidate_from_radar(pid, mid)
                 manager.refresh_uncertain_radar(pid)
+            if result.get("incident_id") and payload.get("publish_telegram", True):
+                result["telegram_alert"] = await dispatch_review_telegram_alert(
+                    pid,
+                    db,
+                    str(result["incident_id"]),
+                    message_id=mid,
+                    is_new=True,
+                    skip_if_already_sent=(result.get("action") == "confirmed"),
+                )
         elif path.endswith("/preview"):
             kind = "merge" if "/merge/" in path else "split"
             result = await run_in_threadpool(workflow.preview_operation, db, kind, payload)

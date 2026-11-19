@@ -762,6 +762,21 @@ async def promote_ops_observation(request: Request) -> JSONResponse:
 
     promote_payload = await run_in_threadpool(_do_promote)
     promote_code = promote_payload.pop("_code", 200)
+    if (
+        promote_code == 200
+        and promote_payload.get("incident_id")
+        and body.get("publish_telegram", True)
+    ):
+        from mbi_api.routes.incidents import dispatch_review_telegram_alert
+
+        promote_payload["telegram_alert"] = await dispatch_review_telegram_alert(
+            profile_id,
+            db_path,
+            str(promote_payload["incident_id"]),
+            message_id=mid,
+            is_new=True,
+            skip_if_already_sent=(promote_payload.get("action") == "confirmed"),
+        )
     return JSONResponse(promote_payload, status_code=promote_code)
 
 
