@@ -212,17 +212,65 @@ def scan_cves(text: str, add_cve_fn: Any) -> None:
 
 def is_invalid_product_name(val: str) -> bool:
     v_low = val.lower().strip()
+    if not v_low:
+        return True
     if any(phrase in v_low for phrase in (
         "listed as", "alongside", "affected references", "reference alongside",
         "referred to", "reported as", "vulnerability in", "allows remote",
         "flaws in", "critical infrastructure", "affected:", "affects:",
         "preliminary", "investigation", "published by", "reported by",
+        "cũng bị ảnh hưởng", "bị ảnh hưởng", "đang bị khai thác",
+        "không rõ", "chưa rõ", "được nêu trong", "bản cập nhật bảo mật",
+        "lỗ hổng trong", "lỗ hổng trên", "có thể dẫn đến", "cho phép kẻ tấn công",
     )):
         return True
+    padded = f" {v_low} "
+    if any(v in padded for v in _VERB_MARKERS):
+        return True
     words = val.split()
-    if len(words) > 5 and any(w in v_low for w in ("and", "with", "for", "from", "that", "this", "or", "in")):
+    if len(words) > 3 and v_low.endswith((".", "!", "?")):
+        return True
+    if len(words) > 5 and any(
+        w in padded
+        for w in (
+            " and ", " with ", " for ", " from ", " that ", " this ", " or ", " in ",
+            " và ", " hoặc ", " cũng ", " của ", " trong ", " với ", " trên ", " tại ", " từ ", " đến ", " cho ",
+        )
+    ):
         return True
     return False
+
+
+def dedupe_product_names(products: Iterable[str]) -> list[str]:
+    """Clean and deduplicate product names, dropping bare vendor prefixes and redundant suffixes."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in products:
+        if not raw or is_invalid_product_name(raw):
+            continue
+        item = clean_product_name(raw)
+        if not item or is_invalid_product_name(item):
+            continue
+        low = item.lower()
+        if low not in seen:
+            seen.add(low)
+            cleaned.append(item)
+
+    lows = [p.lower() for p in cleaned]
+    result: list[str] = []
+    for idx, prod in enumerate(cleaned):
+        p_low = lows[idx]
+        words = prod.split()
+        # Drop single-word vendor name when a more specific "<Vendor> <Product>" exists
+        if len(words) == 1 and any(
+            j != idx and other.startswith(f"{p_low} ") for j, other in enumerate(lows)
+        ):
+            continue
+        # Drop bare product name when "<Vendor> <Product>" already ends with it
+        if any(j != idx and other.endswith(f" {p_low}") for j, other in enumerate(lows)):
+            continue
+        result.append(prod)
+    return result
 
 
 def clean_threat_actor(
@@ -386,7 +434,7 @@ def extract_incident_entities(
 
     def _add_cve(val: str) -> None:
         clean = val.strip().upper()
-        if _CVE_REGEX.match(clean) and clean not in cves:
+        if _CVE_REGEX.fullmatch(clean) and clean not in cves:
             cves.append(clean)
 
     def _add_product(val: str) -> None:
@@ -444,6 +492,7 @@ def extract_incident_entities(
 
     raw_threat_actor = actor_facts or actor_feat or actor_id
     threat_actor = clean_threat_actor(raw_threat_actor, malware_set, targets)
+    products = dedupe_product_names(products)
 
     return threat_actor, targets, cves, products, evidence_list, malware
 

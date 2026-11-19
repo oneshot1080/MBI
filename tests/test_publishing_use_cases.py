@@ -827,3 +827,70 @@ def test_realtime_alert_summary_regression_cases() -> None:
     assert "phishing, kho mã nguồn bị cấy độc" not in alert_trigram.summary
     assert len(alert_trigram.summary) >= 35
     assert "Chiến dịch Trigram" in alert_trigram.summary or "Kẻ tấn công" in alert_trigram.summary
+
+    # Case 72702: Reject Vietnamese sentence in affected_product, deduplicate vendor/product, recognize Command Injection
+    alert_mitel = uc.evaluate_new_incident(
+        incident_id="inc-072702",
+        facts=[
+            {
+                "type": "affected_product",
+                "value": "OpenScape 4000 Manager cũng bị ảnh hưởng",
+                "evidence": ["OpenScape 4000 Manager cũng bị ảnh hưởng"],
+            },
+            {
+                "type": "affected_version",
+                "value": "OpenScape 4000 V11 R2.14",
+                "evidence": ["bản sửa cho OpenScape 4000 V11 R2.14"],
+            },
+            {
+                "type": "vulnerability_count",
+                "value": "Hai lỗ hổng CVSS 10.0 gồm authentication bypass và command injection",
+                "evidence": ["khắc phục hai lỗ hổng CVSS 10.0 gồm authentication bypass và command injection"],
+            },
+        ],
+        identities=[
+            "Mitel",
+            "Mitel; OpenScape 4000",
+            "Mitel; OpenScape 4000 Manager",
+            "Mitel; OpenScape 4000; Mitel; OpenScape 4000 Manager",
+        ],
+        rules_matched=["popular-products", "rce-lpe-vulnerability", "vendor-security-advisory"],
+    )
+    assert "cũng bị ảnh hưởng" not in alert_mitel.targets
+    assert alert_mitel.targets == "Mitel OpenScape 4000, Mitel OpenScape 4000 Manager"
+    assert "Vượt qua xác thực" in alert_mitel.vuln_type
+    assert "Chèn lệnh" in alert_mitel.vuln_type
+
+    # Case 72705: Reject full descriptive sentences in fact(type="cve") — only keep canonical CVE IDs
+    alert_splunk = uc.evaluate_new_incident(
+        incident_id="inc-072705",
+        facts=[
+            {
+                "type": "advisory",
+                "value": "Splunk công bố bản cập nhật bảo mật tháng 11/2026 vá 146 lỗ hổng",
+                "evidence": ["Splunk công bố bản cập nhật bảo mật tháng 11/2026 để vá 146 lỗ hổng"],
+            },
+            {
+                "type": "cve",
+                "value": "CVE-2026-131253 là lỗi nghiêm trọng trong bản cập nhật Splunk tháng 11/2026",
+                "evidence": ["trong đó có các lỗi nghiêm trọng như CVE-2026-131253"],
+            },
+            {
+                "type": "cve",
+                "value": "CVE-2026-76536 và CVE-2026-131202 cũng được nêu trong thông báo",
+                "evidence": ["Các mã CVE được nêu như CVE-2026-131253, CVE-2026-76536 và CVE-2026-131202"],
+            },
+        ],
+        identities=[
+            "CVE-2026-131202",
+            "CVE-2026-131253",
+            "CVE-2026-131253, CVE-2026-76536, CVE-2026-131202",
+            "CVE-2026-76536",
+            "Splunk",
+            "Splunk; Splunk",
+        ],
+        rules_matched=["vendor-security-advisory", "popular-products", "rce-lpe-vulnerability"],
+    )
+    assert alert_splunk.vuln_cve == "CVE-2026-131253, CVE-2026-76536, CVE-2026-131202"
+    assert "LÀ LỖI" not in alert_splunk.vuln_cve
+    assert alert_splunk.targets == "Splunk"

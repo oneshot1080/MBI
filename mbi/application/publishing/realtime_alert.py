@@ -21,6 +21,7 @@ from mbi.domain.incident_summary import (
     _derive_quick_summary,
     _extract_incident_entities,
     _is_invalid_product_name,
+    dedupe_product_names as _dedupe_products,
     derive_quick_summary,
     extract_incident_entities,
     extract_llm_summary,
@@ -110,6 +111,12 @@ class PublishRealtimeIncidentAlertUseCase:
                 if "Giả mạo danh tính và chèn gói tin" not in types:
                     types.append("Giả mạo danh tính và chèn gói tin")
 
+            # Command Injection
+            if any(k in txt for k in ("command injection", "os command injection", "chèn lệnh")):
+                matched_canonical = True
+                if "Chèn lệnh" not in types:
+                    types.append("Chèn lệnh")
+
             # SQL Injection
             if any(k in txt for k in ("sql injection", "sqli")):
                 matched_canonical = True
@@ -161,7 +168,7 @@ class PublishRealtimeIncidentAlertUseCase:
                 cands.append("Ngành tài chính và ngân hàng")
             if any(k in txt for k in ("scada", "đường sắt", "sân bay", "hạ tầng trọng yếu", "critical infrastructure")):
                 cands.append("Hạ tầng trọng yếu, SCADA, đường sắt, sân bay")
-        clean_prods = [_clean_product_name(p) for p in products if p and not _is_invalid_product_name(p)]
+        clean_prods = _dedupe_products(products)
         if clean_prods and cands:
             return f"{', '.join(clean_prods[:2])}, {cands[0]}"
         if cands:
@@ -269,7 +276,7 @@ class PublishRealtimeIncidentAlertUseCase:
             )
 
         category = "vulnerability"
-        clean_prods = list(dict.fromkeys(_clean_product_name(p) for p in prods if p and not _is_invalid_product_name(p)))
+        clean_prods = _dedupe_products(prods)
         vuln_cve_str = ", ".join(cves) if cves else "Chưa rõ"
         targets_str = self._extract_targets(facts, targets, clean_prods)
         vuln_type_str = self._extract_vuln_type(facts)
