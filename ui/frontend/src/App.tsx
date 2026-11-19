@@ -9,6 +9,7 @@ import { JobModal } from './components/JobModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { OverviewPage } from './pages/OverviewPage';
 import { OperationsPage } from './pages/OperationsPage';
+import { SentMessagesPage } from './pages/SentMessagesPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { RulesPage } from './pages/RulesPage';
@@ -32,6 +33,7 @@ import { api } from './api';
 const VALID_TABS: readonly ActiveTab[] = [
   'overview',
   'operations',
+  'sent-messages',
   'incidents',
   'review',
   'rules',
@@ -317,6 +319,13 @@ const DashboardApp: React.FC = () => {
               }}
               onNavigateReview={() => handleSelectTab('review')}
               isRunningAny={runningJobsCount > 0}
+            />
+          )}
+
+          {activeTab === 'sent-messages' && (
+            <SentMessagesPage
+              activeProfile={activeProfile}
+              timezone={currentProfileObj?.timezone}
             />
           )}
 

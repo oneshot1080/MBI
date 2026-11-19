@@ -1328,6 +1328,8 @@ class SQLiteOperationalStore:
                     else:
                         self._verify_schema_version(connection)
                     connection.execute(_RAW_MESSAGES_CREATE_SQL)
+                    from mbi.adapters.state.alert_tracker import ensure_sent_messages_table
+                    ensure_sent_messages_table(connection)
                     self._backfill_rule_state()
                     return
                 connection.execute("BEGIN IMMEDIATE")

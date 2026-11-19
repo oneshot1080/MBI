@@ -131,6 +131,7 @@ async def get_ops_health(request: Request) -> JSONResponse:
                 "incidents": "SELECT COUNT(*) FROM incidents",
                 "observations": "SELECT COUNT(*) FROM observations",
                 "raw_messages": "SELECT COUNT(*) FROM raw_messages",
+                "telegram_sent_messages": "SELECT COUNT(*) FROM telegram_sent_messages",
                 "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
                 "runs": "SELECT COUNT(*) FROM runs",
                 "checkpoint": "SELECT COUNT(*) FROM checkpoint",

@@ -484,18 +484,42 @@ class PublishMorningDigestUseCase:
         report = self.compile_digest(start_time, end_time)
         chunks = self.render_telegram_html(report)
 
-        for chunk in chunks:
-            await notifier.send_html(chunk)
+        from mbi.adapters.state.alert_tracker import record_sent_telegram_message
+
+        chat_id = str(getattr(notifier, "destination_chat", "") or "")
+        total_chunks = len(chunks)
+        for idx, chunk in enumerate(chunks, 1):
+            msg_id = await notifier.send_html(chunk)
+            if msg_id and msg_id > 0:
+                suffix = f" [Phần {idx}/{total_chunks}]" if total_chunks > 1 else ""
+                record_sent_telegram_message(
+                    self._db_path,
+                    telegram_message_id=int(msg_id),
+                    message_kind="morning_digest",
+                    chat_id=chat_id,
+                    title=f"Bản tin sáng ({report.start_time} - {report.end_time}){suffix}",
+                    content_html=chunk,
+                )
 
         if send_document and report.total_incidents > 0:
             md_content = self.render_markdown_document(report)
             filename = f"mti_morning_digest_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
             caption = f"MTI Morning Threat Digest ({report.start_time} - {report.end_time})"
-            await notifier.send_document(
+            doc_msg_id = await notifier.send_document(
                 filename=filename,
                 content=md_content.encode("utf-8"),
                 caption=caption,
             )
+            if doc_msg_id and doc_msg_id > 0:
+                record_sent_telegram_message(
+                    self._db_path,
+                    telegram_message_id=int(doc_msg_id),
+                    message_kind="morning_digest_doc",
+                    chat_id=chat_id,
+                    title=caption,
+                    attachment_filename=filename,
+                    attachment_content=md_content,
+                )
 
         logger.info(
             "[morning_digest] Published morning digest (%d incidents, %d sources, %d chunks)",

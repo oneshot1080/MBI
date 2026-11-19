@@ -60,6 +60,7 @@ from mbi_api.routes.config import (
     update_profile_prompts,
 )
 from mbi_api.routes.docs import get_doc_file, list_docs
+from mbi_api.routes.sent_messages import get_sent_message_detail, list_sent_messages
 from mbi_api.routes.incidents import (
     api_merge_incidents,
     api_split_incident,
@@ -346,6 +347,8 @@ routes: list[BaseRoute] = [
     Route("/api/profiles/{profile_id}/incidents/merge", api_merge_incidents, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/split", api_split_incident, methods=["POST"]),
     Route("/api/profiles/{profile_id}/incidents/{incident_id}", get_incident, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/sent-messages", list_sent_messages, methods=["GET"]),
+    Route("/api/profiles/{profile_id}/sent-messages/{record_id:int}", get_sent_message_detail, methods=["GET"]),
     Route("/api/profiles/{profile_id}/reports", list_profile_reports, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations", list_profile_operations, methods=["GET"]),
     Route("/api/profiles/{profile_id}/operations/run", run_profile_operation, methods=["POST"]),

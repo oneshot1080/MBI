@@ -550,3 +550,55 @@ export interface DocItem {
   title: string;
   category: string;
 }
+
+export interface SentTelegramMessage {
+  id: number;
+  chat_id: string;
+  telegram_message_id: number;
+  reply_to_message_id: number | null;
+  message_kind: string;
+  incident_id: string | null;
+  title: string;
+  content_preview: string;
+  has_content: boolean;
+  attachment_filename: string | null;
+  has_attachment: boolean;
+  status: string;
+  error_detail: string | null;
+  sent_at: string;
+}
+
+export interface SentTelegramMessageDetail extends Omit<SentTelegramMessage, 'content_preview'> {
+  profile_id: string;
+  destination_chat: string;
+  content_html: string;
+  content_plain: string;
+  attachment_content: string | null;
+}
+
+export interface SentTelegramMessagesStats {
+  total_all: number;
+  with_content: number;
+  metadata_only: number;
+  by_kind: Record<string, number>;
+  latest_sent_at: string | null;
+}
+
+export interface SentTelegramMessagesResponse {
+  profile_id: string;
+  destination_chat: string | null;
+  messages: SentTelegramMessage[];
+  total: number;
+  limit: number;
+  offset: number;
+  stats: SentTelegramMessagesStats;
+}
+
+export interface SentMessagesQuery {
+  q?: string;
+  kind?: string;
+  incident_id?: string;
+  content_filter?: 'all' | 'with_content' | 'metadata_only';
+  limit?: number;
+  offset?: number;
+}

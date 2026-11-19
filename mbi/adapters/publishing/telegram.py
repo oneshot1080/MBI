@@ -57,6 +57,10 @@ class TelegramReportPublisher:
         self._retry_delay_seconds = retry_delay_seconds
         self._sleep = sleep
 
+    @property
+    def destination_chat(self) -> str:
+        return str(getattr(self._config, "destination_chat", "") or "")
+
     @_logged
     async def publish(self, report: RenderedReport, markdown_path: Path) -> DeliveryReceipt:
         summary_id = await self.send_summary(report)
@@ -219,6 +223,10 @@ class TelegramNotifierAdapter:
 
     def __init__(self, publisher: TelegramReportPublisher) -> None:
         self._publisher = publisher
+
+    @property
+    def destination_chat(self) -> str:
+        return self._publisher.destination_chat
 
     async def send_html(
         self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None

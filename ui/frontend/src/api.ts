@@ -234,6 +234,37 @@ export const api = {
     return fetchJson<IncidentPage>(`${API_BASE}/profiles/${pid}/incidents?${params}`);
   },
 
+  // Sent Telegram Messages
+  async getSentMessages(
+    profileId: string,
+    query: import('./types').SentMessagesQuery = {}
+  ): Promise<import('./types').SentTelegramMessagesResponse> {
+    const pid = requireProfileId(profileId);
+    const params = new URLSearchParams();
+    if (query.q) params.set('q', query.q);
+    if (query.kind && query.kind !== 'all') params.set('kind', query.kind);
+    if (query.incident_id) params.set('incident_id', query.incident_id);
+    if (query.content_filter && query.content_filter !== 'all') {
+      params.set('content_filter', query.content_filter);
+    }
+    if (query.limit !== undefined) params.set('limit', String(query.limit));
+    if (query.offset !== undefined) params.set('offset', String(query.offset));
+    const qs = params.toString();
+    return fetchJson<import('./types').SentTelegramMessagesResponse>(
+      `${API_BASE}/profiles/${pid}/sent-messages${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async getSentMessageDetail(
+    profileId: string,
+    recordId: number
+  ): Promise<import('./types').SentTelegramMessageDetail> {
+    const pid = requireProfileId(profileId);
+    return fetchJson<import('./types').SentTelegramMessageDetail>(
+      `${API_BASE}/profiles/${pid}/sent-messages/${recordId}`
+    );
+  },
+
   // Rules
   async getRules(profileId: string): Promise<RulesData> {
     const pid = requireProfileId(profileId);

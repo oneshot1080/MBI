@@ -406,11 +406,24 @@ class PublishRealtimeIncidentAlertUseCase:
             msg_id = await notifier.send_html(html_text)
 
         if msg_id > 0 and tracker is not None:
-            tracker.record_alert(
-                alert.incident_id,
-                msg_id,
-                alert_type="new" if alert.is_new else "update",
-            )
+            alert_type = "new" if alert.is_new else "update"
+            chat_id = str(getattr(notifier, "destination_chat", "") or "")
+            try:
+                tracker.record_alert(
+                    alert.incident_id,
+                    msg_id,
+                    alert_type=alert_type,
+                    chat_id=chat_id,
+                    reply_to_message_id=reply_to_message_id,
+                    title=(alert.summary or "")[:160],
+                    content_html=html_text,
+                )
+            except TypeError:
+                tracker.record_alert(
+                    alert.incident_id,
+                    msg_id,
+                    alert_type=alert_type,
+                )
 
         logger.info(
             "[realtime_alert] Published alert for %s (is_new=%s, category=%s, msg_id=%s, reply_to=%s)",

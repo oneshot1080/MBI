@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mbi.adapters.state.alert_tracker import TELEGRAM_SENT_MESSAGES_STATEMENTS
 from mbi.adapters.state.workflow_schema import WORKFLOW_STATEMENTS
 
 SCHEMA_VERSION = 7
@@ -155,6 +156,6 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_observations_decision_inc ON observations(decision, incident_id, message_id)",
 )
 
-SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS
+SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS + TELEGRAM_SENT_MESSAGES_STATEMENTS
 
 __all__ = ["PRAGMAS", "SCHEMA_STATEMENTS", "SCHEMA_VERSION"]

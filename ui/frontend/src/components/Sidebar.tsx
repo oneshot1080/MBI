@@ -10,6 +10,7 @@ import {
   BookOpen,
   Layers,
   Users,
+  Send,
   X,
   CheckCircle2,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { useAuth } from '../lib/AuthContext';
 export type ActiveTab =
   | 'overview'
   | 'operations'
+  | 'sent-messages'
   | 'incidents'
   | 'review'
   | 'rules'
@@ -103,6 +105,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'operations',
           label: 'Vận hành & Tác vụ',
           icon: Terminal,
+        },
+        {
+          id: 'sent-messages',
+          label: 'Tin đã gửi Telegram',
+          icon: Send,
         },
         {
           id: 'rules',
