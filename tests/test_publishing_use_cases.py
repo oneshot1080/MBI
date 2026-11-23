@@ -894,3 +894,127 @@ def test_realtime_alert_summary_regression_cases() -> None:
     assert alert_splunk.vuln_cve == "CVE-2026-131253, CVE-2026-76536, CVE-2026-131202"
     assert "LÀ LỖI" not in alert_splunk.vuln_cve
     assert alert_splunk.targets == "Splunk"
+
+
+def test_realtime_summary_never_treats_vendor_or_product_as_threat_actor():
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+    alert = uc.evaluate_new_incident(
+        incident_id="inc-watchguard",
+        facts=[
+            {
+                "type": "cve",
+                "value": "CVE-2026-86130",
+                "evidence": ["WatchGuard Dimension 2.3.2 đã vá 15 lỗ hổng bảo mật"],
+            },
+            {
+                "type": "affected_product",
+                "value": "WatchGuard Dimension",
+                "evidence": ["WatchGuard Dimension 2.3.2"],
+            },
+        ],
+        identities=["CVE-2026-86130", "WatchGuard", "WatchGuard Dimension"],
+        rules_matched=["vendor-security-advisory", "popular-products"],
+    )
+    assert "Nhóm WatchGuard" not in alert.summary
+    assert "nhóm WatchGuard" not in alert.summary
+
+    alert_shopware = uc.evaluate_new_incident(
+        incident_id="inc-shopware",
+        facts=[
+            {
+                "type": "affected_product",
+                "value": "Shopware",
+                "evidence": ["Shopware security update"],
+            }
+        ],
+        identities=["Shopware"],
+        rules_matched=["vendor-security-advisory"],
+    )
+    assert "nhóm Shopware" not in alert_shopware.summary
+    assert "Nhóm Shopware" not in alert_shopware.summary
+
+
+def test_realtime_summary_rejects_lowercase_fragments_bare_status_and_recommendations():
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+
+    # Lowercase mid-sentence fragment ("trong đó có...") must not win as summary
+    alert_frag = uc.evaluate_new_incident(
+        incident_id="inc-php-frag",
+        facts=[
+            {
+                "type": "cve",
+                "value": "CVE-2026-129289",
+                "evidence": ["trong đó có PHP-FPM request smuggling dẫn tới RCE như CVE-2026-129289"],
+            },
+            {
+                "type": "affected_product",
+                "value": "PHP-FPM",
+                "evidence": ["PHP-FPM"],
+            },
+            {
+                "type": "impact",
+                "value": "PHP-FPM request smuggling dẫn tới RCE",
+                "evidence": ["trong đó có PHP-FPM request smuggling dẫn tới RCE"],
+            },
+        ],
+        identities=["CVE-2026-129289", "PHP-FPM"],
+        rules_matched=["rce-lpe-vulnerability"],
+    )
+    assert not alert_frag.summary.startswith("trong đó")
+
+    # Bare entity-less exploitation status ("Đang bị khai thác ngoài thực tế.") must not win
+    alert_bare = uc.evaluate_new_incident(
+        incident_id="inc-bare-status",
+        facts=[
+            {
+                "type": "cve",
+                "value": "CVE-2026-99999",
+                "evidence": ["CVE-2026-99999"],
+            },
+            {
+                "type": "affected_product",
+                "value": "Example Gateway",
+                "evidence": ["Example Gateway"],
+            },
+            {
+                "type": "exploitation_status",
+                "value": "Đang bị khai thác ngoài thực tế.",
+                "evidence": ["Đang bị khai thác ngoài thực tế."],
+            },
+        ],
+        identities=["CVE-2026-99999", "Example Gateway"],
+        rules_matched=["zero-day"],
+    )
+    assert alert_bare.summary != "Đang bị khai thác ngoài thực tế."
+    assert "CVE-2026-99999" in alert_bare.summary
+
+    # "Cần ưu tiên..." recommendation must not leak as summary
+    alert_rec = uc.evaluate_update(
+        incident_id="inc-nginx-rec",
+        previous_facts=[
+            {
+                "type": "cve",
+                "value": "CVE-2026-123007",
+                "evidence": ["NGINX HTTP/2 RCE CVE-2026-123007"],
+            },
+            {
+                "type": "affected_product",
+                "value": "NGINX",
+                "evidence": ["NGINX"],
+            },
+        ],
+        new_facts=[
+            {
+                "type": "exploitation_status",
+                "value": "Cần ưu tiên các máy chủ chạy NGINX có bật HTTP/2 và truy cập được từ Internet.",
+                "evidence": ["Cần ưu tiên các máy chủ chạy NGINX có bật HTTP/2 và truy cập được từ Internet."],
+            }
+        ],
+        identities=["CVE-2026-123007", "NGINX"],
+    )
+    assert alert_rec is not None
+    assert not alert_rec.summary.startswith("Cần ưu tiên")

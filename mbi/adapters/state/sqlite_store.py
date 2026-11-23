@@ -320,12 +320,48 @@ _GENERIC_MALWARE_TERMS = frozenset({
     "cryptocurrency clipper", "cryptocurrency clippers",
     "crypto clipper", "crypto clippers", "exploit kit", "exploit kits",
 })
+_UMBRELLA_VENDORS_SQL = frozenset({
+    "microsoft", "google", "apple", "linux", "apache", "cisco",
+    "oracle", "ibm", "adobe", "vmware", "red hat", "canonical",
+    "debian", "ubuntu", "amazon", "amazon web services", "aws",
+    "php", "f5", "nginx", "atlassian", "broadcom", "palo alto",
+    "palo alto networks", "fortinet", "check point", "ivanti",
+    "citrix", "cloudflare", "synology", "sap", "salesforce",
+    "servicenow", "github", "gitlab", "mozilla", "samsung",
+    "qualcomm", "intel", "amd", "nvidia", "docker", "kubernetes",
+    "wordpress", "drupal", "joomla", "magento", "openssl", "python",
+    "java", "node.js", "nodejs", "ruby", "rust", "go", "android",
+    "ios", "windows", ".net", "asp.net", "meta", "anthropic", "openai",
+})
+_BROAD_SQL_IDENTITY_KEYS = frozenset({
+    "ai model", "ai models", "ai agent", "ai agents", "cloud",
+    "server", "web server", "database", "browser", "365",
+    "office 365", "microsoft 365", "active directory", "aws customers",
+})
+_PLACEHOLDER_CVE_RE = re.compile(r"^CVE-(?:\d{4}|XXXX)-(?:X+|0{4,}|(\d)\1{4,})$", re.IGNORECASE)
+
+
+def _is_broad_sql_key(val: str) -> bool:
+    low = " ".join(val.strip().split()).lower()
+    if not low or len(low) < 3 or low.isdigit():
+        return True
+    if low in _JUNK_IDENTITY_WORDS or low in _GENERIC_MALWARE_TERMS or low in _UMBRELLA_VENDORS_SQL or low in _BROAD_SQL_IDENTITY_KEYS:
+        return True
+    if _PLACEHOLDER_CVE_RE.match(val.strip()):
+        return True
+    if ";" in low:
+        v, p = (part.strip() for part in low.split(";", 1))
+        if v in _UMBRELLA_VENDORS_SQL and (not p or p == v or p in _JUNK_IDENTITY_WORDS):
+            return True
+    return False
 
 
 def _sanitize_identity_value(val: str) -> list[str]:
     if not val or not isinstance(val, str):
         return []
-    parts = re.split(r'[,;]\s*', val) if (',' in val or ';' in val) else [val]
+    # Preserve "Vendor; Product" pairs intact instead of splitting bare umbrella vendors into standalone keys.
+    # Still split comma-separated identifier lists (e.g. "CVE-2026-1, CVE-2026-2").
+    parts = re.split(r',\s*', val) if ',' in val else [val]
     results: list[str] = []
     for part in parts:
         clean = re.sub(r'^[:\s\[\]\{\}"]+|[:\s\[\]\{\}"]+$', '', part).strip()
@@ -333,7 +369,7 @@ def _sanitize_identity_value(val: str) -> list[str]:
             continue
         if _JUNK_PUNCTUATION_RE.match(part) or _JUNK_PUNCTUATION_RE.match(clean):
             continue
-        if clean.lower() in _JUNK_IDENTITY_WORDS:
+        if clean.lower() in _JUNK_IDENTITY_WORDS or _is_broad_sql_key(clean):
             continue
         if any(ch in clean for ch in ('{', '}', '[', ']')):
             continue
@@ -607,13 +643,15 @@ class SQLiteIncidentRepository:
         for raw_val in features.identifiers:
             cleaned = raw_val.strip()
             upper = cleaned.upper()
+            if _PLACEHOLDER_CVE_RE.match(upper):
+                continue
             if re.match(r"^(?:CVE-\d{4}-\d+|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$", upper):
                 cross_field_raw.append(upper)
             elif (
                 "." not in cleaned
                 and ":" not in cleaned
                 and len(cleaned) >= 4
-                and cleaned.lower() not in _JUNK_IDENTITY_WORDS
+                and not _is_broad_sql_key(cleaned)
             ):
                 cross_field_raw.append(upper)
         for raw_malware in features.malware:
@@ -664,18 +702,31 @@ class SQLiteIncidentRepository:
             for k, v in mapped_identity.items():
                 if k == "vendors_products" and ";" in v and len(v.split(";", 1)[0].strip()) >= 4:
                     vendor_prefix = v.split(";", 1)[0].strip()
-                    match_clauses.append(
-                        "EXISTS ("
-                        "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
-                        "WHERE identity_pair.key = ? "
-                        "AND ("
-                        "identity_pair.value = ? "
-                        "OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')) "
-                        "OR lower(identity_pair.value) LIKE lower(?) || ';%'"
-                        ")"
-                        ")"
-                    )
-                    rule_params.extend((k, v, v, v, v, vendor_prefix))
+                    if vendor_prefix.lower() not in _UMBRELLA_VENDORS_SQL:
+                        match_clauses.append(
+                            "EXISTS ("
+                            "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                            "WHERE identity_pair.key = ? "
+                            "AND ("
+                            "identity_pair.value = ? "
+                            "OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')) "
+                            "OR lower(identity_pair.value) LIKE lower(?) || ';%'"
+                            ")"
+                            ")"
+                        )
+                        rule_params.extend((k, v, v, v, v, vendor_prefix))
+                    else:
+                        match_clauses.append(
+                            "EXISTS ("
+                            "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                            "WHERE identity_pair.key = ? "
+                            "AND ("
+                            "identity_pair.value = ? "
+                            "OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%'))"
+                            ")"
+                            ")"
+                        )
+                        rule_params.extend((k, v, v, v, v))
                 elif k == "identifiers" and "vendors_products" in mapped_identity:
                     match_clauses.append(
                         "("

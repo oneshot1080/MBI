@@ -31,7 +31,8 @@
               "impact",
               "exploitation",
               "source_role",
-              "confidence"
+              "confidence",
+              "summary"
             ],
             "properties": {
               "identifiers": {"type": "array", "items": {"type": "string"}},

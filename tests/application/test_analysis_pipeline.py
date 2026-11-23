@@ -52,6 +52,7 @@ class RecordingBackend:
                         "exploitation": [],
                         "source_role": "unknown",
                         "confidence": 0.5,
+                        "summary": None,
                     },
                 }
                 for message in call.chunk.messages
@@ -123,6 +124,7 @@ async def test_pipeline_rejects_unreadable_analyzer_marker_before_synthesis(tmp_
                             "exploitation": [],
                             "source_role": "unknown",
                             "confidence": 0.5,
+                            "summary": None,
                         },
                     }
                     for message in call.chunk.messages

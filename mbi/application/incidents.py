@@ -54,8 +54,23 @@ _GENERIC_MALWARE_ENTITIES = frozenset({
 _UMBRELLA_VENDORS = frozenset({
     "microsoft", "google", "apple", "linux", "apache", "cisco",
     "oracle", "ibm", "adobe", "vmware", "red hat", "canonical",
-    "debian", "ubuntu", "amazon web services", "aws",
+    "debian", "ubuntu", "amazon", "amazon web services", "aws",
+    "php", "f5", "nginx", "atlassian", "broadcom", "palo alto",
+    "palo alto networks", "fortinet", "check point", "ivanti",
+    "citrix", "cloudflare", "synology", "sap", "salesforce",
+    "servicenow", "github", "gitlab", "mozilla", "samsung",
+    "qualcomm", "intel", "amd", "nvidia", "docker", "kubernetes",
+    "wordpress", "drupal", "joomla", "magento", "openssl", "python",
+    "java", "node.js", "nodejs", "ruby", "rust", "go", "android",
+    "ios", "windows", ".net", "asp.net", "meta", "anthropic", "openai",
 })
+_BROAD_IDENTITY_KEYS = frozenset({
+    "ai model", "ai models", "ai agent", "ai agents", "cloud",
+    "server", "web server", "database", "browser", "365",
+    "office 365", "microsoft 365", "active directory", "aws customers",
+})
+_MAX_WEAK_MERGE_IDENTITY_KEYS = 15
+_MAX_ACCUMULATED_NON_STABLE_KEYS = 15
 _PLACEHOLDER_ENTITIES = frozenset({"chưa rõ", "chua ro", "unknown", "none", "n/a", ""})
 _NON_MATERIAL_FACT_TYPES = frozenset({
     "impact", "vulnerability", "vulnerability_impact", "vulnerability_type",
@@ -199,11 +214,31 @@ def _synthesize_feature_material_facts(
     return synthesized
 
 
+def _is_broad_identity_key(value: str) -> bool:
+    """Return True when a key is too generic (umbrella vendor, bare digit, or generic label) to link incidents."""
+    collapsed = _collapse_entity(value)
+    if not collapsed or len(collapsed) < 3 or collapsed.isdigit():
+        return True
+    if (
+        collapsed in _PLACEHOLDER_ENTITIES
+        or collapsed in _GENERIC_MALWARE_ENTITIES
+        or collapsed in _UMBRELLA_VENDORS
+        or collapsed in _BROAD_IDENTITY_KEYS
+    ):
+        return True
+    if ";" in collapsed:
+        vendor, product = (part.strip() for part in collapsed.split(";", 1))
+        if vendor in _UMBRELLA_VENDORS and (not product or product == vendor or product in _PLACEHOLDER_ENTITIES):
+            return True
+    return False
+
+
 def _merge_incident_identity_keys(
     existing_keys: tuple[str, ...], features: ObservationFeatures
 ) -> tuple[str, ...]:
-    """Merge new non-placeholder, non-generic identity keys onto existing keys."""
+    """Merge new non-placeholder, non-generic identity keys onto existing keys with cardinality guard."""
     existing_norm = {_normalize_identifier(k) for k in existing_keys}
+    non_stable_count = sum(1 for k in existing_keys if not _is_stable_identifier(_normalize_identifier(k)))
     extra_keys: list[str] = []
     rule_mapped_values = (
         val
@@ -222,13 +257,19 @@ def _merge_incident_identity_keys(
         if (
             not cleaned
             or _is_placeholder_identifier(cleaned)
-            or _collapse_entity(cleaned) in _GENERIC_MALWARE_ENTITIES
+            or _is_broad_identity_key(cleaned)
         ):
             continue
         norm = _normalize_identifier(cleaned)
-        if norm not in existing_norm:
-            existing_norm.add(norm)
-            extra_keys.append(cleaned)
+        if norm in existing_norm:
+            continue
+        is_stable = _is_stable_identifier(norm)
+        if not is_stable:
+            if non_stable_count >= _MAX_ACCUMULATED_NON_STABLE_KEYS:
+                continue
+            non_stable_count += 1
+        existing_norm.add(norm)
+        extra_keys.append(cleaned)
     return (*existing_keys, *extra_keys) if extra_keys else existing_keys
 
 
@@ -300,7 +341,7 @@ def _is_placeholder_identifier(val: str) -> bool:
     normalized = _normalize_identifier(val)
     if not normalized or normalized in {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A"}:
         return True
-    if re.match(r"^CVE-(?:\d{4}|XXXX)-X+$", normalized, re.IGNORECASE):
+    if re.match(r"^CVE-(?:\d{4}|XXXX)-(?:X+|0{4,}|(\d)\1{4,})$", normalized, re.IGNORECASE):
         return True
     return False
 
@@ -312,27 +353,50 @@ def _identity_confidence(
 ) -> tuple[float, bool]:
     """Return (confidence, has_stable_overlap) for one candidate."""
     mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
-    feature_ids = {
-        _normalize_identifier(v)
+    raw_feature_ids = [
+        v
         for v in (
             *features.identifiers,
             *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
             *mapped.values(),
         )
         if v and not _is_placeholder_identifier(v)
-    }
-    incident_ids = {
+    ]
+    feature_all_ids = {_normalize_identifier(v) for v in raw_feature_ids}
+    incident_all_ids = {
         _normalize_identifier(v)
         for v in incident.identity_keys
         if v and not _is_placeholder_identifier(v)
     }
-    overlap = feature_ids & incident_ids
-    if overlap:
-        return (1.0, True) if any(_is_stable_identifier(v) for v in overlap) else (0.99, False)
 
-    feature_stable = {v for v in feature_ids if _is_stable_identifier(v)}
-    incident_stable = {v for v in incident_ids if _is_stable_identifier(v)}
-    if not (feature_stable and incident_stable and feature_stable.isdisjoint(incident_stable)):
+    # 1. Exact stable identifier (CVE / GHSA) overlap always wins.
+    feature_stable = {v for v in feature_all_ids if _is_stable_identifier(v)}
+    incident_stable = {v for v in incident_all_ids if _is_stable_identifier(v)}
+    if feature_stable & incident_stable:
+        return (1.0, True)
+
+    # 2. Black-hole circuit breaker: bloated incidents (>15 identity keys) may ONLY merge on exact CVE/GHSA.
+    if len(incident.identity_keys) > _MAX_WEAK_MERGE_IDENTITY_KEYS:
+        return (0.0, False)
+
+    # 3. CVE-disjointness guard: two observations with completely disjoint CVEs must never
+    #    merge on shared vendor/product tokens alone.
+    has_disjoint_cves = bool(feature_stable and incident_stable and feature_stable.isdisjoint(incident_stable))
+
+    # 4. Specific non-stable exact identifier overlap (malware family, campaign ID, specific product).
+    if not has_disjoint_cves:
+        feature_specific_ids = {
+            _normalize_identifier(v) for v in raw_feature_ids if not _is_broad_identity_key(v)
+        }
+        incident_specific_ids = {
+            _normalize_identifier(v)
+            for v in incident.identity_keys
+            if v and not _is_placeholder_identifier(v) and not _is_broad_identity_key(v)
+        }
+        if feature_specific_ids & incident_specific_ids:
+            return (0.99, False)
+
+    if not has_disjoint_cves:
         feature_vp_pairs = [
             (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
             for raw in (*features.vendors_products, mapped.get("vendors_products", ""))
@@ -348,41 +412,52 @@ def _identity_confidence(
         for vendor_norm, product_norm in feature_vp_pairs:
             if vendor_norm in _PLACEHOLDER_ENTITIES or len(vendor_norm) < 3:
                 continue
+            is_umbrella = vendor_norm in _UMBRELLA_VENDORS
             for inc_vendor_norm, inc_product_norm in incident_vp_pairs:
                 if vendor_norm != inc_vendor_norm:
                     continue
-                if (
-                    vendor_norm == product_norm
-                    or inc_vendor_norm == inc_product_norm
-                    or (
-                        bool(product_norm)
-                        and bool(inc_product_norm)
+                if is_umbrella:
+                    # Umbrella vendors (Microsoft, Apache, PHP, F5, Atlassian, ...) require
+                    # specific product overlap — never bare "Vendor; Vendor" wildcards.
+                    if (
+                        product_norm
+                        and inc_product_norm
+                        and product_norm != vendor_norm
+                        and inc_product_norm != inc_vendor_norm
                         and (product_norm in inc_product_norm or inc_product_norm in product_norm)
-                    )
-                    or vendor_norm not in _UMBRELLA_VENDORS
-                ):
+                    ):
+                        return (0.98, False)
+                else:
                     return (0.98, False)
 
-    incident_entities = {_normalize_entity(v, aliases) for v in incident.identity_keys}
+    incident_entities = {
+        _normalize_entity(v, aliases)
+        for v in incident.identity_keys
+        if v and not _is_broad_identity_key(v)
+    }
     malware = {
         _normalize_entity(v, aliases)
         for v in features.malware
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
+        and _collapse_entity(v) not in _GENERIC_MALWARE_ENTITIES
     }
     actors = {
         _normalize_entity(v, aliases)
         for v in features.actors
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
+        and not _is_broad_identity_key(v)
     }
     victims = {
         _normalize_entity(v, aliases)
         for v in features.victims
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
+        and not _is_broad_identity_key(v)
     }
     vendors = {
         _normalize_entity(v, aliases)
         for v in features.vendors_products
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
+        and not _is_broad_identity_key(v)
     }
     if malware and (malware & incident_entities):
         return (0.97, False)
@@ -929,21 +1004,19 @@ class IncidentResolver:
         )
 
     def _new_incident(self, features: ObservationFeatures, observed_at: datetime) -> Incident:
-        _placeholders = {"CHƯA RÕ", "CHUA RO", "UNKNOWN", "NONE", "N/A", ""}
-        keys = sorted(
-            {
-                value.strip()
-                for value in (*features.identifiers, *features.actors, *features.malware, *features.vendors_products)
-                if value.strip() and _normalize_identifier(value) not in _placeholders
-            }
-        )
-        for values in features.identity_by_rule.values():
-            keys.extend(
-                value.strip()
-                for value in values.values()
-                if value.strip() and _normalize_identifier(value) not in _placeholders
+        raw_values = [
+            value.strip()
+            for value in (
+                *features.identifiers,
+                *features.actors,
+                *features.malware,
+                *features.vendors_products,
+                *(val for values in features.identity_by_rule.values() for val in values.values()),
             )
-        keys = sorted(set(keys))
+            if isinstance(value, str) and value.strip() and not _is_placeholder_identifier(value)
+        ]
+        specific_keys = sorted({v for v in raw_values if not _is_broad_identity_key(v)})
+        keys = specific_keys if specific_keys else sorted(set(raw_values))
         facts = tuple(sorted(features.facts, key=_fact_key))
         return Incident(
             incident_id=f"inc-{features.message_id:06d}",

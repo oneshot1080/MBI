@@ -11,11 +11,16 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Sequence
 
-from mbi.application.publishing.ports import AlertTrackerProtocol, TelegramNotifierProtocol
+from mbi.application.publishing.ports import (
+    AlertTrackerProtocol,
+    CveEnrichment,
+    TelegramNotifierProtocol,
+)
 from mbi.domain.incident_summary import (
     _clean_product_name,
     _derive_quick_summary,
@@ -47,6 +52,8 @@ class RealtimeIncidentAlert:
     summary: str = ""
     source_link: str | None = None
     observed_at: str = ""
+    is_kev: bool = False
+    epss: str | None = None
 
 
 class PublishRealtimeIncidentAlertUseCase:
@@ -357,25 +364,104 @@ class PublishRealtimeIncidentAlertUseCase:
             observed_at=datetime.now().isoformat(),
         )
 
+    @staticmethod
+    def apply_enrichment(
+        alert: RealtimeIncidentAlert,
+        enrichments: Mapping[str, CveEnrichment],
+    ) -> RealtimeIncidentAlert:
+        """Backfill missing CVSS/vuln_type and attach KEV/EPSS signals from authoritative feeds."""
+        if not enrichments or not alert.is_new or alert.category != "vulnerability":
+            return alert
+
+        best_cvss_num = -1.0
+        best_cvss_str: str | None = None
+        vuln_types: list[str] = []
+        is_kev = alert.is_kev
+        max_epss: float | None = None
+
+        for item in enrichments.values():
+            if item.cvss_score:
+                try:
+                    num = float(item.cvss_score)
+                    if num > best_cvss_num:
+                        best_cvss_num = num
+                        best_cvss_str = (
+                            f"{item.cvss_score} ({item.cvss_version})"
+                            if item.cvss_version
+                            else item.cvss_score
+                        )
+                except ValueError:
+                    pass
+            if item.vuln_type:
+                for part in item.vuln_type.split(","):
+                    clean = part.strip()
+                    if clean and clean not in vuln_types:
+                        vuln_types.append(clean)
+            if item.is_kev:
+                is_kev = True
+            if item.epss_score is not None and (max_epss is None or item.epss_score > max_epss):
+                max_epss = item.epss_score
+
+        new_cvss = alert.cvss
+        if best_cvss_str:
+            if not new_cvss or new_cvss == "Chưa rõ":
+                new_cvss = best_cvss_str
+            else:
+                try:
+                    existing_num = float(re.search(r"\d+(?:\.\d+)?", new_cvss).group(0))  # type: ignore[union-attr]
+                    if best_cvss_num > existing_num:
+                        new_cvss = best_cvss_str
+                except (AttributeError, ValueError):
+                    pass
+
+        new_vtype = alert.vuln_type
+        if (not new_vtype or new_vtype == "Chưa rõ") and vuln_types:
+            new_vtype = ", ".join(vuln_types[:2])
+
+        new_epss = alert.epss
+        if max_epss is not None and max_epss >= 0.001:
+            new_epss = f"{max_epss * 100:.1f}%"
+
+        if (
+            new_cvss == alert.cvss
+            and new_vtype == alert.vuln_type
+            and is_kev == alert.is_kev
+            and new_epss == alert.epss
+        ):
+            return alert
+
+        return replace(
+            alert,
+            cvss=new_cvss,
+            vuln_type=new_vtype,
+            is_kev=is_kev,
+            epss=new_epss,
+        )
+
     def render_html(self, alert: RealtimeIncidentAlert) -> str:
         """Render alert into clean, human-readable Telegram HTML without heavy tables."""
         source_html = f"\n\n<a href='{alert.source_link}'>Xem nguồn tin tức</a>" if alert.source_link else ""
 
         # Case 1: Incident Update -> "Cập nhật: <summary>"
         if not alert.is_new:
-            return f"🔄 <b>Cập nhật:</b> {alert.summary}{source_html}"
+            return f"<b>Cập nhật:</b> {alert.summary}{source_html}"
 
         # Case 2: New Incident - Vulnerability
         if alert.category == "vulnerability":
             lines = [
-                "🚨 <b>Ghi nhận sự kiện mới</b>",
+                "<b>Ghi nhận sự kiện mới</b>",
                 "• <b>Loại sự kiện:</b> Lỗ hổng",
                 f"• <b>Lỗ hổng / CVE:</b> {alert.vuln_cve or 'Chưa rõ'}",
                 f"• <b>Loại lỗ hổng:</b> {alert.vuln_type or 'Chưa rõ'}",
             ]
             if alert.targets and alert.targets != "Chưa rõ":
                 lines.append(f"• <b>Đối tượng ảnh hưởng:</b> {alert.targets}")
-            lines.append(f"• <b>Điểm CVSS:</b> {alert.cvss or 'Chưa rõ'}")
+            cvss_line = f"• <b>Điểm CVSS:</b> {alert.cvss or 'Chưa rõ'}"
+            if alert.epss:
+                cvss_line += f" | <b>EPSS:</b> {alert.epss}"
+            lines.append(cvss_line)
+            if alert.is_kev:
+                lines.append("• <b>Trạng thái khai thác:</b> CISA KEV (Đã khai thác ngoài thực tế)")
             if alert.rules_matched and alert.rules_matched != "Chưa rõ":
                 lines.append(f"• <b>Rules matched:</b> {alert.rules_matched}")
             lines.append(f"• <b>Tóm tắt:</b> {alert.summary}")
@@ -383,7 +469,7 @@ class PublishRealtimeIncidentAlertUseCase:
 
         # Case 3: New Incident - Malware / Attack Campaign
         lines = [
-            "👾 <b>Ghi nhận sự kiện mới</b>",
+            "<b>Ghi nhận sự kiện mới</b>",
             "• <b>Loại sự kiện:</b> Mã độc / Chiến dịch tấn công",
             f"• <b>Mã độc:</b> {alert.malware}",
             f"• <b>Tác nhân:</b> {alert.threat_actor}",

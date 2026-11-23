@@ -32,6 +32,7 @@ from mbi.application.ports import (
     RunLockFactory,
     RunManifestStore,
 )
+from mbi.application.publishing.ports import ThreatIntelEnricherProtocol
 from mbi.application.stages import canonical_message_json, chunk_messages
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
@@ -167,6 +168,7 @@ class RunDigestDependencies:
     outbox: DeliveryOutboxRepository | None = None
     operational_store: OperationalStore | None = None
     incident_resolver: IncidentResolver | None = None
+    enricher: ThreatIntelEnricherProtocol | None = None
 
 
 class RunDigest:
@@ -833,6 +835,24 @@ class RunDigest:
                             features_list=features_list,
                             rules_matched=matched_rules,
                         )
+                        enricher = getattr(dependencies, "enricher", None)
+                        if (
+                            enricher is not None
+                            and alert.category == "vulnerability"
+                            and alert.vuln_cve
+                            and alert.vuln_cve != "Chưa rõ"
+                        ):
+                            try:
+                                cve_list = [c.strip() for c in alert.vuln_cve.split(",") if c.strip()]
+                                enriched = await enricher.enrich_identifiers(cve_list)
+                                if enriched:
+                                    alert = realtime_uc.apply_enrichment(alert, enriched)
+                            except Exception as enrich_err:
+                                logger.debug(
+                                    "[alerts] Enrichment skipped for %s: %s",
+                                    incident.incident_id,
+                                    enrich_err,
+                                )
                         await realtime_uc.execute(alert, publisher, tracker=tracker)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",

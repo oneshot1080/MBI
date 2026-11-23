@@ -105,6 +105,10 @@ _RECOMMENDATION_STARTS = (
     "vá ngay",
     "nên nâng cấp",
     "cần kiểm tra",
+    "cần ưu tiên",
+    "ưu tiên vá",
+    "ưu tiên kiểm tra",
+    "cần theo dõi",
     "hãy cập nhật",
     "người dùng nên",
     "quản trị viên nên",
@@ -144,7 +148,9 @@ _DANGLING_STARTS = (
     "phát tán", "bao gồm", "đánh cắp", "giả mạo", "cấy ", "triển khai",
     "cài đặt", "vượt qua", "leo thang", "truy cập", "làm lộ", "rò rỉ",
     "bắt đầu", "nhằm ", "tạo ", "chèn ", "lợi dụng", "xâm nhập",
-    "khuyến nghị", "vá ngay", "nên nâng cấp", "cần kiểm tra", "hãy cập nhật",
+    "trong đó", "có thể bị", "có thể dẫn", "có thể gây", "có thể cho phép",
+    "dẫn tới", "dẫn đến", "giúp kẻ tấn công", "để truy cập", "để thực thi",
+    "khuyến nghị", "vá ngay", "nên nâng cấp", "cần kiểm tra", "cần ưu tiên", "hãy cập nhật",
     "the vulnerabilities", "the vulnerability",
     "the exploit", "the attack", "exploited in", "exploited", "enabling", "allowing", "causing"
 )
@@ -190,6 +196,9 @@ _DEFAULT_TECH_VENDORS: frozenset[str] = frozenset({
     "github", "hashicorp", "elastic", "mongodb", "confluent", "okta",
     "ping identity", "cyberark", "thales", "utimaco", "nvidia", "intel",
     "amd", "docker", "linux foundation",
+    "watchguard", "shopware", "meshcentral", "meshcentral agent", "meshagent",
+    "synology", "ubiquiti", "gstreamer", "openmage", "ruby", "splunk",
+    "nginx", "postgresql", "mysql", "clickhouse", "spring",
 })
 
 
@@ -274,7 +283,10 @@ def dedupe_product_names(products: Iterable[str]) -> list[str]:
 
 
 def clean_threat_actor(
-    actor: str | None, malware_set: set[str], targets: list[str]
+    actor: str | None,
+    malware_set: set[str],
+    targets: list[str],
+    products: list[str] | None = None,
 ) -> str | None:
     if not actor:
         return None
@@ -286,10 +298,17 @@ def clean_threat_actor(
         return None
     if re.match(r"^(kb\d+|cve-\d+)", act_lower):
         return None
-    if act_lower in malware_set:
+    if act_lower in malware_set or act_lower in _TECH_VENDORS:
         return None
     if any(act_lower == t.lower() for t in targets):
         return None
+    if products:
+        for p in products:
+            p_low = clean_product_name(p).lower().strip()
+            if not p_low:
+                continue
+            if act_lower == p_low or p_low.startswith(f"{act_lower} ") or act_lower.startswith(f"{p_low} "):
+                return None
     return act
 
 
@@ -398,9 +417,11 @@ def extract_from_identity(
     add_cve_fn: Any,
     known_malware: set[str] | None = None,
     add_product_fn: Any = None,
+    known_products: set[str] | None = None,
 ) -> str | None:
     found_actor: str | None = None
     malware_set = {m.lower() for m in (known_malware or set())}
+    product_set = {clean_product_name(p).lower().strip() for p in (known_products or set()) if p and p.strip()}
     for item in identity_keys:
         if isinstance(item, str):
             scan_cves(item, add_cve_fn)
@@ -410,7 +431,11 @@ def extract_from_identity(
                     add_product_fn(clean)
                 continue
             clean_low = clean.lower()
-            if clean_low in _TECH_VENDORS:
+            is_known_prod = clean_low in _TECH_VENDORS or any(
+                clean_low == p or p.startswith(f"{clean_low} ") or clean_low.startswith(f"{p} ")
+                for p in product_set
+            )
+            if is_known_prod:
                 if add_product_fn:
                     add_product_fn(clean)
                 continue
@@ -488,11 +513,14 @@ def extract_incident_entities(
                     _add_malware(clean_ik)
 
     malware_set = {m.lower() for m in malware}
-    actor_id = extract_from_identity(identity_keys or [], _add_cve, malware_set, _add_product)
+    product_set = {clean_product_name(p).lower().strip() for p in products if p and p.strip()}
+    actor_id = extract_from_identity(
+        identity_keys or [], _add_cve, malware_set, _add_product, known_products=product_set
+    )
 
     raw_threat_actor = actor_facts or actor_feat or actor_id
-    threat_actor = clean_threat_actor(raw_threat_actor, malware_set, targets)
     products = dedupe_product_names(products)
+    threat_actor = clean_threat_actor(raw_threat_actor, malware_set, targets, products=products)
 
     return threat_actor, targets, cves, products, evidence_list, malware
 
@@ -501,6 +529,10 @@ def is_complete_statement(text: str) -> bool:
     t = text.strip()
     words = t.split()
     if len(words) < 5 or len(t) < 25:
+        return False
+    # Reject lowercase sentence fragments (e.g., "trong đó có...", "có thể bị...")
+    # while still permitting lowercase brand names like "n8n", "ipTIME", "iOS", "macOS".
+    if t[0].islower() and not re.match(r"^[a-z0-9][a-zA-Z0-9._-]*[A-Z0-9]", t):
         return False
     t_lower = t.lower()
     if any(t_lower.startswith(ds) for ds in _DANGLING_STARTS):
@@ -616,7 +648,12 @@ def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
         score -= 40
 
     if not matched_ent:
-        score -= 20
+        if entities and len(val) < 60:
+            return -100
+        score -= 40
+
+    if ftype == "patch" and len(val) < 65 and not _CVE_REGEX.search(val):
+        score -= 25
 
     if 60 <= len(val) <= 220:
         score += 25

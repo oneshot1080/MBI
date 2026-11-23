@@ -885,6 +885,155 @@ def test_dispatch_incident_alerts_separates_previous_and_new_facts(monkeypatch) 
     assert prev_types == ["scope_impact"]
 
 
+def test_disjoint_cves_do_not_merge_on_shared_umbrella_vendor() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "rce-lpe-vulnerability": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-070931",
+        identity_keys=("CVE-2026-109618", "PHP", "PHP; PHP-FPM"),
+        current_facts=(_background_fact(),),
+    )
+    new_php_release = replace(
+        _features(
+            72733,
+            identifiers=("CVE-2026-129289",),
+            vendors_products=("PHP", "PHP; PHP-FPM"),
+            facts=(_exfiltration_fact(),),
+        ),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identity_by_rule={
+            "rce-lpe-vulnerability": {
+                "identifiers": "CVE-2026-129289",
+                "vendors_products": "PHP; PHP-FPM",
+            }
+        },
+    )
+    plan = resolver.resolve(new_php_release, (existing,), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+    assert plan.incident is not None
+    assert "PHP" not in plan.incident.identity_keys
+
+
+def test_bare_umbrella_vendor_and_broad_keys_do_not_merge_unrelated_incidents() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "popular-products": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact", "exfiltration_leak"), ()
+            ),
+        },
+        "rules",
+    )
+    existing = _incident(
+        incident_id="inc-php-old",
+        identity_keys=("PHP", "PHP; PHP", "Apache", "365", "AI model"),
+        current_facts=(_background_fact(),),
+    )
+    unrelated_waf_bypass = replace(
+        _features(
+            72734,
+            identifiers=(),
+            vendors_products=("PHP; PHP 8.5.11", "Cloudflare; WAF"),
+            facts=(_exfiltration_fact(),),
+        ),
+        matched_rule_ids=("popular-products",),
+        identity_by_rule={
+            "popular-products": {
+                "identifiers": "Chưa rõ",
+                "vendors_products": "PHP",
+            }
+        },
+    )
+    plan = resolver.resolve(unrelated_waf_bypass, (existing,), OBSERVED_AT)
+    assert plan.decision.kind == "new_incident"
+
+
+def test_bloated_black_hole_incident_blocks_weak_merges_but_allows_exact_cve() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "popular-products": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("scope_impact", "exfiltration_leak"), ()
+            ),
+        },
+        "rules",
+    )
+    bloated_keys = tuple(f"Vendor{i}; Product{i}" for i in range(18)) + ("CVE-2026-109618", "Vendor0; SpecificApp")
+    bloated = _incident(
+        incident_id="inc-blackhole",
+        identity_keys=bloated_keys,
+        current_facts=(_background_fact(),),
+    )
+
+    weak_obs = replace(
+        _features(
+            72740,
+            identifiers=(),
+            vendors_products=("Vendor0; SpecificApp",),
+            facts=(_exfiltration_fact(),),
+        ),
+        matched_rule_ids=("popular-products",),
+        identity_by_rule={
+            "popular-products": {"identifiers": "Chưa rõ", "vendors_products": "Vendor0; SpecificApp"}
+        },
+    )
+    weak_plan = resolver.resolve(weak_obs, (bloated,), OBSERVED_AT)
+    assert weak_plan.decision.kind == "new_incident"
+
+    exact_cve_obs = replace(
+        _features(
+            72741,
+            identifiers=("CVE-2026-109618",),
+            vendors_products=("Vendor0; SpecificApp",),
+            facts=(_exfiltration_fact(),),
+        ),
+        matched_rule_ids=("popular-products",),
+        identity_by_rule={
+            "popular-products": {"identifiers": "CVE-2026-109618", "vendors_products": "Vendor0; SpecificApp"}
+        },
+    )
+    exact_plan = resolver.resolve(exact_cve_obs, (bloated,), OBSERVED_AT)
+    assert exact_plan.decision.kind == "material_update"
+    assert exact_plan.decision.incident_id == "inc-blackhole"
+
+
+def test_identity_merge_excludes_broad_keys_placeholders_and_caps_non_stable_growth() -> None:
+    from mbi.application.incidents import _merge_incident_identity_keys
+    from mbi.adapters.state.sqlite_store import _sanitize_identity_value
+
+    existing_keys = tuple(f"CustomApp{i}" for i in range(14))
+    feats = _features(
+        72742,
+        identifiers=("CVE-2026-11111", "CVE-2026-XXXX", "CVE-2026-129289"),
+        vendors_products=("PHP", "Apache", "Microsoft; Microsoft", "365", "UniqueApp1", "UniqueApp2", "UniqueApp3"),
+    )
+    merged = _merge_incident_identity_keys(existing_keys, feats)
+    assert "CVE-2026-129289" in merged
+    assert "CVE-2026-11111" not in merged
+    assert "CVE-2026-XXXX" not in merged
+    assert "PHP" not in merged
+    assert "Apache" not in merged
+    assert "Microsoft; Microsoft" not in merged
+    assert "365" not in merged
+    # Non-stable keys capped at 15 (14 existing + 1 new)
+    non_stable = [k for k in merged if not k.startswith("CVE-")]
+    assert len(non_stable) == 15
+
+    # SQLite sanitizer preserves "Vendor; Product" pair and never emits bare umbrella vendor
+    assert _sanitize_identity_value("Microsoft; Exchange Server") == ["Microsoft; Exchange Server"]
+    assert _sanitize_identity_value("Apache") == []
+    assert _sanitize_identity_value("CVE-2026-11111") == []
+    assert _sanitize_identity_value("CVE-2026-129289, CVE-2026-129496") == ["CVE-2026-129289", "CVE-2026-129496"]
+
+
+
 
 
 

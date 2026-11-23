@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class CveEnrichment:
+    """Authoritative vulnerability metadata resolved from external threat-intel feeds."""
+
+    cve_id: str
+    cvss_score: str | None = None
+    cvss_version: str | None = None
+    cwe_ids: tuple[str, ...] = ()
+    vuln_type: str | None = None
+    is_kev: bool = False
+    epss_score: float | None = None
+
+
+class ThreatIntelEnricherProtocol(Protocol):
+    """Protocol for enriching CVE/GHSA identifiers with CVSS, CWE, KEV, and EPSS."""
+
+    async def enrich_identifiers(self, identifiers: Sequence[str]) -> dict[str, CveEnrichment]:
+        """Return enrichment metadata keyed by uppercase CVE/GHSA identifier."""
+        ...
 
 
 class TelegramNotifierProtocol(Protocol):
@@ -34,6 +57,8 @@ class AlertTrackerProtocol(Protocol):
 
 
 __all__ = [
-    "TelegramNotifierProtocol",
     "AlertTrackerProtocol",
+    "CveEnrichment",
+    "TelegramNotifierProtocol",
+    "ThreatIntelEnricherProtocol",
 ]

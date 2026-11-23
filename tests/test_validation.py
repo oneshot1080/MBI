@@ -48,6 +48,7 @@ def _default_observation(*, message_id: int = 1) -> dict[str, object]:
         "exploitation": [],
         "source_role": "news",
         "confidence": 0.8,
+        "summary": "Lỗ hổng CVE-2026-0001 ảnh hưởng đến Example product.",
     }
 
 
@@ -512,6 +513,7 @@ def _observation_payload() -> dict[str, object]:
         "exploitation": [],
         "source_role": "news",
         "confidence": 0.92,
+        "summary": "Nhóm tấn công đánh cắp 200 GB dữ liệu từ acme.",
     }
 
 

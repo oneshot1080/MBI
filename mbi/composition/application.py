@@ -12,6 +12,7 @@ from types import MappingProxyType
 
 import aiohttp
 
+from mbi.adapters.enrichment.cve_enricher import CachedThreatIntelEnricher
 from mbi.adapters.state.checkpoint import FilesystemRunLock
 from mbi.application.incident_ports import OperationalStore
 from mbi.application.incidents import IncidentResolver
@@ -263,6 +264,10 @@ class Application:
                         if rule.attention == "focus" and rule.exclusive
                     ),
                 ) if operational_store is not None else None
+            ),
+            enricher=CachedThreatIntelEnricher(
+                http=http,
+                cache_dir=self._state_dir / "intel-cache",
             ),
         )
         return request, dependencies
