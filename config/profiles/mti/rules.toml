@@ -149,7 +149,7 @@ priority = "critical"
 description = "Vulnerabilities publicly disclosed or exploited before an official vendor patch is available (0-day)."
 
 [rules.entries.criteria]
-zero_day_signals = [ "zero-day", "0-day", "unpatched", "no patch available", "chưa có bản vá",]
+exploitation_signals = [ "zero-day", "0-day", "unpatched", "no patch available", "chưa có bản vá",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
