@@ -180,6 +180,22 @@ material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
 [rules.entries.criteria]
 security_event_terms = [ "malware", "mã độc", "infostealer", "trojan", "loader", "backdoor", "botnet", "spyware", "stealer", "phần mềm độc hại", "dropper", "rootkit", "wiper", "RAT", "ransomware",]
+[[rules.entries]]
+id = "major-cyber-intrusion"
+enabled = true
+priority = "high"
+description = "Confirmed or high-impact cyberattacks, network intrusions, or data breaches targeting government agencies, intelligence or defense bodies, critical infrastructure, or major global organizations, even when no CVE, vendor product, or malware family is disclosed."
+
+[rules.entries.dedup]
+enabled = true
+ttl_hours = 168
+identity_fields = [ "victims",]
+material_fact_types = [ "victims", "actors", "malware", "impact",]
+authoritative_sources = []
+[rules.entries.criteria]
+target_sectors = [ "government", "intelligence", "defense", "military", "critical infrastructure", "telecom", "energy", "healthcare", "aviation", "CIA", "NSA", "FBI", "DoD", "ministry", "chính phủ", "tình báo", "quốc phòng", "hạ tầng trọng yếu",]
+security_event_terms = [ "cyberattack", "breach", "data breach", "intrusion", "compromised", "tấn công mạng", "xâm nhập", "rò rỉ dữ liệu",]
+requires_explicit_source_evidence = true
 
 [rules.priorities]
 critical = 100

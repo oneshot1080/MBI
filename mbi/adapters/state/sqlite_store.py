@@ -682,6 +682,8 @@ class SQLiteIncidentRepository:
                         mapped[field] = str(features.malware[0]).strip()
                     elif field == "actors" and features.actors and str(features.actors[0]).strip():
                         mapped[field] = str(features.actors[0]).strip()
+                    elif field == "victims" and features.victims and str(features.victims[0]).strip():
+                        mapped[field] = str(features.victims[0]).strip()
                     elif field == "vendors_products" and features.vendors_products and str(features.vendors_products[0]).strip():
                         mapped[field] = str(features.vendors_products[0]).strip()
 

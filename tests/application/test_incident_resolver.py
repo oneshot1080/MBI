@@ -1208,6 +1208,77 @@ def test_misattribution_guards_block_broad_platforms_stale_products_and_secondar
     assert resolver.resolve(bazuka_obs, (arctic_inc,), OBSERVED_AT).decision.kind == "new_incident"
 
 
+def test_per_vendor_patch_blackhole_cve_guard_and_major_cyber_intrusion() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vendor-security-advisory": DedupPolicy(
+                True, "unlimited", ("advisory_id", "vendor"), ("cve", "affected_product", "exploitation"), ()
+            ),
+            "major-cyber-intrusion": DedupPolicy(
+                True, 168, ("victims",), ("victims", "actors", "malware", "impact"), ()
+            ),
+        },
+        "rules",
+    )
+
+    # 1. Monster multi-CVE black-hole (18 keys, 5 mixed CVEs) must NOT hijack secondary CVE-2026-46300
+    monster_keys = (
+        "CVE-2026-109618", "CVE-2026-109619", "CVE-2026-41709", "CVE-2026-46300", "CVE-2026-115560",
+        *(f"Vendor{i}; Product{i}" for i in range(13)),
+    )
+    monster = _incident(
+        "inc-070931",
+        identity_keys=monster_keys,
+        current_facts=(
+            ObservationFact(type="patch", value="Bản vá PHP 8.5.12 đã phát hành", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    pan_fragnesia = replace(
+        _features(
+            73000,
+            identifiers=("CVE-2026-46300", "Fragnesia"),
+            vendors_products=("Palo Alto Networks; PAN-OS",),
+            facts=(
+                ObservationFact(type="cve", value="CVE-2026-46300", claim_status="confirmed", evidence=("m",)),
+                ObservationFact(type="patch", value="Palo Alto Networks phát hành bản vá PAN-OS", claim_status="confirmed", evidence=("m",)),
+            ),
+        ),
+        matched_rule_ids=("vendor-security-advisory",),
+        identity_by_rule={"vendor-security-advisory": {"advisory_id": "CVE-2026-46300", "vendor": "Palo Alto Networks"}},
+    )
+    assert resolver.resolve(pan_fragnesia, (monster,), OBSERVED_AT).decision.kind == "new_incident"
+
+    # 2. Per-vendor downstream patch on a clean single-CVE incident triggers material_update (patch_released)
+    clean_fragnesia = _incident(
+        "inc-fragnesia",
+        identity_keys=("CVE-2026-46300", "Linux; Linux kernel"),
+        current_facts=(
+            ObservationFact(type="exploitation_status", value="Đang bị khai thác ngoài thực tế", claim_status="confirmed", evidence=("m1",)),
+            ObservationFact(type="patch", value="Linux kernel đã phát hành bản vá", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    pan_patch_plan = resolver.resolve(pan_fragnesia, (clean_fragnesia,), OBSERVED_AT)
+    assert pan_patch_plan.decision.kind == "material_update"
+    assert any(f.type == "patch_released" for f in pan_patch_plan.decision.material_facts)
+
+    # 3. major-cyber-intrusion populates victim identity without requiring CVE or actors
+    cia_obs = replace(
+        _features(
+            73001,
+            victims=("CIA", "United States intelligence agencies"),
+            facts=(
+                ObservationFact(type="impact", value="Một hệ thống không phân loại của CIA bị xâm nhập", claim_status="unverified", evidence=("m",)),
+            ),
+        ),
+        matched_rule_ids=("major-cyber-intrusion",),
+        identity_by_rule={},
+    )
+    cia_plan = resolver.resolve(cia_obs, (), OBSERVED_AT)
+    assert cia_plan.decision.kind == "new_incident"
+    assert cia_plan.observation.features.identity_by_rule["major-cyber-intrusion"] == {"victims": "CIA"}
+
+
 
 
 

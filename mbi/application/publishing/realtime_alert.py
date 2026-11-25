@@ -279,6 +279,7 @@ class PublishRealtimeIncidentAlertUseCase:
             "novel-malware",
             "ransomware-leak-monitoring",
             "android-banking-malware",
+            "major-cyber-intrusion",
         }
         has_vuln_rule = any(r in _VULN_RULES for r in rule_list)
         has_campaign_rule = any(r in _CAMPAIGN_RULES for r in rule_list)

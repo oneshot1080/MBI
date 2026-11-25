@@ -1064,6 +1064,19 @@ async def test_delta_composer_labels_dedup_and_orphan_promotion(tmp_path: Path) 
     assert cold_relic_alert.category == "campaign"
     assert "Roundcube Webmail" in _dedupe_check(uc)
 
+    cia_alert = uc.evaluate_new_incident(
+        incident_id="inc-073001",
+        facts=[{"type": "impact", "value": "Một hệ thống không phân loại của CIA bị xâm nhập"}],
+        identities=["CIA"],
+        features_list=[{
+            "victims": ["CIA", "United States intelligence agencies"],
+            "summary": "CIA bị tấn công mạng khiến một hệ thống không phân loại bị xâm nhập và đã được khắc phục.",
+        }],
+        rules_matched=["major-cyber-intrusion"],
+    )
+    assert cia_alert.category == "campaign"
+    assert "CIA" in cia_alert.targets
+
     # 3. Delta composer strips repeated background sentence and adds [Công bố PoC] label
     poc_update = uc.evaluate_update(
         incident_id="inc-072900",

@@ -388,6 +388,7 @@ def _filter_lifecycle_material_facts(
     existing_victim_toks: set[str] = set()
     existing_exp_level = 0
     existing_rem_level = 0
+    existing_patched_fams: set[str] = set()
     had_explicit_unpatched = False
 
     for k in item.identity_keys:
@@ -416,8 +417,16 @@ def _filter_lifecycle_material_facts(
                 existing_prod_families.add(fam)
         if ft in {"exploitation", "exploitation_status", "vulnerability", "security_incident", "incident"}:
             existing_exp_level = max(existing_exp_level, _exploitation_level(fv))
-        if ft in {"patch", "patch_status", "remediation", "security_update", "vulnerability"}:
-            existing_rem_level = max(existing_rem_level, _remediation_level(fv))
+        if ft in {"patch", "patch_status", "patch_released", "remediation", "security_update", "vulnerability"}:
+            rem_lvl = _remediation_level(fv)
+            existing_rem_level = max(existing_rem_level, rem_lvl)
+            if rem_lvl >= 2:
+                pfam = _canonical_product_family(fv)
+                if pfam:
+                    existing_patched_fams.add(pfam)
+                for tok in _collapse_entity(re.sub(r"[^\w\s-]", " ", fv)).split():
+                    if len(tok) >= 3:
+                        existing_patched_fams.add(tok)
             if any(u in _collapse_entity(fv) for u in ("chưa có bản vá", "chưa được vá", "unpatched", "no patch", "zero-day")):
                 had_explicit_unpatched = True
         if ft in {"victim", "victims", "target", "targeting", "target_sector"}:
@@ -482,19 +491,37 @@ def _filter_lifecycle_material_facts(
         else:
             kept.append(fact)
 
-    # Promote official patch release once when a previously unpatched/zero-day vulnerability gets patched
-    if ("exploitation" in raw_allowlist or "cve" in raw_allowlist) and existing_rem_level < 2 and had_explicit_unpatched:
+    # Promote official patch release when (a) an unpatched/exploited vulnerability gets its first patch,
+    # or (b) a downstream vendor/product releases its own patch for the first time.
+    if "exploitation" in raw_allowlist or "cve" in raw_allowlist:
+        obs_prod_tokens: set[str] = set()
+        for raw_vp in features.vendors_products:
+            fam = _canonical_product_family(raw_vp)
+            if fam:
+                obs_prod_tokens.add(fam)
+            for part in raw_vp.split(";"):
+                tok = _collapse_entity(part)
+                if len(tok) >= 3:
+                    obs_prod_tokens.add(tok)
         for f in features.facts:
             if f.type.strip().lower() in {"patch", "patch_status", "remediation", "security_update"} and _remediation_level(f.value) >= 2:
-                kept.append(
-                    ObservationFact(
-                        type="patch_released",
-                        value=f.value.strip(),
-                        claim_status=f.claim_status,
-                        evidence=f.evidence,
-                    )
+                first_patch_for_incident = existing_rem_level < 2 and (had_explicit_unpatched or existing_exp_level >= 2)
+                new_vendor_patch = bool(
+                    obs_prod_tokens
+                    and existing_patched_fams
+                    and not (obs_prod_tokens & existing_patched_fams)
+                    and not any(t in existing_patched_fams for t in _collapse_entity(re.sub(r"[^\w\s-]", " ", f.value)).split() if len(t) >= 4 and t in obs_prod_tokens)
                 )
-                break
+                if first_patch_for_incident or new_vendor_patch:
+                    kept.append(
+                        ObservationFact(
+                            type="patch_released",
+                            value=f.value.strip(),
+                            claim_status=f.claim_status,
+                            evidence=f.evidence,
+                        )
+                    )
+                    break
 
     return kept
 
@@ -664,10 +691,21 @@ def _identity_confidence(
         if v and not _is_placeholder_identifier(v)
     }
 
-    # 1. Exact stable identifier (CVE / GHSA / Vendor Advisory ID) overlap always wins.
+    # 1. Exact stable identifier (CVE / GHSA / Vendor Advisory ID) overlap always wins,
+    #    except when a historical bloated black-hole incident (>15 keys and >=4 mixed CVEs)
+    #    only matches on a secondary contaminated CVE rather than its primary original CVEs.
     feature_stable = {v for v in feature_all_ids if _is_stable_identifier(v)}
-    incident_stable = {v for v in incident_all_ids if _is_stable_identifier(v)}
+    incident_stable_ordered = [
+        _normalize_identifier(v)
+        for v in incident.identity_keys
+        if v and not _is_placeholder_identifier(v) and _is_stable_identifier(_normalize_identifier(v))
+    ]
+    incident_stable = set(incident_stable_ordered)
     if feature_stable & incident_stable:
+        if len(incident.identity_keys) > _MAX_WEAK_MERGE_IDENTITY_KEYS and len(incident_stable) >= 4:
+            primary_stable = set(incident_stable_ordered[:2])
+            if not (feature_stable & primary_stable):
+                return (0.0, False)
         return (1.0, True)
 
     # 2. Black-hole circuit breaker: bloated incidents (>15 identity keys) may ONLY merge on exact CVE/GHSA.
@@ -863,6 +901,8 @@ class IncidentResolver:
                         mapped[field] = features.malware[0]
                     elif field == "actors" and features.actors:
                         mapped[field] = features.actors[0]
+                    elif field == "victims" and features.victims:
+                        mapped[field] = features.victims[0]
                     elif field == "vendors_products" and features.vendors_products:
                         mapped[field] = features.vendors_products[0]
                     elif field == "vendor" and features.vendors_products:
