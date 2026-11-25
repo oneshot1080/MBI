@@ -469,10 +469,16 @@ class RunDigest:
                         )
                         for rule_id in dict.fromkeys(features.matched_rule_ids)
                     }
+                    shared_strong_keys = {
+                        *feature_stable_ids,
+                        *(m.strip().upper() for m in features.malware if m and len(m.strip()) >= 4),
+                        *(a.strip().upper() for a in features.actors if a and len(a.strip()) >= 4),
+                    }
                     shared_persisted = tuple({
                         item.incident_id: item
                         for rows in raw_by_rule.values()
                         for item in rows
+                        if shared_strong_keys and any(k.strip().upper() in shared_strong_keys for k in item.identity_keys)
                     }.values())
                     candidates_by_rule = {
                         rule_id: tuple({item.incident_id: item for item in (
@@ -853,6 +859,12 @@ class RunDigest:
                                     incident.incident_id,
                                     enrich_err,
                                 )
+                        if realtime_uc.should_suppress_new_incident(alert, facts=facts_dict):
+                            logger.info(
+                                "[alerts] Suppressed non-new / retrospective incident alert %s",
+                                incident.incident_id,
+                            )
+                            continue
                         await realtime_uc.execute(alert, publisher, tracker=tracker)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",
@@ -860,22 +872,22 @@ class RunDigest:
                             alert.category,
                         )
 
-                    # 2. Existing Incident Updated -> Broadcast concise update ("Cập nhật: <summary>")
-                    elif sub.decision.kind in ("material_update", "authoritative_confirmation"):
-                        title = (sub.observation.canonical_summary or "").strip()
-                        new_facts_dict = []
-                        features_list = []
-                        if hasattr(sub.observation, "features") and sub.observation.features:
-                            features_list.append(_alert_feature_payload(sub.observation.features))
+                    # 2. Existing Incident Updated -> Broadcast concise delta update ("Cập nhật: [<Nhãn>] <delta>")
+                    elif sub.decision.kind == "material_update":
                         delta_source_facts = (
                             list(sub.revision.material_facts)
                             if sub.revision and sub.revision.material_facts
                             else list(sub.decision.material_facts)
                         )
-                        if not delta_source_facts and hasattr(sub.observation, "features") and hasattr(sub.observation.features, "facts"):
-                            delta_source_facts = list(sub.observation.features.facts or ())
                         if not delta_source_facts:
-                            delta_source_facts = list(incident.current_facts)
+                            continue
+                        title = (sub.observation.canonical_summary or "").strip()
+                        features_list = []
+                        matched_rules = []
+                        if hasattr(sub.observation, "features") and sub.observation.features:
+                            payload = _alert_feature_payload(sub.observation.features)
+                            matched_rules = list(payload["rules_matched"])
+                            features_list.append(payload)
                         new_facts_dict = [
                             {"type": getattr(f, "type", ""), "value": getattr(f, "value", ""), "evidence": list(getattr(f, "evidence", ()) or ())}
                             for f in delta_source_facts
@@ -894,6 +906,25 @@ class RunDigest:
                             not in new_fact_keys
                         ]
                         identities = list(incident.identity_keys)
+                        pub_texts: list[str] = []
+                        if tracker is not None and hasattr(tracker, "get_published_texts"):
+                            raw_pub = tracker.get_published_texts(incident.incident_id)
+                            if isinstance(raw_pub, list):
+                                pub_texts = raw_pub
+                        all_facts_dict = [*new_facts_dict, *prev_facts_dict]
+                        fallback_new = realtime_uc.evaluate_new_incident(
+                            incident_id=incident.incident_id,
+                            facts=all_facts_dict,
+                            identities=identities,
+                            source_link=sub.observation.canonical_url,
+                            title=title,
+                            features_list=features_list,
+                            rules_matched=matched_rules,
+                        )
+                        age_hours = max(
+                            0.0,
+                            (incident.last_seen_at - incident.first_seen_at).total_seconds() / 3600.0,
+                        )
                         alert = realtime_uc.evaluate_update(
                             incident_id=incident.incident_id,
                             previous_facts=prev_facts_dict,
@@ -902,6 +933,9 @@ class RunDigest:
                             source_link=sub.observation.canonical_url,
                             title=title,
                             features_list=features_list,
+                            published_texts=pub_texts,
+                            fallback_new_alert=fallback_new,
+                            incident_age_hours=age_hours,
                         )
                         if alert is not None:
                             await realtime_uc.execute(alert, publisher, tracker=tracker)

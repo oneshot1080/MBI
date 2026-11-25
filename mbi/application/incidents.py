@@ -42,7 +42,39 @@ from mbi.domain.incidents import (
 
 __all__ = ["IncidentResolver"]
 
-_CVE_RE = re.compile(r"^(?:CVE-\d{4}-\d+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$", re.IGNORECASE)
+_CVE_RE = re.compile(
+    r"^(?:"
+    r"CVE-\d{4}-\d+"
+    r"|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|PAN-SA-\d{4}-\d+"
+    r"|VMSA-\d{4}-\d+"
+    r"|FG-IR-\d{2}-\d+"
+    r"|CISCO-SA-[a-z0-9-]+"
+    r"|APSB\d{2}-\d+"
+    r"|SSSB-\d{4}-\d+"
+    r"|ZDI-\d{2}-\d+"
+    r"|RUSTSEC-\d{4}-\d+"
+    r"|PYSEC-\d{4}-\d+"
+    r"|GO-\d{4}-\d+"
+    r"|DSA-\d{4}-\d+"
+    r"|USN-\d{4}-\d+"
+    r"|RHSA-\d{4}:\d+"
+    r"|ICSA-\d{2}-\d+-\d+"
+    r"|VDE-\d{4}-\d+"
+    r")$",
+    re.IGNORECASE,
+)
+_EMBEDDED_STABLE_ID_RE = re.compile(
+    r"\b(?:"
+    r"CVE-\d{4}-\d{4,7}"
+    r"|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|PAN-SA-\d{4}-\d+"
+    r"|VMSA-\d{4}-\d+"
+    r"|FG-IR-\d{2}-\d+"
+    r"|CISCO-SA-[a-z0-9-]+"
+    r")\b",
+    re.IGNORECASE,
+)
 _AUTHORITATIVE_ROLES = frozenset({"official", "authoritative", "government"})
 _GENERIC_MALWARE_ENTITIES = frozenset({
     "malware", "ransomware", "trojan", "infostealer", "stealer",
@@ -69,8 +101,24 @@ _BROAD_IDENTITY_KEYS = frozenset({
     "server", "web server", "database", "browser", "365",
     "office 365", "microsoft 365", "active directory", "aws customers",
 })
+_BROAD_PLATFORM_PRODUCTS = frozenset({
+    "android", "macos", "ios", "windows", "windows 10", "windows 11",
+    "windows server", "linux", "linux kernel", "ubuntu", "debian",
+    "github", "github actions", "gitlab", "npm", "pypi", "nuget",
+    "packagist", "rubygems", "wordpress", "chrome", "google chrome",
+    "firefox", "safari", "mobile safari", "webkit", "edge", "pan-os",
+    "apache http server", "httpd", "nginx", "php", "php-fpm", "openjdk",
+    "java se", ".net", ".net framework", "asp.net", "mongoose",
+})
+_GENERIC_VICTIM_TERMS = frozenset({
+    "organisation", "organisations", "organization", "organizations",
+    "users", "user", "người dùng", "khách hàng", "customers",
+    "developer", "developers", "lập trình viên", "nhà phát triển",
+    "doanh nghiệp", "tổ chức", "các tổ chức", "enterprises", "companies",
+})
 _MAX_WEAK_MERGE_IDENTITY_KEYS = 15
 _MAX_ACCUMULATED_NON_STABLE_KEYS = 15
+_MAX_WEAK_PRODUCT_MERGE_HOURS = 72.0
 _PLACEHOLDER_ENTITIES = frozenset({"chưa rõ", "chua ro", "unknown", "none", "n/a", ""})
 _NON_MATERIAL_FACT_TYPES = frozenset({
     "impact", "vulnerability", "vulnerability_impact", "vulnerability_type",
@@ -125,21 +173,128 @@ def _merge_incident_facts(
     return tuple(sorted(merged.values(), key=_fact_key))
 
 
+_PRODUCT_EDITION_NOISE_RE = re.compile(
+    r"\b(?:"
+    r"v?\d+(?:\.\d+)+(?:[-a-z0-9.]*)?"
+    r"|open\s+source|plus|enterprise|community|edition|lts|core|server|client"
+    r"|for\s+android|for\s+ios|for\s+mac|for\s+macos|for\s+windows|mac\s+desktop|desktop"
+    r"|business|cloud|hosted\s+cloud|products?"
+    r")\b",
+    re.IGNORECASE,
+)
+_VICTIM_STOPWORDS = frozenset({
+    "các", "những", "tổ", "chức", "doanh", "nghiệp", "công", "ty", "cơ", "quan",
+    "người", "dùng", "nhân", "sự", "hệ", "thống", "mạng", "dịch", "vụ", "tại",
+    "ở", "trong", "thuộc", "khu", "vực", "ngành", "lĩnh", "the", "and", "in",
+    "of", "at", "organizations", "organisations", "entities", "companies", "sector",
+    "targets", "victims",
+})
+
+
+def _canonical_product_family(raw: str) -> str:
+    """Normalize a product string to its core product family so version/edition paraphrases don't fire false updates."""
+    text = raw.split("|", 1)[0].strip()
+    vendor = ""
+    product = text
+    if ";" in text:
+        v_part, p_part = (p.strip() for p in text.split(";", 1))
+        vendor = _collapse_entity(v_part)
+        product = p_part
+    cleaned = _PRODUCT_EDITION_NOISE_RE.sub(" ", product)
+    cleaned = _collapse_entity(re.sub(r"[^\w\s.\-]", " ", cleaned))
+    if vendor and cleaned.startswith(vendor + " ") and vendor in _UMBRELLA_VENDORS:
+        cleaned = cleaned[len(vendor) + 1:].strip()
+    if not cleaned:
+        cleaned = _collapse_entity(product or vendor)
+    return cleaned
+
+
+def _exploitation_level(text: str) -> int:
+    """Map exploitation text to a monotonic lifecycle level: 0=none, 1=PoC, 2=in-the-wild, 3=KEV/mass."""
+    low = _collapse_entity(text)
+    if not low:
+        return 0
+    if any(
+        neg in low
+        for neg in (
+            "chưa ghi nhận khai thác", "chưa có bằng chứng", "chưa phát hiện khai thác",
+            "không có dấu hiệu khai thác", "chưa bị khai thác", "no evidence of exploitation",
+            "not exploited", "no known exploitation", "unexploited",
+        )
+    ):
+        return 1 if any(p in low for p in ("poc", "proof of concept", "proof-of-concept", "public exploit")) else 0
+    if any(k in low for k in ("cisa kev", "known exploited vulnerabilities", "khai thác diện rộng", "mass exploitation")):
+        return 3
+    if any(
+        k in low
+        for k in (
+            "đang bị khai thác", "đã bị khai thác", "bị khai thác thực tế",
+            "khai thác ngoài thực tế", "khai thác trong thực tế",
+            "exploited in the wild", "in-the-wild", "actively exploited", "active exploitation",
+        )
+    ):
+        return 2
+    if any(k in low for k in ("poc", "proof of concept", "proof-of-concept", "mã khai thác công khai", "public exploit")):
+        return 1
+    return 0
+
+
+def _remediation_level(text: str) -> int:
+    """Map patch/remediation text to monotonic level: 0=unpatched, 1=workaround, 2=patch released."""
+    low = _collapse_entity(text)
+    if not low:
+        return 0
+    if any(
+        unp in low
+        for unp in ("chưa có bản vá", "chưa được vá", "unpatched", "no patch", "no fix available", "zero-day chưa được vá")
+    ):
+        return 0
+    if any(
+        pat in low
+        for pat in (
+            "phát hành bản vá", "công bố bản vá", "đã vá", "bản cập nhật bảo mật",
+            "khắc phục trong", "patched", "released patch", "security update", "fixed in", "hotfix",
+        )
+    ):
+        return 2
+    if any(w in low for w in ("workaround", "giảm thiểu", "mitigation", "vô hiệu hóa tạm thời")):
+        return 1
+    return 0
+
+
+def _victim_tokens(text: str) -> set[str]:
+    norm = _collapse_entity(re.sub(r"[^\w\s]", " ", text))
+    # Normalize common country/sector adjective variants
+    norm = norm.replace("saudi arabia", "saudi").replace("y tế", "healthcare").replace("viễn thông", "telecommunications")
+    return {tok for tok in norm.split() if len(tok) >= 3 and tok not in _VICTIM_STOPWORDS}
+
+
 def _synthesize_feature_material_facts(
     features: ObservationFeatures,
     item: Incident,
     raw_allowlist: set[str],
+    aliases: Mapping[str, str] | None = None,
 ) -> list[ObservationFact]:
     """Synthesize material facts when top-level feature entities introduce new material values."""
     if not raw_allowlist:
         return []
+    alias_map = aliases or {}
     existing_id_norms = {_normalize_identifier(k) for k in item.identity_keys if k}
-    existing_entity_norms = {_collapse_entity(k) for k in item.identity_keys if k}
+    existing_entity_norms = {_normalize_entity(k, alias_map) for k in item.identity_keys if k}
+    existing_victim_toks: set[str] = set()
+    for k in item.identity_keys:
+        if k:
+            for m in _EMBEDDED_STABLE_ID_RE.findall(k):
+                existing_id_norms.add(_normalize_identifier(m))
     for fact in item.current_facts:
         if fact.value:
             existing_id_norms.add(_normalize_identifier(fact.value))
-            existing_entity_norms.add(_collapse_entity(fact.value))
-    obs_fact_values = {_collapse_entity(f.value) for f in features.facts if f.value}
+            for m in _EMBEDDED_STABLE_ID_RE.findall(fact.value):
+                existing_id_norms.add(_normalize_identifier(m))
+            existing_entity_norms.add(_normalize_entity(fact.value, alias_map))
+            if fact.type.strip().lower() in {"victim", "victims", "target", "targeting", "target_sector"}:
+                existing_victim_toks.update(_victim_tokens(fact.value))
+    obs_fact_values = {_normalize_entity(f.value, alias_map) for f in features.facts if f.value}
     synthesized: list[ObservationFact] = []
 
     if "cve" in raw_allowlist or "identifiers" in raw_allowlist:
@@ -153,7 +308,7 @@ def _synthesize_feature_material_facts(
             ):
                 continue
             norm = _normalize_identifier(cleaned)
-            if norm not in existing_id_norms and _collapse_entity(cleaned) not in obs_fact_values:
+            if norm not in existing_id_norms and _normalize_entity(cleaned, alias_map) not in obs_fact_values:
                 existing_id_norms.add(norm)
                 synthesized.append(
                     ObservationFact(type=fact_type, value=cleaned, claim_status="confirmed", evidence=())
@@ -162,11 +317,12 @@ def _synthesize_feature_material_facts(
     if "actors" in raw_allowlist:
         for actor in features.actors:
             cleaned = actor.strip()
-            norm = _collapse_entity(cleaned)
+            norm = _normalize_entity(cleaned, alias_map)
             if (
                 not cleaned
                 or norm in _PLACEHOLDER_ENTITIES
                 or _is_placeholder_identifier(cleaned)
+                or _is_broad_identity_key(cleaned)
                 or norm in existing_entity_norms
                 or norm in obs_fact_values
             ):
@@ -179,11 +335,11 @@ def _synthesize_feature_material_facts(
     if "malware" in raw_allowlist:
         for mal in features.malware:
             cleaned = mal.strip()
-            norm = _collapse_entity(cleaned)
+            norm = _normalize_entity(cleaned, alias_map)
             if (
                 not cleaned
                 or norm in _PLACEHOLDER_ENTITIES
-                or norm in _GENERIC_MALWARE_ENTITIES
+                or _collapse_entity(cleaned) in _GENERIC_MALWARE_ENTITIES
                 or _is_placeholder_identifier(cleaned)
                 or norm in existing_entity_norms
                 or norm in obs_fact_values
@@ -197,21 +353,150 @@ def _synthesize_feature_material_facts(
     if "victims" in raw_allowlist:
         for victim in features.victims:
             cleaned = victim.strip()
-            norm = _collapse_entity(cleaned)
+            norm = _normalize_entity(cleaned, alias_map)
+            v_toks = _victim_tokens(cleaned)
             if (
                 not cleaned
                 or norm in _PLACEHOLDER_ENTITIES
+                or _collapse_entity(cleaned) in _GENERIC_VICTIM_TERMS
                 or _is_placeholder_identifier(cleaned)
                 or norm in existing_entity_norms
                 or norm in obs_fact_values
+                or (v_toks and existing_victim_toks and v_toks <= existing_victim_toks)
             ):
                 continue
             existing_entity_norms.add(norm)
+            existing_victim_toks.update(v_toks)
             synthesized.append(
                 ObservationFact(type="victims", value=cleaned, claim_status="confirmed", evidence=())
             )
 
     return synthesized
+
+
+def _filter_lifecycle_material_facts(
+    candidates_material: list[ObservationFact],
+    features: ObservationFeatures,
+    item: Incident,
+    raw_allowlist: set[str],
+    aliases: Mapping[str, str],
+) -> list[ObservationFact]:
+    """Keep only facts that represent genuine lifecycle progression beyond the incident's current state."""
+    existing_stable_ids: set[str] = set()
+    existing_prod_families: set[str] = set()
+    existing_entities: set[str] = set()
+    existing_victim_toks: set[str] = set()
+    existing_exp_level = 0
+    existing_rem_level = 0
+    had_explicit_unpatched = False
+
+    for k in item.identity_keys:
+        if not k:
+            continue
+        norm_id = _normalize_identifier(k)
+        if _is_stable_identifier(norm_id):
+            existing_stable_ids.add(norm_id)
+        for m in _EMBEDDED_STABLE_ID_RE.findall(k):
+            existing_stable_ids.add(_normalize_identifier(m))
+        existing_entities.add(_normalize_entity(k, aliases))
+        if ";" in k:
+            fam = _canonical_product_family(k)
+            if fam:
+                existing_prod_families.add(fam)
+
+    for f in item.current_facts:
+        ft = f.type.strip().lower()
+        fv = f.value or ""
+        for m in _EMBEDDED_STABLE_ID_RE.findall(fv):
+            existing_stable_ids.add(_normalize_identifier(m))
+        existing_entities.add(_normalize_entity(fv, aliases))
+        if ft in {"affected_product", "affected_products", "product", "vendors_products"}:
+            fam = _canonical_product_family(fv)
+            if fam:
+                existing_prod_families.add(fam)
+        if ft in {"exploitation", "exploitation_status", "vulnerability", "security_incident", "incident"}:
+            existing_exp_level = max(existing_exp_level, _exploitation_level(fv))
+        if ft in {"patch", "patch_status", "remediation", "security_update", "vulnerability"}:
+            existing_rem_level = max(existing_rem_level, _remediation_level(fv))
+            if any(u in _collapse_entity(fv) for u in ("chưa có bản vá", "chưa được vá", "unpatched", "no patch", "zero-day")):
+                had_explicit_unpatched = True
+        if ft in {"victim", "victims", "target", "targeting", "target_sector"}:
+            existing_victim_toks.update(_victim_tokens(fv))
+
+    kept: list[ObservationFact] = []
+    for fact in candidates_material:
+        ft = fact.type.strip().lower()
+        fv = fact.value.strip()
+        if not fv:
+            continue
+        if ft in {"cve", "identifier", "identifiers"}:
+            found_ids = {_normalize_identifier(m) for m in _EMBEDDED_STABLE_ID_RE.findall(fv)}
+            if not found_ids and _is_stable_identifier(_normalize_identifier(fv)):
+                found_ids = {_normalize_identifier(fv)}
+            if not found_ids or found_ids <= existing_stable_ids:
+                continue
+            existing_stable_ids.update(found_ids)
+            kept.append(fact)
+        elif ft in {"affected_product", "affected_products"}:
+            fam = _canonical_product_family(fv)
+            if (
+                not fam
+                or fam in _PLACEHOLDER_ENTITIES
+                or fam in existing_prod_families
+                or any(fam == ex or (len(fam) >= 4 and (fam in ex or ex in fam)) for ex in existing_prod_families if len(ex) >= 4)
+            ):
+                continue
+            existing_prod_families.add(fam)
+            kept.append(fact)
+        elif ft in {"exploitation", "exploitation_status"}:
+            lvl = _exploitation_level(fv)
+            for exp_item in features.exploitation:
+                lvl = max(lvl, _exploitation_level(exp_item))
+            if lvl <= existing_exp_level:
+                continue
+            existing_exp_level = lvl
+            kept.append(fact)
+        elif ft in {"actors", "actor", "threat_actor", "attribution", "malware", "malware_family"}:
+            norm = _normalize_entity(fv, aliases)
+            if (
+                norm in _PLACEHOLDER_ENTITIES
+                or _collapse_entity(fv) in _GENERIC_MALWARE_ENTITIES
+                or norm in existing_entities
+            ):
+                continue
+            existing_entities.add(norm)
+            kept.append(fact)
+        elif ft in {"victims", "victim"}:
+            norm = _normalize_entity(fv, aliases)
+            v_toks = _victim_tokens(fv)
+            if (
+                norm in _PLACEHOLDER_ENTITIES
+                or _collapse_entity(fv) in _GENERIC_VICTIM_TERMS
+                or norm in existing_entities
+                or (v_toks and existing_victim_toks and v_toks <= existing_victim_toks)
+            ):
+                continue
+            existing_entities.add(norm)
+            existing_victim_toks.update(v_toks)
+            kept.append(fact)
+        else:
+            kept.append(fact)
+
+    # Promote official patch release once when a previously unpatched/zero-day vulnerability gets patched
+    if ("exploitation" in raw_allowlist or "cve" in raw_allowlist) and existing_rem_level < 2 and had_explicit_unpatched:
+        for f in features.facts:
+            if f.type.strip().lower() in {"patch", "patch_status", "remediation", "security_update"} and _remediation_level(f.value) >= 2:
+                kept.append(
+                    ObservationFact(
+                        type="patch_released",
+                        value=f.value.strip(),
+                        claim_status=f.claim_status,
+                        evidence=f.evidence,
+                    )
+                )
+                break
+
+    return kept
 
 
 def _is_broad_identity_key(value: str) -> bool:
@@ -228,8 +513,17 @@ def _is_broad_identity_key(value: str) -> bool:
         return True
     if ";" in collapsed:
         vendor, product = (part.strip() for part in collapsed.split(";", 1))
-        if vendor in _UMBRELLA_VENDORS and (not product or product == vendor or product in _PLACEHOLDER_ENTITIES):
+        if vendor in _UMBRELLA_VENDORS and (
+            not product
+            or product == vendor
+            or product in _PLACEHOLDER_ENTITIES
+            or product in _BROAD_PLATFORM_PRODUCTS
+        ):
             return True
+        if product in _BROAD_PLATFORM_PRODUCTS and vendor == product:
+            return True
+    if collapsed in _BROAD_PLATFORM_PRODUCTS:
+        return True
     return False
 
 
@@ -350,6 +644,7 @@ def _identity_confidence(
     features: ObservationFeatures,
     incident: Incident,
     aliases: Mapping[str, str],
+    observed_at: datetime | None = None,
 ) -> tuple[float, bool]:
     """Return (confidence, has_stable_overlap) for one candidate."""
     mapped = features.identity_by_rule.get(features.matched_rule_ids[0], {}) if features.matched_rule_ids else {}
@@ -369,7 +664,7 @@ def _identity_confidence(
         if v and not _is_placeholder_identifier(v)
     }
 
-    # 1. Exact stable identifier (CVE / GHSA) overlap always wins.
+    # 1. Exact stable identifier (CVE / GHSA / Vendor Advisory ID) overlap always wins.
     feature_stable = {v for v in feature_all_ids if _is_stable_identifier(v)}
     incident_stable = {v for v in incident_all_ids if _is_stable_identifier(v)}
     if feature_stable & incident_stable:
@@ -379,46 +674,84 @@ def _identity_confidence(
     if len(incident.identity_keys) > _MAX_WEAK_MERGE_IDENTITY_KEYS:
         return (0.0, False)
 
-    # 3. CVE-disjointness guard: two observations with completely disjoint CVEs must never
+    # 3. CVE-disjointness guard: two observations with completely disjoint CVEs/Advisories must never
     #    merge on shared vendor/product tokens alone.
     has_disjoint_cves = bool(feature_stable and incident_stable and feature_stable.isdisjoint(incident_stable))
 
+    age_hours = 0.0
+    if observed_at is not None:
+        age_hours = abs((observed_at - incident.last_seen_at).total_seconds()) / 3600.0
+
+    # Primary malware conflict guard: if the article centers on a new primary malware family
+    # (e.g. "Bazuka là framework mã độc...") while the candidate incident is anchored on a different
+    # malware ("ArcticRAT"), do not merge on a secondary comparative mention.
+    non_generic_malware = [
+        _normalize_entity(m, aliases)
+        for m in features.malware
+        if _normalize_entity(m, aliases) not in _PLACEHOLDER_ENTITIES
+        and _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES
+    ]
+    incident_entities = {
+        _normalize_entity(v, aliases)
+        for v in incident.identity_keys
+        if v and not _is_broad_identity_key(v)
+    }
+    primary_malware_conflict = False
+    if len(non_generic_malware) >= 2 and non_generic_malware[0] not in incident_entities:
+        summary_low = _collapse_entity(features.summary or "")
+        if summary_low.startswith(non_generic_malware[0]):
+            primary_malware_conflict = True
+
     # 4. Specific non-stable exact identifier overlap (malware family, campaign ID, specific product).
-    if not has_disjoint_cves:
+    if not has_disjoint_cves and not primary_malware_conflict:
         feature_specific_ids = {
-            _normalize_identifier(v) for v in raw_feature_ids if not _is_broad_identity_key(v)
+            _normalize_identifier(v)
+            for v in raw_feature_ids
+            if not _is_broad_identity_key(v) and ";" not in v
         }
         incident_specific_ids = {
             _normalize_identifier(v)
             for v in incident.identity_keys
-            if v and not _is_placeholder_identifier(v) and not _is_broad_identity_key(v)
+            if v and not _is_placeholder_identifier(v) and not _is_broad_identity_key(v) and ";" not in v
         }
-        if feature_specific_ids & incident_specific_ids:
-            return (0.99, False)
+        # Also match normalized aliases (e.g. COLDRIVER == Cold Relic, Atomic macOS Stealer == AMOS)
+        feature_specific_entities = {
+            _normalize_entity(v, aliases)
+            for v in (*features.actors, *non_generic_malware)
+            if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
+            and not _is_broad_identity_key(v)
+        }
+        if (feature_specific_ids & incident_specific_ids) or (feature_specific_entities & incident_entities):
+            # Require recency (<= 7 days) unless primary malware/actor matches directly
+            if age_hours <= 168.0 or (feature_specific_entities & incident_entities):
+                return (0.99, False)
 
-    if not has_disjoint_cves:
+    # 5. Weak Vendor;Product fallback: strictly capped to <= 72h and never on broad OS/ecosystem platforms.
+    if not has_disjoint_cves and not primary_malware_conflict and age_hours <= _MAX_WEAK_PRODUCT_MERGE_HOURS:
         feature_vp_pairs = [
             (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
             for raw in (*features.vendors_products, mapped.get("vendors_products", ""))
-            if ";" in raw
+            if ";" in raw and not _is_broad_identity_key(raw)
             for vendor, product in (raw.split(";", 1),)
         ]
         incident_vp_pairs = [
             (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
             for raw in incident.identity_keys
-            if ";" in raw
+            if ";" in raw and not _is_broad_identity_key(raw)
             for vendor, product in (raw.split(";", 1),)
         ]
         for vendor_norm, product_norm in feature_vp_pairs:
-            if vendor_norm in _PLACEHOLDER_ENTITIES or len(vendor_norm) < 3:
+            if (
+                vendor_norm in _PLACEHOLDER_ENTITIES
+                or len(vendor_norm) < 3
+                or product_norm in _BROAD_PLATFORM_PRODUCTS
+            ):
                 continue
             is_umbrella = vendor_norm in _UMBRELLA_VENDORS
             for inc_vendor_norm, inc_product_norm in incident_vp_pairs:
-                if vendor_norm != inc_vendor_norm:
+                if vendor_norm != inc_vendor_norm or inc_product_norm in _BROAD_PLATFORM_PRODUCTS:
                     continue
                 if is_umbrella:
-                    # Umbrella vendors (Microsoft, Apache, PHP, F5, Atlassian, ...) require
-                    # specific product overlap — never bare "Vendor; Vendor" wildcards.
                     if (
                         product_norm
                         and inc_product_norm
@@ -430,17 +763,7 @@ def _identity_confidence(
                 else:
                     return (0.98, False)
 
-    incident_entities = {
-        _normalize_entity(v, aliases)
-        for v in incident.identity_keys
-        if v and not _is_broad_identity_key(v)
-    }
-    malware = {
-        _normalize_entity(v, aliases)
-        for v in features.malware
-        if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
-        and _collapse_entity(v) not in _GENERIC_MALWARE_ENTITIES
-    }
+    malware = set(non_generic_malware)
     actors = {
         _normalize_entity(v, aliases)
         for v in features.actors
@@ -459,11 +782,11 @@ def _identity_confidence(
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
         and not _is_broad_identity_key(v)
     }
-    if malware and (malware & incident_entities):
+    if not primary_malware_conflict and malware and (malware & incident_entities):
         return (0.97, False)
     actor_hit = bool(actors and (actors & incident_entities))
     victim_hit = bool((victims | vendors) and ((victims | vendors) & incident_entities))
-    if actor_hit and victim_hit:
+    if actor_hit and victim_hit and age_hours <= 168.0:
         return (0.96, False)
     return (0.0, False)
 
@@ -808,7 +1131,7 @@ class IncidentResolver:
             )
 
         scored = [
-            (item, *_identity_confidence(features, item, self._policy.entity_aliases))
+            (item, *_identity_confidence(features, item, self._policy.entity_aliases, observed_at))
             for item in ordered
         ]
         matched = [
@@ -891,15 +1214,18 @@ class IncidentResolver:
                 if fact.type.strip().lower() not in allowlist
                 and fact.type.strip().lower() not in _NON_MATERIAL_FACT_TYPES
             ]
-            synthesized_material = _synthesize_feature_material_facts(features, item, raw_allowlist)
+            synthesized_material = _synthesize_feature_material_facts(
+                features, item, raw_allowlist, self._policy.entity_aliases
+            )
+            raw_material = [
+                *(fact for fact in new_facts if fact.type.strip().lower() in allowlist),
+                *synthesized_material,
+            ]
+            filtered_material = _filter_lifecycle_material_facts(
+                raw_material, features, item, raw_allowlist, self._policy.entity_aliases
+            )
             material = sorted(
-                {
-                    _fact_key(fact): fact
-                    for fact in (
-                        *(fact for fact in new_facts if fact.type.strip().lower() in allowlist),
-                        *synthesized_material,
-                    )
-                }.values(),
+                {_fact_key(fact): fact for fact in filtered_material}.values(),
                 key=_fact_key,
             )
         if unknown and not material:

@@ -254,7 +254,15 @@ def dedupe_product_names(products: Iterable[str]) -> list[str]:
     """Clean and deduplicate product names, dropping bare vendor prefixes and redundant suffixes."""
     cleaned: list[str] = []
     seen: set[str] = set()
+    expanded_raw: list[str] = []
     for raw in products:
+        if not raw:
+            continue
+        if "|" in raw:
+            expanded_raw.extend(part.strip() for part in raw.split("|") if part.strip())
+        else:
+            expanded_raw.append(raw)
+    for raw in expanded_raw:
         if not raw or is_invalid_product_name(raw):
             continue
         item = clean_product_name(raw)

@@ -1018,3 +1018,137 @@ def test_realtime_summary_rejects_lowercase_fragments_bare_status_and_recommenda
     )
     assert alert_rec is not None
     assert not alert_rec.summary.startswith("Cần ưu tiên")
+
+
+@pytest.mark.asyncio
+async def test_delta_composer_labels_dedup_and_orphan_promotion(tmp_path: Path) -> None:
+    """Verify labeled delta composition, published-text dedup, orphan promotion, and old-CVE suppression."""
+    from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+    tracker = SQLiteAlertTracker(tmp_path / "alerts.sqlite")
+    notifier = MockTelegramNotifier()
+
+    # 1. Old CVE retrospective (CVE-2021-26614) and EOL notice are suppressed from realtime_new
+    old_cve_alert = uc.evaluate_new_incident(
+        incident_id="inc-old-2021",
+        facts=[{"type": "cve", "value": "CVE-2021-26614", "evidence": ["backdoor CVE-2021-26614"]}],
+        identities=["CVE-2021-26614", "EFM Networks; ipTIME C200"],
+        features_list=[{"summary": "Phân tích so sánh firmware ipTIME C200 cho thấy backdoor CVE-2021-26614."}],
+        rules_matched=["vendor-security-advisory"],
+    )
+    assert uc.should_suppress_new_incident(old_cve_alert, reference_year=2026) is True
+
+    eol_alert = uc.evaluate_new_incident(
+        incident_id="inc-eol",
+        facts=[],
+        identities=["SonicWall; Gen 6 firewalls"],
+        features_list=[{"summary": "SonicWall cảnh báo firewall Gen 6 đã ngừng hỗ trợ và không còn nhận bản vá."}],
+        rules_matched=["vendor-security-advisory"],
+    )
+    assert uc.should_suppress_new_incident(eol_alert, reference_year=2026) is True
+
+    # 2. Campaign without CVE matching banking-technology-exposure is categorized as campaign, not vulnerability
+    cold_relic_alert = uc.evaluate_new_incident(
+        incident_id="inc-cold-relic",
+        facts=[],
+        identities=["COLD RELIC"],
+        features_list=[{
+            "actors": ["COLD RELIC"],
+            "victims": ["US-based organizations"],
+            "summary": "Nhóm COLD RELIC dùng MFA fatigue xâm nhập Google Workspace.",
+        }],
+        rules_matched=["banking-technology-exposure"],
+    )
+    assert cold_relic_alert.category == "campaign"
+    assert "Roundcube Webmail" in _dedupe_check(uc)
+
+    # 3. Delta composer strips repeated background sentence and adds [Công bố PoC] label
+    poc_update = uc.evaluate_update(
+        incident_id="inc-072900",
+        previous_facts=[
+            {"type": "cve", "value": "CVE-2026-131914"},
+            {"type": "vulnerability", "value": "Lỗ hổng CVE-2026-131914 trong thư viện Idunno.AntiCsrf cho phép kẻ tấn công thực thi lệnh từ xa không cần xác thực trên ASP.NET WebForms"},
+        ],
+        new_facts=[
+            {"type": "exploitation_status", "value": "Một PoC công khai đã được phát hành"},
+        ],
+        identities=["CVE-2026-131914", "Idunno.AntiCsrf"],
+        features_list=[{
+            "summary": (
+                "Lỗ hổng CVE-2026-131914 trong thư viện Idunno.AntiCsrf cho phép kẻ tấn công thực thi lệnh từ xa không cần xác thực trên ASP.NET WebForms. "
+                "Một PoC công khai đã được phát hành, làm tăng nguy cơ khai thác."
+            )
+        }],
+        published_texts=[
+            "Ghi nhận sự kiện mới Lỗ hổng CVE-2026-131914 trong thư viện Idunno.AntiCsrf cho phép kẻ tấn công thực thi lệnh từ xa không cần xác thực trên ASP.NET WebForms."
+        ],
+    )
+    assert poc_update is not None
+    assert poc_update.update_label == "Công bố PoC"
+    rendered_poc = uc.render_html(poc_update)
+    assert "<b>Cập nhật:</b> [Công bố PoC]" in rendered_poc
+    assert "PoC công khai đã được phát hành" in rendered_poc
+    assert "ASP.NET WebForms." not in poc_update.summary
+
+    # 4. Near-identical re-report already in published_texts is suppressed (returns None)
+    dup_update = uc.evaluate_update(
+        incident_id="inc-072802",
+        previous_facts=[{"type": "cve", "value": "CVE-2026-23871"}],
+        new_facts=[{"type": "vulnerability", "value": "WhatsApp đã vá ba lỗ hổng CVE-2026-23871"}],
+        identities=["CVE-2026-23871", "Meta; WhatsApp"],
+        features_list=[{
+            "summary": "WhatsApp đã vá ba lỗ hổng CVE-2026-23871, CVE-2026-102769 và CVE-2026-44908 trên Android và iOS."
+        }],
+        published_texts=[
+            "WhatsApp đã vá ba lỗ hổng trên Android và iOS, gồm CVE-2026-23871, CVE-2026-102769 và CVE-2026-44908."
+        ],
+    )
+    assert dup_update is None
+
+    # 5. Orphan update on unalerted recent incident promotes to full root card and anchors thread;
+    #    orphan minor update on >7-day-old unalerted incident is suppressed.
+    stale_orphan = uc.evaluate_update(
+        incident_id="inc-ancient",
+        previous_facts=[{"type": "cve", "value": "CVE-2026-0002"}],
+        new_facts=[{"type": "patch", "value": "Phát hành bản vá 1.2"}],
+        identities=["CVE-2026-0002", "OldApp"],
+        incident_age_hours=240.0,
+    )
+    assert stale_orphan is not None
+    assert await uc.execute(stale_orphan, notifier, tracker=tracker) is False
+
+    fallback_root = uc.evaluate_new_incident(
+        incident_id="inc-unalerted-kev",
+        facts=[{"type": "exploitation_status", "value": "Đang bị khai thác ngoài thực tế"}],
+        identities=["CVE-2026-123890", "VMware; vCenter"],
+        features_list=[{"summary": "Zero-day CVE-2026-123890 trên VMware vCenter đang bị khai thác ngoài thực tế."}],
+        rules_matched=["exploited-in-the-wild"],
+    )
+    fresh_orphan = uc.evaluate_update(
+        incident_id="inc-unalerted-kev",
+        previous_facts=[],
+        new_facts=[{"type": "exploitation_status", "value": "Đang bị khai thác ngoài thực tế"}],
+        identities=["CVE-2026-123890", "VMware; vCenter"],
+        fallback_new_alert=fallback_root,
+        incident_age_hours=24.0,
+    )
+    assert fresh_orphan is not None
+    assert await uc.execute(fresh_orphan, notifier, tracker=tracker) is True
+    assert "Ghi nhận sự kiện mới" in notifier.sent_htmls[-1]
+    assert tracker.get_initial_alert_message_id("inc-unalerted-kev") == 1
+
+
+def _dedupe_check(uc: object) -> str:
+    alert = uc.evaluate_new_incident(  # type: ignore[attr-defined]
+        incident_id="inc-pipe",
+        facts=[],
+        identities=[],
+        features_list=[{
+            "vendors_products": ["Roundcube Webmail|ImageMagick"],
+            "summary": "Roundcube Webmail 1.7.7 vá 12 lỗ hổng bảo mật.",
+        }],
+        rules_matched=["vendor-security-advisory"],
+    )
+    return alert.targets

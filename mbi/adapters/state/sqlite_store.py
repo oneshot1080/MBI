@@ -360,8 +360,8 @@ def _sanitize_identity_value(val: str) -> list[str]:
     if not val or not isinstance(val, str):
         return []
     # Preserve "Vendor; Product" pairs intact instead of splitting bare umbrella vendors into standalone keys.
-    # Still split comma-separated identifier lists (e.g. "CVE-2026-1, CVE-2026-2").
-    parts = re.split(r',\s*', val) if ',' in val else [val]
+    # Split comma-separated and pipe-separated composite strings (e.g. "CVE-2026-1, CVE-2026-2", "Roundcube|ImageMagick").
+    parts = re.split(r'[,|]\s*', val) if (',' in val or '|' in val) else [val]
     results: list[str] = []
     for part in parts:
         clean = re.sub(r'^[:\s\[\]\{\}"]+|[:\s\[\]\{\}"]+$', '', part).strip()
@@ -638,14 +638,21 @@ class SQLiteIncidentRepository:
         ``last_seen_at DESC, incident_id ASC`` for determinism. Final matching
         semantics are owned by the Task 6 candidate-matching slice.
         """
-        del as_of
+        as_of_iso = _timestamp(as_of) if as_of.tzinfo is not None else _timestamp(as_of.replace(tzinfo=UTC))
         cross_field_raw: list[str] = []
         for raw_val in features.identifiers:
             cleaned = raw_val.strip()
             upper = cleaned.upper()
             if _PLACEHOLDER_CVE_RE.match(upper):
                 continue
-            if re.match(r"^(?:CVE-\d{4}-\d+|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$", upper):
+            if re.match(
+                r"^(?:CVE-\d{4}-\d+|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}"
+                r"|PAN-SA-\d{4}-\d+|VMSA-\d{4}-\d+|FG-IR-\d{2}-\d+|CISCO-SA-[A-Z0-9-]+"
+                r"|APSB\d{2}-\d+|SSSB-\d{4}-\d+|ZDI-\d{2}-\d+|RUSTSEC-\d{4}-\d+"
+                r"|PYSEC-\d{4}-\d+|GO-\d{4}-\d+|DSA-\d{4}-\d+|USN-\d{4}-\d+"
+                r"|RHSA-\d{4}:\d+|ICSA-\d{2}-\d+-\d+|VDE-\d{4}-\d+)$",
+                upper,
+            ):
                 cross_field_raw.append(upper)
             elif (
                 "." not in cleaned
@@ -735,11 +742,14 @@ class SQLiteIncidentRepository:
                         "WHERE identity_pair.key = ? "
                         "AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')))"
                         ") "
-                        "OR json_extract(rule_state.identity_json, '$.identifiers') IS NULL "
-                        "OR lower(json_extract(rule_state.identity_json, '$.identifiers')) IN ('chưa rõ', 'chua ro', 'unknown', 'none', 'n/a')"
+                        "OR ("
+                        "(json_extract(rule_state.identity_json, '$.identifiers') IS NULL "
+                        "OR lower(json_extract(rule_state.identity_json, '$.identifiers')) IN ('chưa rõ', 'chua ro', 'unknown', 'none', 'n/a')) "
+                        "AND ABS(julianday(?) - julianday(COALESCE(rule_state.last_seen_at, incidents.last_seen_at))) <= 3.0"
+                        ")"
                         ")"
                     )
-                    rule_params.extend((k, v, v, v, v))
+                    rule_params.extend((k, v, v, v, v, as_of_iso))
                 else:
                     match_clauses.append(
                         "EXISTS ("

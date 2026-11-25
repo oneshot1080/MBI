@@ -14,14 +14,21 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Sequence
 
+from mbi.application.incidents import (
+    _canonical_product_family,
+    _exploitation_level,
+    _remediation_level,
+)
 from mbi.application.publishing.ports import (
     AlertTrackerProtocol,
     CveEnrichment,
     TelegramNotifierProtocol,
 )
 from mbi.domain.incident_summary import (
+    _DANGLING_STARTS,
     _clean_product_name,
     _derive_quick_summary,
     _extract_incident_entities,
@@ -33,6 +40,35 @@ from mbi.domain.incident_summary import (
 )
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")
+
+_STABLE_ID_SCAN_RE = re.compile(
+    r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|PAN-SA-\d{4}-\d+|VMSA-\d{4}-\d+|FG-IR-\d{2}-\d+|CISCO-SA-[a-z0-9-]+)\b",
+    re.IGNORECASE,
+)
+_CVE_YEAR_RE = re.compile(r"\bCVE-(\d{4})-\d+\b", re.IGNORECASE)
+_STOP_TOKENS = frozenset({
+    "các", "những", "của", "trong", "trên", "cho", "với", "được", "đang", "này",
+    "một", "hai", "khi", "đến", "tới", "hoặc", "nhưng", "theo", "cũng", "như",
+    "xem", "nguồn", "tin", "tức", "cập", "nhật", "ghi", "nhận", "sự", "kiện",
+    "mới", "lỗ", "hổng", "loại", "điểm", "tóm", "tắt", "đối", "tượng", "ảnh",
+    "hưởng", "rules", "matched", "the", "and", "for", "with", "from", "that",
+})
+
+
+def _content_tokens(text: str) -> set[str]:
+    low = re.sub(r"[^\w\s-]", " ", (text or "").lower())
+    return {t for t in low.split() if len(t) >= 3 and t not in _STOP_TOKENS}
+
+
+def _token_coverage(candidate: str, reference: str) -> float:
+    cand_toks = _content_tokens(candidate)
+    if not cand_toks:
+        return 1.0
+    ref_toks = _content_tokens(reference)
+    if not ref_toks:
+        return 0.0
+    return len(cand_toks & ref_toks) / len(cand_toks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +90,9 @@ class RealtimeIncidentAlert:
     observed_at: str = ""
     is_kev: bool = False
     epss: str | None = None
+    update_label: str = ""
+    fallback_new_alert: RealtimeIncidentAlert | None = None
+    incident_age_hours: float = 0.0
 
 
 class PublishRealtimeIncidentAlertUseCase:
@@ -251,12 +290,14 @@ class PublishRealtimeIncidentAlertUseCase:
             for f in facts
         )
 
-        if has_vuln_rule and not has_campaign_rule:
+        if not has_cve and (has_malware or bool(actor)):
+            is_campaign = True
+        elif has_vuln_rule and not has_campaign_rule:
             is_campaign = False
         elif has_campaign_rule and not has_vuln_rule:
             is_campaign = True
         else:
-            is_campaign = (not has_cve and bool(malware or actor)) or has_malware or any(
+            is_campaign = has_malware or any(
                 t in str(f.get("type", "")).lower()
                 for t in ("campaign", "attack_campaign", "threat_actor")
                 for f in facts
@@ -302,6 +343,122 @@ class PublishRealtimeIncidentAlertUseCase:
             observed_at=datetime.now().isoformat(),
         )
 
+    @staticmethod
+    def should_suppress_new_incident(
+        alert: RealtimeIncidentAlert,
+        *,
+        facts: Sequence[Mapping[str, Any]] = (),
+        reference_year: int | None = None,
+    ) -> bool:
+        """Return True when a 'new' incident is actually an old-CVE retrospective, EOL notice, or non-security noise."""
+        ref_year = reference_year or datetime.now().year
+        combined_text = " ".join(
+            [alert.summary or "", *(str(f.get("value", "")) for f in facts)]
+        )
+        exp_lvl = _exploitation_level(combined_text)
+        cve_years = [int(y) for y in _CVE_YEAR_RE.findall(alert.vuln_cve or "")]
+        if cve_years and max(cve_years) <= (ref_year - 2) and not alert.is_kev and exp_lvl < 2:
+            return True
+        low_sum = (alert.summary or "").lower()
+        if (
+            alert.category == "vulnerability"
+            and (not alert.vuln_cve or alert.vuln_cve == "Chưa rõ")
+            and not alert.is_kev
+            and exp_lvl < 2
+        ):
+            if any(
+                marker in low_sum
+                for marker in (
+                    "ngừng hỗ trợ", "end-of-life", "end of life", "hết vòng đời",
+                    "hallucination", "median 23 ngày", "khoảng trễ giữa lúc maintainer",
+                )
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _classify_update_delta(
+        previous_facts: Sequence[Mapping[str, Any]],
+        new_facts: Sequence[Mapping[str, Any]],
+        published_texts: Sequence[str],
+    ) -> tuple[str, set[str]]:
+        """Determine the highest-priority material transition label and delta keywords."""
+        prev_blob = " ".join(
+            [*(str(f.get("value", "")) for f in previous_facts), *published_texts]
+        )
+        new_blob = " ".join(str(f.get("value", "")) for f in new_facts)
+        prev_exp = max([0, *(_exploitation_level(str(f.get("value", ""))) for f in previous_facts), *(_exploitation_level(t) for t in published_texts)])
+        new_exp = max([0, *(_exploitation_level(str(f.get("value", ""))) for f in new_facts)])
+        prev_rem = max([0, *(_remediation_level(str(f.get("value", ""))) for f in previous_facts), *(_remediation_level(t) for t in published_texts)])
+        new_rem = max([0, *(_remediation_level(str(f.get("value", "")) if str(f.get("type", "")).lower() in {"patch", "patch_released", "patch_status", "remediation", "security_update"} else "") for f in new_facts)])
+
+        prev_ids = {m.upper() for m in _STABLE_ID_SCAN_RE.findall(prev_blob)}
+        new_ids = {m.upper() for m in _STABLE_ID_SCAN_RE.findall(new_blob)} - prev_ids
+
+        if new_exp >= 2 and new_exp > prev_exp:
+            return ("Khai thác thực tế", {"khai thác", "exploited", "kev", "in-the-wild", "ngoài thực tế"})
+        if new_exp == 1 and prev_exp == 0:
+            return ("Công bố PoC", {"poc", "proof", "mã khai thác"})
+        if new_rem >= 2 and prev_rem < 2:
+            return ("Bản vá mới", {"vá", "patch", "hotfix", "khắc phục", "cập nhật", "phiên bản"})
+        if new_ids and (previous_facts or published_texts):
+            return ("Định danh mới", {i.lower() for i in new_ids})
+
+        for f in new_facts:
+            ft = str(f.get("type", "")).strip().lower()
+            fv = str(f.get("value", "")).strip()
+            if not fv:
+                continue
+            if ft in {"actors", "actor", "threat_actor", "attribution", "malware", "malware_family"}:
+                if fv.lower() not in prev_blob.lower():
+                    return ("Quy kết tác nhân", _content_tokens(fv))
+            if ft in {"affected_product", "affected_products", "victims", "victim"}:
+                fam = _canonical_product_family(fv)
+                if fam and fam not in prev_blob.lower():
+                    return ("Mở rộng ảnh hưởng", _content_tokens(fv))
+
+        return ("", set())
+
+    @staticmethod
+    def _compose_delta_summary(
+        raw_summary: str,
+        previous_facts: Sequence[Mapping[str, Any]],
+        new_facts: Sequence[Mapping[str, Any]],
+        published_texts: Sequence[str],
+        delta_keywords: set[str],
+        subject_anchor: str,
+    ) -> str:
+        """Strip redundant background sentences and anchor subjectless fragments."""
+        text = " ".join((raw_summary or "").split()).strip()
+        prior_ref = " ".join([*(str(f.get("value", "")) for f in previous_facts), *published_texts])
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+        if len(sentences) >= 2 and prior_ref.strip():
+            novel_sentences = [
+                s for s in sentences
+                if _token_coverage(s, prior_ref) < 0.60
+                or any(k in s.lower() for k in delta_keywords)
+            ]
+            if novel_sentences:
+                text = " ".join(novel_sentences)
+
+        # Anchor dangling / subjectless fragments (e.g. "PoC đã được công bố công khai.", "có thể bị khai thác qua mạng...")
+        low = text.lower()
+        is_dangling = (
+            not text
+            or (text[0].islower() and len(text.split()) < 18)
+            or any(low.startswith(d) for d in _DANGLING_STARTS)
+            or (len(text.split()) <= 9 and subject_anchor and subject_anchor.lower() not in low and not _STABLE_ID_SCAN_RE.search(text))
+        )
+        if is_dangling and subject_anchor:
+            if not text:
+                first_val = next((str(f.get("value", "")).strip() for f in new_facts if str(f.get("value", "")).strip()), "")
+                text = f"{subject_anchor}: {first_val}" if first_val else subject_anchor
+            elif text[0].islower():
+                text = f"{subject_anchor} {text}"
+            else:
+                text = f"Đối với {subject_anchor}, {text[0].lower() + text[1:]}"
+        return text
+
     def evaluate_update(
         self,
         incident_id: str,
@@ -311,10 +468,17 @@ class PublishRealtimeIncidentAlertUseCase:
         source_link: str | None = None,
         title: str | None = None,
         features_list: list[dict[str, Any]] | None = None,
+        *,
+        published_texts: Sequence[str] | None = None,
+        fallback_new_alert: RealtimeIncidentAlert | None = None,
+        incident_age_hours: float = 0.0,
     ) -> RealtimeIncidentAlert | None:
-        """Evaluate new facts on an existing incident and build a concise update alert."""
-        if not new_facts and not previous_facts:
+        """Evaluate new facts on an existing incident and build a concise delta-only update alert."""
+        if not new_facts:
             return None
+
+        pub_list = [t for t in (published_texts or ()) if isinstance(t, str) and t.strip()]
+        update_label, delta_keywords = self._classify_update_delta(previous_facts, new_facts, pub_list)
 
         actor, targets, cves, prods, ev_list, malware = _extract_incident_entities(
             new_facts, identity_keys=identities, features_list=features_list
@@ -345,7 +509,7 @@ class PublishRealtimeIncidentAlertUseCase:
             )
             context_summary = _derive_quick_summary(
                 title or "incident",
-                combined_facts,
+                new_facts or combined_facts,
                 actor or c_actor,
                 list(dict.fromkeys([*targets, *c_targets])),
                 list(dict.fromkeys([*cves, *c_cves])),
@@ -355,13 +519,39 @@ class PublishRealtimeIncidentAlertUseCase:
             if context_summary and not context_summary.startswith("Ghi nhận sự việc"):
                 update_summary = context_summary
 
+        # Suppress redundant re-reporting when Telegram already published this information
+        if pub_list:
+            max_cov = max(_token_coverage(update_summary, pt) for pt in pub_list)
+            if not update_label and max_cov >= 0.58:
+                return None
+            if max_cov >= 0.82:
+                return None
+
+        clean_prods = _dedupe_products(prods)
+        subject_anchor = (
+            cves[0]
+            if cves
+            else (malware[0] if malware else (actor or (clean_prods[0] if clean_prods else "")))
+        )
+        delta_summary = self._compose_delta_summary(
+            update_summary,
+            previous_facts,
+            new_facts,
+            pub_list,
+            delta_keywords,
+            subject_anchor,
+        )
+
         return RealtimeIncidentAlert(
             incident_id=incident_id,
             is_new=False,
             category="update",
-            summary=update_summary,
+            summary=delta_summary,
             source_link=source_link,
             observed_at=datetime.now().isoformat(),
+            update_label=update_label,
+            fallback_new_alert=fallback_new_alert,
+            incident_age_hours=incident_age_hours,
         )
 
     @staticmethod
@@ -442,9 +632,10 @@ class PublishRealtimeIncidentAlertUseCase:
         """Render alert into clean, human-readable Telegram HTML without heavy tables."""
         source_html = f"\n\n<a href='{alert.source_link}'>Xem nguồn tin tức</a>" if alert.source_link else ""
 
-        # Case 1: Incident Update -> "Cập nhật: <summary>"
+        # Case 1: Incident Update -> "Cập nhật: [<Nhãn>] <summary>"
         if not alert.is_new:
-            return f"<b>Cập nhật:</b> {alert.summary}{source_html}"
+            prefix = f"<b>Cập nhật:</b> [{alert.update_label}]" if alert.update_label else "<b>Cập nhật:</b>"
+            return f"{prefix} {alert.summary}{source_html}"
 
         # Case 2: New Incident - Vulnerability
         if alert.category == "vulnerability":
@@ -490,7 +681,25 @@ class PublishRealtimeIncidentAlertUseCase:
     ) -> bool:
         """Broadcast alert to Telegram destination, replying to initial alert if update."""
         if not alert.is_new and reply_to_message_id is None and tracker is not None:
-            reply_to_message_id = tracker.get_initial_alert_message_id(alert.incident_id)
+            raw_reply = tracker.get_initial_alert_message_id(alert.incident_id)
+            if isinstance(raw_reply, int) and raw_reply > 0:
+                reply_to_message_id = raw_reply
+            elif isinstance(getattr(tracker, "db_path", None), Path):
+                # Root incident was never published to Telegram: never emit a dangling orphan "Cập nhật:".
+                # Suppress stale minor updates (>7d); promote recent/critical updates to a full contextual root card.
+                if (
+                    alert.incident_age_hours > 168.0
+                    and alert.update_label != "Khai thác thực tế"
+                    and not alert.is_kev
+                ):
+                    logger.info(
+                        "[realtime_alert] Suppressed orphan update on stale unalerted incident %s (age=%.1fh)",
+                        alert.incident_id,
+                        alert.incident_age_hours,
+                    )
+                    return False
+                if alert.fallback_new_alert is not None:
+                    alert = alert.fallback_new_alert
 
         html_text = self.render_html(alert)
         try:

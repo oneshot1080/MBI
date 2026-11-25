@@ -560,6 +560,28 @@ class SQLiteAlertTracker:
             )
         return None
 
+    def get_published_texts(self, incident_id: str) -> list[str]:
+        """Return plain-text bodies of all previously sent Telegram alerts for this incident."""
+        try:
+            conn = sqlite3.connect(str(self.db_path))
+            ensure_sent_messages_table(conn)
+            rows = conn.execute(
+                "SELECT title, content_html FROM telegram_sent_messages "
+                "WHERE incident_id = ? AND status = 'sent' "
+                "ORDER BY id ASC",
+                (incident_id,),
+            ).fetchall()
+            conn.close()
+            texts: list[str] = []
+            for title, content_html in rows:
+                plain = _strip_html(str(content_html or "")) or str(title or "").strip()
+                if plain:
+                    texts.append(plain)
+            return texts
+        except Exception as exc:
+            logger.debug("[alert_tracker] Failed to read published texts for %s: %s", incident_id, exc)
+            return []
+
 
 def record_published_alert(
     db_path: Path | str,

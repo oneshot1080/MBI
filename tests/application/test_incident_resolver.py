@@ -1031,6 +1031,181 @@ def test_identity_merge_excludes_broad_keys_placeholders_and_caps_non_stable_gro
     assert _sanitize_identity_value("Apache") == []
     assert _sanitize_identity_value("CVE-2026-11111") == []
     assert _sanitize_identity_value("CVE-2026-129289, CVE-2026-129496") == ["CVE-2026-129289", "CVE-2026-129496"]
+    assert _sanitize_identity_value("Roundcube Webmail|ImageMagick") == ["Roundcube Webmail", "ImageMagick"]
+
+
+def test_lifecycle_gate_suppresses_product_and_exploitation_paraphrases_but_keeps_real_escalation() -> None:
+    policy = IncidentPolicyConfig(
+        mode="enforce",
+        identity_threshold=0.95,
+        duplicate_threshold=0.98,
+        entity_aliases={"coldriver": "cold relic"},
+    )
+    resolver = IncidentResolver(
+        policy,
+        {
+            "rce-lpe-vulnerability": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), ()
+            ),
+            "asia-malware": DedupPolicy(
+                True, "unlimited", ("malware",), ("victims", "actors", "malware"), ()
+            ),
+        },
+        "rules",
+    )
+
+    nginx_inc = _incident(
+        "inc-072666",
+        identity_keys=("CVE-2026-123007", "CVE-2026-123633", "F5; NGINX Open Source", "F5; NGINX Plus"),
+        current_facts=(
+            ObservationFact(type="affected_product", value="NGINX Open Source", claim_status="confirmed", evidence=("m1",)),
+            ObservationFact(type="exploitation_status", value="Đã có public PoC exploit, chưa ghi nhận khai thác thực tế", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+
+    # 1. Paraphrased product ("NGINX 1.30.7") and same/lower exploitation ("Chưa ghi nhận khai thác") -> duplicate_observation
+    re_report = replace(
+        _features(
+            72992,
+            identifiers=("CVE-2026-123633",),
+            vendors_products=("F5; NGINX",),
+            facts=(
+                ObservationFact(type="affected_product", value="NGINX 1.30.7", claim_status="confirmed", evidence=("m2",)),
+                ObservationFact(type="exploitation_status", value="Hiện chưa có bằng chứng bị khai thác trong thực tế", claim_status="confirmed", evidence=("m2",)),
+            ),
+        ),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identity_by_rule={"rce-lpe-vulnerability": {"identifiers": "CVE-2026-123633", "vendors_products": "F5; NGINX"}},
+    )
+    dup_plan = resolver.resolve(re_report, (nginx_inc,), OBSERVED_AT)
+    assert dup_plan.decision.kind == "duplicate_observation"
+
+    # 2. Downstream vendor impact ("Synology DSM") -> genuine scope expansion (material_update)
+    synology_obs = replace(
+        _features(
+            72710,
+            identifiers=("CVE-2026-123007",),
+            vendors_products=("Synology; DSM",),
+            facts=(
+                ObservationFact(type="affected_product", value="Synology DSM", claim_status="confirmed", evidence=("m3",)),
+            ),
+        ),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identity_by_rule={"rce-lpe-vulnerability": {"identifiers": "CVE-2026-123007", "vendors_products": "Synology; DSM"}},
+    )
+    scope_plan = resolver.resolve(synology_obs, (nginx_inc,), OBSERVED_AT)
+    assert scope_plan.decision.kind == "material_update"
+    assert [f.value for f in scope_plan.decision.material_facts] == ["Synology DSM"]
+
+    # 3. Escalation from PoC (level 1) -> Active Exploitation (level 2) -> material_update
+    itw_obs = replace(
+        _features(
+            72750,
+            identifiers=("CVE-2026-123007",),
+            vendors_products=("F5; NGINX",),
+            facts=(
+                ObservationFact(type="exploitation_status", value="Đang bị khai thác ngoài thực tế", claim_status="confirmed", evidence=("m4",)),
+            ),
+        ),
+        matched_rule_ids=("rce-lpe-vulnerability",),
+        identity_by_rule={"rce-lpe-vulnerability": {"identifiers": "CVE-2026-123007", "vendors_products": "F5; NGINX"}},
+    )
+    esc_plan = resolver.resolve(itw_obs, (nginx_inc,), OBSERVED_AT)
+    assert esc_plan.decision.kind == "material_update"
+
+    # 4. Alias actor ("COLDRIVER" == "Cold Relic") and paraphrased region victims -> duplicate_observation
+    camp_inc = _incident(
+        "inc-072973",
+        identity_keys=("KuboShell", "Cold Relic"),
+        current_facts=(
+            ObservationFact(type="victims", value="Cyprus, Saudi Arabia, healthcare", claim_status="confirmed", evidence=("m1",)),
+        ),
+    )
+    camp_re_report = replace(
+        _features(
+            72975,
+            malware=("KuboShell",),
+            actors=("COLDRIVER",),
+            victims=("các tổ chức y tế Saudi", "tổ chức tại Cyprus"),
+            facts=(),
+        ),
+        matched_rule_ids=("asia-malware",),
+        identity_by_rule={"asia-malware": {"malware": "KuboShell"}},
+    )
+    camp_plan = resolver.resolve(camp_re_report, (camp_inc,), OBSERVED_AT)
+    assert camp_plan.decision.kind == "duplicate_observation"
+
+
+def test_misattribution_guards_block_broad_platforms_stale_products_and_secondary_malware() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vendor-security-advisory": DedupPolicy(
+                True, "unlimited", ("advisory_id", "vendor"), ("cve", "affected_product"), ()
+            ),
+            "technology-vendor-exposure": DedupPolicy(
+                True, "unlimited", ("vendors_products", "identifiers"), ("affected_product",), ()
+            ),
+            "android-banking-malware": DedupPolicy(
+                True, "unlimited", ("malware",), ("malware",), ()
+            ),
+        },
+        "rules",
+    )
+
+    # 1. PAN-SA-2026-0015 must NOT merge into 24-day-old PAN-OS incident inc-071664
+    old_panos = _incident(
+        "inc-071664",
+        last_seen_at=OBSERVED_AT - timedelta(days=24),
+        identity_keys=("Palo Alto Networks; PAN-OS",),
+        current_facts=(_background_fact(),),
+    )
+    pan_sa = replace(
+        _features(
+            72995,
+            identifiers=("PAN-SA-2026-0015",),
+            vendors_products=("Palo Alto Networks; PAN-OS",),
+            facts=(ObservationFact(type="affected_product", value="PAN-OS", claim_status="confirmed", evidence=("m",)),),
+        ),
+        matched_rule_ids=("vendor-security-advisory",),
+        identity_by_rule={"vendor-security-advisory": {"advisory_id": "PAN-SA-2026-0015", "vendor": "Palo Alto Networks"}},
+    )
+    assert resolver.resolve(pan_sa, (old_panos,), OBSERVED_AT).decision.kind == "new_incident"
+
+    # 2. Broad OS platform ("Google; Android") must NOT merge Android Camera2 gyroscope study into Meta Muse
+    meta_muse = _incident(
+        "inc-072922",
+        identity_keys=("Meta; Muse", "Google; Android", "Apple; macOS"),
+        current_facts=(_background_fact(),),
+    )
+    android_gyro = replace(
+        _features(
+            72940,
+            vendors_products=("Google; Android",),
+            facts=(ObservationFact(type="affected_product", value="Android 16", claim_status="confirmed", evidence=("m",)),),
+        ),
+        matched_rule_ids=("technology-vendor-exposure",),
+        identity_by_rule={"technology-vendor-exposure": {"vendors_products": "Google; Android", "identifiers": "Chưa rõ"}},
+    )
+    assert resolver.resolve(android_gyro, (meta_muse,), OBSERVED_AT).decision.kind == "new_incident"
+
+    # 3. Primary malware "Bazuka" mentioning "ArcticRAT" for comparison must NOT merge into ArcticRAT
+    arctic_inc = _incident(
+        "inc-072490",
+        identity_keys=("ArcticRAT",),
+        current_facts=(_background_fact(),),
+    )
+    bazuka_obs = replace(
+        _features(
+            72795,
+            malware=("Bazuka", "ArcticRAT"),
+            facts=(),
+        ),
+        summary="Bazuka là framework mã độc Android mới sử dụng fake overlay. ArcticRAT cũng tích hợp LLM.",
+        matched_rule_ids=("android-banking-malware",),
+        identity_by_rule={"android-banking-malware": {"malware": "Bazuka"}},
+    )
+    assert resolver.resolve(bazuka_obs, (arctic_inc,), OBSERVED_AT).decision.kind == "new_incident"
 
 
 

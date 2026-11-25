@@ -622,7 +622,7 @@ async def dispatch_review_telegram_alert(
             )
         else:
             obs_facts = [f for f in (obs_features.get("facts") or []) if isinstance(f, dict)]
-            new_facts = obs_facts or facts
+            new_facts = obs_facts
             new_keys = {
                 (str(f.get("type", "")).strip().lower(), " ".join(str(f.get("value", "")).strip().split()))
                 for f in new_facts
@@ -636,6 +636,23 @@ async def dispatch_review_telegram_alert(
                 )
                 not in new_keys
             ]
+            pub_texts = tracker.get_published_texts(incident_id)
+            fallback_new = use_case.evaluate_new_incident(
+                incident_id=incident_id,
+                facts=facts,
+                identities=identities,
+                source_link=source_url,
+                title=obs_summary or title,
+                features_list=features_list,
+                rules_matched=matched_rules,
+            )
+            age_hours = 0.0
+            try:
+                first_dt = _timestamp(str(detail.get("first_seen_at") or ""))
+                last_dt = _timestamp(str(detail.get("last_seen_at") or ""))
+                age_hours = max(0.0, (last_dt - first_dt).total_seconds() / 3600.0)
+            except Exception:
+                age_hours = 0.0
             alert = use_case.evaluate_update(
                 incident_id=incident_id,
                 previous_facts=prev_facts,
@@ -644,22 +661,17 @@ async def dispatch_review_telegram_alert(
                 source_link=source_url,
                 title=obs_summary or title,
                 features_list=features_list,
+                published_texts=pub_texts,
+                fallback_new_alert=fallback_new,
+                incident_age_hours=age_hours,
             )
             if alert is None:
-                fallback_summary = (
-                    obs_summary
-                    or next(
-                        (str(f.get("value", "")).strip() for f in new_facts if str(f.get("value", "")).strip()),
-                        f"Bổ sung thông tin mới từ bản tin #{message_id} cho sự cố {incident_id}.",
-                    )
-                )
-                alert = RealtimeIncidentAlert(
-                    incident_id=incident_id,
-                    is_new=False,
-                    category="update",
-                    summary=fallback_summary,
-                    source_link=source_url,
-                )
+                return {
+                    "sent": False,
+                    "skipped": True,
+                    "reason": "no_material_delta",
+                    "incident_id": incident_id,
+                }
 
         cfg = _resolve_telegram_notifier_config(profile_id)
         timeout = aiohttp.ClientTimeout(total=30.0)
