@@ -31,3 +31,10 @@ destination = "admin_console"
 [incidents.entity_aliases]
 # @doc: Bảng từ điển đồng nghĩa của các thực thể nhóm tấn công hoặc mã độc để hợp nhất tên gọi.
 "lockbit 3.0" = "lockbit"
+"coldriver" = "cold relic"
+"star blizzard" = "cold relic"
+"unc4057" = "cold relic"
+"callisto" = "cold relic"
+"atomic macos stealer" = "amos"
+"atomic macos stealer (amos)" = "amos"
+"atomic stealer" = "amos"
