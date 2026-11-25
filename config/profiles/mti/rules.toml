@@ -12,7 +12,7 @@ identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
 [rules.entries.criteria]
-product_catalog = "popular_products"
+catalogs = [ "popular_products",]
 requires_explicit_source_evidence = true
 [[rules.entries]]
 id = "asia-malware"
@@ -27,8 +27,7 @@ identity_fields = [ "malware",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
 [rules.entries.criteria]
-country_catalog = "asia_sea_countries"
-malware_catalog = "generic_malware_terms"
+catalogs = [ "asia_sea_countries", "generic_malware_terms",]
 [[rules.entries]]
 id = "rce-lpe-vulnerability"
 enabled = true
@@ -36,8 +35,7 @@ priority = "critical"
 description = "High-sensitivity alert for explicitly reported remote code execution, arbitrary code execution, local privilege escalation, root access, or authentication bypass. A numeric CVSS, public exploit, or active exploitation is not required when the source explicitly states one of these impacts."
 
 [rules.entries.criteria]
-impact_catalog = "vulnerability_impact_types"
-severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền",]
+catalogs = [ "vulnerability_impact_types", "severity_terms",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
@@ -49,7 +47,7 @@ authoritative_sources = []
 id = "technology-vendor-exposure"
 enabled = true
 priority = "high"
-description = "Vulnerability or security incident affecting a listed major technology vendor (not already covered solely by a standalone product rule) when the source identifies the vendor and security event."
+description = "Vulnerability or security incident affecting a listed major technology vendor when the source identifies the vendor and security event."
 
 [rules.entries.dedup]
 enabled = true
@@ -58,8 +56,7 @@ identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
 [rules.entries.criteria]
-vendor_catalog = "technology_vendors"
-security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+catalogs = [ "technology_vendors", "security_event_terms",]
 requires_explicit_source_evidence = true
 [[rules.entries]]
 id = "banking-technology-exposure"
@@ -74,9 +71,7 @@ identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = []
 [rules.entries.criteria]
-product_catalog = "banking_technology"
-banking_relevance_terms = [ "bank", "banking", "financial institution", "payment", "payments", "card", "ATM", "POS", "SWIFT", "core banking", "digital banking", "mobile banking", "open banking", "HSM", "PKI", "fraud",]
-security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+catalogs = [ "banking_technology", "banking_relevance_terms", "security_event_terms",]
 requires_explicit_source_evidence = true
 [[rules.entries]]
 id = "microsoft-patch-tuesday"
@@ -94,7 +89,7 @@ material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "cisa.gov",]
 [rules.entries.criteria]
 vendor = "Microsoft"
-release_terms = [ "Patch Tuesday", "Security Update Guide",]
+catalogs = [ "release_terms",]
 [[rules.entries]]
 id = "software-supply-chain"
 enabled = true
@@ -102,7 +97,8 @@ priority = "high"
 description = "Security vulnerabilities, security advisories, or malicious packages affecting open-source software, package managers (Composer, npm, PyPI, Cargo, Maven, Gradle), developer ecosystems, container registries, or CI/CD pipelines."
 
 [rules.entries.criteria]
-security_event_terms = [ "vulnerability", "CVE", "GHSA", "security flaw", "patch", "advisory", "exploit", "path traversal", "token leak", "supply chain", "malicious package", "dependency",]
+catalogs = [ "security_event_terms",]
+custom_terms = [ "GHSA", "path traversal", "token leak", "supply chain", "malicious package", "dependency",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
@@ -125,7 +121,7 @@ identity_fields = [ "advisory_id", "vendor",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "google.com", "apple.com", "cisco.com", "fortinet.com", "paloaltonetworks.com", "sap.com", "oracle.com", "adobe.com", "broadcom.com", "vmware.com", "cisa.gov",]
 [rules.entries.criteria]
-security_event_terms = [ "security advisory", "security bulletin", "security update", "advisory ID", "Critical Patch Update",]
+catalogs = [ "advisory_terms",]
 requires_explicit_source_evidence = true
 [[rules.entries]]
 id = "exploited-in-the-wild"
@@ -134,7 +130,7 @@ priority = "critical"
 description = "Confirmed vulnerabilities actively exploited in the wild or added to CISA KEV."
 
 [rules.entries.criteria]
-exploitation_signals = [ "actively exploited", "exploited in the wild", "in-the-wild exploitation", "CISA KEV", "Known Exploited Vulnerabilities", "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
+catalogs = [ "exploitation_signals",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
@@ -149,7 +145,7 @@ priority = "critical"
 description = "Vulnerabilities publicly disclosed or exploited before an official vendor patch is available (0-day)."
 
 [rules.entries.criteria]
-exploitation_signals = [ "zero-day", "0-day", "unpatched", "no patch available", "chưa có bản vá",]
+catalogs = [ "zero_day_signals",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
@@ -164,8 +160,8 @@ priority = "high"
 description = "Malware families specifically targeting Android devices or banking/financial mobile applications."
 
 [rules.entries.criteria]
-banking_relevance_terms = [ "banking", "mobile banking", "Android banking", "ngân hàng",]
-malware_catalog = "generic_malware_terms"
+catalogs = [ "banking_relevance_terms", "generic_malware_terms",]
+custom_terms = [ "Android", "mobile banking",]
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
@@ -185,7 +181,7 @@ identity_fields = [ "malware",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
 [rules.entries.criteria]
-malware_catalog = "generic_malware_terms"
+catalogs = [ "generic_malware_terms",]
 requires_explicit_source_evidence = true
 [[rules.entries]]
 id = "major-cyber-intrusion"
@@ -200,9 +196,7 @@ identity_fields = [ "victims",]
 material_fact_types = [ "victims", "actors", "malware", "impact",]
 authoritative_sources = []
 [rules.entries.criteria]
-target_catalog = "vietnam_critical_targets"
-target_sectors = [ "government", "intelligence", "defense", "military", "critical infrastructure", "telecom", "energy", "healthcare", "aviation", "CIA", "NSA", "FBI", "DoD", "ministry", "chính phủ", "tình báo", "quốc phòng", "hạ tầng trọng yếu",]
-security_event_terms = [ "cyberattack", "breach", "data breach", "intrusion", "compromised", "tấn công mạng", "xâm nhập", "rò rỉ dữ liệu",]
+catalogs = [ "vietnam_critical_targets", "target_sectors", "intrusion_event_terms",]
 requires_explicit_source_evidence = true
 
 [rules.priorities]
@@ -225,3 +219,12 @@ asia_sea_countries = [ "Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesi
 vietnam_critical_targets = [ "vietnam", "việt nam", "vietnamese", ".gov.vn", "chính phủ", "nhà nước", "cơ quan nhà nước", "bộ công an", "bộ quốc phòng", "bộ thông tin", "bộ tài chính", "ngân hàng nhà nước", "vncert", "evn", "tập đoàn điện lực", "petrovietnam", "viettel", "vnpt", "mobifone", "vietcombank", "bidv", "vietinbank", "agribank",]
 vulnerability_impact_types = [ "remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access", "path traversal", "directory traversal", "arbitrary file read", "arbitrary file write", "token leak", "credential leak", "SSRF", "server-side request forgery", "command injection", "SQL injection", "deserialization", "cross-site scripting", "denial of service", "buffer overflow", "memory corruption",]
 generic_malware_terms = [ "malware", "mã độc", "phần mềm độc hại", "ransomware", "trojan", "infostealer", "stealer", "loader", "dropper", "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit", "wiper", "RAT", "worm", "c2", "c&c",]
+security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+advisory_terms = [ "security advisory", "security bulletin", "security update", "advisory ID", "Critical Patch Update",]
+severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền",]
+banking_relevance_terms = [ "bank", "banking", "ngân hàng", "financial institution", "payment", "payments", "card", "ATM", "POS", "SWIFT", "core banking", "digital banking", "mobile banking", "open banking", "HSM", "PKI", "fraud",]
+exploitation_signals = [ "actively exploited", "exploited in the wild", "in-the-wild exploitation", "CISA KEV", "Known Exploited Vulnerabilities", "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
+zero_day_signals = [ "zero-day", "0-day", "unpatched", "no patch available", "chưa có bản vá",]
+release_terms = [ "Patch Tuesday", "Security Update Guide",]
+target_sectors = [ "government", "intelligence", "defense", "military", "critical infrastructure", "telecom", "energy", "healthcare", "aviation", "CIA", "NSA", "FBI", "DoD", "ministry", "chính phủ", "tình báo", "quốc phòng", "hạ tầng trọng yếu",]
+intrusion_event_terms = [ "cyberattack", "breach", "data breach", "intrusion", "compromised", "tấn công mạng", "xâm nhập", "rò rỉ dữ liệu",]
