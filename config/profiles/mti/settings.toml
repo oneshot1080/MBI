@@ -1,0 +1,71 @@
+# ==============================================================================
+# @title: Cấu hình Vận hành MTI (Settings)
+# @description: Toàn bộ tham số vận hành hằng ngày cho MTI: nhịp realtime & giờ gửi báo cáo định kỳ, kích thước batch AI, gom nhóm sự cố và chính sách retry/lưu trữ. Đường dẫn data/mti và thành phần chuẩn được tự động suy ra theo profile.
+# ==============================================================================
+
+[service]
+# @doc: Chế độ hoạt động ('realtime': chạy thường trực bắt tin tức thời; 'triggered': chạy theo batch thủ công/định kỳ).
+mode = "realtime"
+# @doc: Múi giờ chuẩn dùng cho lịch gửi báo cáo định kỳ (ví dụ: 'Asia/Ho_Chi_Minh').
+timezone = "Asia/Ho_Chi_Minh"
+
+[service.realtime]
+# @doc: Chạy listener realtime liên tục 24/7.
+continuous = true
+# @doc: Thời điểm tổng hợp và gửi báo cáo buổi sáng qua Telegram (HH:MM).
+morning_report_at = "08:00"
+# @doc: Thời điểm tổng hợp và gửi báo cáo cuối ngày qua Telegram (HH:MM).
+evening_report_at = "18:00"
+# @doc: Chính sách gom và đẩy tin realtime ('adaptive_debounce', 'micro_batch' hoặc 'immediate').
+dispatch_policy = "adaptive_debounce"
+# @doc: Số giây yên lặng chờ sau tin mới nhất trước khi xả mẻ tin (adaptive_debounce).
+debounce_seconds = 20.0
+# @doc: Thời gian chờ tối đa từ tin đầu tiên khi tin về dồn dập (giây).
+max_debounce_seconds = 60.0
+# @doc: Chu kỳ xả mẻ fallback theo phút khi dùng micro_batch/adaptive_debounce.
+micro_batch_interval_minutes = 15
+# @doc: Số tin tối đa trong 1 mẻ gom realtime trước khi xả ngay lập tức.
+micro_batch_max_messages = 30
+
+[pipeline]
+# @doc: Số tin tối đa trong một lần gọi AI trích xuất.
+messages_per_batch = 10
+# @doc: Giới hạn ký tự tối đa gửi sang AI trong một request.
+max_characters = 250000
+# @doc: Có tổng hợp file báo cáo Markdown sau mỗi batch nhỏ hay không.
+emit_batch_report = false
+
+[incidents]
+# @doc: Chế độ tương quan & chống trùng lặp sự cố ('enforce': bật đầy đủ; 'shadow': chỉ ghi nhận không chặn).
+mode = "enforce"
+# @doc: Ngưỡng tin cậy (0.0 - 1.0) để gộp hai tin vào cùng một sự cố.
+identity_threshold = 0.95
+# @doc: Ngưỡng tin cậy (0.0 - 1.0) xác định tin trùng lặp hoàn toàn.
+duplicate_threshold = 0.98
+
+[incidents.entity_aliases]
+# @doc: Từ điển hợp nhất tên gọi đồng nghĩa cho nhóm APT và họ mã độc.
+"lockbit 3.0" = "lockbit"
+"coldriver" = "cold relic"
+"star blizzard" = "cold relic"
+"unc4057" = "cold relic"
+"callisto" = "cold relic"
+"atomic macos stealer" = "amos"
+"atomic macos stealer (amos)" = "amos"
+"atomic stealer" = "amos"
+
+[resilience]
+# @doc: Số lần thử lại tối đa khi gửi tin Telegram thất bại.
+delivery_max_attempts = 3
+# @doc: Độ trễ giữa các lần thử gửi Telegram (giây).
+delivery_retry_delay_seconds = 2.0
+# @doc: Số tin xử lý mỗi trang khi bắt kịp backlog sau khởi động lại.
+catch_up_page_messages = 100
+# @doc: Số chunk AI chạy song song tối đa trong một mẻ.
+analysis_max_parallel_chunks = 2
+# @doc: Giới hạn tổng số tin mỗi đợt catch-up (0 = không giới hạn).
+max_catch_up_messages = 2000
+
+[retention]
+# @doc: Số ngày lưu giữ báo cáo và manifest trên máy chủ.
+report_days = 30

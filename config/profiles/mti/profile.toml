@@ -1,7 +1,35 @@
+# ==============================================================================
+# @title: Danh tính & Kết nối Kênh MTI (Profile & Providers)
+# @description: Khai báo thông tin nhận diện profile MTI và tham chiếu biến môi trường kết nối Telegram / LLM API (chỉ đọc biến môi trường, không lưu bí mật trực tiếp).
+# ==============================================================================
+
 [profile]
+# @doc: Mã định danh duy nhất của profile (trùng tên thư mục).
 id = "mti"
+# @doc: Tên hiển thị trên Web Console.
 name = "MTI — MB Threat Intelligence"
+# @doc: Lĩnh vực giám sát.
 domain = "Threat Intelligence"
+# @doc: Mô tả ngắn về phạm vi giám sát của profile.
 description = "Giám sát và phân tích mối đe doạ đối với MB."
+# @doc: Bật/tắt chạy profile này trong tiến trình realtime và digest.
 enabled = true
 config_version = 1
+
+[providers.telegram]
+# @doc: ID ứng dụng Telegram client (lấy từ my.telegram.org qua biến môi trường ${MTI_API_ID}).
+api_id = "${MTI_API_ID}"
+# @doc: Chuỗi Hash bí mật của Telegram client (qua biến môi trường ${MTI_API_HASH}).
+api_hash = "${MTI_API_HASH}"
+# @doc: Chuỗi phiên đăng nhập của tài khoản User đọc tin nguồn.
+session = "${MTI_SOURCE_SESSION}"
+# @doc: Username hoặc ID kênh Telegram nguồn cần lắng nghe.
+source_channel = "${MTI_SOURCE_CHANNEL}"
+# @doc: Token của Telegram Bot gửi cảnh báo và báo cáo đầu ra.
+bot_token = "${MTI_BOT_TOKEN}"
+# @doc: ID hoặc username nhóm/kênh Telegram nhận cảnh báo và báo cáo.
+destination_chat = "${MTI_DESTINATION_CHAT}"
+
+[providers.api]
+# @doc: Đường dẫn file cấu hình danh mục mô hình AI và fallback.
+models_file = "config/profiles/mti/models.toml"

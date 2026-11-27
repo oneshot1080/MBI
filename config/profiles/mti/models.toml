@@ -19,8 +19,6 @@ sticky = true
 [dynamic]
 enabled = false
 top_n = 4
-prefer_free = false
-prefer_context_1m = true
 
 # ==============================================================================
 # DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
