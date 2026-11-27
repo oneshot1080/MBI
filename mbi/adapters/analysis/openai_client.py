@@ -41,6 +41,13 @@ class ModelConfig:
     max_tokens: int = 4096
     enabled: bool = True
     reasoning_effort: str | None = None
+    base_url: str | None = None
+    api_key_env: str | None = None
+    prompt_profile: str = "standard"
+    use_json_grammar: bool = True
+    max_messages_per_request: int | None = None
+    max_concurrency: int = 1
+    stages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +268,30 @@ def _resolve_models_file(
     return None
 
 
+def _is_loopback_url(url: str | None) -> bool:
+    """Return True when the URL points to a local loopback LLM server (e.g. llama-server/Ollama)."""
+    if not url:
+        return False
+    lowered = url.strip().lower()
+    return any(
+        host in lowered
+        for host in ("//127.0.0.1", "//localhost", "//[::1]", "//0.0.0.0")
+    )
+
+
+def resolve_model_api_key(model: ModelConfig, default_api_key: str) -> str:
+    """Resolve the API key for a specific model, allowing loopback servers without cloud credentials."""
+    if model.api_key_env:
+        env_val = _resolve_api_key(model.api_key_env)
+        if env_val:
+            return env_val
+    if default_api_key:
+        return default_api_key
+    if _is_loopback_url(model.base_url):
+        return "local"
+    return "EMPTY"
+
+
 def _parse_model_list(raw_models: Any) -> list[ModelConfig]:
     if not isinstance(raw_models, list):
         return []
@@ -277,6 +308,21 @@ def _parse_model_list(raw_models: Any) -> list[ModelConfig]:
         tokens = int(item.get("max_tokens", 4096))
         enabled = bool(item.get("enabled", True))
         effort = str(item["reasoning_effort"]).strip() if item.get("reasoning_effort") else None
+        raw_model_url = str(item.get("base_url") or "").strip()
+        model_base_url = _clean_base_url(raw_model_url) if raw_model_url else None
+        api_key_env = str(item.get("api_key_env") or "").strip() or None
+        prompt_profile = str(item.get("prompt_profile") or "standard").strip().lower()
+        use_json_grammar = bool(item.get("use_json_grammar", True))
+        raw_max_msgs = item.get("max_messages_per_request")
+        max_msgs = int(raw_max_msgs) if isinstance(raw_max_msgs, int) and not isinstance(raw_max_msgs, bool) and raw_max_msgs > 0 else None
+        raw_max_conc = item.get("max_concurrency")
+        max_conc = int(raw_max_conc) if isinstance(raw_max_conc, int) and not isinstance(raw_max_conc, bool) and raw_max_conc > 0 else 1
+        raw_stages = item.get("stages")
+        stages = (
+            tuple(str(s).strip().lower() for s in raw_stages if str(s).strip())
+            if isinstance(raw_stages, list)
+            else ()
+        )
         models_list.append(
             ModelConfig(
                 id=m_id,
@@ -286,6 +332,13 @@ def _parse_model_list(raw_models: Any) -> list[ModelConfig]:
                 max_tokens=tokens,
                 enabled=enabled,
                 reasoning_effort=effort,
+                base_url=model_base_url,
+                api_key_env=api_key_env,
+                prompt_profile=prompt_profile,
+                use_json_grammar=use_json_grammar,
+                max_messages_per_request=max_msgs,
+                max_concurrency=max_conc,
+                stages=stages,
             )
         )
     return models_list

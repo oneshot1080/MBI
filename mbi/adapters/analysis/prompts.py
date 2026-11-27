@@ -272,3 +272,46 @@ def load_and_render_prompt(
     prompt_file = resolve_prompt_file(stage, default_prompts_dir, policy)
     prompt_text = prompt_file.read_text(encoding="utf-8").strip()
     return render_stage_prompt(stage, prompt_text, policy, compact_rules=compact_rules)
+
+
+def format_hybrid_local_rules(
+    rules: Iterable[Any],
+    catalogs: Mapping[str, Any] | None = None,
+) -> str:
+    """Render active rules into a compact 1-line-per-rule summary for fine-tuned local models."""
+    del catalogs  # Compact local prompt omits large catalog enumerations already learned during fine-tuning.
+    rule_list = [r for r in rules if _get_attr(r, "id")]
+    if not rule_list:
+        return "[QUY TẮC ĐANG KÍCH HOẠT]\nKhông có quy tắc nào đang kích hoạt; mọi tin nhắn phải trả về `d: \"E\"`."
+
+    lines: list[str] = [
+        f"[{len(rule_list)} CORE RULES (`\"r\"`, chỉ dùng khi `\"d\": \"M\"`, phần lớn tin chỉ khớp 1 rule cốt lõi nhất)]"
+    ]
+    for idx, rule in enumerate(rule_list, 1):
+        rid = str(_get_attr(rule, "id"))
+        desc = " ".join(str(_get_attr(rule, "description", "") or "").split())
+        lines.append(f"{idx}. `{rid}`: {desc}")
+    return "\n".join(lines)
+
+
+def load_and_render_local_ft_prompt(
+    default_prompts_dir: Path,
+    policy: Mapping[str, object] | None = None,
+) -> str:
+    """Load and render the compact hybrid prompt for locally fine-tuned extract models."""
+    prompt_file = resolve_prompt_file("extract_local_ft", default_prompts_dir, policy)
+    if not prompt_file.is_file():
+        prompt_file = default_prompts_dir / "extract_local_ft.md"
+    template = prompt_file.read_text(encoding="utf-8").strip()
+
+    rules: Any = ()
+    catalogs: Any = None
+    if isinstance(policy, Mapping):
+        rules = policy.get("rules") or ()
+        catalogs = policy.get("catalogs")
+    hybrid_section = format_hybrid_local_rules(rules, catalogs)
+
+    for placeholder in ("{{ hybrid_rules }}", "{{hybrid_rules}}"):
+        if placeholder in template:
+            return template.replace(placeholder, hybrid_section).strip()
+    return f"{template}\n\n{hybrid_section}".strip()

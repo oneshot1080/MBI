@@ -1,0 +1,32 @@
+# Hỗ trợ Local Model Fine-Tuned riêng cho MBI (v2 — 4 Core Rules + Tags)
+
+Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã được **fine-tune chuyên biệt cho MBI** (`Qwen3.5-2B Q4_K_M`, `1.32 GB` VRAM) trên phần cứng phổ thông như Intel Arc A370M 4GB VRAM, mà vẫn giữ nguyên đường dẫn dự phòng Cloud cho `synthesize` và failover.
+
+## Kiến trúc hoạt động
+
+1. **Hybrid Compact Prompt (`extract_local_ft.md` + `{{ hybrid_rules }}`):**
+   - Nén prompt hệ thống còn ~700–1.000 token (giữ danh sách 4 Core Rules động từ `rules.toml`, lược bỏ danh mục dài và block JSON Schema thô), kết hợp định dạng user turn gọn `Message ID: <id>\n<raw_text>`.
+2. **Sparse Early-Exit JSON v2 Codec (`mbi/adapters/analysis/sparse_codec.py`):**
+   - Tin bị loại trừ (`"d": "E"`) dừng ngay ở `{"a":[{"id":...,"d":"E"}]}` (~17 tokens).
+   - Tin đạt chuẩn (`"d": "M"`) chỉ xuất các trường có dữ liệu: `r` (rules), `g` (tags), `s` (summary), `c` (CVEs/identifiers), `p` (vendors/products), `m` (malware), `t` (actors), `v` (victims), `rc` (release_cycle), `adv` (advisory_id), sau đó MBI mở rộng về chuẩn `extraction.schema.json` kèm `identity_by_rule` dạng `dict[rule_id, dict]`.
+3. **Parallel Auto-Split (`max_messages_per_request = 1`, `max_concurrency = 2`):**
+   - Tách từng chunk thành các request đơn tin gửi song song tới `llama-server` (`-np 2 -kvu`, tắt CPU JSON grammar ở `temperature = 0.0`), đạt ~36 tin/phút trên Arc A370M.
+   - Giới hạn `stages = ["extract"]` để `synthesize` và failover khi local tắt/lỗi tự động đi qua Cloud API.
+
+## Quy trình re-train & triển khai nhanh
+
+1. **Xuất dataset Sparse v2 từ DB vận hành hiện tại (`state.sqlite`):**
+   ```bash
+   python tools/local_finetune/export_dataset.py --profile mti --out-dir data/finetune
+   ```
+2. **Train LoRA bằng `uv` + Unsloth (ví dụ trên Colab T4) và xuất `Q4_K_M` GGUF:**
+   ```bash
+   python tools/local_finetune/train_unsloth_qwen35.py \
+     --model_id unsloth/Qwen3.5-2B \
+     --out_name qwen35-2b-mbi-v2-ft \
+     --train_file data/finetune/train.jsonl
+   ```
+3. **Chạy `llama-server` local (`-np 2 -kvu`) và copy `config/models.local-ft.example.toml` thành `config/models.toml` (hoặc `config/profiles/mti/models.toml`):**
+   ```bash
+   bash tools/local_finetune/run_local_server.sh models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf
+   ```

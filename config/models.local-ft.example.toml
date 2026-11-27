@@ -1,0 +1,48 @@
+# ==============================================================================
+# @title: Mẫu cấu hình Local Fine-Tuned MBI v2 Model + Cloud Fallback
+# @description: Chạy phân tích stage `extract` bằng Qwen3.5-2B fine-tuned v2 trên llama-server local
+#               (4 Core Rules + Sparse v2 JSON, batch=1, 2 luồng song song -np 2 -kvu, không CPU grammar),
+#               tự động fallback về Cloud API khi local lỗi hoặc ở stage `synthesize`.
+# ==============================================================================
+
+[provider]
+name = "api"
+mode = "api"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 300.0
+max_retries_per_model = 2
+cooldown_seconds = 300.0
+
+[strategy]
+mode = "priority"
+sticky = true
+
+[dynamic]
+enabled = false
+
+# [PRIMARY - Stage `extract`]: Model MBI 2B fine-tuned v2 chạy trên llama-server local
+[[models]]
+id = "qwen35-2b-mbi-v2-ft"
+name = "Qwen3.5-2B MBI v2 Fine-Tuned (Local Vulkan/CUDA)"
+base_url = "http://127.0.0.1:18080/v1"
+endpoint = "chat/completions"
+temperature = 0.0
+max_tokens = 512
+enabled = true
+prompt_profile = "mbi_finetuned_sparse"
+use_json_grammar = false
+max_messages_per_request = 1
+max_concurrency = 2
+stages = ["extract"]
+
+# [FALLBACK & SYNTHESIS]: Cloud model dùng cho stage `synthesize` và dự phòng khi local tắt/lỗi
+[[models]]
+id = "deepseek-v4-1-flash-1017"
+name = "DeepSeek V4.1 Flash (Cloud Fallback)"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+prompt_profile = "standard"
+use_json_grammar = true

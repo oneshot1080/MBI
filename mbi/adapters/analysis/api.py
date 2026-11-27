@@ -25,6 +25,7 @@ from mbi.adapters.analysis.openai_client import (
     _clean_json_text,
     _extract_cached_tokens,
     load_openai_config,
+    resolve_model_api_key,
 )
 from mbi.application.analysis_pipeline import (
     AnalysisPipeline,
@@ -36,7 +37,8 @@ from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
 
-from .prompts import load_and_render_prompt
+from .prompts import load_and_render_local_ft_prompt, load_and_render_prompt
+from .sparse_codec import SPARSE_PROMPT_PROFILE, expand_sparse_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,7 @@ class ApiAnalysisBackend:
         self._prompts = Path(__file__).parents[2] / "prompts"
         self._active_model_index = 0
         self._cooldowns: dict[str, float] = {}
+        self._model_clients: dict[str, OpenAIClientWrapper] = {}
 
         self._telemetry: dict[str, int] = {
             "api_invocations": 0,
@@ -177,8 +180,30 @@ class ApiAnalysisBackend:
 
     async def close(self) -> None:
         await self._client_wrapper.close()
+        for wrapper in self._model_clients.values():
+            await wrapper.close()
+        self._model_clients.clear()
         if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
+
+    def _wrapper_for_model(self, model: ModelConfig) -> OpenAIClientWrapper:
+        if (
+            self._custom_client is not None
+            or not model.base_url
+            or model.base_url == self._config.base_url
+        ):
+            return self._client_wrapper
+        cache_key = f"{model.base_url}|{model.api_key_env or ''}"
+        wrapper = self._model_clients.get(cache_key)
+        if wrapper is None:
+            wrapper = OpenAIClientWrapper(
+                api_key=resolve_model_api_key(model, self._config.api_key),
+                base_url=model.base_url,
+                timeout=self._config.timeout_seconds,
+                max_retries=self._config.max_retries_per_model,
+            )
+            self._model_clients[cache_key] = wrapper
+        return wrapper
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return True
@@ -248,6 +273,125 @@ class ApiAnalysisBackend:
         )
         return self._normalize_synthesis(payload, expected_ids=expected_ids)
 
+    def _format_user_payload(self, payload: Mapping[str, object], expected_ids: set[int]) -> str:
+        dynamic_tail = (
+            f"[TARGET MESSAGES & INPUT DATA]\n"
+            f"Target Message IDs to evaluate: {sorted(expected_ids)}\n\n"
+            f"{json.dumps(_plain_json(payload), ensure_ascii=False, sort_keys=True)}"
+        )
+        if self._active_context_digest:
+            return f"[PREVIOUS ACTIVE CONTEXT SNAPSHOT]\n{self._active_context_digest}\n\n{dynamic_tail}"
+        return dynamic_tail
+
+    def _format_sparse_user_payload(self, payload: Mapping[str, object], expected_ids: set[int]) -> str:
+        """Format single-message payloads to match the exact fine-tuned user turn (`Message ID: <id>\\n<text>`)."""
+        raw_msgs = payload.get("messages")
+        if isinstance(raw_msgs, list) and len(raw_msgs) == 1 and isinstance(raw_msgs[0], Mapping):
+            msg = raw_msgs[0]
+            raw_id = msg.get("id")
+            if raw_id is not None and str(raw_id).strip().lstrip("-").isdigit() and "text" in msg:
+                return f"Message ID: {int(str(raw_id).strip())}\n{msg.get('text') or ''}"
+        return self._format_user_payload(payload, expected_ids)
+
+    def _build_standard_system_instruction(
+        self, stage: str, policy: Mapping[str, object], schema_dict: JsonObject
+    ) -> str:
+        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=False)
+        system_preamble = (
+            "You are an expert cybersecurity threat intelligence analyst for financial institutions.\n"
+            "Analyze input messages against provided policy rules strictly.\n"
+            "You MUST output valid, pure JSON adhering to the specified output schema.\n"
+            "Do NOT include markdown formatting (like ```json), explanations, or preamble."
+        )
+        # Keep strictly immutable instructions, rules, and output schema in the system message
+        # so providers can reuse the KV-cache prefix across requests.
+        return "\n\n".join([
+            system_preamble,
+            f"[INSTRUCTIONS & RULES]\n{prompt}",
+            f"[OUTPUT SCHEMA]\n{json.dumps(schema_dict, ensure_ascii=False, sort_keys=True)}",
+        ])
+
+    async def _invoke_model_for_stage(
+        self,
+        *,
+        model: ModelConfig,
+        stage: str,
+        payload: Mapping[str, object],
+        policy: Mapping[str, object],
+        expected_ids: set[int],
+        schema_dict: JsonObject,
+        std_cache: dict[str, tuple[str, str]],
+    ) -> tuple[bool, JsonObject | str]:
+        if stage == "extract" and model.prompt_profile == SPARSE_PROMPT_PROFILE:
+            sparse_sys = std_cache.get("sparse_sys")
+            if sparse_sys is None:
+                sys_str = load_and_render_local_ft_prompt(self._prompts, policy)
+            else:
+                sys_str = sparse_sys[0]
+            std_cache["sparse_sys"] = (sys_str, "")
+
+            raw_msgs = payload.get("messages") if isinstance(payload, Mapping) else None
+            limit = model.max_messages_per_request
+            if isinstance(raw_msgs, list) and limit and limit > 0 and len(raw_msgs) > limit:
+                batches: list[tuple[list[Any], set[int]]] = []
+                for offset in range(0, len(raw_msgs), limit):
+                    sub_msgs = raw_msgs[offset : offset + limit]
+                    sub_ids = {
+                        int(m["id"])
+                        for m in sub_msgs
+                        if isinstance(m, Mapping) and str(m.get("id", "")).lstrip("-").isdigit()
+                    } or expected_ids
+                    batches.append((sub_msgs, sub_ids))
+
+                sem = asyncio.Semaphore(max(1, model.max_concurrency))
+
+                async def _run_batch(sub_msgs: list[Any], sub_ids: set[int]) -> tuple[bool, JsonObject | str]:
+                    sub_user = self._format_sparse_user_payload({"messages": sub_msgs}, sub_ids)
+                    async with sem:
+                        self._telemetry["api_invocations"] += 1
+                        ok, sub_res = await self._invoke_model(
+                            model=model,
+                            system_instruction=sys_str,
+                            user_content=sub_user,
+                        )
+                    if not ok or not isinstance(sub_res, Mapping):
+                        return False, str(sub_res)
+                    return True, expand_sparse_extraction(sub_res, expected_ids=sub_ids)
+
+                results = await asyncio.gather(*(_run_batch(sm, si) for sm, si in batches))
+                merged_accounts: list[Any] = []
+                for ok, expanded_or_err in results:
+                    if not ok or not isinstance(expanded_or_err, Mapping):
+                        return False, str(expanded_or_err)
+                    acc_list = expanded_or_err.get("accounts")
+                    if isinstance(acc_list, list):
+                        merged_accounts.extend(acc_list)
+                return True, cast(JsonObject, {"accounts": merged_accounts})
+
+            user_str = self._format_sparse_user_payload(payload, expected_ids)
+            self._telemetry["api_invocations"] += 1
+            ok, res = await self._invoke_model(
+                model=model,
+                system_instruction=sys_str,
+                user_content=user_str,
+            )
+            if not ok or not isinstance(res, Mapping):
+                return False, str(res)
+            return True, expand_sparse_extraction(res, expected_ids=expected_ids)
+
+        if "std" not in std_cache:
+            std_cache["std"] = (
+                self._build_standard_system_instruction(stage, policy, schema_dict),
+                self._format_user_payload(payload, expected_ids),
+            )
+        std_sys, std_user = std_cache["std"]
+        self._telemetry["api_invocations"] += 1
+        return await self._invoke_model(
+            model=model,
+            system_instruction=std_sys,
+            user_content=std_user,
+        )
+
     async def _run_with_fallback(
         self,
         stage: str,
@@ -259,6 +403,10 @@ class ApiAnalysisBackend:
         enabled_models = [m for m in self._config.models if m.enabled]
         if not enabled_models:
             raise ConfigError("No enabled models found in models configuration")
+
+        candidate_models = [
+            m for m in enabled_models if not m.stages or stage in m.stages
+        ] or enabled_models
 
         artifacts = artifacts.resolve()
         artifacts.mkdir(parents=True, exist_ok=True)
@@ -272,35 +420,8 @@ class ApiAnalysisBackend:
         schema_dict = self._schema_for_prompt(stage, policy.get("schema_directory"))
         self._write_json(schema_path, schema_dict)
 
-        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=False)
-        system_preamble = (
-            "You are an expert cybersecurity threat intelligence analyst for financial institutions.\n"
-            "Analyze input messages against provided policy rules strictly.\n"
-            "You MUST output valid, pure JSON adhering to the specified output schema.\n"
-            "Do NOT include markdown formatting (like ```json), explanations, or preamble."
-        )
-        # Keep strictly immutable instructions, rules, and output schema in the system message
-        # so providers can reuse the KV-cache prefix across requests.
-        system_instruction = "\n\n".join([
-            system_preamble,
-            f"[INSTRUCTIONS & RULES]\n{prompt}",
-            f"[OUTPUT SCHEMA]\n{json.dumps(schema_dict, ensure_ascii=False, sort_keys=True)}",
-        ])
-
-        dynamic_tail = (
-            f"[TARGET MESSAGES & INPUT DATA]\n"
-            f"Target Message IDs to evaluate: {sorted(expected_ids)}\n\n"
-            f"{json.dumps(_plain_json(payload), ensure_ascii=False, sort_keys=True)}"
-        )
-
-        if self._active_context_digest:
-            user_content = (
-                f"[PREVIOUS ACTIVE CONTEXT SNAPSHOT]\n{self._active_context_digest}\n\n{dynamic_tail}"
-            )
-        else:
-            user_content = dynamic_tail
-
-        num_models = len(enabled_models)
+        std_cache: dict[str, tuple[str, str]] = {}
+        num_models = len(candidate_models)
         start_idx = self._active_model_index % num_models
         now = time.monotonic()
         errors: list[tuple[str, str]] = []
@@ -308,7 +429,7 @@ class ApiAnalysisBackend:
         active_candidates: list[int] = []
         for i in range(num_models):
             idx = (start_idx + i) % num_models
-            m_id = enabled_models[idx].id
+            m_id = candidate_models[idx].id
             cooldown_expiry = self._cooldowns.get(m_id, 0.0)
             if cooldown_expiry <= now:
                 active_candidates.append(idx)
@@ -319,24 +440,30 @@ class ApiAnalysisBackend:
             active_candidates = [(start_idx + i) % num_models for i in range(num_models)]
 
         for model_idx in active_candidates:
-            model = enabled_models[model_idx]
-            self._telemetry["api_invocations"] += 1
+            model = candidate_models[model_idx]
 
-            success, result_or_err = await self._invoke_model(
-                model=model,
-                system_instruction=system_instruction,
-                user_content=user_content,
-            )
+            try:
+                success, result_or_err = await self._invoke_model_for_stage(
+                    model=model,
+                    stage=stage,
+                    payload=payload,
+                    policy=policy,
+                    expected_ids=expected_ids,
+                    schema_dict=schema_dict,
+                    std_cache=std_cache,
+                )
+            except AnalysisError as exc:
+                success, result_or_err = False, str(exc)
 
             if success:
                 self._telemetry["api_successes"] += 1
                 if self._config.strategy == "round_robin":
                     self._active_model_index = (model_idx + 1) % num_models
-                elif self._config.sticky and model_idx != self._active_model_index:
+                elif self._config.sticky and model_idx != start_idx:
                     logger.info(
                         "[api-analyzer] Promoting healthy model '%s' to active model (previously '%s')",
                         model.id,
-                        enabled_models[self._active_model_index].id,
+                        candidate_models[start_idx].id,
                     )
                     self._active_model_index = model_idx
 
@@ -387,14 +514,16 @@ class ApiAnalysisBackend:
         retries = max(1, self._config.max_retries_per_model)
         last_error = ""
 
+        wrapper = self._wrapper_for_model(model)
+        response_format = {"type": "json_object"} if model.use_json_grammar else None
         for attempt in range(retries):
             try:
-                content, usage = await self._client_wrapper.chat_completion(
+                content, usage = await wrapper.chat_completion(
                     model=model.id,
                     messages=messages,
                     temperature=model.temperature,
                     max_tokens=model.max_tokens,
-                    response_format={"type": "json_object"},
+                    response_format=response_format,
                     reasoning_effort=model.reasoning_effort,
                 )
                 if not content:
@@ -430,7 +559,7 @@ class ApiAnalysisBackend:
         user_content: str,
     ) -> tuple[bool, JsonObject | str]:
         """Fallback HTTP transport using aiohttp.ClientSession for mock test fixtures."""
-        clean_url = self._config.base_url.rstrip("/")
+        clean_url = (model.base_url or self._config.base_url).rstrip("/")
         if not clean_url.endswith("/chat/completions"):
             endpoint_url = f"{clean_url}/{model.endpoint.lstrip('/')}"
         else:
@@ -438,7 +567,7 @@ class ApiAnalysisBackend:
 
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._config.api_key}",
+            "Authorization": f"Bearer {resolve_model_api_key(model, self._config.api_key)}",
         }
         body: dict[str, Any] = {
             "model": model.id,
