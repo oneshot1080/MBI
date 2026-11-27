@@ -44,13 +44,15 @@ def test_architecture_explains_every_major_production_area() -> None:
 
 
 def test_active_production_mode_and_schedule_are_consistent() -> None:
+    from mbi.configuration.loader import read_profile_section
+
     readme = _text("README.md")
     for profile_id in ("mti", "sni", "x-mti-news"):
         bundle = ROOT / "config" / "profiles" / profile_id
-        metadata = tomllib.loads((bundle / "profile.toml").read_text(encoding="utf-8"))["profile"]
-        component = tomllib.loads((bundle / "components.toml").read_text(encoding="utf-8"))["components"]
-        service = tomllib.loads((bundle / "service.toml").read_text(encoding="utf-8"))["service"]
-        runtime = tomllib.loads((bundle / "runtime.toml").read_text(encoding="utf-8"))["runtime"]
+        metadata = read_profile_section(bundle, "profile")
+        component = read_profile_section(bundle, "components")
+        service = read_profile_section(bundle, "service")
+        runtime = read_profile_section(bundle, "runtime")
         row = next(line for line in readme.splitlines() if line.startswith(f"| `{profile_id}`"))
         assert f"`{str(metadata['enabled']).lower()}`" in row
         assert f"`{component['analyzer']}`" in row

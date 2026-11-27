@@ -127,9 +127,18 @@ def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
 
 
 def test_sni_schedule_generates_thirty_four_twenty_minute_calendars() -> None:
+    from datetime import time
+    from mbi.configuration.models import TriggerSchedule
+
     compiler = SystemdCompiler()
     metadata, config = _sni_bundle()
-    config = _triggered(config)
+    config = replace(
+        _triggered(config),
+        service=replace(
+            _triggered(config).service,
+            trigger=TriggerSchedule("structured", 20, time(8, 0), time(19, 0), None),
+        ),
+    )
     plan = compiler.compile_profile(metadata, config)
 
     timer = plan.unit("mbi-sni.timer").content

@@ -654,9 +654,10 @@ def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
     if profile:
         pid = getattr(profile, "id", "")
         if pid:
-            std_p = config_root / "profiles" / pid / "providers.toml"
-            if std_p.exists():
-                return std_p
+            for fname in ("profile.toml", "providers.toml"):
+                cand = config_root / "profiles" / pid / fname
+                if cand.exists() and (fname != "profile.toml" or "[providers" in cand.read_text(encoding="utf-8")):
+                    return cand
         if getattr(profile, "config_file", ""):
             cfg_p = config_root / profile.config_file
             if cfg_p.exists():
@@ -674,9 +675,12 @@ def _resolve_provider_file(config_root: Path, profile: Any) -> Path:
                                 return cand2
                 except Exception:
                     pass
-    cand_mti = config_root / "profiles" / "mti" / "providers.toml"
-    if cand_mti.exists():
-        return cand_mti
+    for cand_mti in (
+        config_root / "profiles" / "mti" / "profile.toml",
+        config_root / "profiles" / "mti" / "providers.toml",
+    ):
+        if cand_mti.exists():
+            return cand_mti
     return config_root / "providers.toml"
 
 

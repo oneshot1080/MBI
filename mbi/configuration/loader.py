@@ -85,22 +85,136 @@ _PROFILE_FILES = (
     "rules",
 )
 
+_SETTINGS_SECTIONS = frozenset({
+    "service",
+    "pipeline",
+    "incidents",
+    "resilience",
+    "retention",
+    "runtime",
+    "components",
+})
+
+
+def default_profile_runtime(profile_id: str) -> dict[str, str]:
+    """Derive isolated default runtime paths for a profile ID."""
+    return {
+        "database": f"data/{profile_id}/state.sqlite",
+        "work_directory": f"data/{profile_id}/work",
+        "report_directory": f"data/{profile_id}/reports",
+        "lock_directory": f"data/{profile_id}/locks",
+    }
+
+
+def default_profile_components() -> dict[str, str]:
+    """Return standard pluggable component defaults for a profile."""
+    return {
+        "source": "telegram",
+        "analyzer": "api",
+        "renderer": "markdown",
+        "publisher": "telegram",
+        "state_store": "sqlite",
+        "report_store": "filesystem",
+    }
+
+
+def read_profile_section(profile_directory: Path, section: str) -> dict[str, Any]:
+    """Read a configuration section from either the 4-file bundle or legacy per-section TOML."""
+    candidates: list[Path] = []
+    if section in {"profile", "providers"}:
+        candidates.append(profile_directory / "profile.toml")
+    elif section in _SETTINGS_SECTIONS:
+        candidates.append(profile_directory / "settings.toml")
+    elif section == "rules":
+        candidates.append(profile_directory / "rules.toml")
+    candidates.append(profile_directory / f"{section}.toml")
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get(section), dict):
+            return dict(parsed[section])
+
+    if section == "runtime":
+        return default_profile_runtime(profile_directory.name)
+    if section == "components":
+        return default_profile_components()
+    return {}
+
 
 def load_profile_config(
     profile_directory: Path, environ: Mapping[str, str] | None = None
 ) -> ProfileConfig:
-    """Load one complete profile without consulting parent defaults."""
+    """Load one complete profile from consolidated 4-file bundle (or legacy multi-file bundle)."""
     environment = os.environ if environ is None else environ
     metadata = load_profile(profile_directory.parent, profile_directory.name)
     _validate_profile_summary_contract(profile_directory)
     documents: dict[str, Mapping[str, Any]] = {}
     hash_input: list[tuple[str, Mapping[str, Any]]] = []
-    for responsibility in _PROFILE_FILES:
-        filename = f"{responsibility}.toml"
-        document = _document(profile_directory / filename)
-        _unknown(filename, document, {responsibility})
-        documents[responsibility] = _table(document, responsibility)
-        hash_input.append((filename, document))
+
+    settings_path = profile_directory / "settings.toml"
+    if settings_path.is_file():
+        profile_doc = _document(profile_directory / "profile.toml")
+        _unknown("profile.toml", profile_doc, {"profile", "providers"})
+        settings_doc = _document(settings_path)
+        _unknown("settings.toml", settings_doc, set(_SETTINGS_SECTIONS))
+        rules_doc = _document(profile_directory / "rules.toml")
+        _unknown("rules.toml", rules_doc, {"rules"})
+
+        if "providers" in profile_doc:
+            documents["providers"] = _table(profile_doc, "providers")
+        else:
+            prov_doc = _document(profile_directory / "providers.toml")
+            _unknown("providers.toml", prov_doc, {"providers"})
+            documents["providers"] = _table(prov_doc, "providers")
+
+        documents["service"] = _table(settings_doc, "service")
+        documents["pipeline"] = _table(settings_doc, "pipeline") if "pipeline" in settings_doc else {
+            "messages_per_batch": 10,
+            "max_characters": 250000,
+            "emit_batch_report": False,
+        }
+        documents["incidents"] = _table(settings_doc, "incidents") if "incidents" in settings_doc else {
+            "mode": "enforce",
+            "identity_threshold": 0.95,
+            "duplicate_threshold": 0.98,
+            "entity_aliases": {},
+        }
+        documents["resilience"] = _table(settings_doc, "resilience") if "resilience" in settings_doc else {
+            "delivery_max_attempts": 3,
+            "delivery_retry_delay_seconds": 2.0,
+        }
+        documents["retention"] = _table(settings_doc, "retention") if "retention" in settings_doc else {
+            "report_days": 30,
+        }
+        documents["runtime"] = (
+            _table(settings_doc, "runtime")
+            if "runtime" in settings_doc
+            else default_profile_runtime(metadata.id)
+        )
+        documents["components"] = (
+            _table(settings_doc, "components")
+            if "components" in settings_doc
+            else default_profile_components()
+        )
+        documents["rules"] = _table(rules_doc, "rules")
+
+        hash_input.extend([
+            ("profile.toml", profile_doc),
+            ("settings.toml", settings_doc),
+            ("rules.toml", rules_doc),
+        ])
+    else:
+        for responsibility in _PROFILE_FILES:
+            filename = f"{responsibility}.toml"
+            document = _document(profile_directory / filename)
+            _unknown(filename, document, {responsibility})
+            documents[responsibility] = _table(document, responsibility)
+            hash_input.append((filename, document))
 
     providers = _resolve_provider_values(documents["providers"], environment, "providers")
     return ProfileConfig(
@@ -293,18 +407,25 @@ def _service(raw: Mapping[str, Any]) -> ServiceConfig:
     except ZoneInfoNotFoundError as error:
         raise ConfigValueError("service.timezone must be a valid IANA timezone") from error
     active_days = raw.get("active_days")
-    if not isinstance(active_days, list) or not active_days:
-        raise ConfigValueError("service.active_days must be a non-empty array")
-    days = tuple(
-        _DAYS[_string({"day": day}, "day", f"service.active_days[{i}]")]
-        for i, day in enumerate(active_days)
-        if isinstance(day, str) and day in _DAYS
+    if active_days is None:
+        days = tuple(range(7))
+    else:
+        if not isinstance(active_days, list) or not active_days:
+            raise ConfigValueError("service.active_days must be a non-empty array")
+        days = tuple(
+            _DAYS[_string({"day": day}, "day", f"service.active_days[{i}]")]
+            for i, day in enumerate(active_days)
+            if isinstance(day, str) and day in _DAYS
+        )
+        if len(days) != len(active_days):
+            raise ConfigValueError("service.active_days contains an invalid day")
+        if len(set(days)) != len(days):
+            raise ConfigValueError("service.active_days must not contain duplicates")
+    trigger = (
+        _trigger(_table(raw, "trigger"))
+        if "trigger" in raw
+        else TriggerSchedule("structured", 60, time(7, 0), time(18, 0), None)
     )
-    if len(days) != len(active_days):
-        raise ConfigValueError("service.active_days contains an invalid day")
-    if len(set(days)) != len(days):
-        raise ConfigValueError("service.active_days must not contain duplicates")
-    trigger = _trigger(_table(raw, "trigger"))
     realtime = _realtime(_table(raw, "realtime"))
     _validate_schedule(trigger, realtime)
     return ServiceConfig(cast(RuntimeMode, mode), timezone, days, trigger, realtime)
@@ -342,6 +463,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
             "continuous",
             "overnight_report_at",
             "morning_report_at",
+            "evening_report_at",
             "dispatch_policy",
             "micro_batch_interval_minutes",
             "micro_batch_max_messages",
@@ -352,16 +474,46 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
     policy = _string(raw, "dispatch_policy", "service.realtime.dispatch_policy")
     if policy not in {"immediate", "micro_batch", "adaptive_debounce"}:
         raise ConfigValueError("service.realtime.dispatch_policy must be immediate, micro_batch, or adaptive_debounce")
+    continuous = _bool(raw, "continuous", "service.realtime.continuous") if "continuous" in raw else False
+    active_start = (
+        _time(raw, "active_start", "service.realtime.active_start")
+        if "active_start" in raw
+        else time(8, 0)
+    )
+    active_end = (
+        _time(raw, "active_end", "service.realtime.active_end")
+        if "active_end" in raw
+        else time(19, 0)
+    )
+    overnight_at = (
+        _time(raw, "overnight_report_at", "service.realtime.overnight_report_at")
+        if "overnight_report_at" in raw
+        else time(7, 0)
+    )
+    morning_at = (
+        _time(raw, "morning_report_at", "service.realtime.morning_report_at")
+        if "morning_report_at" in raw
+        else time(8, 0)
+    )
+    evening_at = (
+        _time(raw, "evening_report_at", "service.realtime.evening_report_at")
+        if "evening_report_at" in raw
+        else time(18, 0)
+    )
     return RealtimeSchedule(
-        _time(raw, "active_start", "service.realtime.active_start"),
-        _time(raw, "active_end", "service.realtime.active_end"),
-        _time(raw, "overnight_report_at", "service.realtime.overnight_report_at"),
-        _time(raw, "morning_report_at", "service.realtime.morning_report_at"),
+        active_start,
+        active_end,
+        overnight_at,
+        morning_at,
         cast(DispatchPolicy, policy),
-        _positive_int(
-            raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
+        (
+            _positive_int(
+                raw, "micro_batch_interval_minutes", "service.realtime.micro_batch_interval_minutes"
+            )
+            if "micro_batch_interval_minutes" in raw
+            else 15
         ),
-        _bool(raw, "continuous", "service.realtime.continuous") if "continuous" in raw else False,
+        continuous,
         (
             _positive_int(
                 raw, "micro_batch_max_messages", "service.realtime.micro_batch_max_messages"
@@ -371,6 +523,7 @@ def _realtime(raw: Mapping[str, Any]) -> RealtimeSchedule:
         ),
         float(raw.get("debounce_seconds", 20.0)),
         float(raw.get("max_debounce_seconds", 60.0)),
+        evening_at,
     )
 
 
@@ -622,17 +775,27 @@ def _resilience(raw: Mapping[str, Any]) -> ResilienceConfig:
         },
     )
     return ResilienceConfig(
-        codex_timeout_seconds=_positive_int(
-            raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds"
+        codex_timeout_seconds=(
+            _positive_int(raw, "codex_timeout_seconds", "resilience.codex_timeout_seconds")
+            if "codex_timeout_seconds" in raw
+            else 1200
         ),
-        codex_max_attempts=_positive_int(
-            raw, "codex_max_attempts", "resilience.codex_max_attempts"
+        codex_max_attempts=(
+            _positive_int(raw, "codex_max_attempts", "resilience.codex_max_attempts")
+            if "codex_max_attempts" in raw
+            else 3
         ),
-        delivery_max_attempts=_positive_int(
-            raw, "delivery_max_attempts", "resilience.delivery_max_attempts"
+        delivery_max_attempts=(
+            _positive_int(raw, "delivery_max_attempts", "resilience.delivery_max_attempts")
+            if "delivery_max_attempts" in raw
+            else 3
         ),
-        delivery_retry_delay_seconds=_positive_float(
-            raw, "delivery_retry_delay_seconds", "resilience.delivery_retry_delay_seconds"
+        delivery_retry_delay_seconds=(
+            _positive_float(
+                raw, "delivery_retry_delay_seconds", "resilience.delivery_retry_delay_seconds"
+            )
+            if "delivery_retry_delay_seconds" in raw
+            else 2.0
         ),
         catch_up_page_messages=(
             _positive_int(
@@ -678,7 +841,7 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
     mode = _string(raw, "mode", "incidents.mode")
     if mode not in {"shadow", "enforce"}:
         raise ConfigValueError("incidents.mode must be shadow or enforce")
-    aliases = _table(raw, "entity_aliases", "incidents.entity_aliases")
+    aliases = _table(raw, "entity_aliases", "incidents.entity_aliases") if "entity_aliases" in raw else {}
     entity_aliases: dict[str, str] = {}
     for alias, target in aliases.items():
         if not isinstance(alias, str) or not isinstance(target, str):

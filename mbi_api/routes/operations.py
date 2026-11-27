@@ -12,11 +12,23 @@ from mbi_api.job_store import get_job_runner, get_job_store as get_job_store
 from ui._lib.operations import OperationArea, OperationSpec, operation_keys, operation_spec
 
 
+_LEGACY_HIDDEN_OPERATIONS = frozenset(
+    {
+        "quality",
+        "readiness-full",
+        "job-progress",
+        "analyze-recent",
+        "export-unread",
+    }
+)
+
+
 def _visible_operations() -> list[OperationSpec]:
     return [
         operation_spec(key)
         for area in OperationArea
         for key in operation_keys(area)
+        if key not in _LEGACY_HIDDEN_OPERATIONS
     ]
 
 

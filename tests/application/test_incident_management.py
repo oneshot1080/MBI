@@ -308,3 +308,94 @@ def test_prune_non_security_uncertain_noise(tmp_path: Path) -> None:
         assert row_sec[0] == "uncertain"
         assert row_noise[0] == "excluded"
 
+
+def test_get_incident_detail_builds_chronological_history_entries(tmp_path: Path) -> None:
+    from mbi.adapters.state.alert_tracker import ensure_sent_messages_table
+
+    db_path = tmp_path / "test-history.sqlite"
+    store = SQLiteOperationalStore(db_path)
+    store.initialize()
+
+    with sqlite3.connect(db_path) as conn:
+        ensure_sent_messages_table(conn)
+        conn.execute(
+            "INSERT INTO incidents(incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json) VALUES (?, ?, ?, ?, ?)",
+            (
+                "inc-1",
+                "2026-11-25T10:00:00Z",
+                "2026-11-25T12:00:00Z",
+                json.dumps(["CVE-2026-1111"]),
+                json.dumps([
+                    {"type": "vulnerability", "value": "Initial RCE flaw"},
+                    {"type": "remediation", "value": "Vendor released patch 1.2.3"},
+                ]),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO raw_messages(message_id, canonical_url, raw_text, published_at, ingested_at) VALUES (?, ?, ?, ?, ?)",
+            (101, "https://t.me/c/1/101", "Initial telegram post", "2026-11-25T10:00:00Z", "2026-11-25T10:00:05Z"),
+        )
+        conn.execute(
+            "INSERT INTO raw_messages(message_id, canonical_url, raw_text, published_at, ingested_at) VALUES (?, ?, ?, ?, ?)",
+            (102, "https://t.me/c/1/102", "Patch released in 1.2.3", "2026-11-25T12:00:00Z", "2026-11-25T12:00:05Z"),
+        )
+        conn.execute(
+            "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) VALUES (?, ?, ?, ?, ?)",
+            (
+                101,
+                "inc-1",
+                json.dumps({"matched_rule_ids": ["rce-lpe-vulnerability"], "facts": [{"type": "vulnerability", "value": "Initial RCE flaw"}]}),
+                "new_incident",
+                json.dumps({"canonical_url": "https://t.me/c/1/101", "canonical_summary": "Initial advisory", "published_at": "2026-11-25T10:00:00Z"}),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) VALUES (?, ?, ?, ?, ?)",
+            (
+                102,
+                "inc-1",
+                json.dumps({"matched_rule_ids": ["rce-lpe-vulnerability"]}),
+                "material_update",
+                json.dumps({"canonical_url": "https://t.me/c/1/102", "canonical_summary": "Patch advisory", "published_at": "2026-11-25T12:00:00Z"}),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO incident_revisions(revision_id, incident_id, observed_at, material_facts_json, source_message_id) VALUES (?, ?, ?, ?, ?)",
+            ("inc-1-r102", "inc-1", "2026-11-25T12:00:00Z", json.dumps([{"type": "remediation", "value": "Vendor released patch 1.2.3"}]), 102),
+        )
+        conn.execute(
+            "INSERT INTO incident_sources(incident_id, message_id, canonical_url, source_role) VALUES (?, ?, ?, ?)",
+            ("inc-1", 101, "https://t.me/c/1/101", "initial"),
+        )
+        conn.execute(
+            "INSERT INTO incident_sources(incident_id, message_id, canonical_url, source_role) VALUES (?, ?, ?, ?)",
+            ("inc-1", 102, "https://t.me/c/1/102", "update"),
+        )
+        conn.execute(
+            "INSERT INTO telegram_sent_messages(chat_id, telegram_message_id, reply_to_message_id, message_kind, incident_id, title, content_html, status, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("-1001", 900, None, "realtime_new", "inc-1", "Initial alert", "<b>Ghi nhận sự kiện mới</b><br/>RCE flaw", "sent", "2026-11-25T10:01:00Z"),
+        )
+        # Ensure exact incident_id matching (inc-10 operation must NOT appear on inc-1)
+        conn.execute(
+            "INSERT INTO incident_operations(operation_id, kind, args_json, reason, actor, created_at, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("op-1", "merge", json.dumps({"canonical_id": "inc-1", "merge_ids": ["inc-2"]}), "Gộp tin trùng", "admin", "2026-11-25T13:00:00Z", "{}", "{}"),
+        )
+        conn.execute(
+            "INSERT INTO incident_operations(operation_id, kind, args_json, reason, actor, created_at, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("op-10", "split", json.dumps({"incident_id": "inc-10"}), "Unrelated op", "admin", "2026-11-25T14:00:00Z", "{}", "{}"),
+        )
+        conn.commit()
+
+    detail = get_incident_detail(db_path, "inc-1")
+    assert detail is not None
+    entries = detail["history_entries"]
+    assert [e["event_type"] for e in entries] == ["initial", "alert_sent", "update", "operation"]
+    assert entries[0]["added_facts"] == [{"type": "vulnerability", "value": "Initial RCE flaw"}]
+    assert "Ghi nhận sự kiện mới" in entries[1]["summary"]
+    assert entries[2]["added_facts"] == [{"type": "remediation", "value": "Vendor released patch 1.2.3"}]
+    assert entries[3]["title"] == "Gộp sự cố thủ công"
+    assert entries[3]["actor"] == "admin"
+    assert len(detail["sent_alerts"]) == 1
+    assert len(detail["operations"]) == 1
+    assert detail["operations"][0]["operation_id"] == "op-1"
+

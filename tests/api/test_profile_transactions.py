@@ -22,10 +22,11 @@ def test_new_local_profile_has_local_runtime_paths(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr("mbi_api.profile_transactions.load_profile_config", lambda *a: SimpleNamespace(bundle_hash="hash"))
     monkeypatch.setattr("mbi_api.profile_transactions.append_audit_event", lambda *a: None)
     tx.create_profile("alpha", "Alpha", "Threat", "Test")
-    runtime = tomllib.loads((tmp_path / "config/profiles/alpha/runtime.toml").read_text())["runtime"]
+    settings_data = tomllib.loads((tmp_path / "config/profiles/alpha/settings.toml").read_text())
+    runtime = settings_data["runtime"]
     assert Path(runtime["database"]) == tmp_path / "data/alpha/state.sqlite"
     assert Path(runtime["work_directory"]) == tmp_path / "data/alpha/work"
-    providers = tomllib.loads((tmp_path / "config/profiles/alpha/providers.toml").read_text())["providers"]
+    providers = tomllib.loads((tmp_path / "config/profiles/alpha/profile.toml").read_text())["providers"]
     assert "api" in providers
     assert providers["telegram"]["session"] == "${ALPHA_SOURCE_SESSION}"
 
@@ -85,5 +86,5 @@ def test_profile_transaction_commit_and_create_without_git(tmp_path: Path) -> No
     assert commit_hash == bundle_hash[:12]
     assert (tmp_path / "config/profiles/beta/profile.toml").is_file()
 
-    beta_service = (tmp_path / "config/profiles/beta/service.toml").read_text(encoding="utf-8")
-    assert "[service]" in beta_service
+    beta_settings = (tmp_path / "config/profiles/beta/settings.toml").read_text(encoding="utf-8")
+    assert "[service]" in beta_settings

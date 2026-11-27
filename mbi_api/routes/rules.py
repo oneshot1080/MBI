@@ -39,21 +39,31 @@ def _get_rules_file(profile_id: str) -> Path:
 
 
 _CRITERIA_FIELDS: dict[str, dict[str, str]] = {
-    "cvss_min": {"label": "CVSS tối thiểu", "kind": "number", "help": "Điểm CVSS tối thiểu cần đạt."},
-    "exploitation_signals": {"label": "Tín hiệu khai thác", "kind": "lines", "help": "Mỗi dòng một tín hiệu, ví dụ: zero-day."},
-    "product_catalog": {"label": "Catalog sản phẩm", "kind": "catalog", "help": "Chọn một catalog đã khai báo cho profile."},
-    "product_catalogs": {"label": "Các catalog sản phẩm", "kind": "catalogs", "help": "Chọn một hoặc nhiều catalog."},
-    "technology_product_catalogs": {"label": "Catalog công nghệ/sản phẩm", "kind": "catalogs", "help": "Chọn các catalog công nghệ liên quan."},
-    "vendor_catalog": {"label": "Catalog nhà cung cấp", "kind": "catalog", "help": "Chọn catalog vendor cần theo dõi."},
-    "country_catalog": {"label": "Catalog quốc gia", "kind": "catalog", "help": "Chọn catalog quốc gia cần theo dõi."},
-    "target_catalogs": {"label": "Catalog mục tiêu", "kind": "catalogs", "help": "Chọn các catalog mục tiêu."},
-    "platform_catalogs": {"label": "Catalog nền tảng", "kind": "catalogs", "help": "Chọn các catalog nền tảng."},
-    "impact_terms": {"label": "Từ khóa tác động", "kind": "lines", "help": "Mỗi dòng một từ khóa hoặc cụm từ."},
-    "severity_terms": {"label": "Từ khóa mức độ", "kind": "lines", "help": "Mỗi dòng một từ khóa hoặc cụm từ."},
-    "security_event_terms": {"label": "Từ khóa sự kiện bảo mật", "kind": "lines", "help": "Mỗi dòng một từ khóa hoặc cụm từ."},
-    "banking_relevance_terms": {"label": "Từ khóa liên quan ngân hàng", "kind": "lines", "help": "Mỗi dòng một từ khóa hoặc cụm từ."},
-    "malware_novelty_evidence": {"label": "Bằng chứng mã độc mới", "kind": "text", "help": "Mô tả hoặc từ khóa bằng chứng cần có."},
-    "requires_explicit_source_evidence": {"label": "Bắt buộc có bằng chứng nguồn", "kind": "boolean", "help": "Chỉ khớp khi nguồn thể hiện rõ bằng chứng."},
+    "catalogs": {
+        "label": "Danh mục áp dụng (Catalogs)",
+        "kind": "catalogs",
+        "help": "Chọn một hoặc nhiều danh mục (sản phẩm, hãng, quốc gia, tác động, từ khóa sự kiện...) được quản lý trong tab Catalogs.",
+    },
+    "custom_terms": {
+        "label": "Từ khóa bổ sung riêng cho rule",
+        "kind": "lines",
+        "help": "Mỗi dòng một từ khóa đặc thù chỉ áp dụng riêng cho rule này (nếu không cần tạo catalog dùng chung).",
+    },
+    "vendor": {
+        "label": "Nhà cung cấp cụ thể",
+        "kind": "text",
+        "help": "Tên một nhà cung cấp cụ thể (vd: Microsoft).",
+    },
+    "cvss_min": {
+        "label": "Điểm CVSS tối thiểu",
+        "kind": "number",
+        "help": "Điểm CVSS tối thiểu cần đạt (0.0 – 10.0).",
+    },
+    "requires_explicit_source_evidence": {
+        "label": "Bắt buộc có bằng chứng nguồn",
+        "kind": "boolean",
+        "help": "Chỉ khớp khi nguồn tin nêu rõ bằng chứng trực tiếp.",
+    },
 }
 
 
@@ -81,8 +91,19 @@ def _rule_schema(data: dict[str, Any]) -> dict[str, Any]:
         definition = _CRITERIA_FIELDS.get(key)
         if definition is None:
             value = next((item.get(key) for item in criteria if isinstance(item, dict) and key in item), "")
-            kind = "lines" if isinstance(value, list) else "boolean" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "text"
-            definition = {"label": key.replace("_", " ").title(), "kind": kind, "help": "Trường điều kiện hiện có của profile."}
+            if key.endswith("_catalogs"):
+                kind = "catalogs"
+            elif key.endswith("_catalog"):
+                kind = "catalog"
+            elif isinstance(value, list):
+                kind = "lines"
+            elif isinstance(value, bool):
+                kind = "boolean"
+            elif isinstance(value, (int, float)):
+                kind = "number"
+            else:
+                kind = "text"
+            definition = {"label": key.replace("_", " ").title(), "kind": kind, "help": "Trường điều kiện mở rộng của profile."}
         fields.append({"key": key, "required": False, **definition})
     return {"required": ["id", "priority", "description"], "optional": ["enabled", "criteria", "dedup", "admission"], "fields": fields}
 

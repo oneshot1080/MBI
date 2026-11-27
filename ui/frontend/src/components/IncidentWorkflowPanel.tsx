@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronUp,
   Zap,
-  Archive,
   RefreshCw,
   AlertTriangle,
   CheckCircle2,
@@ -82,14 +81,13 @@ export function IncidentWorkflowPanel({
   const [isExpanded, setIsExpanded] = useState(embeddedAsTab);
   const [queue, setQueue] = useState<Queue>({ items: [], total: 0, high_tier_total: 0, next_cursor: null });
   const [operations, setOperations] = useState<Operation[]>([]);
-  const [hoursFilter, setHoursFilter] = useState<'72' | 'all'>('72');
   const [reasonFilter, setReasonFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<Operation | null>(null);
-  const [confirmKind, setConfirmKind] = useState<'auto_promote' | 'dismiss_legacy' | null>(null);
+  const [confirmKind, setConfirmKind] = useState<'auto_promote' | null>(null);
   const [linkTarget, setLinkTarget] = useState<{ item: IncidentReviewItem; incidentId: string } | null>(null);
   const [linkDetail, setLinkDetail] = useState<IncidentDetail | null>(null);
   const [linkDetailLoading, setLinkDetailLoading] = useState(false);
@@ -171,7 +169,7 @@ export function IncidentWorkflowPanel({
       const params = new URLSearchParams();
       if (cursor > 0) params.set('cursor', String(cursor));
       if (reasonFilter) params.set('reason', reasonFilter);
-      if (hoursFilter === '72') params.set('hours', '72');
+      params.set('hours', '72');
       params.set('order', 'desc');
 
       const data = await api.incidentWorkflow<Queue>(profile, `review?${params.toString()}`);
@@ -188,10 +186,10 @@ export function IncidentWorkflowPanel({
 
   useEffect(() => {
     void load();
-  }, [profile, hoursFilter, reasonFilter]);
+  }, [profile, reasonFilter]);
 
   const executeAutoPromote = async () => {
-    const hoursNum = hoursFilter === '72' ? 72 : 168;
+    const hoursNum = 72;
     setBusy(true);
     setMessage('');
     setError('');
@@ -212,27 +210,6 @@ export function IncidentWorkflowPanel({
       } else {
         setMessage(`Không có tin quan trọng nào mới cần duyệt trong ${hoursNum} giờ qua.`);
       }
-      await load();
-      onChanged();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setBusy(false);
-      setConfirmKind(null);
-    }
-  };
-
-  const executeDismissLegacy = async () => {
-    setBusy(true);
-    setMessage('');
-    setError('');
-    try {
-      const res = await api.dismissLegacyReviews(profile, 72, 'Operator archived legacy backlog');
-      const msg = `Đã lưu trữ ${res.dismissed_count} tin tồn đọng cũ (> 72 giờ).`;
-      setMessage(msg);
-      toast.success(msg);
       await load();
       onChanged();
     } catch (e) {
@@ -381,26 +358,12 @@ export function IncidentWorkflowPanel({
       {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 p-3.5 rounded-xl">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5">
-            <button
-              type="button"
-              className={`px-2.5 py-1.5 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                hoursFilter === '72' ? 'bg-slate-800 text-white font-medium' : 'text-slate-400 hover:text-slate-200'
-              }`}
-              onClick={() => setHoursFilter('72')}
-            >
-              72 giờ gần đây
-            </button>
-            <button
-              type="button"
-              className={`px-2.5 py-1.5 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                hoursFilter === 'all' ? 'bg-slate-800 text-white font-medium' : 'text-slate-400 hover:text-slate-200'
-              }`}
-              onClick={() => setHoursFilter('all')}
-            >
-              Tất cả thời gian
-            </button>
-          </div>
+          <span
+            className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-medium"
+            title="Tin quá 72 giờ không được duyệt sẽ tự động bỏ qua"
+          >
+            72 giờ gần đây
+          </span>
 
           <select
             value={reasonFilter}
@@ -438,16 +401,6 @@ export function IncidentWorkflowPanel({
           >
             <Zap size={14} />
             <span>Tự động duyệt tin HIGH</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setConfirmKind('dismiss_legacy')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition disabled:opacity-50"
-          >
-            <Archive size={14} />
-            <span>Lưu trữ tồn đọng (&gt;72h)</span>
           </button>
 
           <button
@@ -495,8 +448,8 @@ export function IncidentWorkflowPanel({
         {queue.items.length === 0 ? (
           <div className="text-center py-10 text-slate-400 bg-slate-900/50 border border-dashed border-slate-800 rounded-xl">
             <CheckCircle2 className="w-8 h-8 text-emerald-400/70 mx-auto mb-2" />
-            <p className="font-medium text-slate-200">Không có bản tin nào cần rà soát trong bộ lọc hiện tại</p>
-            <p className="text-xs text-slate-400 mt-1">Hàng đợi đã sạch hoặc bạn có thể chuyển sang bộ lọc Toàn bộ để kiểm tra thêm.</p>
+            <p className="font-medium text-slate-200">Không có bản tin nào cần rà soát trong 72 giờ gần đây</p>
+            <p className="text-xs text-slate-400 mt-1">Các bản tin quá 72 giờ không được duyệt sẽ tự động được bỏ qua.</p>
           </div>
         ) : (
           queue.items.map((item) => {
@@ -998,22 +951,13 @@ export function IncidentWorkflowPanel({
         onClose={() => setConfirmKind(null)}
         onConfirm={() => {
           if (confirmKind === 'auto_promote') void executeAutoPromote();
-          if (confirmKind === 'dismiss_legacy') void executeDismissLegacy();
         }}
-        title={
-          confirmKind === 'auto_promote'
-            ? 'Tự động duyệt bản tin mức cao'
-            : 'Lưu trữ bản tin tồn đọng cũ (> 72 giờ)'
-        }
-        message={
-          confirmKind === 'auto_promote'
-            ? `Hệ thống sẽ tự động duyệt toàn bộ bản tin có định danh CVE/Malware mức HIGH trong ${hoursFilter === '72' ? 72 : 168} giờ qua thành sự cố chính thức.`
-            : 'Các bản tin tồn đọng cũ hơn 72 giờ chưa xử lý sẽ được đánh dấu lưu trữ để làm sạch hàng đợi rà soát.'
-        }
+        title="Tự động duyệt bản tin mức cao"
+        message="Hệ thống sẽ tự động duyệt toàn bộ bản tin có định danh CVE/Malware mức HIGH trong 72 giờ qua thành sự cố chính thức."
         profileId={profile}
         targetUnit="observation_reviews / incidents"
-        confirmText={confirmKind === 'auto_promote' ? 'Chạy tự động duyệt' : 'Lưu trữ tồn đọng'}
-        confirmVariant={confirmKind === 'auto_promote' ? 'primary' : 'warning'}
+        confirmText="Chạy tự động duyệt"
+        confirmVariant="primary"
         isLoading={busy}
       />
     </div>

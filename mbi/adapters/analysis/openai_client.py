@@ -383,6 +383,36 @@ def load_openai_config(
 
 
 
+def _as_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
+
+def _extract_cached_tokens(usage: Any) -> int:
+    """Extract cached prompt tokens across OpenAI, DeepSeek, Mistral, OpenRouter, and Anthropic schemas."""
+    if usage is None:
+        return 0
+    details = (
+        usage.get("prompt_tokens_details")
+        if isinstance(usage, Mapping)
+        else getattr(usage, "prompt_tokens_details", None)
+    )
+    if details is not None:
+        cached = (
+            details.get("cached_tokens")
+            if isinstance(details, Mapping)
+            else getattr(details, "cached_tokens", None)
+        )
+        if _as_int(cached) > 0:
+            return _as_int(cached)
+    for field in ("prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_tokens"):
+        val = usage.get(field) if isinstance(usage, Mapping) else getattr(usage, field, None)
+        if _as_int(val) > 0:
+            return _as_int(val)
+    return 0
+
+
 class OpenAIClientWrapper:
     """Abstraction layer wrapping an AsyncOpenAI instance adhering to the OpenAI API convention."""
 
@@ -508,8 +538,9 @@ class OpenAIClientWrapper:
             content = str(getattr(message, "reasoning"))
         usage_dict: dict[str, int] = {}
         if getattr(resp, "usage", None):
-            usage_dict["prompt_tokens"] = getattr(resp.usage, "prompt_tokens", 0) or 0
-            usage_dict["completion_tokens"] = getattr(resp.usage, "completion_tokens", 0) or 0
-            usage_dict["total_tokens"] = getattr(resp.usage, "total_tokens", 0) or 0
+            usage_dict["prompt_tokens"] = _as_int(getattr(resp.usage, "prompt_tokens", 0))
+            usage_dict["completion_tokens"] = _as_int(getattr(resp.usage, "completion_tokens", 0))
+            usage_dict["total_tokens"] = _as_int(getattr(resp.usage, "total_tokens", 0))
+            usage_dict["cached_tokens"] = _extract_cached_tokens(resp.usage)
 
         return content, usage_dict

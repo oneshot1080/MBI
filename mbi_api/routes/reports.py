@@ -673,20 +673,18 @@ async def render_report(request: Request) -> Any:
 
 async def list_profile_reports(request: Request) -> JSONResponse:
     """List generated reports for a specific profile."""
+    from mbi.configuration.loader import read_profile_section
+
     profile_id = request.path_params["profile_id"]
     profile_dir = _PROJECT_ROOT / "config" / "profiles" / profile_id
-    reports_dir = None
-    if (profile_dir / "runtime.toml").is_file():
-        try:
-            import tomllib
-            parsed = tomllib.loads((profile_dir / "runtime.toml").read_text(encoding="utf-8"))
-            r_val = parsed.get("runtime", {}).get("report_directory")
-            if r_val:
-                reports_dir = Path(r_val)
-        except Exception:
-            pass
+    runtime = read_profile_section(profile_dir, "runtime")
+    r_val = runtime.get("report_directory")
+    reports_dir = Path(r_val) if isinstance(r_val, str) and r_val else None
+    if reports_dir and not reports_dir.is_absolute():
+        reports_dir = _PROJECT_ROOT / reports_dir
     if not reports_dir or not reports_dir.is_dir():
-        reports_dir = _PROJECT_ROOT / "reports" / profile_id
+        data_reports = _PROJECT_ROOT / "data" / profile_id / "reports"
+        reports_dir = data_reports if data_reports.is_dir() else (_PROJECT_ROOT / "reports" / profile_id)
 
     reports = []
     if reports_dir.is_dir():

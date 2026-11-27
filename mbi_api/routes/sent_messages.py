@@ -22,12 +22,12 @@ _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"
 
 def _destination_chat(profile_id: str) -> str | None:
     """Resolve configured Telegram destination chat ID/handle without exposing bot token."""
+    from mbi.configuration.loader import read_profile_section
+
     try:
-        providers = tomllib.loads(
-            (_PROFILES_DIR / profile_id / "providers.toml").read_text(encoding="utf-8")
-        )
-        raw = str(providers["providers"]["telegram"]["destination_chat"]).strip()
-    except (KeyError, OSError, tomllib.TOMLDecodeError, AttributeError):
+        providers = read_profile_section(_PROFILES_DIR / profile_id, "providers")
+        raw = str(providers["telegram"]["destination_chat"]).strip()
+    except (KeyError, AttributeError):
         return None
     if raw.startswith("${") and raw.endswith("}"):
         return os.environ.get(raw[2:-1]) or None

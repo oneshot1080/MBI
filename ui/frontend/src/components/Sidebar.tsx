@@ -11,6 +11,7 @@ import {
   Layers,
   Users,
   Send,
+  Plug,
   X,
   CheckCircle2,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ export type ActiveTab =
   | 'reports'
   | 'config'
   | 'profiles'
+  | 'plugins'
   | 'docs'
   | 'users';
 
@@ -131,6 +133,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Kênh & Profiles',
           icon: Layers,
         },
+        ...(user?.role === 'admin' || user?.role === 'operator'
+          ? [
+              {
+                id: 'plugins' as ActiveTab,
+                label: 'Plugins & Tích hợp',
+                icon: Plug,
+              },
+            ]
+          : []),
         ...(user?.role === 'admin'
           ? [
               {

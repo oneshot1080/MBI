@@ -5,3 +5,14 @@ domain = "Example Intelligence"
 description = "Replace this manifest when creating a profile."
 enabled = false
 config_version = 1
+
+[providers.telegram]
+api_id = "${MBI_TELEGRAM_API_ID}"
+api_hash = "${MBI_TELEGRAM_API_HASH}"
+session = "${EXAMPLE_SOURCE_SESSION}"
+source_channel = "${EXAMPLE_SOURCE_CHANNEL}"
+bot_token = "${MBI_TELEGRAM_BOT_TOKEN}"
+destination_chat = "${EXAMPLE_DESTINATION_CHAT}"
+
+[providers.api]
+models_file = "config/models.toml"

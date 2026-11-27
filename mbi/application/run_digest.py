@@ -395,7 +395,16 @@ class RunDigest:
                 result = await dependencies.analyzer.extract(chunk, policy, batch_dir)
             return result, policy
 
-        extracted.extend(await asyncio.gather(*(extract_chunk(index, chunk) for index, chunk in enumerate(chunks))))
+        if len(chunks) > 1:
+            # Prime provider KV cache with chunk 0 before fanning out remaining chunks.
+            extracted.append(await extract_chunk(0, chunks[0]))
+            extracted.extend(
+                await asyncio.gather(
+                    *(extract_chunk(index, chunk) for index, chunk in enumerate(chunks[1:], start=1))
+                )
+            )
+        elif chunks:
+            extracted.append(await extract_chunk(0, chunks[0]))
         for result, policy in extracted:
             observations.extend(getattr(result, "observations", ()))
             if request.policy_loader is not None:
@@ -937,6 +946,20 @@ class RunDigest:
                             fallback_new_alert=fallback_new,
                             incident_age_hours=age_hours,
                         )
+                        complete_json = getattr(dependencies.analyzer, "complete_json", None)
+                        if alert is not None and pub_texts and callable(complete_json):
+                            raw_llm_summary = (
+                                str(features_list[0].get("summary", "")).strip()
+                                if features_list
+                                else ""
+                            ) or title
+                            alert = await realtime_uc.refine_update_with_llm(
+                                alert,
+                                published_texts=pub_texts,
+                                new_facts=new_facts_dict,
+                                raw_new_summary=raw_llm_summary,
+                                complete_json=complete_json,
+                            )
                         if alert is not None:
                             await realtime_uc.execute(alert, publisher, tracker=tracker)
                             logger.info(

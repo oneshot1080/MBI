@@ -186,45 +186,43 @@ async def get_profile_config(request: Request) -> JSONResponse:
     env_vars = _read_env_files()
     files = []
     referenced_secrets: set[str] = set()
+    _PRIORITY_ORDER = {"settings.toml": 0, "models.toml": 1, "profile.toml": 2}
 
-    for file_path in sorted(profile_dir.rglob("*")):
-        if file_path.is_file() and not file_path.name.startswith("."):
-            rel_name = str(file_path.relative_to(profile_dir)).replace("\\", "/")
-            try:
-                content = file_path.read_text(encoding="utf-8")
-                # Scan placeholders
-                for var in _SECRET_PLACEHOLDER_REGEX.findall(content):
-                    referenced_secrets.add(var)
-                if file_path.suffix == ".toml":
-                    metadata = _toml_metadata(content)
-                elif file_path.suffix == ".md":
-                    doc_meta = BUNDLE_DOCS.get(rel_name) or BUNDLE_DOCS.get(file_path.name) or {}
-                    metadata = {
-                        "title": doc_meta.get("title", file_path.name),
-                        "description": doc_meta.get("summary", ""),
-                        "docs": {},
-                    }
-                else:
-                    metadata = {}
-                item = {
-                    "name": rel_name,
-                    "path": str(file_path.relative_to(_PROJECT_ROOT)).replace("\\", "/"),
-                    "size": file_path.stat().st_size,
-                    "content": content,
-                    "metadata": metadata,
-                }
-                if file_path.suffix == ".toml":
-                    item["form_schema"] = _form_schema(rel_name, content)
-                if rel_name == "components.toml":
-                    try:
-                        item["component_values"] = tomllib.loads(content).get("components", {})
-                        item["component_options"] = _component_options()
-                    except tomllib.TOMLDecodeError:
-                        item["component_values"] = {}
-                        item["component_options"] = _component_options()
-                files.append(item)
-            except Exception:
-                pass
+    # Scan all TOML files for secret placeholders, while exposing only core editable
+    # bundle TOML files on the Config UI tab (excluding duplicated prompts/*.md, rules.toml, schemas/*.json).
+    all_tomls = [
+        p for p in sorted(profile_dir.glob("*.toml")) if p.is_file() and not p.name.startswith(".")
+    ]
+    all_tomls.sort(key=lambda p: (_PRIORITY_ORDER.get(p.name, 99), p.name))
+
+    for file_path in all_tomls:
+        rel_name = file_path.name
+        try:
+            content = file_path.read_text(encoding="utf-8")
+            for var in _SECRET_PLACEHOLDER_REGEX.findall(content):
+                referenced_secrets.add(var)
+            if rel_name == "rules.toml":
+                continue
+            metadata = _toml_metadata(content)
+            item: dict[str, Any] = {
+                "name": rel_name,
+                "path": str(file_path.relative_to(_PROJECT_ROOT)).replace("\\", "/"),
+                "size": file_path.stat().st_size,
+                "content": content,
+                "metadata": metadata,
+            }
+            if rel_name != "models.toml":
+                item["form_schema"] = _form_schema(rel_name, content)
+            if rel_name == "components.toml":
+                try:
+                    item["component_values"] = tomllib.loads(content).get("components", {})
+                    item["component_options"] = _component_options()
+                except tomllib.TOMLDecodeError:
+                    item["component_values"] = {}
+                    item["component_options"] = _component_options()
+            files.append(item)
+        except Exception:
+            pass
 
     # Status of secrets: strictly 'configured' or 'missing' - NEVER value!
     secrets_status = {}

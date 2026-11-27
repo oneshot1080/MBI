@@ -426,12 +426,34 @@ class SessionRealtimeManager:
             report = await use_case.execute(notifier, start_time=start_time, end_time=end_time)
             return report
 
+    def _resolve_digest_schedule_hm(
+        self, field: str, default_hour: int, default_minute: int
+    ) -> tuple[int, int]:
+        """Read morning_report_at / evening_report_at from the active profile's settings.toml/service.toml."""
+        from mbi.configuration.loader import read_profile_section
+
+        profiles_root = self._config_root or Path("config/profiles")
+        for pid in self._profile_ids:
+            service = read_profile_section(profiles_root / pid, "service")
+            realtime = service.get("realtime") if isinstance(service, dict) else None
+            raw_val = realtime.get(field) if isinstance(realtime, dict) else None
+            if isinstance(raw_val, str) and ":" in raw_val:
+                try:
+                    parts = raw_val.strip().split(":", 1)
+                    hour, minute = int(parts[0]), int(parts[1])
+                    if 0 <= hour <= 23 and 0 <= minute <= 59:
+                        return hour, minute
+                except ValueError:
+                    pass
+        return default_hour, default_minute
+
     async def _run_morning_digest_loop(self) -> None:
-        """Periodically triggers daily morning digest at 08:00 AM local time."""
+        """Periodically triggers daily morning digest at configured morning_report_at (default 08:00)."""
         logger.info("[SessionRealtime] Morning digest scheduler started.")
         while self._running:
+            hour, minute = self._resolve_digest_schedule_hm("morning_report_at", 8, 0)
             now = datetime.now(LOCAL_TZ)
-            target = now.replace(hour=8, minute=0, second=0, microsecond=0)
+            target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if target <= now:
                 target += timedelta(days=1)
             sleep_seconds = (target - now).total_seconds()
@@ -484,11 +506,12 @@ class SessionRealtimeManager:
             return report
 
     async def _run_evening_digest_loop(self) -> None:
-        """Periodically triggers daily evening digest at 18:00 PM local time."""
+        """Periodically triggers daily evening digest at configured evening_report_at (default 18:00)."""
         logger.info("[SessionRealtime] Evening digest scheduler started.")
         while self._running:
+            hour, minute = self._resolve_digest_schedule_hm("evening_report_at", 18, 0)
             now = datetime.now(LOCAL_TZ)
-            target = now.replace(hour=18, minute=0, second=0, microsecond=0)
+            target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if target <= now:
                 target += timedelta(days=1)
             sleep_seconds = (target - now).total_seconds()

@@ -185,7 +185,7 @@ def authenticate_user(username: str, password: str, db_path: Path | None = None)
 
 def create_user(username: str, password: str, role: str = "viewer", db_path: Path | None = None) -> dict[str, Any]:
     """Create a new user."""
-    valid_roles = {"admin", "operator", "viewer"}
+    valid_roles = {"admin", "operator", "viewer", "plugin"}
     if role not in valid_roles:
         raise ValueError(f"Invalid role '{role}'. Must be one of {valid_roles}")
     clean_username = username.strip()
@@ -355,6 +355,11 @@ def update_user_role(user_id: int, role: str, db_path: Path | None = None) -> bo
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
         with conn:
+            row = conn.execute("SELECT role FROM users WHERE id = ?;", (user_id,)).fetchone()
+            if row is None:
+                return False
+            if str(row["role"]).lower() == "plugin":
+                raise ValueError("Không thể thay đổi vai trò của tài khoản dịch vụ plugin")
             cursor = conn.execute(
                 "UPDATE users SET role = ?, updated_at = ? WHERE id = ?;",
                 (role, now_iso, user_id),
@@ -430,6 +435,39 @@ def revoke_api_key(key: str, db_path: Path | None = None) -> bool:
                 (key, _hash_api_key(key)),
             )
             return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def ensure_plugin_service_user(plugin_id: str, db_path: Path | None = None) -> dict[str, Any]:
+    """Idempotently create or reactivate the dedicated 'plugin:<plugin_id>' service account."""
+    username = f"plugin:{plugin_id}"
+    existing = get_user_by_username(username, db_path=db_path)
+    if existing is not None:
+        if not existing["is_active"]:
+            update_user_status(int(existing["id"]), True, db_path=db_path)
+        return {
+            "id": int(existing["id"]),
+            "username": existing["username"],
+            "role": existing["role"],
+            "is_active": 1,
+        }
+    return create_user(
+        username=username,
+        password=secrets.token_urlsafe(32),
+        role="plugin",
+        db_path=db_path,
+    )
+
+
+def list_operator_users(db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Return active operator users eligible for plugin assignment by an admin."""
+    conn = _get_connection(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT id, username, role, is_active FROM users WHERE role = 'operator' AND is_active = 1 ORDER BY username ASC;"
+        ).fetchall()
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 

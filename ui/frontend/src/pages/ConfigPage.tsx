@@ -272,7 +272,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({ activeProfile, onDirtyCh
             )}
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Chỉnh sửa tham số TOML, System Prompts (hỗ trợ Ctrl/Cmd+S) và theo dõi trạng thái biến môi trường bảo mật.
+            Chỉnh sửa nhanh cấu hình vận hành (settings.toml, models.toml, profile.toml), System Prompts và trạng thái biến bảo mật. Quy tắc phát hiện được quản lý ở tab Quy tắc cảnh báo.
           </p>
         </div>
 

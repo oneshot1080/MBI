@@ -55,12 +55,12 @@ def _decode_cursor(value: str) -> tuple[object, ...]:
 
 def _source_channel(profile_id: str) -> str | None:
     """Return the configured Telegram source channel without exposing secrets."""
+    from mbi.configuration.loader import read_profile_section
+
     try:
-        providers = tomllib.loads(
-            (_PROFILES_DIR / profile_id / "providers.toml").read_text(encoding="utf-8")
-        )
-        raw = providers["providers"]["telegram"]["source_channel"].strip()
-    except (KeyError, OSError, tomllib.TOMLDecodeError, AttributeError):
+        providers = read_profile_section(_PROFILES_DIR / profile_id, "providers")
+        raw = str(providers["telegram"]["source_channel"]).strip()
+    except (KeyError, AttributeError):
         return None
     if raw.startswith("${") and raw.endswith("}"):
         return os.environ.get(raw[2:-1])
@@ -68,23 +68,24 @@ def _source_channel(profile_id: str) -> str | None:
 
 
 def _resolve_profile_database(profile_id: str) -> Path | None:
-    """Resolve the database path for a given profile from runtime.toml or state dir."""
+    """Resolve the database path for a given profile from settings.toml/runtime.toml or state dir."""
+    from mbi.configuration.loader import read_profile_section
+
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", profile_id):
         return None
-    if not (_PROFILES_DIR / profile_id).is_dir():
+    profile_dir = _PROFILES_DIR / profile_id
+    if not profile_dir.is_dir():
         return None
-    runtime_toml = _PROFILES_DIR / profile_id / "runtime.toml"
-    if runtime_toml.is_file():
-        try:
-            parsed = tomllib.loads(runtime_toml.read_text(encoding="utf-8"))
-            db_val = parsed.get("runtime", {}).get("database")
-            if db_val:
-                db_path = Path(db_val) if Path(db_val).is_absolute() else (Path.cwd() / db_val).resolve()
-                if db_path.is_file():
-                    return db_path
-                return None
-        except Exception:
-            pass
+    runtime = read_profile_section(profile_dir, "runtime")
+    db_val = runtime.get("database")
+    if isinstance(db_val, str) and db_val:
+        db_path = Path(db_val) if Path(db_val).is_absolute() else (Path.cwd() / db_val).resolve()
+        if db_path.is_file():
+            return db_path
+        proj_path = (_PROJECT_ROOT / db_val).resolve()
+        if proj_path.is_file():
+            return proj_path
+        return None
 
     # Fallback to local and system state directories
     state_dir = resolve_state_dir("", os.environ)
@@ -289,9 +290,12 @@ async def list_incidents(request: Request) -> JSONResponse:
         return JSONResponse({"error": str(error)}, status_code=400)
 
     db_path = _resolve_profile_database(profile_id)
+    unread_only = request.query_params.get("unread") in {"true", "1"}
+    from starlette.concurrency import run_in_threadpool
 
     if db_path:
-        return _sql_incident_page(
+        return await run_in_threadpool(
+            _sql_incident_page,
             db_path,
             profile_id,
             sort,
@@ -299,11 +303,12 @@ async def list_incidents(request: Request) -> JSONResponse:
             severity_filter,
             from_time,
             to_time,
-            request.query_params.get("unread") in {"true", "1"},
+            unread_only,
             search_query=search_query,
         )
 
-    return _legacy_incident_page(
+    return await run_in_threadpool(
+        _legacy_incident_page,
         db_path,
         profile_id,
         search_query,
@@ -312,7 +317,7 @@ async def list_incidents(request: Request) -> JSONResponse:
         after,
         from_time,
         to_time,
-        request.query_params.get("unread") in {"true", "1"},
+        unread_only,
     )
 
 
@@ -327,22 +332,30 @@ async def get_incident(request: Request) -> JSONResponse:
     if not db_path or not db_path.is_file():
         return JSONResponse({"error": "Database not found for profile"}, status_code=404)
 
+    from starlette.concurrency import run_in_threadpool
     from mbi.adapters.state.incident_management import get_incident_detail
     from mbi.adapters.state.incident_workflow import resolve_redirect, unread_state
 
-    try:
-        incident_id = resolve_redirect(db_path, incident_id)
-    except sqlite3.OperationalError:
-        pass  # Legacy schema has no redirects yet.
-    # Capture before rendering: a concurrent update must stay unread until displayed.
-    try:
-        read_state = unread_state(db_path, incident_id)
-    except sqlite3.OperationalError:
-        read_state = {"sequence": 0, "read_sequence": 0, "unread": False}
-    detail = get_incident_detail(db_path, incident_id)
+    def _load_detail() -> dict[str, object] | None:
+        resolved_id = incident_id
+        try:
+            resolved_id = resolve_redirect(db_path, resolved_id)
+        except sqlite3.OperationalError:
+            pass  # Legacy schema has no redirects yet.
+        # Capture before rendering: a concurrent update must stay unread until displayed.
+        try:
+            read_state = unread_state(db_path, resolved_id)
+        except sqlite3.OperationalError:
+            read_state = {"sequence": 0, "read_sequence": 0, "unread": False}
+        detail_obj = get_incident_detail(db_path, resolved_id)
+        if detail_obj is None:
+            return None
+        detail_obj["read_state"] = read_state
+        return detail_obj
+
+    detail = await run_in_threadpool(_load_detail)
     if detail is None:
         return JSONResponse({"error": f"Incident '{incident_id}' not found"}, status_code=404)
-    detail["read_state"] = read_state
     return JSONResponse(detail)
 
 
@@ -468,16 +481,12 @@ def _resolve_telegram_notifier_config(profile_id: str) -> Any:
 
     bot_token = ""
     chat_id = ""
-    providers_toml = _PROFILES_DIR / profile_id / "providers.toml"
-    if providers_toml.is_file():
-        try:
-            parsed = tomllib.loads(providers_toml.read_text(encoding="utf-8"))
-            tg = parsed.get("providers", {}).get("telegram", {})
-            if isinstance(tg, dict):
-                bot_token = _expand(tg.get("bot_token"))
-                chat_id = _expand(tg.get("destination_chat"))
-        except Exception:
-            pass
+    from mbi.configuration.loader import read_profile_section
+
+    tg = read_profile_section(_PROFILES_DIR / profile_id, "providers").get("telegram", {})
+    if isinstance(tg, dict):
+        bot_token = _expand(tg.get("bot_token"))
+        chat_id = _expand(tg.get("destination_chat"))
 
     env_prefix = profile_id.upper().replace("-", "_")
     if not bot_token:
@@ -719,8 +728,18 @@ async def incident_workflow(request: Request) -> JSONResponse:
             raise ValueError("JSON body must be an object")
         path = request.url.path
         if path.endswith("/review"):
+            from mbi.adapters.state.incident_management import dismiss_legacy_observations
+
+            # Auto-dismiss any unapproved review item older than 72 hours
+            await run_in_threadpool(
+                dismiss_legacy_observations,
+                db,
+                older_than_hours=72,
+                reason="Auto-dismissed after 72h without approval",
+            )
             hours_param = request.query_params.get("hours")
-            hours_val = int(hours_param) if hours_param and hours_param.isdigit() else None
+            parsed_hours = int(hours_param) if hours_param and hours_param.isdigit() else 72
+            hours_val = max(1, min(72, parsed_hours))
             result = await run_in_threadpool(
                 workflow.list_review_queue,
                 db,

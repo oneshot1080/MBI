@@ -1,23 +1,43 @@
+import React, { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { AuthProvider, useAuth } from './lib/AuthContext';
 import { ToastProvider, useToast } from './lib/ToastContext';
 import { LoginPage } from './pages/LoginPage';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
-import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { Sidebar, ActiveTab } from './components/Sidebar';
 import { JobModal } from './components/JobModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { OverviewPage } from './pages/OverviewPage';
-import { OperationsPage } from './pages/OperationsPage';
-import { SentMessagesPage } from './pages/SentMessagesPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { ReviewPage } from './pages/ReviewPage';
-import { RulesPage } from './pages/RulesPage';
-import { ReportGeneratorPage } from './pages/ReportGeneratorPage';
-import { ConfigPage } from './pages/ConfigPage';
-import { DocsPage } from './pages/DocsPage';
-import { UsersAdminPage } from './pages/UsersAdminPage';
-import { ProfilesPage } from './pages/ProfilesPage';
+
+const OperationsPage = React.lazy(() =>
+  import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage }))
+);
+const SentMessagesPage = React.lazy(() =>
+  import('./pages/SentMessagesPage').then((m) => ({ default: m.SentMessagesPage }))
+);
+const RulesPage = React.lazy(() =>
+  import('./pages/RulesPage').then((m) => ({ default: m.RulesPage }))
+);
+const ReportGeneratorPage = React.lazy(() =>
+  import('./pages/ReportGeneratorPage').then((m) => ({ default: m.ReportGeneratorPage }))
+);
+const ConfigPage = React.lazy(() =>
+  import('./pages/ConfigPage').then((m) => ({ default: m.ConfigPage }))
+);
+const DocsPage = React.lazy(() =>
+  import('./pages/DocsPage').then((m) => ({ default: m.DocsPage }))
+);
+const UsersAdminPage = React.lazy(() =>
+  import('./pages/UsersAdminPage').then((m) => ({ default: m.UsersAdminPage }))
+);
+const ProfilesPage = React.lazy(() =>
+  import('./pages/ProfilesPage').then((m) => ({ default: m.ProfilesPage }))
+);
+const PluginsPage = React.lazy(() =>
+  import('./pages/PluginsPage').then((m) => ({ default: m.PluginsPage }))
+);
 import {
   IncidentPage,
   IncidentQuery,
@@ -40,6 +60,7 @@ const VALID_TABS: readonly ActiveTab[] = [
   'reports',
   'config',
   'profiles',
+  'plugins',
   'docs',
   'users',
 ];
@@ -143,63 +164,96 @@ const DashboardApp: React.FC = () => {
     [activeProfile, guardedNavigate]
   );
 
-  // Load basic system data
-  const loadInitialData = useCallback(async () => {
+  // Load available profiles once (and when profiles are created/deleted)
+  const loadProfiles = useCallback(async () => {
+    try {
+      const profilesList = await api.getProfiles();
+      setProfiles(profilesList);
+    } catch (err: any) {
+      const msg = err?.message || 'Không thể tải danh sách profiles MBI.';
+      setLoadError(msg);
+      toast.error(msg, 'Lỗi kết nối dữ liệu');
+    }
+  }, [toast]);
+
+  // Unified core telemetry + incident feed for active profile (zero duplicate API calls)
+  const loadProfileCoreData = useCallback(async () => {
     try {
       setIsRefreshing(true);
       setLoadError(null);
-      const [profilesList, opSpecs, telemetryData, recentJobs, scheduled] = await Promise.all([
-        api.getProfiles(),
-        api.getOperationSpecs(),
+      const [telData, incCards, rq] = await Promise.all([
         api.getTelemetry(activeProfile),
-        api.getJobs(activeProfile, 100),
-        api.getScheduledOperations(activeProfile),
+        api.getIncidents(activeProfile, { sort: 'latest' }),
+        api.incidentWorkflow<{ total: number }>(activeProfile, 'review?limit=1&hours=72').catch(() => ({ total: 0 })),
       ]);
-      setProfiles(profilesList);
-      setSpecs(opSpecs);
-      setTelemetry(telemetryData);
-      setJobs(recentJobs);
-      setScheduledOperations(scheduled);
-    } catch (err: any) {
-      const msg = err?.message || 'Không thể tải dữ liệu hệ thống MBI.';
-      setLoadError(msg);
-      toast.error(msg, 'Lỗi kết nối dữ liệu');
-    } finally {
-      setIsRefreshing(false);
-      setIsInitialLoading(false);
-    }
-  }, [activeProfile, toast]);
-
-  // Load profile specific data (incidents, rules, review queue count)
-  const loadProfileSpecificData = useCallback(async () => {
-    try {
-      const [incCards, rData, telData, profJobs, scheduled, rq] = await Promise.all([
-        api.getIncidents(activeProfile),
-        api.getRules(activeProfile).catch(() => null),
-        api.getTelemetry(activeProfile),
-        api.getJobs(activeProfile, 100),
-        api.getScheduledOperations(activeProfile),
-        api.incidentWorkflow<{ total: number }>(activeProfile, 'review?limit=1').catch(() => ({ total: 0 })),
-      ]);
-      setIncidentPage(incCards);
-      setRulesData(rData);
       setTelemetry(telData);
-      setJobs(profJobs);
-      setScheduledOperations(scheduled);
+      setIncidentPage(incCards);
       setReviewQueueCount(Number((rq as any)?.total || 0));
     } catch (err: any) {
       const msg = err?.message || 'Không thể tải dữ liệu cho profile hiện tại.';
       setLoadError(msg);
+    } finally {
+      setIsRefreshing(false);
+      setIsInitialLoading(false);
     }
   }, [activeProfile]);
 
-  useEffect(() => {
-    loadInitialData();
-  }, [loadInitialData]);
+  // Lazy-load Operations specs & job history only when viewing Operations tab or Job Modal
+  const loadOperationsData = useCallback(async () => {
+    try {
+      const [opSpecs, profJobs, scheduled] = await Promise.all([
+        specs.length > 0 ? Promise.resolve(specs) : api.getOperationSpecs(),
+        api.getJobs(activeProfile, 50),
+        api.getScheduledOperations(activeProfile),
+      ]);
+      setSpecs(opSpecs);
+      setJobs(profJobs);
+      setScheduledOperations(scheduled);
+    } catch {
+      // non-fatal for background lazy fetch
+    }
+  }, [activeProfile, specs]);
+
+  // Lazy-load Rules only when viewing Rules tab
+  const loadRulesData = useCallback(async () => {
+    try {
+      const rData = await api.getRules(activeProfile);
+      setRulesData(rData);
+    } catch {
+      setRulesData(null);
+    }
+  }, [activeProfile]);
+
+  const refreshActiveView = useCallback(() => {
+    void loadProfiles();
+    void loadProfileCoreData();
+    if (activeTab === 'operations' || isJobModalOpen) {
+      void loadOperationsData();
+    }
+    if (activeTab === 'rules') {
+      void loadRulesData();
+    }
+  }, [activeTab, isJobModalOpen, loadProfiles, loadProfileCoreData, loadOperationsData, loadRulesData]);
 
   useEffect(() => {
-    loadProfileSpecificData();
-  }, [loadProfileSpecificData]);
+    void loadProfiles();
+  }, [loadProfiles]);
+
+  useEffect(() => {
+    void loadProfileCoreData();
+  }, [loadProfileCoreData]);
+
+  useEffect(() => {
+    if (activeTab === 'operations' || isJobModalOpen) {
+      void loadOperationsData();
+    }
+  }, [activeTab, isJobModalOpen, activeProfile, loadOperationsData]);
+
+  useEffect(() => {
+    if (activeTab === 'rules') {
+      void loadRulesData();
+    }
+  }, [activeTab, activeProfile, loadRulesData]);
 
   // Periodic polling for running jobs without resetting timer on every tick
   const hasRunningJobs = jobs.some((j) => j.status === 'running' || j.status === 'pending');
@@ -251,10 +305,7 @@ const DashboardApp: React.FC = () => {
         onSelectProfile={handleSelectProfile}
         runningJobsCount={runningJobsCount}
         onOpenJobs={() => setIsJobModalOpen(true)}
-        onRefresh={() => {
-          loadInitialData();
-          loadProfileSpecificData();
-        }}
+        onRefresh={refreshActiveView}
         onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
         isRefreshing={isRefreshing}
       />
@@ -281,10 +332,7 @@ const DashboardApp: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  loadInitialData();
-                  loadProfileSpecificData();
-                }}
+                onClick={refreshActiveView}
                 className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -293,97 +341,110 @@ const DashboardApp: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'overview' && (
-            <OverviewPage
-              telemetry={telemetry}
-              profile={currentProfileObj}
-              profiles={profiles}
-              isLoading={isInitialLoading && !telemetry}
-              onSelectProfile={handleSelectProfile}
-              onNavigate={(tab) => handleSelectTab(tab)}
-              onTriggerQuickOp={(key) => handleRunOperation(key, false)}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-20 text-slate-400 text-xs gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                <span>Đang tải giao diện...</span>
+              </div>
+            }
+          >
+            {activeTab === 'overview' && (
+              <OverviewPage
+                telemetry={telemetry}
+                profile={currentProfileObj}
+                profiles={profiles}
+                isLoading={isInitialLoading && !telemetry}
+                onSelectProfile={handleSelectProfile}
+                onNavigate={(tab) => handleSelectTab(tab)}
+                onTriggerQuickOp={(key) => handleRunOperation(key, false)}
+              />
+            )}
 
-          {activeTab === 'operations' && (
-            <OperationsPage
-              specs={specs}
-              jobs={jobs}
-              scheduled={scheduledOperations}
-              activeProfile={activeProfile}
-              timezone={currentProfileObj?.timezone}
-              onRunOperation={handleRunOperation}
-              onViewJobLogs={(id) => {
-                setActiveJobIdModal(id);
-                setIsJobModalOpen(true);
-              }}
-              onNavigateReview={() => handleSelectTab('review')}
-              isRunningAny={runningJobsCount > 0}
-            />
-          )}
+            {activeTab === 'operations' && (
+              <OperationsPage
+                specs={specs}
+                jobs={jobs}
+                scheduled={scheduledOperations}
+                activeProfile={activeProfile}
+                timezone={currentProfileObj?.timezone}
+                onRunOperation={handleRunOperation}
+                onViewJobLogs={(id) => {
+                  setActiveJobIdModal(id);
+                  setIsJobModalOpen(true);
+                }}
+                onNavigateReview={() => handleSelectTab('review')}
+                isRunningAny={runningJobsCount > 0}
+              />
+            )}
 
-          {activeTab === 'sent-messages' && (
-            <SentMessagesPage
-              activeProfile={activeProfile}
-              timezone={currentProfileObj?.timezone}
-            />
-          )}
+            {activeTab === 'sent-messages' && (
+              <SentMessagesPage
+                activeProfile={activeProfile}
+                timezone={currentProfileObj?.timezone}
+              />
+            )}
 
-          {activeTab === 'incidents' && (
-            <IncidentsPage
-              page={incidentPage}
-              activeProfile={activeProfile}
-              timezone={currentProfileObj?.timezone}
-              onLoad={handleLoadIncidents}
-              isLoading={isIncidentsLoading}
-            />
-          )}
+            {activeTab === 'incidents' && (
+              <IncidentsPage
+                page={incidentPage}
+                activeProfile={activeProfile}
+                timezone={currentProfileObj?.timezone}
+                onLoad={handleLoadIncidents}
+                isLoading={isIncidentsLoading}
+              />
+            )}
 
-          {activeTab === 'review' && (
-            <ReviewPage
-              activeProfile={activeProfile}
-              onQueueCountChange={setReviewQueueCount}
-              onChanged={loadProfileSpecificData}
-              onNavigateIncidents={() => handleSelectTab('incidents')}
-            />
-          )}
+            {activeTab === 'review' && (
+              <ReviewPage
+                activeProfile={activeProfile}
+                onQueueCountChange={setReviewQueueCount}
+                onChanged={loadProfileCoreData}
+                onNavigateIncidents={() => handleSelectTab('incidents')}
+              />
+            )}
 
-          {activeTab === 'rules' && (
-            <RulesPage
-              rulesData={rulesData}
-              activeProfile={activeProfile}
-              onRefresh={loadProfileSpecificData}
-              onDirtyChange={handleDirtyChange}
-            />
-          )}
+            {activeTab === 'rules' && (
+              <RulesPage
+                rulesData={rulesData}
+                activeProfile={activeProfile}
+                onRefresh={loadRulesData}
+                onDirtyChange={handleDirtyChange}
+              />
+            )}
 
-          {activeTab === 'reports' && (
-            <ReportGeneratorPage
-              activeProfile={activeProfile}
-              onDirtyChange={handleDirtyChange}
-            />
-          )}
+            {activeTab === 'reports' && (
+              <ReportGeneratorPage
+                activeProfile={activeProfile}
+                onDirtyChange={handleDirtyChange}
+              />
+            )}
 
-          {activeTab === 'config' && (
-            <ConfigPage
-              activeProfile={activeProfile}
-              onDirtyChange={handleDirtyChange}
-            />
-          )}
+            {activeTab === 'config' && (
+              <ConfigPage
+                activeProfile={activeProfile}
+                onDirtyChange={handleDirtyChange}
+              />
+            )}
 
-          {activeTab === 'profiles' && (
-            <ProfilesPage
-              profiles={profiles}
-              activeProfile={activeProfile}
-              onSelectProfile={handleSelectProfile}
-              onProfilesChanged={loadInitialData}
-              onNavigate={(tab) => handleSelectTab(tab)}
-            />
-          )}
+            {activeTab === 'profiles' && (
+              <ProfilesPage
+                profiles={profiles}
+                activeProfile={activeProfile}
+                onSelectProfile={handleSelectProfile}
+                onProfilesChanged={loadProfiles}
+                onNavigate={(tab) => handleSelectTab(tab)}
+              />
+            )}
 
-          {activeTab === 'docs' && <DocsPage />}
+            {activeTab === 'plugins' && (user?.role === 'admin' || user?.role === 'operator') && (
+              <PluginsPage activeProfile={activeProfile} />
+            )}
 
-          {activeTab === 'users' && user?.role === 'admin' && <UsersAdminPage />}
+            {activeTab === 'docs' && <DocsPage />}
+
+            {activeTab === 'users' && user?.role === 'admin' && <UsersAdminPage />}
+          </Suspense>
         </main>
       </div>
 

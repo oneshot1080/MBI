@@ -1,5 +1,0 @@
-[runtime]
-database = "data/x-mti-news/state.sqlite"
-work_directory = "data/x-mti-news/work"
-report_directory = "data/x-mti-news/reports"
-lock_directory = "data/x-mti-news/locks"

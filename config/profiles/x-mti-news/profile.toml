@@ -1,7 +1,23 @@
+# ==============================================================================
+# @title: Danh tính & Kết nối Kênh X-MTI-News (Profile & Providers)
+# @description: Khai báo thông tin nhận diện profile X-MTI-News và tham chiếu biến môi trường kết nối Telegram / LLM API.
+# ==============================================================================
+
 [profile]
 id = "x-mti-news"
-name = "MTI — MB Threat Intelligence (X Channel)"
+name = "X-MTI-News — External Threat News"
 domain = "Threat Intelligence"
-description = "Giám sát và phân tích mối đe doạ đối với MB."
+description = "Kênh tổng hợp tin tức an ninh mạng mở rộng."
 enabled = false
 config_version = 1
+
+[providers.telegram]
+api_id = "${MTI_API_ID}"
+api_hash = "${MTI_API_HASH}"
+session = "${X_MTI_NEWS_SOURCE_SESSION}"
+source_channel = "${X_MTI_NEWS_SOURCE_CHANNEL}"
+bot_token = "${MTI_BOT_TOKEN}"
+destination_chat = "${X_MTI_NEWS_DESTINATION_CHAT}"
+
+[providers.api]
+models_file = "config/profiles/mti/models.toml"

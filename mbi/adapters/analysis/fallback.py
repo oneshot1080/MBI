@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 from mbi.application.analysis_pipeline import (
     AnalysisBackend,
@@ -141,6 +142,22 @@ class FallbackAnalysisBackend:
             if callable(setter):
                 setter(digest)
 
+    async def complete_json(
+        self,
+        system_instruction: str,
+        user_content: str,
+    ) -> JsonObject | None:
+        for _, backend in self._backends:
+            fn = getattr(backend, "complete_json", None)
+            if callable(fn):
+                try:
+                    result = await fn(system_instruction, user_content)
+                    if result is not None:
+                        return cast(JsonObject, result)
+                except Exception as exc:
+                    logger.warning("[fallback-analyzer] complete_json failed: %s", exc)
+        return None
+
 
 class FallbackAnalysisAdapter:
     """Composition-facing analyzer assembled from FallbackAnalysisBackend and AnalysisPipeline."""
@@ -161,6 +178,13 @@ class FallbackAnalysisAdapter:
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return await self._backend.warm(policy)
+
+    async def complete_json(
+        self,
+        system_instruction: str,
+        user_content: str,
+    ) -> JsonObject | None:
+        return await self._backend.complete_json(system_instruction, user_content)
 
     async def extract(
         self, chunk: MessageChunk, policy: AnalysisPolicy, run_dir: Path

@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Copy,
   Check,
+  Plug,
   Plus,
   X,
 } from 'lucide-react';
@@ -196,6 +197,7 @@ export const UsersAdminPage: React.FC = () => {
     admin: users.filter((u) => u.role === 'admin').length,
     operator: users.filter((u) => u.role === 'operator').length,
     viewer: users.filter((u) => u.role === 'viewer').length,
+    plugin: users.filter((u) => u.role === 'plugin').length,
   };
 
   return (
@@ -209,7 +211,7 @@ export const UsersAdminPage: React.FC = () => {
           <div>
             <h2 className="text-xl font-bold text-white tracking-tight">Quản trị Người dùng & Phân quyền</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Quản lý tài khoản, vai trò truy cập (Admin / Operator / Viewer) và API Key hệ thống
+              Quản lý tài khoản, vai trò truy cập (Admin / Operator / Viewer / Plugin) và API Key hệ thống
             </p>
           </div>
         </div>
@@ -261,10 +263,10 @@ export const UsersAdminPage: React.FC = () => {
       )}
 
       {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 tabular-nums">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between text-slate-400 text-xs font-semibold uppercase tracking-wider">
-            <span>Tổng người dùng</span>
+            <span>Tổng tài khoản</span>
             <Users className="w-4 h-4 text-slate-400" />
           </div>
           <div className="mt-2 text-3xl font-bold text-white">{counts.total}</div>
@@ -295,6 +297,15 @@ export const UsersAdminPage: React.FC = () => {
           </div>
           <div className="mt-2 text-3xl font-bold text-slate-100">{counts.viewer}</div>
           <p className="text-xs text-slate-400 mt-1">Chỉ xem dữ liệu</p>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <div className="flex items-center justify-between text-violet-300 text-xs font-semibold uppercase tracking-wider">
+            <span>Dịch vụ (Plugin)</span>
+            <Plug className="w-4 h-4 text-violet-400" />
+          </div>
+          <div className="mt-2 text-3xl font-bold text-violet-300">{counts.plugin}</div>
+          <p className="text-xs text-slate-400 mt-1">Chỉ callback & đồng bộ SDK</p>
         </div>
       </div>
 
@@ -341,23 +352,33 @@ export const UsersAdminPage: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4">
-                      <select
-                        value={u.role}
-                        onChange={(e) => handleRoleChange(u, e.target.value)}
-                        disabled={isCurrent}
-                        aria-label={`Vai trò của ${u.username}`}
-                        className={`text-xs font-bold uppercase rounded-lg px-2.5 py-1.5 border focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer ${
-                          u.role === 'admin'
-                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                            : u.role === 'operator'
-                            ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
-                            : 'bg-slate-800 text-slate-300 border-slate-700'
-                        } ${isCurrent ? 'cursor-not-allowed opacity-80' : ''}`}
-                      >
-                        <option value="admin" className="bg-slate-900 text-amber-300">ADMIN</option>
-                        <option value="operator" className="bg-slate-900 text-sky-300">OPERATOR</option>
-                        <option value="viewer" className="bg-slate-900 text-slate-300">VIEWER</option>
-                      </select>
+                      {u.role === 'plugin' ? (
+                        <span
+                          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase rounded-lg px-2.5 py-1.5 border bg-violet-500/10 text-violet-300 border-violet-500/30 select-none"
+                          title="Tài khoản dịch vụ plugin (vai trò cố định, bị cô lập quyền RBAC)"
+                        >
+                          <Plug className="w-3.5 h-3.5" />
+                          <span>PLUGIN</span>
+                        </span>
+                      ) : (
+                        <select
+                          value={u.role}
+                          onChange={(e) => handleRoleChange(u, e.target.value)}
+                          disabled={isCurrent}
+                          aria-label={`Vai trò của ${u.username}`}
+                          className={`text-xs font-bold uppercase rounded-lg px-2.5 py-1.5 border focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer ${
+                            u.role === 'admin'
+                              ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                              : u.role === 'operator'
+                              ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          } ${isCurrent ? 'cursor-not-allowed opacity-80' : ''}`}
+                        >
+                          <option value="admin" className="bg-slate-900 text-amber-300">ADMIN</option>
+                          <option value="operator" className="bg-slate-900 text-sky-300">OPERATOR</option>
+                          <option value="viewer" className="bg-slate-900 text-slate-300">VIEWER</option>
+                        </select>
+                      )}
                     </td>
 
                     <td className="py-3 px-4">
@@ -399,19 +420,21 @@ export const UsersAdminPage: React.FC = () => {
                           <Key className="w-4 h-4" />
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedUser(u);
-                            setResetPasswordVal('');
-                            setIsResetPwdModalOpen(true);
-                          }}
-                          aria-label={`Đặt lại mật khẩu cho ${u.username}`}
-                          className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-amber-300 hover:bg-amber-500/10 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition"
-                          title="Đặt lại mật khẩu"
-                        >
-                          <Lock className="w-4 h-4" />
-                        </button>
+                        {u.role !== 'plugin' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUser(u);
+                              setResetPasswordVal('');
+                              setIsResetPwdModalOpen(true);
+                            }}
+                            aria-label={`Đặt lại mật khẩu cho ${u.username}`}
+                            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-amber-300 hover:bg-amber-500/10 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition"
+                            title="Đặt lại mật khẩu"
+                          >
+                            <Lock className="w-4 h-4" />
+                          </button>
+                        )}
 
                         <button
                           type="button"

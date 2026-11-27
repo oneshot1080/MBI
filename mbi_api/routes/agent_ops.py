@@ -101,71 +101,73 @@ async def get_ops_health(request: Request) -> JSONResponse:
     profile_id = request.path_params.get("profile_id", "mti")
     db_path = get_profile_db_path(profile_id)
 
-    health_data: dict[str, Any] = {
-        "status": "ok",
-        "profile": profile_id,
-        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "database": {
-            "path": str(db_path),
-            "exists": db_path.exists(),
-        },
-        "pipeline": {},
-        "tools": {
-            "api_analyzer": True,
-        },
-    }
+    def _collect_health() -> dict[str, Any]:
+        health_data: dict[str, Any] = {
+            "status": "ok",
+            "profile": profile_id,
+            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "database": {
+                "path": str(db_path),
+                "exists": db_path.exists(),
+            },
+            "pipeline": {},
+            "tools": {
+                "api_analyzer": True,
+            },
+        }
 
-    if db_path.exists():
-        size_bytes = db_path.stat().st_size
-        health_data["database"]["size_bytes"] = size_bytes
-        health_data["database"]["size_mb"] = round(size_bytes / (1024 * 1024), 2)
-        try:
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            jm = c.execute("PRAGMA journal_mode").fetchone()[0]
-            health_data["database"]["journal_mode"] = jm
+        if db_path.exists():
+            size_bytes = db_path.stat().st_size
+            health_data["database"]["size_bytes"] = size_bytes
+            health_data["database"]["size_mb"] = round(size_bytes / (1024 * 1024), 2)
+            try:
+                conn = sqlite3.connect(db_path)
+                c = conn.cursor()
+                jm = c.execute("PRAGMA journal_mode").fetchone()[0]
+                health_data["database"]["journal_mode"] = jm
 
-            tables = set(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
-            counts: dict[str, int] = {}
-            safe_table_queries = {
-                "incidents": "SELECT COUNT(*) FROM incidents",
-                "observations": "SELECT COUNT(*) FROM observations",
-                "raw_messages": "SELECT COUNT(*) FROM raw_messages",
-                "telegram_sent_messages": "SELECT COUNT(*) FROM telegram_sent_messages",
-                "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
-                "runs": "SELECT COUNT(*) FROM runs",
-                "checkpoint": "SELECT COUNT(*) FROM checkpoint",
-            }
-            for tbl, query in safe_table_queries.items():
-                if tbl in tables:
-                    counts[tbl] = c.execute(query).fetchone()[0]
-            health_data["database"]["table_counts"] = counts
+                tables = set(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
+                counts: dict[str, int] = {}
+                safe_table_queries = {
+                    "incidents": "SELECT COUNT(*) FROM incidents",
+                    "observations": "SELECT COUNT(*) FROM observations",
+                    "raw_messages": "SELECT COUNT(*) FROM raw_messages",
+                    "telegram_sent_messages": "SELECT COUNT(*) FROM telegram_sent_messages",
+                    "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
+                    "runs": "SELECT COUNT(*) FROM runs",
+                    "checkpoint": "SELECT COUNT(*) FROM checkpoint",
+                }
+                for tbl, query in safe_table_queries.items():
+                    if tbl in tables:
+                        counts[tbl] = c.execute(query).fetchone()[0]
+                health_data["database"]["table_counts"] = counts
 
-            max_msg = 0
-            if "observations" in tables:
-                max_msg = c.execute("SELECT MAX(message_id) FROM observations").fetchone()[0] or 0
-            last_cp = 0
-            cp_time = None
-            if "checkpoint" in tables:
-                cp_row = c.execute("SELECT message_id, updated_at FROM checkpoint LIMIT 1").fetchone()
-                if cp_row:
-                    last_cp = cp_row[0] or 0
-                    cp_time = cp_row[1]
+                max_msg = 0
+                if "observations" in tables:
+                    max_msg = c.execute("SELECT MAX(message_id) FROM observations").fetchone()[0] or 0
+                last_cp = 0
+                cp_time = None
+                if "checkpoint" in tables:
+                    cp_row = c.execute("SELECT message_id, updated_at FROM checkpoint LIMIT 1").fetchone()
+                    if cp_row:
+                        last_cp = cp_row[0] or 0
+                        cp_time = cp_row[1]
 
-            lag = max(0, max_msg - last_cp)
-            health_data["pipeline"] = {
-                "max_observed_message_id": max_msg,
-                "last_processed_message_id": last_cp,
-                "checkpoint_updated_at": cp_time,
-                "lag_messages": lag,
-                "is_up_to_date": lag == 0,
-            }
-            conn.close()
-        except Exception as err:
-            health_data["database"]["error"] = str(err)
-            health_data["status"] = "degraded"
+                lag = max(0, max_msg - last_cp)
+                health_data["pipeline"] = {
+                    "max_observed_message_id": max_msg,
+                    "last_processed_message_id": last_cp,
+                    "checkpoint_updated_at": cp_time,
+                    "lag_messages": lag,
+                    "is_up_to_date": lag == 0,
+                }
+                conn.close()
+            except Exception as err:
+                health_data["database"]["error"] = str(err)
+                health_data["status"] = "degraded"
+        return health_data
 
-    return JSONResponse(health_data)
+    return JSONResponse(await run_in_threadpool(_collect_health))
 
 
 async def list_ops_observations(request: Request) -> JSONResponse:
@@ -241,103 +243,105 @@ async def scan_ops_duplicates(request: Request) -> JSONResponse:
     except ValueError:
         threshold = 0.72
 
-    conn = sqlite3.connect(db_path)
-    c = conn.cursor()
+    def _do_scan() -> dict[str, Any]:
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
 
-    query = """
-        SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
-               COUNT(o.message_id) as obs_count
-        FROM incidents i
-        LEFT JOIN observations o ON i.incident_id = o.incident_id
-    """
-    params: list[Any] = []
-    if hours > 0:
-        cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
-        query += " WHERE i.last_seen_at >= ?"
-        params.append(cutoff)
-    query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
+        query = """
+            SELECT i.incident_id, i.first_seen_at, i.last_seen_at, i.identity_json, i.current_facts_json,
+                   COUNT(o.message_id) as obs_count
+            FROM incidents i
+            LEFT JOIN observations o ON i.incident_id = o.incident_id
+        """
+        params: list[Any] = []
+        if hours > 0:
+            cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+            query += " WHERE i.last_seen_at >= ?"
+            params.append(cutoff)
+        query += " GROUP BY i.incident_id ORDER BY i.first_seen_at ASC"
 
-    rows = c.execute(query, params).fetchall()
-    conn.close()
+        rows = c.execute(query, params).fetchall()
+        conn.close()
 
-    encoder = TFIDFVectorEncoder()
-    incidents_meta: dict[str, dict[str, Any]] = {}
-    cve_to_ids: dict[str, list[str]] = {}
-    vectors: dict[str, list[float]] = {}
+        encoder = TFIDFVectorEncoder()
+        incidents_meta: dict[str, dict[str, Any]] = {}
+        cve_to_ids: dict[str, list[str]] = {}
+        vectors: dict[str, list[float]] = {}
 
-    for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
-        idents = json.loads(id_json) if id_json else []
-        facts = json.loads(facts_json) if facts_json else []
-        full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
-        cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
+        for inc_id, first_seen, last_seen, id_json, facts_json, obs_count in rows:
+            idents = json.loads(id_json) if id_json else []
+            facts = json.loads(facts_json) if facts_json else []
+            full_text = " ".join([str(x) for x in idents] + [str(f.get("value", "")) for f in facts if isinstance(f, dict)])
+            cves = sorted(set(m.upper() for m in _CVE_PATTERN.findall(full_text)))
 
-        incidents_meta[inc_id] = {
-            "incident_id": inc_id,
-            "first_seen": first_seen,
-            "last_seen": last_seen,
-            "identities": idents,
-            "cves": cves,
-            "obs_count": obs_count,
-            "text": full_text,
-        }
-        vectors[inc_id] = encoder.encode(full_text)
-        for cve in cves:
-            cve_to_ids.setdefault(cve, []).append(inc_id)
+            incidents_meta[inc_id] = {
+                "incident_id": inc_id,
+                "first_seen": first_seen,
+                "last_seen": last_seen,
+                "identities": idents,
+                "cves": cves,
+                "obs_count": obs_count,
+                "text": full_text,
+            }
+            vectors[inc_id] = encoder.encode(full_text)
+            for cve in cves:
+                cve_to_ids.setdefault(cve, []).append(inc_id)
 
-    # 1. Cluster by exact CVE overlap
-    clusters: list[dict[str, Any]] = []
-    clustered_ids: set[str] = set()
+        # 1. Cluster by exact CVE overlap
+        clusters: list[dict[str, Any]] = []
+        clustered_ids: set[str] = set()
 
-    for cve, ids in sorted(cve_to_ids.items()):
-        unique_ids = [i for i in ids if i in incidents_meta]
-        if len(unique_ids) > 1:
-            canonical = max(unique_ids, key=lambda i: (incidents_meta[i]["obs_count"], -len(incidents_meta[i]["first_seen"])))
-            merge_ids = [i for i in unique_ids if i != canonical]
-            clusters.append({
-                "type": "cve_overlap",
-                "cve": cve,
-                "canonical_id": canonical,
-                "merge_ids": merge_ids,
-                "canonical_identities": incidents_meta[canonical]["identities"],
-                "merge_identities": [incidents_meta[m]["identities"] for m in merge_ids],
-                "score": 1.0,
-                "reason": f"Trùng khớp mã {cve}",
-            })
-            clustered_ids.update(unique_ids)
-
-    # 2. Cluster by high semantic similarity (TF-IDF >= threshold)
-    inc_ids_list = list(incidents_meta.keys())
-    for i in range(len(inc_ids_list)):
-        id_a = inc_ids_list[i]
-        for j in range(i + 1, len(inc_ids_list)):
-            id_b = inc_ids_list[j]
-            if id_a in clustered_ids and id_b in clustered_ids:
-                continue
-            sim = cosine_similarity(vectors[id_a], vectors[id_b])
-            if sim >= threshold:
-                canonical = id_a if incidents_meta[id_a]["obs_count"] >= incidents_meta[id_b]["obs_count"] else id_b
-                merge_id = id_b if canonical == id_a else id_a
+        for cve, ids in sorted(cve_to_ids.items()):
+            unique_ids = [i for i in ids if i in incidents_meta]
+            if len(unique_ids) > 1:
+                canonical = max(unique_ids, key=lambda i: (incidents_meta[i]["obs_count"], -len(incidents_meta[i]["first_seen"])))
+                merge_ids = [i for i in unique_ids if i != canonical]
                 clusters.append({
-                    "type": "semantic_similarity",
-                    "cve": None,
+                    "type": "cve_overlap",
+                    "cve": cve,
                     "canonical_id": canonical,
-                    "merge_ids": [merge_id],
+                    "merge_ids": merge_ids,
                     "canonical_identities": incidents_meta[canonical]["identities"],
-                    "merge_identities": [incidents_meta[merge_id]["identities"]],
-                    "score": round(sim, 3),
-                    "reason": f"Độ tương đồng ngữ nghĩa cao ({sim:.2f})",
+                    "merge_identities": [incidents_meta[m]["identities"] for m in merge_ids],
+                    "score": 1.0,
+                    "reason": f"Trùng khớp mã {cve}",
                 })
+                clustered_ids.update(unique_ids)
 
-    eligible_plans = compute_eligible_merge_plans(db_path, hours=hours, threshold=threshold)
+        # 2. Cluster by high semantic similarity (TF-IDF >= threshold)
+        inc_ids_list = list(incidents_meta.keys())
+        for i in range(len(inc_ids_list)):
+            id_a = inc_ids_list[i]
+            for j in range(i + 1, len(inc_ids_list)):
+                id_b = inc_ids_list[j]
+                if id_a in clustered_ids and id_b in clustered_ids:
+                    continue
+                sim = cosine_similarity(vectors[id_a], vectors[id_b])
+                if sim >= threshold:
+                    canonical = id_a if incidents_meta[id_a]["obs_count"] >= incidents_meta[id_b]["obs_count"] else id_b
+                    merge_id = id_b if canonical == id_a else id_a
+                    clusters.append({
+                        "type": "semantic_similarity",
+                        "cve": None,
+                        "canonical_id": canonical,
+                        "merge_ids": [merge_id],
+                        "canonical_identities": incidents_meta[canonical]["identities"],
+                        "merge_identities": [incidents_meta[merge_id]["identities"]],
+                        "score": round(sim, 3),
+                        "reason": f"Độ tương đồng ngữ nghĩa cao ({sim:.2f})",
+                    })
 
-    return JSONResponse({
-        "status": "ok",
-        "profile": profile_id,
-        "scanned_incidents": len(rows),
-        "duplicate_clusters_count": len(clusters),
-        "clusters": clusters,
-        "eligible_merge_plans": eligible_plans,
-    })
+        eligible_plans = compute_eligible_merge_plans(db_path, hours=hours, threshold=threshold)
+        return {
+            "status": "ok",
+            "profile": profile_id,
+            "scanned_incidents": len(rows),
+            "duplicate_clusters_count": len(clusters),
+            "clusters": clusters,
+            "eligible_merge_plans": eligible_plans,
+        }
+
+    return JSONResponse(await run_in_threadpool(_do_scan))
 
 
 async def merge_ops_incidents(request: Request) -> JSONResponse:

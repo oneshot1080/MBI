@@ -6,45 +6,21 @@
 [rules]
 
 [rules.priorities]
-# @doc: Trọng số số học mức độ ưu tiên Khẩn cấp (Critical).
 critical = 100
-# @doc: Trọng số số học mức độ ưu tiên Cao (High).
 high = 80
-# @doc: Trọng số số học mức độ ưu tiên Trung bình (Medium).
 medium = 50
-# @doc: Trọng số số học mức độ ưu tiên Thấp (Low).
 low = 20
 
 [rules.evidence_policy]
-# @doc: Chính sách yêu cầu bằng chứng sự cố dịch vụ ('require-user-complaint-and-timestamp').
 service_evidence = "require-user-complaint-and-timestamp"
 
 [rules.numeric_ranges]
-# @doc: Dải giá trị điểm số hợp lệ.
 cvss_min = [0.0, 10.0]
 
 [rules.catalogs]
-# @doc: Danh mục đối tác thanh toán & Vendors liên kết cần giám sát (NAPAS, VNPay, MoMo, ZaloPay, Viettel, VNPT, Vietcombank...).
 payment_partners = ["NAPAS", "VNPay", "Vietcombank", "BIDV", "VietinBank", "Agribank", "MoMo", "ZaloPay", "ShopeePay", "Viettel", "VNPT", "Mobifone", "FPT Telecom"]
-
-# @doc: Danh mục thực thể các sản phẩm/dịch vụ ngân hàng (Internet Banking, MB Bank App, Chuyển tiền 247...).
 banking_services = ["Internet Banking", "MB Bank App", "Chuyển tiền 247", "Thanh toán QR", "Ví điện tử", "Thẻ tín dụng", "Thẻ ghi nợ", "Tiết kiệm online", "Thanh toán hoá đơn", "Nạp tiền điện thoại", "Vay trực tuyến", "Dịch vụ tài khoản"]
-
-# @doc: Danh mục thực thể các kênh giao diện người dùng (Mobile App, Web Banking, ATM, POS, Tổng đài Hotline...).
 digital_channels = ["Mobile App", "Web Banking", "ATM", "POS", "Tổng đài Hotline", "Quầy giao dịch"]
-
-# @doc: Danh mục từ khóa biểu thị sự cố gián đoạn hệ thống (sập, lỗi hệ thống, không vào được, treo app, nghẽn mạng...).
-outage_terms = ["sập", "lỗi hệ thống", "bảo trì", "không vào được", "treo app", "chậm", "disconnect", "đơ", "nghẽn mạng", "timeout", "mất kết nối", "không tải được"]
-
-# @doc: Danh mục từ khóa phản ánh lỗi giao dịch tài chính (lỗi giao dịch, kẹt tiền, trừ tiền không nhận được, lỗi OTP...).
-transaction_error_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "chuyển khoản không tới", "lỗi OTP", "sai số dư", "thất bại", "không chuyển được", "lệnh treo"]
-
-# @doc: Danh mục từ khóa thể hiện khiếu nại, bức xúc của người dùng (khiếu nại, mất tiền, lừa đảo, hoàn tiền, tra soát...).
-complaint_terms = ["khiếu nại", "bức xúc", "mất tiền", "chưa nhận được", "lừa đảo", "hoàn tiền", "tra soát", "tố cáo", "thất vọng", "cảnh báo"]
-
-# @doc: Thang đo mức độ phản ứng cảm xúc của khách hàng (rất gay gắt, khẩn cấp, thất vọng...).
-sentiment_levels = ["rất gay gắt", "khẩn cấp", "thất vọng", "bất tiện", "yêu cầu giải quyết"]
-
 
 [[rules.entries]]
 id = "service-outage-critical"
@@ -59,8 +35,8 @@ identity_fields = ["service", "symptom"]
 material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
-impact_terms = ["sập", "lỗi hệ thống", "không vào được", "treo app", "mất kết nối"]
-product_catalogs = ["banking_services", "digital_channels"]
+catalogs = ["banking_services", "digital_channels"]
+custom_terms = ["sập", "lỗi hệ thống", "không vào được", "nghẽn mạng", "timeout", "mất kết nối"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
@@ -75,8 +51,8 @@ identity_fields = ["service", "symptom"]
 material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
-impact_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư"]
-product_catalogs = ["banking_services", "payment_partners"]
+catalogs = ["banking_services", "payment_partners"]
+custom_terms = ["lỗi giao dịch", "kẹt tiền", "trừ tiền không nhận được", "lỗi OTP", "sai số dư", "lệnh treo"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
@@ -91,7 +67,7 @@ identity_fields = ["service", "symptom"]
 material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
-complaint_terms = ["khiếu nại", "bức xúc", "tra soát", "hoàn tiền", "thất vọng", "lừa đảo"]
+custom_terms = ["khiếu nại", "bức xúc", "mất tiền", "lừa đảo", "hoàn tiền", "tra soát"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
@@ -106,7 +82,7 @@ identity_fields = ["service", "symptom"]
 material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
-impact_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
+custom_terms = ["không đăng nhập được", "khoá tài khoản", "quên mật khẩu", "lỗi vân tay", "lỗi khuôn mặt"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
@@ -122,8 +98,8 @@ identity_fields = ["service", "symptom"]
 material_fact_types = ["scope"]
 authoritative_sources = []
 [rules.entries.criteria]
-impact_terms = ["bị văng", "thoát ra ngoài", "crash", "tự thoát"]
-product_catalogs = ["banking_services", "digital_channels"]
+catalogs = ["banking_services", "digital_channels"]
+custom_terms = ["bị văng", "thoát ra ngoài", "crash", "tự thoát"]
 requires_explicit_source_evidence = true
 
 [[rules.entries]]
@@ -132,7 +108,7 @@ enabled = true
 priority = "low"
 description = "Ý kiến đóng góp, góp ý cải tiến giao diện, bổ sung tính năng tiện ích mới cho người dùng."
 [rules.entries.criteria]
-feedback_terms = ["góp ý", "cải tiến", "tính năng mới", "đề xuất", "giao diện"]
+custom_terms = ["góp ý", "cải tiến", "tính năng mới", "đề xuất"]
 requires_explicit_source_evidence = false
 [rules.entries.dedup]
 enabled = false

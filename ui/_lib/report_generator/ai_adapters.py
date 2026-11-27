@@ -1227,19 +1227,15 @@ def get_drafting_registry() -> DraftingAdapterRegistry:
 
 
 def get_configured_analyzer_for_profile(profile_id: str = "mti") -> str:
-    """Read components.toml for the profile to resolve the configured analyzer component."""
+    """Resolve the configured analyzer component from settings.toml/components.toml."""
+    from mbi.configuration.loader import read_profile_section
+
     repo_root = Path(__file__).resolve().parents[3]
-    candidate = repo_root / "config" / "profiles" / profile_id / "components.toml"
-    if candidate.is_file():
-        try:
-            import tomllib
-            with candidate.open("rb") as f:
-                data = tomllib.load(f)
-                comp = data.get("components", {})
-                if "analyzer" in comp:
-                    return str(comp["analyzer"]).strip().lower()
-        except Exception:
-            pass
+    profile_dir = repo_root / "config" / "profiles" / profile_id
+    if profile_dir.is_dir():
+        comp = read_profile_section(profile_dir, "components")
+        if comp.get("analyzer"):
+            return str(comp["analyzer"]).strip().lower()
     candidate_global = repo_root / "config" / "components.toml"
     if candidate_global.is_file():
         try:

@@ -1165,3 +1165,81 @@ def _dedupe_check(uc: object) -> str:
         rules_matched=["vendor-security-advisory"],
     )
     return alert.targets
+
+
+@pytest.mark.asyncio
+async def test_refine_update_with_llm_emits_delta_bullets_suppresses_duplicates_and_falls_back() -> None:
+    from mbi.application.publishing.realtime_alert import (
+        PublishRealtimeIncidentAlertUseCase,
+        RealtimeIncidentAlert,
+    )
+
+    uc = PublishRealtimeIncidentAlertUseCase()
+    base_alert = RealtimeIncidentAlert(
+        incident_id="inc-geoserver",
+        is_new=False,
+        category="update",
+        summary="GeoServer tồn tại chuỗi lỗ hổng đọc file và RCE, đã được vá trong 3.0.2 và 2.28.6.",
+        source_link="https://t.me/c/1640733377/73032",
+    )
+    published_history = [
+        "Ghi nhận sự kiện mới: Hai lỗ hổng CVE-2026-120705 và CVE-2026-129243 trong GeoServer đang bị khai thác thực tế thành RCE."
+    ]
+    new_facts = [{"type": "remediation", "value": "Patched in GeoServer 3.0.2 and 2.28.6"}]
+
+    # 1. LLM extracts pure delta bullets + label
+    async def fake_llm_delta(sys_prompt: str, user_prompt: str) -> dict[str, object]:
+        assert "[CÁC TIN ĐÃ GỬI TELEGRAM TRƯỚC ĐÓ]" in user_prompt
+        assert "[THÔNG TIN MỚI THU ĐƯỢC]" in user_prompt
+        return {
+            "has_new_info": True,
+            "update_label": "Bản vá mới",
+            "delta_points": [
+                "- Đã phát hành bản vá ở phiên bản 3.0.2 và 2.28.6.",
+                "• Làm rõ cơ chế khai thác qua XInclude và remember-me key dễ đoán.",
+            ],
+        }
+
+    refined = await uc.refine_update_with_llm(
+        base_alert,
+        published_texts=published_history,
+        new_facts=new_facts,
+        raw_new_summary=base_alert.summary,
+        complete_json=fake_llm_delta,
+    )
+    assert refined is not None
+    assert refined.update_label == "Bản vá mới"
+    assert refined.delta_points == (
+        "Đã phát hành bản vá ở phiên bản 3.0.2 và 2.28.6.",
+        "Làm rõ cơ chế khai thác qua XInclude và remember-me key dễ đoán.",
+    )
+    html = uc.render_html(refined)
+    assert html.startswith("<b>Cập nhật</b> [Bản vá mới]\n• Đã phát hành bản vá ở phiên bản 3.0.2 và 2.28.6.")
+    assert "• Làm rõ cơ chế khai thác qua XInclude và remember-me key dễ đoán." in html
+    assert "Xem nguồn tin tức" in html
+
+    # 2. LLM confirms paraphrase / no real new info -> suppress completely
+    async def fake_llm_no_delta(sys_prompt: str, user_prompt: str) -> dict[str, object]:
+        return {"has_new_info": False, "update_label": "", "delta_points": []}
+
+    suppressed = await uc.refine_update_with_llm(
+        base_alert,
+        published_texts=published_history,
+        new_facts=new_facts,
+        raw_new_summary="Paraphrase of old story",
+        complete_json=fake_llm_no_delta,
+    )
+    assert suppressed is None
+
+    # 3. LLM error -> safely falls back to original deterministic alert
+    async def fake_llm_error(sys_prompt: str, user_prompt: str) -> dict[str, object]:
+        raise RuntimeError("API timeout")
+
+    fallback = await uc.refine_update_with_llm(
+        base_alert,
+        published_texts=published_history,
+        new_facts=new_facts,
+        raw_new_summary=base_alert.summary,
+        complete_json=fake_llm_error,
+    )
+    assert fallback == base_alert

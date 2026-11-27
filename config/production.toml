@@ -4,7 +4,7 @@ includes = [
   "runtime.toml",
   "components.toml",
   "pipeline.toml",
-  "profiles/mti/providers.toml",
+  "providers.toml",
   "profiles/mti/rules.toml",
   "resilience.toml",
   "retention.toml",

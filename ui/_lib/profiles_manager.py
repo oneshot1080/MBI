@@ -190,27 +190,23 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
                 analyzer_vendor = "api"
                 analyzer_model = "deepseek-v4.1-flash"
                 p_dir = profiles_dir / m.id
-                if (p_dir / "components.toml").is_file():
-                    try:
-                        import tomllib
+                try:
+                    from mbi.configuration.loader import read_profile_section
 
-                        c_data = tomllib.loads(
-                            (p_dir / "components.toml").read_text(encoding="utf-8")
-                        )
-                        analyzer_vendor = c_data.get("components", {}).get(
-                            "analyzer", analyzer_vendor
-                        )
-                        if (p_dir / "providers.toml").is_file():
-                            pr_data = tomllib.loads(
-                                (p_dir / "providers.toml").read_text(encoding="utf-8")
-                            )
-                            providers_tbl = pr_data.get("providers", {})
-                            analyzer_model = (
-                                providers_tbl.get(analyzer_vendor, {}).get("model")
-                                or providers_tbl.get("api", {}).get("model", analyzer_model)
-                            )
-                    except Exception:
-                        pass
+                    comps = read_profile_section(p_dir, "components")
+                    analyzer_vendor = str(comps.get("analyzer", analyzer_vendor))
+                    providers_tbl = read_profile_section(p_dir, "providers")
+                    analyzer_model = (
+                        providers_tbl.get(analyzer_vendor, {}).get("model")
+                        or providers_tbl.get("api", {}).get("model", analyzer_model)
+                    )
+                except Exception:
+                    pass
+                cfg_rel = (
+                    f"profiles/{m.id}/settings.toml"
+                    if (p_dir / "settings.toml").is_file()
+                    else f"profiles/{m.id}/runtime.toml"
+                )
                 result.append(
                     ChannelProfile(
                         id=m.id,
@@ -226,7 +222,7 @@ def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:
                         extract_prompt=f"config/profiles/{m.id}/prompts/extract.md",
                         synthesize_prompt=f"config/profiles/{m.id}/prompts/synthesize.md",
                         ruleset_file=f"profiles/{m.id}/rules.toml",
-                        config_file=f"profiles/{m.id}/runtime.toml",
+                        config_file=cfg_rel,
                         schedule_active_hours="08:00 - 18:00",
                         schedule_interval_minutes=60,
                     )
@@ -440,13 +436,10 @@ def get_profile_metrics(profile: Any, root_dir: Path | None = None) -> dict[str,
         if rules_path.exists():
             rule_stats = _inspect_ruleset_metrics(rules_path)
             metrics.update(rule_stats)
-        providers_path = profile_dir / "providers.toml"
-        if providers_path.exists():
-            import tomllib
+        from mbi.configuration.loader import read_profile_section
 
-            telegram = tomllib.loads(providers_path.read_text(encoding="utf-8")).get(
-                "providers", {}
-            ).get("telegram", {})
+        telegram = read_profile_section(profile_dir, "providers").get("telegram", {})
+        if isinstance(telegram, dict):
             source_channel = telegram.get("source_channel", source_channel)
             destination_chat = telegram.get("destination_chat", destination_chat)
     else:

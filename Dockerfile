@@ -41,7 +41,9 @@ COPY --from=frontend-builder --chown=appuser:appuser /build/dist ./ui/frontend/d
 # Copy application source code with correct ownership directly
 COPY --chown=appuser:appuser mbi/ ./mbi/
 COPY --chown=appuser:appuser mbi_api/ ./mbi_api/
-COPY --chown=appuser:appuser ui/ ./ui/
+COPY --chown=appuser:appuser mbi_plugin_sdk/ ./mbi_plugin_sdk/
+COPY --chown=appuser:appuser ui/__init__.py ./ui/
+COPY --chown=appuser:appuser ui/_lib/ ./ui/_lib/
 COPY --chown=appuser:appuser config/ ./config/
 COPY --chown=appuser:appuser templates/ ./templates/
 COPY --chown=appuser:appuser scripts/ ./scripts/

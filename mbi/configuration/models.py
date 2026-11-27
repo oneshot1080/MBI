@@ -14,7 +14,7 @@ from mbi.domain.profile import ProfileMetadata
 
 RuntimeMode = Literal["triggered", "realtime"]
 ScheduleType = Literal["structured", "raw_calendar"]
-DispatchPolicy = Literal["immediate", "micro_batch"]
+DispatchPolicy = Literal["immediate", "micro_batch", "adaptive_debounce"]
 IncidentMode = Literal["shadow", "enforce"]
 RuleAttention = Literal["standard", "focus"]
 
@@ -40,6 +40,7 @@ class RealtimeSchedule:
     micro_batch_max_messages: int = 0
     debounce_seconds: float = 20.0
     max_debounce_seconds: float = 60.0
+    evening_report_at: time = time(18, 0)
 
 
 @dataclass(frozen=True, slots=True)

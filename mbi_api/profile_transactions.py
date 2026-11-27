@@ -112,21 +112,17 @@ class ProfileConfigTransaction:
 
     def delete_preflight(self, profile_id: str) -> dict[str, Any]:
         """Describe deletion impact without stopping services or changing files."""
-        target = self._profiles_dir / profile_id
-        runtime_file = target / "runtime.toml"
-        retained_paths: list[str] = []
-        if runtime_file.is_file():
-            try:
-                import tomllib
+        from mbi.configuration.loader import read_profile_section
 
-                runtime = tomllib.loads(runtime_file.read_text(encoding="utf-8")).get("runtime", {})
-                retained_paths = [
-                    str(runtime[key])
-                    for key in ("database", "work_directory", "report_directory", "lock_directory")
-                    if runtime.get(key)
-                ]
-            except (OSError, ValueError):
-                retained_paths = []
+        target = self._profiles_dir / profile_id
+        retained_paths: list[str] = []
+        if target.is_dir():
+            runtime = read_profile_section(target, "runtime")
+            retained_paths = [
+                str(runtime[key])
+                for key in ("database", "work_directory", "report_directory", "lock_directory")
+                if runtime.get(key)
+            ]
         units = inspect_profile_units(profile_id)
         active_units = [item["name"] for item in units if item["active"] == "active"]
         enabled_units = [item["name"] for item in units if item["enabled"] in {"enabled", "active"}]
@@ -369,9 +365,10 @@ class ProfileConfigTransaction:
             staged_profile = temp_path / norm_id
             shutil.copytree(self._templates_dir, staged_profile)
 
-            # Update profile manifest
+            # Update profile manifest (preserving [providers] in consolidated bundles)
             manifest_path = staged_profile / "profile.toml"
-            manifest_content = (
+            existing_manifest = manifest_path.read_text(encoding="utf-8") if manifest_path.is_file() else ""
+            manifest_header = (
                 f"[profile]\n"
                 f"id = {_toml_string(norm_id)}\n"
                 f"name = {_toml_string(name or norm_id.upper())}\n"
@@ -380,13 +377,38 @@ class ProfileConfigTransaction:
                 f"enabled = {str(enabled).lower()}\n"
                 f"config_version = 1\n"
             )
-            manifest_path.write_text(manifest_content, encoding="utf-8")
+            local = is_local_bundle(self._environment)
+            env_prefix = norm_id.upper().replace("-", "_")
+            if "[providers" in existing_manifest:
+                providers_tail = existing_manifest[existing_manifest.index("[providers") :]
+                if local:
+                    providers_tail = providers_tail.replace("${EXAMPLE_", "${" + env_prefix + "_")
+                manifest_path.write_text(f"{manifest_header}\n{providers_tail}", encoding="utf-8")
+            else:
+                manifest_path.write_text(manifest_header, encoding="utf-8")
 
-            # Update runtime.toml with sensible isolated defaults
+            settings_path = staged_profile / "settings.toml"
             runtime_path = staged_profile / "runtime.toml"
-            if runtime_path.exists():
-                local = is_local_bundle(self._environment)
-                data_root = Path(self._environment.get("MBI_LOCAL_ROOT", str(self._root))) / "data" / norm_id
+            local_root_override = self._environment.get("MBI_LOCAL_ROOT")
+            if settings_path.is_file():
+                # Write explicit [runtime] when non-local or MBI_LOCAL_ROOT is explicitly configured
+                if not local or bool(local_root_override):
+                    data_root = Path(local_root_override or str(self._root)) / "data" / norm_id
+                    base = data_root.as_posix() if local else f"/var/lib/mbi/{norm_id}"
+                    database = "state.sqlite" if local else f"{norm_id}-state.sqlite"
+                    runtime_block = (
+                        f"\n[runtime]\n"
+                        f'database = {_toml_string(base + "/" + database)}\n'
+                        f'work_directory = {_toml_string(base + "/work")}\n'
+                        f'report_directory = {_toml_string(base + "/reports")}\n'
+                        f'lock_directory = {_toml_string(base + "/locks")}\n'
+                    )
+                    settings_path.write_text(
+                        settings_path.read_text(encoding="utf-8").rstrip() + "\n" + runtime_block,
+                        encoding="utf-8",
+                    )
+            elif runtime_path.exists():
+                data_root = Path(local_root_override or str(self._root)) / "data" / norm_id
                 base = data_root.as_posix() if local else f"/var/lib/mbi/{norm_id}"
                 database = "state.sqlite" if local else f"{norm_id}-state.sqlite"
                 runtime_content = (
@@ -398,14 +420,14 @@ class ProfileConfigTransaction:
                 )
                 runtime_path.write_text(runtime_content, encoding="utf-8")
 
-                if local:
-                    provider_path = staged_profile / "providers.toml"
-                    if provider_path.is_file():
-                        provider_content = provider_path.read_text(encoding="utf-8")
-                        provider_content = provider_content.replace(
-                            "${EXAMPLE_", "${" + norm_id.upper().replace("-", "_") + "_"
-                        )
-                        provider_path.write_text(provider_content, encoding="utf-8")
+            if local:
+                provider_path = staged_profile / "providers.toml"
+                if provider_path.is_file():
+                    provider_content = provider_path.read_text(encoding="utf-8")
+                    provider_content = provider_content.replace(
+                        "${EXAMPLE_", "${" + env_prefix + "_"
+                    )
+                    provider_path.write_text(provider_content, encoding="utf-8")
 
             # Apply custom files if provided
             if custom_files:

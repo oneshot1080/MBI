@@ -12,7 +12,8 @@ identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
-product_catalog = "popular_products"
+catalogs = [ "popular_products",]
+
 [[rules.entries]]
 id = "asia-malware"
 enabled = true
@@ -26,7 +27,8 @@ identity_fields = [ "malware",]
 material_fact_types = [ "victims", "actors", "malware",]
 authoritative_sources = []
 [rules.entries.criteria]
-country_catalog = "asia_sea_countries"
+catalogs = [ "asia_sea_countries",]
+
 [[rules.entries]]
 id = "rce-lpe-vulnerability"
 enabled = true
@@ -34,8 +36,7 @@ priority = "critical"
 description = "High-sensitivity alert for explicitly reported remote code execution, arbitrary code execution, local privilege escalation, root access, privilege escalation, or authentication bypass. A numeric CVSS, public exploit, or active exploitation is not required when the source explicitly states one of these impacts."
 
 [rules.entries.criteria]
-impact_terms = [ "remote code execution", "RCE", "arbitrary code execution", "code execution", "local privilege escalation", "LPE", "privilege escalation", "elevation of privilege", "root access", "gain root", "authentication bypass", "unauthenticated access",]
-severity_terms = [ "critical", "high severity", "serious vulnerability", "nghiêm trọng", "leo thang đặc quyền",]
+custom_terms = [ "RCE", "remote code execution", "LPE", "privilege escalation", "authentication bypass", "root access",]
 requires_explicit_source_evidence = true
 [rules.entries.dedup]
 enabled = true
@@ -43,11 +44,12 @@ ttl_hours = "unlimited"
 identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
+
 [[rules.entries]]
 id = "technology-vendor-exposure"
 enabled = true
 priority = "high"
-description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor, enterprise platform, developer framework, infrastructure product, cloud, identity, database, network, or security product. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
+description = "High-sensitivity alert for a reported vulnerability or security incident affecting a listed major technology vendor. Do not require a numeric CVSS when the source identifies the affected item and a vulnerability or security event."
 
 [rules.entries.dedup]
 enabled = true
@@ -56,15 +58,14 @@ identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
-vendor_catalog = "technology_vendors"
-product_catalogs = [ "popular_products", "enterprise_platforms",]
-security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+catalogs = [ "technology_vendors",]
 requires_explicit_source_evidence = true
+
 [[rules.entries]]
 id = "banking-technology-exposure"
 enabled = true
 priority = "critical"
-description = "Immediate alert for an explicitly reported vulnerability or security incident affecting banking, payment, card, ATM, POS, SWIFT, core-banking, digital-banking, open-banking, API, HSM, PKI, fraud, or listed banking-technology products. Treat indirect infrastructure exposure as relevant when the source links it to a banking product, payment system, or financial institution."
+description = "Immediate alert for an explicitly reported vulnerability or security incident affecting banking, payment, card, ATM, POS, SWIFT, core-banking, digital-banking, open-banking, API, HSM, PKI, fraud, or listed banking-technology products."
 
 [rules.entries.dedup]
 enabled = true
@@ -73,11 +74,9 @@ identity_fields = [ "identifiers",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
-product_catalog = "banking_technology"
-technology_product_catalogs = [ "enterprise_platforms", "popular_products",]
-banking_relevance_terms = [ "bank", "banking", "financial institution", "payment", "payments", "card", "ATM", "POS", "SWIFT", "core banking", "digital banking", "mobile banking", "open banking", "HSM", "PKI", "fraud",]
-security_event_terms = [ "vulnerability", "CVE", "security flaw", "security issue", "patch", "advisory", "exploit", "breach", "compromise", "ransomware",]
+catalogs = [ "banking_technology",]
 requires_explicit_source_evidence = true
+
 [[rules.entries]]
 id = "microsoft-patch-tuesday"
 enabled = true
@@ -94,7 +93,8 @@ material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "cisa.gov",]
 [rules.entries.criteria]
 vendor = "Microsoft"
-release_terms = [ "Patch Tuesday", "Security Update Guide",]
+custom_terms = [ "Patch Tuesday", "Security Update Guide",]
+
 [[rules.entries]]
 id = "vendor-security-advisory"
 enabled = true
@@ -110,7 +110,8 @@ identity_fields = [ "advisory_id",]
 material_fact_types = [ "cve", "affected_product", "exploitation",]
 authoritative_sources = [ "microsoft.com", "google.com", "apple.com", "cisco.com", "fortinet.com", "paloaltonetworks.com", "sap.com", "oracle.com", "adobe.com", "broadcom.com", "vmware.com", "cisa.gov",]
 [rules.entries.criteria]
-security_event_terms = [ "security advisory", "security update", "patch", "CVE",]
+custom_terms = [ "security advisory", "security bulletin",]
+
 [[rules.entries]]
 id = "exploited-in-the-wild"
 enabled = true
@@ -118,19 +119,22 @@ priority = "critical"
 description = "The vulnerability has been exploited in the wild by malicious actors."
 
 [rules.entries.criteria]
-exploitation_signals = [ "đang bị khai thác tích cực", "phát hiện khai thác thực tế", "đang bị lạm dụng trong thực tế",]
+custom_terms = [ "actively exploited", "exploited in the wild", "CISA KEV",]
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
 identity_fields = [ "identifiers", "vendors_products",]
 material_fact_types = [ "identifiers", "actors",]
 authoritative_sources = [ "cisa.gov",]
+
 [[rules.entries]]
 id = "zero-day"
 enabled = true
 priority = "critical"
 description = "Vulnerabilities that have been exploited in the wild or publicly disclosed before patches."
 
+[rules.entries.criteria]
+custom_terms = [ "zero-day", "0-day", "unpatched",]
 [rules.entries.dedup]
 enabled = true
 ttl_hours = "unlimited"
@@ -151,7 +155,7 @@ identity_fields = [ "malware",]
 material_fact_types = []
 authoritative_sources = []
 [rules.entries.criteria]
-security_event_terms = [ "malware", "mã độc", "infostealer", "trojan", "loader", "backdoor", "botnet", "spyware", "stealer", "phần mềm độc hại", "dropper", "rootkit", "wiper", "RAT", "ransomware",]
+requires_explicit_source_evidence = true
 
 [rules.priorities]
 critical = 100
@@ -166,8 +170,7 @@ malware_novelty = "require-source-and-behavior"
 cvss_min = [ 0.0, 10.0,]
 
 [rules.catalogs]
-popular_products = [ "Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Keycloak", "CyberArk", "Citrix",]
-enterprise_platforms = [ "Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Windows Server", "Active Directory", "Microsoft Entra ID", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "OpenSSL", "OpenSSH", "Apache HTTP Server", "Apache Tomcat", "nginx", "Microsoft IIS", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Ping Identity", "Keycloak", "CyberArk", "Citrix", "F5 BIG-IP", "Cloudflare",]
+popular_products = [ "Microsoft Windows", "Windows Server", "Microsoft Office", "Microsoft Exchange", "Microsoft SharePoint", "Active Directory", "Microsoft Entra ID", "Microsoft Azure", "Google Chrome", "Chromium", "Mozilla Firefox", "Apple iOS", "macOS", "Android", "Linux", "Ubuntu", "snapd", "Debian", "Red Hat Enterprise Linux", "SUSE Linux Enterprise", "Oracle Linux", "VMware vSphere", "VMware ESXi", "Kubernetes", "Docker", "Red Hat OpenShift", "Cisco IOS", "Cisco IOS XE", "Fortinet FortiOS", "Palo Alto PAN-OS", "F5 BIG-IP", "Cloudflare", "nginx", "Apache HTTP Server", "Apache Tomcat", "Microsoft IIS", "OpenSSL", "OpenSSH", "Node.js", "Java", ".NET", "Spring", "Django", "Flask", "Laravel", "Ruby on Rails", "React", "Angular", "Vue.js", "PostgreSQL", "MySQL", "Microsoft SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Redis", "Elasticsearch", "RabbitMQ", "Apache Kafka", "IBM MQ", "GitHub Enterprise", "GitLab", "Jenkins", "Terraform", "Ansible", "HashiCorp Vault", "Okta", "Ping Identity", "Keycloak", "CyberArk", "Citrix",]
 technology_vendors = [ "Microsoft", "Google", "Amazon Web Services", "AWS", "Apple", "Oracle", "IBM", "Cisco", "Red Hat", "VMware", "Broadcom", "SAP", "Salesforce", "ServiceNow", "Cloudflare", "Palo Alto Networks", "Fortinet", "Check Point", "Citrix", "F5", "Atlassian", "GitHub", "GitLab", "HashiCorp", "Elastic", "MongoDB", "Confluent", "Okta", "Ping Identity", "CyberArk", "Thales", "Utimaco", "NVIDIA", "Intel", "AMD", "Qualcomm",]
 banking_technology = [ "SWIFT", "ISO 20022", "Temenos Transact", "Temenos", "Oracle FLEXCUBE", "Finacle", "FIS", "Fiserv", "Jack Henry", "Mambu", "Thought Machine", "T24", "IBM MQ", "Apache Kafka", "MuleSoft", "Kong", "Apigee", "Thales HSM", "Utimaco HSM", "Entrust", "nCipher", "PCI DSS", "EMV", "3-D Secure", "Visa", "Mastercard", "ATM", "POS", "payment gateway", "payment switch", "card management", "core banking", "digital banking", "mobile banking", "open banking", "banking API", "fraud detection",]
 asia_sea_countries = [ "Vietnam", "Thailand", "Singapore", "Malaysia", "Indonesia", "Philippines", "Cambodia", "Laos", "Myanmar", "Brunei", "Timor-Leste",]

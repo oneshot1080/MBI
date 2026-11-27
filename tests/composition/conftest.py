@@ -30,7 +30,14 @@ def profile_root(tmp_path: Path) -> Path:
     (target / "profile.toml").write_text(
         manifest.replace('id = "example"', 'id = "alpha"'), encoding="utf-8"
     )
-    runtime = (target / "runtime.toml").read_text(encoding="utf-8")
-    runtime = runtime.replace("/var/lib/example", str(tmp_path / "alpha").replace("\\", "/"))
-    (target / "runtime.toml").write_text(runtime, encoding="utf-8")
+    runtime_base = str(tmp_path / "alpha").replace("\\", "/")
+    settings_path = target / "settings.toml"
+    settings_path.write_text(
+        settings_path.read_text(encoding="utf-8")
+        + f'\n[runtime]\ndatabase = "{runtime_base}/state.sqlite"\n'
+        + f'work_directory = "{runtime_base}/work"\n'
+        + f'report_directory = "{runtime_base}/reports"\n'
+        + f'lock_directory = "{runtime_base}/locks"\n',
+        encoding="utf-8",
+    )
     return root

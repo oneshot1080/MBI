@@ -18,8 +18,8 @@ def test_format_rule_entry_includes_all_key_metadata() -> None:
         priority="critical",
         description="High-sensitivity alert for remote code execution.",
         criteria=MappingProxyType({
-            "impact_terms": ("remote code execution", "RCE"),
-            "severity_terms": ("critical",),
+            "catalogs": ("vulnerability_impact_types", "severity_terms"),
+            "custom_terms": ("remote code execution", "RCE"),
             "requires_explicit_source_evidence": True,
         }),
         dedup=MappingProxyType({
@@ -34,7 +34,9 @@ def test_format_rule_entry_includes_all_key_metadata() -> None:
     assert "rce-lpe-vulnerability" in formatted
     assert "Mức độ: `critical`" in formatted
     assert "High-sensitivity alert for remote code execution." in formatted
-    assert "Từ khóa tác động" in formatted
+    assert "Danh mục áp dụng" in formatted
+    assert "vulnerability_impact_types, severity_terms" in formatted
+    assert "Từ khóa bổ sung" in formatted
     assert "remote code execution, RCE" in formatted
     assert "Yêu cầu bằng chứng" in formatted
     assert "identifiers" in formatted
@@ -187,3 +189,26 @@ def test_load_and_render_prompt_with_mti_profile() -> None:
     assert "Newly introduced dynamic rule" in prompt
     # Check that deleted/unconfigured rule does NOT appear
     assert "deleted-nonexistent-rule" not in prompt
+
+
+def test_format_dynamic_rules_expands_only_referenced_catalogs_sorted() -> None:
+    rules = [
+        {
+            "id": "rule-bank",
+            "priority": "critical",
+            "description": "Banking rule",
+            "criteria": {"catalogs": ["banking_technology", "asia_sea_countries"]},
+        }
+    ]
+    catalogs = {
+        "banking_technology": ["SWIFT", "Temenos"],
+        "asia_sea_countries": ["Vietnam", "Singapore"],
+        "unused_catalog": ["ShouldNotAppear"],
+    }
+    rendered = format_dynamic_rules(rules, catalogs, compact=False)
+    assert "### DANH MỤC THEO DÕI (CATALOGS)" in rendered
+    assert "- `asia_sea_countries`: Vietnam, Singapore" in rendered
+    assert "- `banking_technology`: SWIFT, Temenos" in rendered
+    assert rendered.index("`asia_sea_countries`") < rendered.index("`banking_technology`")
+    assert "unused_catalog" not in rendered
+    assert "ShouldNotAppear" not in rendered

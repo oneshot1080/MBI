@@ -97,3 +97,26 @@ def test_backend_accepts_client_wrapper_abstraction() -> None:
     backend = ApiAnalysisBackend(config=cfg, client_wrapper=wrapper)
     assert backend.client_wrapper is wrapper
     assert isinstance(backend, ApiAnalysisBackend)
+
+
+@pytest.mark.asyncio
+async def test_openai_client_wrapper_extracts_cached_tokens_across_providers() -> None:
+    from types import SimpleNamespace
+
+    for usage_obj, expected_cached in [
+        (SimpleNamespace(prompt_tokens=1000, completion_tokens=50, total_tokens=1050, prompt_tokens_details=SimpleNamespace(cached_tokens=800)), 800),
+        (SimpleNamespace(prompt_tokens=1000, completion_tokens=50, total_tokens=1050, prompt_cache_hit_tokens=640), 640),
+        (SimpleNamespace(prompt_tokens=1000, completion_tokens=50, total_tokens=1050, cache_read_input_tokens=512), 512),
+    ]:
+        mock_raw_client = MagicMock()
+        mock_resp = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))],
+            usage=usage_obj,
+        )
+        mock_raw_client.chat.completions.create = AsyncMock(return_value=mock_resp)
+        wrapper = OpenAIClientWrapper(client=mock_raw_client)
+        _, usage = await wrapper.chat_completion(
+            model="test-model",
+            messages=[{"role": "user", "content": "hi"}],
+        )
+        assert usage["cached_tokens"] == expected_cached

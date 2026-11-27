@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from starlette.staticfiles import StaticFiles
 from mbi.local_runtime import is_local_bundle
 from mbi.runtime.session_realtime import SessionRealtimeManager
 from mbi_api.auth import MbiAuthBackend, RBACMiddleware, SecurityHeadersMiddleware, init_auth_db
+from mbi_api.plugin_manager import PluginLifecycleManager
 from mbi_api.routes.agent_ops import (
     batch_merge_ops_duplicates,
     clean_ops_roundup,
@@ -60,6 +63,31 @@ from mbi_api.routes.config import (
     update_profile_prompts,
 )
 from mbi_api.routes.docs import get_doc_file, list_docs
+from mbi_api.routes.plugins import (
+    approve_plugin,
+    assign_plugin_invite_route,
+    claim_plugin,
+    create_plugin_invites_route,
+    delete_plugin_route,
+    download_plugin_run_artifact,
+    get_plugin_run_route,
+    list_plugin_invites_route,
+    list_plugin_runs_route,
+    list_plugins,
+    plugin_assignments_route,
+    plugin_run_callback,
+    plugin_sdk_bundle_route,
+    plugin_sdk_version_route,
+    plugin_self_manifest,
+    refresh_plugin_route,
+    register_plugin,
+    reject_plugin,
+    revoke_plugin_invite_route,
+    run_plugin_action,
+    start_local_plugin_route,
+    stop_local_plugin_route,
+    update_plugin_route,
+)
 from mbi_api.routes.sent_messages import get_sent_message_detail, list_sent_messages
 from mbi_api.routes.incidents import (
     api_merge_incidents,
@@ -193,11 +221,52 @@ async def trigger_uncertain_radar_scan(request: Request) -> JSONResponse:
     })
 
 
+def _prune_stale_files(directory: Path, max_age_days: int) -> int:
+    """Remove regular files older than max_age_days inside directory."""
+    if max_age_days <= 0 or not directory.is_dir():
+        return 0
+    cutoff = time.time() - (max_age_days * 86400)
+    removed = 0
+    for entry in directory.iterdir():
+        if not entry.is_file():
+            continue
+        try:
+            if entry.stat().st_mtime < cutoff:
+                entry.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def _run_startup_storage_maintenance() -> None:
+    from mbi_api.plugin_store import prune_plugin_artifacts
+
+    root = Path(os.environ.get("MBI_LOCAL_ROOT", str(_PROJECT_ROOT)))
+    admin_dir = root / "data" / "admin"
+    temp_days = int(os.environ.get("MBI_TEMP_RETENTION_DAYS", "14"))
+    art_days = int(os.environ.get("MBI_PLUGIN_ARTIFACT_RETENTION_DAYS", "30"))
+    _prune_stale_files(admin_dir / "report-images", temp_days)
+    prune_plugin_artifacts(max_age_days=art_days)
+
+
+def _should_run_plugin_startup_check() -> bool:
+    raw = os.environ.get("MBI_PLUGIN_STARTUP_CHECK")
+    if raw is not None:
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
 @asynccontextmanager
 async def lifespan(app: Starlette):
     init_auth_db()
+    from mbi_api.plugin_store import init_plugin_db
+    init_plugin_db()
     manager = None
+    plugin_manager = PluginLifecycleManager()
+    cleanup_task: asyncio.Task[Any] | None = None
     app.state.realtime_manager = None
+    app.state.plugin_manager = plugin_manager
     console_lock = None
     if is_local_bundle(os.environ):
         from filelock import FileLock, Timeout
@@ -221,9 +290,16 @@ async def lifespan(app: Starlette):
             manager = SessionRealtimeManager(profile_ids, os.environ, config_root=config_root)
             app.state.realtime_manager = manager
             await manager.start()
+        if _should_run_plugin_startup_check():
+            plugin_manager.start_in_background()
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            cleanup_task = asyncio.create_task(asyncio.to_thread(_run_startup_storage_maintenance))
         yield
     finally:
         try:
+            if cleanup_task is not None and not cleanup_task.done():
+                cleanup_task.cancel()
+            await plugin_manager.shutdown()
             if manager is not None:
                 await manager.stop()
             from mbi_api.job_store import shutdown_job_runner
@@ -394,6 +470,31 @@ routes: list[BaseRoute] = [
     # Docs
     Route("/api/docs/list", list_docs, methods=["GET"]),
     Route("/api/docs/file", get_doc_file, methods=["GET"]),
+    # External Workflow Plugins Hub
+    Route("/api/plugins", list_plugins, methods=["GET"]),
+    Route("/api/plugins/invites", list_plugin_invites_route, methods=["GET"]),
+    Route("/api/plugins/invites", create_plugin_invites_route, methods=["POST"]),
+    Route("/api/plugins/invites/{code}/assign", assign_plugin_invite_route, methods=["PUT"]),
+    Route("/api/plugins/invites/{code}", revoke_plugin_invite_route, methods=["DELETE"]),
+    Route("/api/plugins/register", register_plugin, methods=["POST"]),
+    Route("/api/plugins/register/{registration_id}/claim", claim_plugin, methods=["POST"]),
+    Route("/api/plugins/register/{registration_id}/approve", approve_plugin, methods=["POST"]),
+    Route("/api/plugins/register/{registration_id}/reject", reject_plugin, methods=["POST"]),
+    Route("/api/plugins/self", plugin_self_manifest, methods=["GET", "PUT"]),
+    Route("/api/plugins/self/manifest", plugin_self_manifest, methods=["GET", "PUT"]),
+    Route("/api/plugins/sdk/version", plugin_sdk_version_route, methods=["GET"]),
+    Route("/api/plugins/sdk/bundle", plugin_sdk_bundle_route, methods=["GET"]),
+    Route("/api/plugins/runs/{run_id}", get_plugin_run_route, methods=["GET"]),
+    Route("/api/plugins/runs/{run_id}/callback", plugin_run_callback, methods=["POST"]),
+    Route("/api/plugins/runs/{run_id}/download", download_plugin_run_artifact, methods=["GET"]),
+    Route("/api/plugins/{plugin_id}", update_plugin_route, methods=["PUT"]),
+    Route("/api/plugins/{plugin_id}", delete_plugin_route, methods=["DELETE"]),
+    Route("/api/plugins/{plugin_id}/refresh", refresh_plugin_route, methods=["POST"]),
+    Route("/api/plugins/{plugin_id}/start", start_local_plugin_route, methods=["POST"]),
+    Route("/api/plugins/{plugin_id}/stop", stop_local_plugin_route, methods=["POST"]),
+    Route("/api/plugins/{plugin_id}/assignments", plugin_assignments_route, methods=["GET", "PUT"]),
+    Route("/api/plugins/{plugin_id}/runs", list_plugin_runs_route, methods=["GET"]),
+    Route("/api/plugins/{plugin_id}/actions/{action_id}/run", run_plugin_action, methods=["POST"]),
 ]
 
 # If frontend dist directory has assets, mount static files

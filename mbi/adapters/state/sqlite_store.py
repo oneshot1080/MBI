@@ -901,7 +901,7 @@ class SQLiteIncidentRepository:
             with self._session() as connection:
                 rows = connection.execute(
                     """
-                    SELECT incident_id, last_seen_at, identity_json, current_facts_json
+                    SELECT incident_id, first_seen_at, last_seen_at, identity_json, current_facts_json
                     FROM incidents
                     ORDER BY last_seen_at DESC, incident_id ASC
                     LIMIT ?
@@ -910,11 +910,14 @@ class SQLiteIncidentRepository:
                 ).fetchall()
                 if not rows:
                     return ""
-                newest_dt = _parse_timestamp(rows[0][1])
+                newest_dt = _parse_timestamp(rows[0][2])
                 cutoff = newest_dt - timedelta(days=lookback_days)
-                recent_rows = [row for row in rows if _parse_timestamp(row[1]) >= cutoff]
+                recent_rows = [row for row in rows if _parse_timestamp(row[2]) >= cutoff]
                 if not recent_rows:
                     return ""
+                # Sort append-only by (first_seen_at, incident_id) so existing prefix lines stay
+                # byte-identical across runs for LLM KV-cache reuse.
+                recent_rows.sort(key=lambda row: (str(row[1]), str(row[0])))
                 incident_ids = [row[0] for row in recent_rows]
                 placeholders = ",".join("?" for _ in incident_ids)
                 rule_rows = connection.execute(
@@ -934,7 +937,7 @@ class SQLiteIncidentRepository:
             rules_by_inc.setdefault(inc_id, []).append(r_id)
 
         lines: list[str] = []
-        for inc_id, last_seen_at, identity_json, facts_json in recent_rows:
+        for inc_id, _first_seen_at, last_seen_at, identity_json, facts_json in recent_rows:
             rules_str = ", ".join(rules_by_inc.get(inc_id, ())) or "none"
             fact_values: list[str] = []
             try:
@@ -950,8 +953,9 @@ class SQLiteIncidentRepository:
             except (ValueError, TypeError):
                 pass
             facts_str = "; ".join(fact_values)[:240]
+            last_seen_day = str(last_seen_at)[:10]
             lines.append(
-                f"- [{inc_id}] (last_seen: {last_seen_at} | rules: {rules_str}) | identities: {identity_json} | facts: {facts_str}"
+                f"- [{inc_id}] (last_seen: {last_seen_day} | rules: {rules_str}) | identities: {identity_json} | facts: {facts_str}"
             )
         return (
             "Các hồ sơ sự việc đang theo dõi gần đây (Active Incident Knowledge Base - nếu tin nhắn mới cùng thuộc một sự việc/chiến dịch dưới đây, BẮT BUỘC tái sử dụng đúng chuỗi định danh canonical trong identities cho vendors_products, malware, identifiers):\n"

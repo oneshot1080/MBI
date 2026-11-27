@@ -62,33 +62,36 @@ def _read_toml(path: Path) -> dict[str, Any]:
 
 def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:
     """Expose safe, non-secret profile bundle fields for the control plane."""
+    from mbi.configuration.loader import read_profile_section
+
     profile_dir = _PROFILES_DIR / profile_id
-    service = _read_toml(profile_dir / "service.toml").get("service", {})
-    components = _read_toml(profile_dir / "components.toml").get("components", {})
-    providers = _read_toml(profile_dir / "providers.toml").get("providers", {})
+    service = read_profile_section(profile_dir, "service")
+    components = read_profile_section(profile_dir, "components")
+    providers = read_profile_section(profile_dir, "providers")
     telegram = providers.get("telegram", {})
     from mbi.composition.builtins import resolve_analyzer_metadata
 
     meta = resolve_analyzer_metadata(components.get("analyzer", "unknown"), providers)
     analyzer_vendor = meta["vendor"]
     analyzer_model = meta["model"]
-    runtime = _read_toml(profile_dir / "runtime.toml").get("runtime", {})
+    runtime = read_profile_section(profile_dir, "runtime")
     trigger = service.get("trigger", {})
     realtime = service.get("realtime", {})
 
     return {
         "mode": service.get("mode", "unknown"),
-        "timezone": service.get("timezone", "unknown"),
-        "active_days": service.get("active_days", []),
+        "timezone": service.get("timezone", "Asia/Ho_Chi_Minh"),
+        "active_days": service.get("active_days", ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]),
         "schedule": {
-            "trigger_schedule_type": trigger.get("schedule_type", "unknown"),
-            "trigger_interval_minutes": trigger.get("every_minutes"),
-            "trigger_active_start": trigger.get("active_start"),
-            "trigger_active_end": trigger.get("active_end"),
-            "realtime_active_start": realtime.get("active_start"),
-            "realtime_active_end": realtime.get("active_end"),
-            "overnight_report_at": realtime.get("overnight_report_at"),
-            "morning_report_at": realtime.get("morning_report_at"),
+            "trigger_schedule_type": trigger.get("schedule_type", "structured"),
+            "trigger_interval_minutes": trigger.get("every_minutes", 60),
+            "trigger_active_start": trigger.get("active_start", "07:00"),
+            "trigger_active_end": trigger.get("active_end", "18:00"),
+            "realtime_active_start": realtime.get("active_start", "08:00"),
+            "realtime_active_end": realtime.get("active_end", "19:00"),
+            "overnight_report_at": realtime.get("overnight_report_at", "07:00"),
+            "morning_report_at": realtime.get("morning_report_at", "08:00"),
+            "evening_report_at": realtime.get("evening_report_at", "18:00"),
             "dispatch_policy": realtime.get("dispatch_policy"),
             "micro_batch_interval_minutes": realtime.get("micro_batch_interval_minutes"),
         },
@@ -310,16 +313,18 @@ async def update_profile(request: Request) -> JSONResponse:
     }
     if not all(isinstance(value, str) for value in metadata.values()):
         return JSONResponse({"error": "name, domain and description must be strings"}, status_code=400)
-    changes = {
-        "profile.toml": _profile_manifest(
-            profile_id=current.id,
-            name=metadata.get("name", current.name),
-            domain=metadata.get("domain", current.domain),
-            description=metadata.get("description", current.description),
-            enabled=enabled,
-            config_version=current.config_version,
-        )
-    }
+    current_text = (_PROFILES_DIR / profile_id / "profile.toml").read_text(encoding="utf-8")
+    manifest_text = _profile_manifest(
+        profile_id=current.id,
+        name=metadata.get("name", current.name),
+        domain=metadata.get("domain", current.domain),
+        description=metadata.get("description", current.description),
+        enabled=enabled,
+        config_version=current.config_version,
+    )
+    if "[providers" in current_text:
+        manifest_text = f"{manifest_text}\n{current_text[current_text.index('[providers'):]}"
+    changes = {"profile.toml": manifest_text}
     actor = body.get("actor", "admin")
 
     tx = create_profile_config_transaction(_PROJECT_ROOT)

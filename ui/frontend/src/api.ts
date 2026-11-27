@@ -28,6 +28,10 @@ import {
   OpsObservationItem,
   OpsDuplicateScanResult,
   OpsDryRunPreview,
+  PluginInviteCode,
+  PluginOperatorUser,
+  PluginRecord,
+  PluginRun,
   requireProfileId,
 } from './types';
 
@@ -644,5 +648,149 @@ export const api = {
     return fetchJson<{ status: string; message: string }>(`${API_BASE}/auth/api-keys/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     });
+  },
+
+  // External Workflow Plugins
+  async getPlugins(): Promise<{ plugins: PluginRecord[]; operators?: PluginOperatorUser[] }> {
+    return fetchJson<{ plugins: PluginRecord[]; operators?: PluginOperatorUser[] }>(`${API_BASE}/plugins`);
+  },
+
+  async getPluginInvites(): Promise<{ invites: PluginInviteCode[]; operators?: PluginOperatorUser[] }> {
+    return fetchJson<{ invites: PluginInviteCode[]; operators?: PluginOperatorUser[] }>(`${API_BASE}/plugins/invites`);
+  },
+
+  async createPluginInvites(count = 5, note = ''): Promise<{ invites: PluginInviteCode[] }> {
+    return fetchJson(`${API_BASE}/plugins/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ count, note }),
+    });
+  },
+
+  async assignPluginInvite(code: string, userId: number | null): Promise<{ invite: PluginInviteCode }> {
+    return fetchJson(`${API_BASE}/plugins/invites/${encodeURIComponent(code)}/assign`, {
+      method: 'PUT',
+      body: JSON.stringify({ user_id: userId }),
+    });
+  },
+
+  async revokePluginInvite(code: string): Promise<{ invite: PluginInviteCode }> {
+    return fetchJson(`${API_BASE}/plugins/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async approvePlugin(registrationId: string, idempotencyKey?: string): Promise<{
+    status: string;
+    already_approved?: boolean;
+    plugin: PluginRecord;
+    credentials?: { username: string; role: string; mbi_api_key: string; invoke_secret: string };
+  }> {
+    const key = idempotencyKey || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `approve-${Date.now()}`);
+    return fetchJson(`${API_BASE}/plugins/register/${encodeURIComponent(registrationId)}/approve`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({}),
+    });
+  },
+
+  async rejectPlugin(registrationId: string): Promise<{ status: string; plugin: PluginRecord }> {
+    return fetchJson(`${API_BASE}/plugins/register/${encodeURIComponent(registrationId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async updatePlugin(
+    pluginId: string,
+    payload: {
+      enabled?: boolean;
+      base_url?: string;
+      config?: Record<string, unknown>;
+      local_path?: string;
+      local_command?: string;
+      auto_start?: boolean;
+    }
+  ): Promise<{ plugin: PluginRecord }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async refreshPlugin(pluginId: string): Promise<{ plugin: PluginRecord; health: string; manifest_refreshed: boolean }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async startPlugin(pluginId: string): Promise<{
+    plugin: PluginRecord;
+    started: boolean;
+    health: string;
+    managed_running: boolean;
+    managed_pid: number | null;
+  }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/start`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async stopPlugin(pluginId: string): Promise<{ plugin: PluginRecord; stopped: boolean }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/stop`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async deletePlugin(pluginId: string): Promise<{ status: string; plugin_id: string }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getPluginAssignments(pluginId: string): Promise<{
+    plugin_id: string;
+    assigned_user_ids: number[];
+    operators: PluginOperatorUser[];
+  }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assignments`);
+  },
+
+  async setPluginAssignments(pluginId: string, userIds: number[]): Promise<{
+    plugin_id: string;
+    assigned_user_ids: number[];
+  }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/assignments`, {
+      method: 'PUT',
+      body: JSON.stringify({ user_ids: userIds }),
+    });
+  },
+
+  async runPluginAction(
+    pluginId: string,
+    actionId: string,
+    payload: { profile_id?: string; inputs?: Record<string, unknown>; context?: Record<string, unknown> },
+    idempotencyKey?: string
+  ): Promise<{ run: PluginRun }> {
+    const key = idempotencyKey || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `run-${Date.now()}`);
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/actions/${encodeURIComponent(actionId)}/run`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getPluginRuns(pluginId: string, limit = 30): Promise<{ runs: PluginRun[] }> {
+    return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}/runs?limit=${limit}`);
+  },
+
+  async getPluginRun(runId: string): Promise<{ run: PluginRun }> {
+    return fetchJson(`${API_BASE}/plugins/runs/${encodeURIComponent(runId)}`);
+  },
+
+  downloadPluginArtifactUrl(runId: string): string {
+    return `${API_BASE}/plugins/runs/${encodeURIComponent(runId)}/download`;
   },
 };

@@ -25,9 +25,15 @@ def _write_profile(root: Path, profile_id: str, runtime_root: Path) -> None:
     (target / "profile.toml").write_text(
         manifest.replace('id = "example"', f'id = "{profile_id}"'), encoding="utf-8"
     )
-    runtime = (target / "runtime.toml").read_text(encoding="utf-8")
-    runtime = runtime.replace("/var/lib/example", runtime_root.as_posix())
-    (target / "runtime.toml").write_text(runtime, encoding="utf-8")
+    settings_path = target / "settings.toml"
+    settings_path.write_text(
+        settings_path.read_text(encoding="utf-8")
+        + f'\n[runtime]\ndatabase = "{runtime_root.as_posix()}/{profile_id}-state.sqlite"\n'
+        + f'work_directory = "{runtime_root.as_posix()}/work"\n'
+        + f'report_directory = "{runtime_root.as_posix()}/reports"\n'
+        + f'lock_directory = "{runtime_root.as_posix()}/locks"\n',
+        encoding="utf-8",
+    )
 
 
 def test_profiles_use_only_their_configured_runtime_paths(tmp_path: Path) -> None:

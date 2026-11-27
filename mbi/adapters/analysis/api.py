@@ -23,6 +23,7 @@ from mbi.adapters.analysis.openai_client import (
     OpenAIClientWrapper,
     OpenAIConfig,
     _clean_json_text,
+    _extract_cached_tokens,
     load_openai_config,
 )
 from mbi.application.analysis_pipeline import (
@@ -137,15 +138,9 @@ class ApiAnalysisBackend:
             "bytes_out": 0,
             "prompt_tokens": 0,
             "completion_tokens": 0,
+            "cached_tokens": 0,
         }
 
-        # Context Budget & Session Lifecycle (Rotation & Compaction)
-        self._session_tokens: int = 0
-        self._session_events: int = 0
-        self._session_started_at: float = time.monotonic()
-        self._session_max_tokens: int = 64000
-        self._session_max_age_hours: float = 4.0
-        self._session_max_events: int = 100
         self._active_context_digest: str | None = None
 
     @property
@@ -187,6 +182,41 @@ class ApiAnalysisBackend:
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return True
+
+    async def complete_json(
+        self,
+        system_instruction: str,
+        user_content: str,
+    ) -> JsonObject | None:
+        """Invoke the active API model with failover for a lightweight JSON completion."""
+        enabled_models = [m for m in self._config.models if m.enabled]
+        if not enabled_models:
+            return None
+        num_models = len(enabled_models)
+        start_idx = self._active_model_index % num_models
+        now = time.monotonic()
+        candidates = [
+            (start_idx + i) % num_models
+            for i in range(num_models)
+            if self._cooldowns.get(enabled_models[(start_idx + i) % num_models].id, 0.0) <= now
+        ] or [(start_idx + i) % num_models for i in range(num_models)]
+
+        for model_idx in candidates:
+            model = enabled_models[model_idx]
+            self._telemetry["api_invocations"] += 1
+            success, result_or_err = await self._invoke_model(
+                model=model,
+                system_instruction=system_instruction,
+                user_content=user_content,
+            )
+            if success and isinstance(result_or_err, Mapping):
+                self._telemetry["api_successes"] += 1
+                return cast(JsonObject, result_or_err)
+            self._telemetry["api_failovers"] += 1
+            err_lower = str(result_or_err).lower()
+            if any(ind in err_lower for ind in ("429", "too many requests", "usage limit", "quota", "rate limit")):
+                self._cooldowns[model.id] = time.monotonic() + self._config.cooldown_seconds
+        return None
 
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
         expected_ids = {message.id for message in call.chunk.messages}
@@ -242,21 +272,20 @@ class ApiAnalysisBackend:
         schema_dict = self._generic_schema(stage, policy.get("schema_directory"))
         self._write_json(schema_path, schema_dict)
 
-        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=True)
-        system_instruction = (
+        prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=False)
+        system_preamble = (
             "You are an expert cybersecurity threat intelligence analyst for financial institutions.\n"
             "Analyze input messages against provided policy rules strictly.\n"
             "You MUST output valid, pure JSON adhering to the specified output schema.\n"
             "Do NOT include markdown formatting (like ```json), explanations, or preamble."
         )
-
-        static_blocks = [
+        # Keep strictly immutable instructions, rules, and output schema in the system message
+        # so providers can reuse the KV-cache prefix across requests.
+        system_instruction = "\n\n".join([
+            system_preamble,
             f"[INSTRUCTIONS & RULES]\n{prompt}",
             f"[OUTPUT SCHEMA]\n{json.dumps(schema_dict, ensure_ascii=False, sort_keys=True)}",
-        ]
-        if self._active_context_digest:
-            static_blocks.append(f"[PREVIOUS ACTIVE CONTEXT SNAPSHOT]\n{self._active_context_digest}")
-        static_prefix = "\n\n".join(static_blocks)
+        ])
 
         dynamic_tail = (
             f"[TARGET MESSAGES & INPUT DATA]\n"
@@ -264,7 +293,12 @@ class ApiAnalysisBackend:
             f"{json.dumps(_plain_json(payload), ensure_ascii=False, sort_keys=True)}"
         )
 
-        user_content = f"{static_prefix}\n\n{dynamic_tail}"
+        if self._active_context_digest:
+            user_content = (
+                f"[PREVIOUS ACTIVE CONTEXT SNAPSHOT]\n{self._active_context_digest}\n\n{dynamic_tail}"
+            )
+        else:
+            user_content = dynamic_tail
 
         num_models = len(enabled_models)
         start_idx = self._active_model_index % num_models
@@ -349,7 +383,7 @@ class ApiAnalysisBackend:
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": user_content},
         ]
-        self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
+        self._telemetry["prompt_bytes"] += len(system_instruction.encode("utf-8")) + len(user_content.encode("utf-8"))
         retries = max(1, self._config.max_retries_per_model)
         last_error = ""
 
@@ -371,9 +405,9 @@ class ApiAnalysisBackend:
                 if usage:
                     self._telemetry["prompt_tokens"] = self._telemetry.get("prompt_tokens", 0) + usage.get("prompt_tokens", 0)
                     self._telemetry["completion_tokens"] = self._telemetry.get("completion_tokens", 0) + usage.get("completion_tokens", 0)
+                    self._telemetry["cached_tokens"] = self._telemetry.get("cached_tokens", 0) + usage.get("cached_tokens", 0)
 
                 extracted = _clean_json_text(content)
-                self._track_session_metrics(len(user_content.encode("utf-8")), len(content.encode("utf-8")))
                 return True, extracted
             except Exception as exc:
                 last_error = f"OpenAI error on {model.id}: {exc}"
@@ -419,7 +453,7 @@ class ApiAnalysisBackend:
             body["reasoning_effort"] = model.reasoning_effort
 
         session = await self._get_session()
-        self._telemetry["prompt_bytes"] += len(user_content.encode("utf-8"))
+        self._telemetry["prompt_bytes"] += len(system_instruction.encode("utf-8")) + len(user_content.encode("utf-8"))
         retries = max(1, self._config.max_retries_per_model)
         last_error = ""
 
@@ -442,9 +476,15 @@ class ApiAnalysisBackend:
                                 continue
                             raw_content = choices[0].get("message", {}).get("content", "")
                             self._telemetry["bytes_out"] += len(raw_content.encode("utf-8"))
-                            self._track_session_metrics(
-                                len(user_content.encode("utf-8")), len(raw_content.encode("utf-8"))
-                            )
+                            usage_payload = parsed_json.get("usage")
+                            if isinstance(usage_payload, Mapping):
+                                p_tok = usage_payload.get("prompt_tokens")
+                                c_tok = usage_payload.get("completion_tokens")
+                                if isinstance(p_tok, int) and not isinstance(p_tok, bool):
+                                    self._telemetry["prompt_tokens"] += p_tok
+                                if isinstance(c_tok, int) and not isinstance(c_tok, bool):
+                                    self._telemetry["completion_tokens"] += c_tok
+                                self._telemetry["cached_tokens"] += _extract_cached_tokens(usage_payload)
                             extracted = _clean_json_text(raw_content)
                             return True, extracted
                         except Exception as parse_err:
@@ -460,29 +500,6 @@ class ApiAnalysisBackend:
                     await asyncio.sleep(0.5 * (attempt + 1))
 
         return False, last_error
-
-    def _track_session_metrics(self, prompt_bytes: int, completion_bytes: int) -> None:
-        approx_tokens = (prompt_bytes + completion_bytes) // 4
-        self._session_tokens += approx_tokens
-        self._session_events += 1
-
-        now = time.monotonic()
-        age_hours = (now - self._session_started_at) / 3600.0
-
-        if (
-            self._session_tokens >= self._session_max_tokens
-            or self._session_events >= self._session_max_events
-            or age_hours >= self._session_max_age_hours
-        ):
-            logger.info(
-                "[api-analyzer] Rotating context budget: %d tokens, %d events, %.2f hours elapsed.",
-                self._session_tokens,
-                self._session_events,
-                age_hours,
-            )
-            self._session_tokens = 0
-            self._session_events = 0
-            self._session_started_at = now
 
     def _generic_schema(self, stage: str, schema_dir: object) -> JsonObject:
         dir_path = Path(str(schema_dir)) if schema_dir else self._schemas
@@ -825,6 +842,13 @@ class ApiAnalysisAdapter:
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
         return True
+
+    async def complete_json(
+        self,
+        system_instruction: str,
+        user_content: str,
+    ) -> JsonObject | None:
+        return await self._backend.complete_json(system_instruction, user_content)
 
     async def extract(
         self, chunk: MessageChunk, policy: AnalysisPolicy, run_dir: Path

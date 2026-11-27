@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -429,8 +431,64 @@ def load_raw_message_texts(
     return {int(r[0]): str(r[1]) for r in rows if r[1] is not None}
 
 
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_EVENT_TYPE_PRIORITY = {
+    "initial": 0,
+    "update": 1,
+    "confirmation": 2,
+    "observation": 3,
+    "duplicate": 4,
+    "alert_sent": 5,
+    "operation": 6,
+}
+_OPERATION_TITLES = {
+    "merge": "Gộp sự cố thủ công",
+    "split": "Tách sự cố thủ công",
+    "assign": "Gán tin vào sự cố",
+    "dismiss": "Bỏ qua tin rà soát",
+    "reopen": "Mở lại sự cố",
+}
+
+
+def _plain_alert_text(content_html: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", content_html or "", flags=re.IGNORECASE)
+    text = _HTML_TAG_RE.sub("", text)
+    text = unescape(text)
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line).strip()
+
+
+def _json_contains_exact_value(raw_json: str | None, target: str) -> bool:
+    if not raw_json or target not in raw_json:
+        return False
+    try:
+        parsed = json.loads(raw_json)
+    except (ValueError, TypeError):
+        return False
+
+    stack: list[Any] = [parsed]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            if node == target:
+                return True
+        elif isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
+def _table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
 def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | None:
-    """Fetch full incident detail including observations, sources, and revisions."""
+    """Fetch full incident detail including observations, sources, revisions, and recording history."""
     connection = sqlite3.connect(db_path)
     try:
         row = connection.execute(
@@ -507,23 +565,210 @@ def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | Non
             {"message_id": r[0], "canonical_url": r[1], "source_role": r[2]}
             for r in src_rows
         ]
+        source_roles = {s["message_id"]: s["source_role"] for s in sources}
+
+        # Telegram outbound alerts
+        sent_alerts: list[dict[str, Any]] = []
+        if _table_exists(connection, "telegram_sent_messages"):
+            try:
+                alert_rows = connection.execute(
+                    """
+                    SELECT id, telegram_message_id, reply_to_message_id, message_kind, title, content_html, status, sent_at
+                    FROM telegram_sent_messages
+                    WHERE incident_id = ?
+                    ORDER BY sent_at ASC, id ASC
+                    """,
+                    (incident_id,),
+                ).fetchall()
+                for ar in alert_rows:
+                    plain = _plain_alert_text(str(ar[5] or ""))
+                    sent_alerts.append({
+                        "id": ar[0],
+                        "telegram_message_id": ar[1],
+                        "reply_to_message_id": ar[2],
+                        "message_kind": ar[3],
+                        "title": ar[4],
+                        "content_html": ar[5],
+                        "plain_text": plain,
+                        "status": ar[6],
+                        "sent_at": ar[7],
+                    })
+            except sqlite3.OperationalError:
+                sent_alerts = []
+
+        # Manual operations (exact incident_id match in JSON arguments/snapshots)
+        operations: list[dict[str, Any]] = []
+        if _table_exists(connection, "incident_operations"):
+            try:
+                op_rows = connection.execute(
+                    """
+                    SELECT operation_id, kind, args_json, reason, actor, created_at, before_json, after_json, undone_at
+                    FROM incident_operations
+                    ORDER BY created_at ASC
+                    """
+                ).fetchall()
+                for opr in op_rows:
+                    if any(
+                        _json_contains_exact_value(blob, incident_id)
+                        for blob in (opr[2], opr[6], opr[7])
+                    ):
+                        operations.append({
+                            "operation_id": opr[0],
+                            "kind": opr[1],
+                            "args": json.loads(opr[2]) if opr[2] else {},
+                            "reason": opr[3],
+                            "actor": opr[4],
+                            "created_at": opr[5],
+                            "undone_at": opr[8],
+                        })
+            except sqlite3.OperationalError:
+                operations = []
 
         from mbi.domain.incident_quality import fact_history
-        facts = json.loads(row[4]) if row[4] else []
+        current_facts = json.loads(row[4]) if row[4] else []
         try:
-            history = fact_history(facts)
+            history = fact_history(current_facts)
         except ValueError:
-            history = [{**fact, "status": "unresolved_reference"} for fact in facts]
+            history = [{**fact, "status": "unresolved_reference"} for fact in current_facts]
+
+        rev_by_msg = {rev["source_message_id"]: rev for rev in revisions}
+        revision_fact_sigs = {
+            (str(f.get("type", "")).strip().lower(), " ".join(str(f.get("value", "")).split()))
+            for rev in revisions
+            for f in (rev.get("material_facts") or [])
+            if isinstance(f, dict)
+        }
+        initial_fallback_facts = [
+            f for f in current_facts
+            if isinstance(f, dict)
+            and (str(f.get("type", "")).strip().lower(), " ".join(str(f.get("value", "")).split()))
+            not in revision_fact_sigs
+        ]
+
+        history_entries: list[dict[str, Any]] = []
+        seen_revision_ids: set[str] = set()
+
+        for obs in observations:
+            msg_id = obs["message_id"]
+            rev = rev_by_msg.get(msg_id)
+            if rev:
+                seen_revision_ids.add(rev["revision_id"])
+            decision = str(obs.get("decision") or "")
+            if decision == "new_incident":
+                event_type, title = "initial", "Ghi nhận ban đầu"
+            elif decision == "material_update" or (rev and rev.get("material_facts")):
+                event_type, title = "update", "Cập nhật thông tin mới"
+            elif decision == "authoritative_no_delta":
+                event_type, title = "confirmation", "Xác nhận từ nguồn chính thống"
+            elif decision == "duplicate":
+                event_type, title = "duplicate", "Tin trùng lặp (không thêm mới)"
+            else:
+                event_type, title = "observation", "Ghi nhận tin nguồn"
+
+            added_facts: list[dict[str, Any]] = []
+            if rev and rev.get("material_facts"):
+                added_facts = list(rev["material_facts"])
+            elif event_type == "initial":
+                feat_facts = obs.get("features", {}).get("facts")
+                if isinstance(feat_facts, list) and feat_facts:
+                    added_facts = list(feat_facts)
+                else:
+                    added_facts = list(initial_fallback_facts)
+
+            timestamp = (
+                (rev.get("observed_at") if rev else None)
+                or obs.get("published_at")
+                or obs.get("ingested_at")
+                or row[1]
+            )
+            summary = obs.get("canonical_summary") or obs.get("features", {}).get("summary")
+            history_entries.append({
+                "id": f"obs-{msg_id}",
+                "timestamp": timestamp,
+                "event_type": event_type,
+                "title": title,
+                "summary": summary,
+                "message_id": msg_id,
+                "source_url": obs.get("canonical_url"),
+                "source_role": source_roles.get(msg_id),
+                "matched_rule_ids": obs.get("matched_rule_ids", []),
+                "decision": decision,
+                "added_facts": added_facts,
+                "raw_text": obs.get("raw_text"),
+                "revision_id": rev["revision_id"] if rev else None,
+            })
+
+        for rev in revisions:
+            if rev["revision_id"] in seen_revision_ids:
+                continue
+            history_entries.append({
+                "id": f"rev-{rev['revision_id']}",
+                "timestamp": rev.get("observed_at") or row[2],
+                "event_type": "update",
+                "title": "Bổ sung dữ kiện sự cố",
+                "summary": None,
+                "message_id": rev.get("source_message_id"),
+                "source_url": None,
+                "source_role": source_roles.get(rev.get("source_message_id")),
+                "matched_rule_ids": [],
+                "decision": None,
+                "added_facts": rev.get("material_facts", []),
+                "raw_text": None,
+                "revision_id": rev["revision_id"],
+            })
+
+        for alert in sent_alerts:
+            kind = str(alert.get("message_kind") or "")
+            history_entries.append({
+                "id": f"tg-{alert['id']}",
+                "timestamp": alert.get("sent_at"),
+                "event_type": "alert_sent",
+                "title": (
+                    "Đã gửi cảnh báo Telegram"
+                    if kind == "realtime_new"
+                    else "Đã gửi cập nhật Telegram"
+                ),
+                "summary": alert.get("plain_text") or alert.get("title"),
+                "telegram_message_id": alert.get("telegram_message_id"),
+                "reply_to_message_id": alert.get("reply_to_message_id"),
+                "status": alert.get("status"),
+                "added_facts": [],
+            })
+
+        for op in operations:
+            kind = str(op.get("kind") or "")
+            history_entries.append({
+                "id": f"op-{op['operation_id']}",
+                "timestamp": op.get("created_at"),
+                "event_type": "operation",
+                "title": _OPERATION_TITLES.get(kind, f"Thao tác {kind}"),
+                "summary": op.get("reason"),
+                "actor": op.get("actor"),
+                "undone_at": op.get("undone_at"),
+                "added_facts": [],
+            })
+
+        history_entries.sort(
+            key=lambda entry: (
+                str(entry.get("timestamp") or ""),
+                _EVENT_TYPE_PRIORITY.get(str(entry.get("event_type") or ""), 99),
+                str(entry.get("id") or ""),
+            )
+        )
+
         return {
             "incident_id": row[0],
             "first_seen_at": row[1],
             "last_seen_at": row[2],
             "identity_keys": json.loads(row[3]) if row[3] else [],
-            "current_facts": json.loads(row[4]) if row[4] else [],
+            "current_facts": current_facts,
             "fact_history": history,
             "observations": observations,
             "revisions": revisions,
             "sources": sources,
+            "sent_alerts": sent_alerts,
+            "operations": operations,
+            "history_entries": history_entries,
             "timeline": [
                 {"kind": "observation", "message_id": item["message_id"],
                  "event_time": item["event_time"], "published_at": item["published_at"],
@@ -537,9 +782,10 @@ def get_incident_detail(db_path: Path, incident_id: str) -> dict[str, Any] | Non
 
 def _load_generic_malware_terms() -> set[str]:
     terms = {
-        "malware", "ransomware", "trojan", "infostealer", "stealer",
-        "botnet", "phishing", "virus", "spyware", "backdoor", "rootkit",
-        "worm", "c2", "c&c",
+        "malware", "mã độc", "phần mềm độc hại", "ransomware", "trojan",
+        "infostealer", "stealer", "loader", "dropper", "botnet", "phishing",
+        "virus", "spyware", "backdoor", "rootkit", "wiper", "rat", "worm",
+        "c2", "c&c",
     }
     try:
         import tomllib
@@ -964,21 +1210,65 @@ def dismiss_legacy_observations(
     }
 
 
-def create_safety_backup(db_path: Path, tag: str = "ops") -> Path:
-    """Create a timestamped safety backup before destructive operations."""
+def rotate_safety_backups(backup_dir: Path, *, keep_latest: int | None = None) -> list[Path]:
+    """Keep only the newest N safety backups in backup_dir and delete older ones."""
+    if not backup_dir.is_dir():
+        return []
+    if keep_latest is None:
+        raw_keep = os.environ.get("MBI_BACKUP_RETENTION_COUNT", "7").strip()
+        try:
+            keep_latest = max(1, int(raw_keep))
+        except ValueError:
+            keep_latest = 7
+    candidates = sorted(
+        (p for p in backup_dir.iterdir() if p.is_file() and ".bak_" in p.name),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    removed: list[Path] = []
+    for stale in candidates[keep_latest:]:
+        try:
+            stale.unlink()
+            removed.append(stale)
+        except OSError:
+            pass
+    return removed
+
+
+def create_safety_backup(
+    db_path: Path,
+    tag: str = "ops",
+    *,
+    compress: bool = True,
+    keep_latest: int | None = None,
+) -> Path:
+    """Create a timestamped (gzip-compressed by default) safety backup and rotate old backups."""
+    import gzip
+    import shutil
+
     backup_dir = db_path.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
+    raw_backup_path = backup_dir / f"{db_path.name}.bak_{tag}_{timestamp}"
 
     src_conn = sqlite3.connect(db_path)
-    dst_conn = sqlite3.connect(backup_path)
+    dst_conn = sqlite3.connect(raw_backup_path)
     try:
         src_conn.backup(dst_conn)
     finally:
         dst_conn.close()
         src_conn.close()
-    return backup_path
+
+    final_path = raw_backup_path
+    if compress:
+        gz_path = Path(f"{raw_backup_path}.gz")
+        with raw_backup_path.open("rb") as f_in, gzip.open(gz_path, "wb", compresslevel=6) as f_out:
+            shutil.copyfileobj(f_in, f_out, length=1024 * 256)
+        raw_backup_path.unlink(missing_ok=True)
+        final_path = gz_path
+
+    rotate_safety_backups(backup_dir, keep_latest=keep_latest)
+    return final_path
 
 
 def _build_incident_indexes(

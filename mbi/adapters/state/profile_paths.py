@@ -28,21 +28,30 @@ def resolve_state_dir(configured: str, environ: Mapping[str, str]) -> Path:
     return Path(raw) if raw.strip() else _DEFAULT_STATE_ROOT
 
 
+def _read_runtime_section(profile_dir: Path) -> dict[str, object]:
+    for filename in ("settings.toml", "runtime.toml"):
+        rt_file = profile_dir / filename
+        if rt_file.is_file():
+            try:
+                data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
+                rt = data.get("runtime")
+                if isinstance(rt, dict):
+                    return rt
+            except Exception:
+                pass
+    return {}
+
+
 def get_profile_db_path(profile: str = "mti", *, project_root: Path | None = None) -> Path:
-    """Resolve database path from profile runtime.toml or fallback default (always returns a Path)."""
+    """Resolve database path from profile settings.toml/runtime.toml or fallback default (always returns a Path)."""
     root = project_root or _PROJECT_ROOT
-    rt_file = root / f"config/profiles/{profile}/runtime.toml"
-    if rt_file.is_file():
-        try:
-            data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-            db_val = data.get("runtime", {}).get("database")
-            if db_val:
-                candidate = Path(db_val)
-                if candidate.is_absolute():
-                    return candidate
-                return root / candidate
-        except Exception:
-            pass
+    rt = _read_runtime_section(root / "config" / "profiles" / profile)
+    db_val = rt.get("database")
+    if isinstance(db_val, str) and db_val:
+        candidate = Path(db_val)
+        if candidate.is_absolute():
+            return candidate
+        return root / candidate
     std = root / f"data/{profile}/state.sqlite"
     if std.is_file():
         return std
@@ -89,24 +98,19 @@ def resolve_profile_database(
     candidate_dirs = [Path(configured_root)] if configured_root else []
     candidate_dirs.extend((Path("config/profiles"), _PROJECT_ROOT / "config" / "profiles"))
     for cdir in candidate_dirs:
-        rt_file = cdir / profile_id / "runtime.toml"
-        if rt_file.is_file():
-            try:
-                data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-                db_val = data.get("runtime", {}).get("database")
-                if db_val:
-                    candidate_p = (
-                        Path(db_val)
-                        if Path(db_val).is_absolute()
-                        else (Path.cwd() / db_val).resolve()
-                    )
-                    if candidate_p.is_file():
-                        return candidate_p
-                    proj_candidate = (_PROJECT_ROOT / db_val).resolve()
-                    if proj_candidate.is_file():
-                        return proj_candidate
-            except Exception:
-                pass
+        rt = _read_runtime_section(cdir / profile_id)
+        db_val = rt.get("database")
+        if isinstance(db_val, str) and db_val:
+            candidate_p = (
+                Path(db_val)
+                if Path(db_val).is_absolute()
+                else (Path.cwd() / db_val).resolve()
+            )
+            if candidate_p.is_file():
+                return candidate_p
+            proj_candidate = (_PROJECT_ROOT / db_val).resolve()
+            if proj_candidate.is_file():
+                return proj_candidate
 
     sdir = state_dir or resolve_state_dir("", env)
     candidates = [
@@ -152,15 +156,10 @@ def resolve_profile_reports_dir(
     candidate_dirs = [Path(configured_root)] if configured_root else []
     candidate_dirs.extend((Path("config/profiles"), _PROJECT_ROOT / "config" / "profiles"))
     for cdir in candidate_dirs:
-        rt_file = cdir / profile_id / "runtime.toml"
-        if rt_file.is_file():
-            try:
-                data = tomllib.loads(rt_file.read_text(encoding="utf-8"))
-                rep_val = data.get("runtime", {}).get("report_directory")
-                if rep_val and Path(rep_val).is_dir():
-                    return Path(rep_val)
-            except Exception:
-                pass
+        rt = _read_runtime_section(cdir / profile_id)
+        rep_val = rt.get("report_directory")
+        if isinstance(rep_val, str) and rep_val and Path(rep_val).is_dir():
+            return Path(rep_val)
 
     sdir = state_dir or resolve_state_dir("", env)
     candidates = [

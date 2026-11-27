@@ -3,7 +3,14 @@
 from mbi.domain.profile import ProfileMetadata
 
 from .discovery import discover_profiles, load_profile
-from .loader import load_platform_inventory, load_production_config, load_profile_config
+from .loader import (
+    default_profile_components,
+    default_profile_runtime,
+    load_platform_inventory,
+    load_production_config,
+    load_profile_config,
+    read_profile_section,
+)
 from .models import (
     CodexProviderConfig,
     ComponentConfig,
@@ -49,9 +56,12 @@ __all__ = [
     "ServiceConfig",
     "TelegramProviderConfig",
     "TriggerSchedule",
+    "default_profile_components",
+    "default_profile_runtime",
     "discover_profiles",
     "load_production_config",
     "load_platform_inventory",
     "load_profile",
     "load_profile_config",
+    "read_profile_section",
 ]

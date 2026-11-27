@@ -30,9 +30,16 @@ def _profile_root(tmp_path: Path) -> Path:
     (target / "profile.toml").write_text(
         manifest.replace('id = "example"', 'id = "alpha"'), encoding="utf-8"
     )
-    runtime = (target / "runtime.toml").read_text(encoding="utf-8")
-    runtime = runtime.replace("/var/lib/example", str(tmp_path / "alpha").replace("\\", "/"))
-    (target / "runtime.toml").write_text(runtime, encoding="utf-8")
+    runtime_base = str(tmp_path / "alpha").replace("\\", "/")
+    settings_path = target / "settings.toml"
+    settings_path.write_text(
+        settings_path.read_text(encoding="utf-8")
+        + f'\n[runtime]\ndatabase = "{runtime_base}/state.sqlite"\n'
+        + f'work_directory = "{runtime_base}/work"\n'
+        + f'report_directory = "{runtime_base}/reports"\n'
+        + f'lock_directory = "{runtime_base}/locks"\n',
+        encoding="utf-8",
+    )
     return root
 
 
@@ -61,11 +68,11 @@ def test_analysis_policy_uses_a_versioned_snapshot_key(tmp_path: Path) -> None:
 
 def test_unknown_analyzer_fails_during_composition(tmp_path: Path) -> None:
     root = _profile_root(tmp_path)
-    components = root / "alpha" / "components.toml"
-    components.write_text(
-        components.read_text(encoding="utf-8").replace(
-            'analyzer = "api"', 'analyzer = "missing"'
-        ),
+    settings_path = root / "alpha" / "settings.toml"
+    settings_path.write_text(
+        settings_path.read_text(encoding="utf-8")
+        + '\n[components]\nsource = "telegram"\nanalyzer = "missing"\nrenderer = "markdown"\n'
+        + 'publisher = "telegram"\nstate_store = "sqlite"\nreport_store = "filesystem"\n',
         encoding="utf-8",
     )
 

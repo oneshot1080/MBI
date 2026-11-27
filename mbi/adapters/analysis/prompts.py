@@ -7,22 +7,10 @@ from pathlib import Path
 from typing import Any
 
 CRITERIA_LABELS: dict[str, str] = {
-    "impact_terms": "Từ khóa tác động",
-    "severity_terms": "Từ khóa mức độ nghiêm trọng",
-    "security_event_terms": "Từ khóa sự kiện an ninh",
-    "banking_relevance_terms": "Từ khóa liên quan ngân hàng / thanh toán",
-    "complaint_terms": "Từ khóa phản ánh / khiếu nại",
-    "feedback_terms": "Từ khóa đóng góp / góp ý",
-    "outage_terms": "Từ khóa sự cố gián đoạn",
-    "transaction_error_terms": "Từ khóa lỗi giao dịch tài chính",
-    "product_catalogs": "Danh mục sản phẩm áp dụng",
-    "product_catalog": "Danh mục sản phẩm áp dụng",
-    "technology_product_catalogs": "Danh mục sản phẩm công nghệ liên quan",
-    "vendor_catalog": "Danh mục nhà cung cấp áp dụng",
+    "catalogs": "Danh mục áp dụng",
+    "custom_terms": "Từ khóa bổ sung",
     "vendor": "Nhà cung cấp cụ thể",
-    "country_catalog": "Danh mục khu vực / quốc gia",
-    "release_terms": "Từ khóa phát hành",
-    "exploitation_signals": "Dấu hiệu khai thác thực tế",
+    "cvss_min": "Điểm CVSS tối thiểu",
 }
 
 
@@ -171,7 +159,27 @@ def format_dynamic_rules(
         "3. Đối với mỗi tin `matched`, chỉ gán Rule ID khi nội dung tin nhắn thỏa mãn đầy đủ mô tả, tiêu chí và điều kiện admission của quy tắc đó.\n\n"
         "Chi tiết từng quy tắc đang kích hoạt:\n"
     )
-    return header + "\n\n".join(formatted_entries)
+    rendered = header + "\n\n".join(formatted_entries)
+
+    if isinstance(catalogs, Mapping) and catalogs:
+        referenced: set[str] = set()
+        for rule in rule_list:
+            criteria = _get_attr(rule, "criteria", {}) or {}
+            if isinstance(criteria, Mapping):
+                rule_cats = criteria.get("catalogs")
+                if isinstance(rule_cats, (list, tuple)):
+                    referenced.update(str(c).strip() for c in rule_cats if str(c).strip())
+        catalog_lines: list[str] = []
+        for name in sorted(referenced):
+            items = catalogs.get(name)
+            if isinstance(items, (list, tuple)) and items:
+                joined = ", ".join(str(item) for item in items if str(item).strip())
+                if joined:
+                    catalog_lines.append(f"- `{name}`: {joined}")
+        if catalog_lines:
+            rendered += "\n\n### DANH MỤC THEO DÕI (CATALOGS)\n" + "\n".join(catalog_lines)
+
+    return rendered
 
 
 def resolve_prompt_file(

@@ -1,13 +1,13 @@
 export interface AuthUser {
   id: number;
   username: string;
-  role: 'admin' | 'operator' | 'viewer';
+  role: 'admin' | 'operator' | 'viewer' | 'plugin';
 }
 
 export interface UserRecord {
   id: number;
   username: string;
-  role: 'admin' | 'operator' | 'viewer';
+  role: 'admin' | 'operator' | 'viewer' | 'plugin';
   is_active: number;
   created_at: string;
   updated_at: string;
@@ -69,6 +69,49 @@ export interface IncidentObservation {
   event_time: string | null; published_at: string | null; ingested_at: string | null;
   identity_shadow?: { mode?: string; reason?: string; decision?: string; typed_identities?: { type: string; value: string }[] };
 }
+export interface IncidentSentAlert {
+  id: number;
+  telegram_message_id: number;
+  reply_to_message_id?: number | null;
+  message_kind?: string | null;
+  title?: string | null;
+  content_html?: string | null;
+  plain_text?: string | null;
+  status?: string | null;
+  sent_at?: string | null;
+}
+
+export interface IncidentOperationRecord {
+  operation_id: string;
+  kind: string;
+  args?: Record<string, unknown>;
+  reason?: string | null;
+  actor?: string | null;
+  created_at?: string | null;
+  undone_at?: string | null;
+}
+
+export interface IncidentHistoryEntry {
+  id: string;
+  timestamp: string | null;
+  event_type: 'initial' | 'update' | 'confirmation' | 'duplicate' | 'alert_sent' | 'operation' | 'observation';
+  title: string;
+  summary?: string | null;
+  message_id?: number | null;
+  source_url?: string | null;
+  source_role?: string | null;
+  matched_rule_ids?: string[];
+  decision?: string | null;
+  added_facts?: IncidentFact[];
+  raw_text?: string | null;
+  revision_id?: string | null;
+  telegram_message_id?: number | null;
+  reply_to_message_id?: number | null;
+  status?: string | null;
+  actor?: string | null;
+  undone_at?: string | null;
+}
+
 export interface IncidentDetail {
   incident_id: string; first_seen_at: string; last_seen_at: string;
   identity_keys: string[]; current_facts: IncidentFact[]; observations: IncidentObservation[];
@@ -76,6 +119,9 @@ export interface IncidentDetail {
   sources: { message_id: number; canonical_url: string | null; source_role: string }[];
   timeline: Record<string, unknown>[];
   fact_history?: IncidentFact[];
+  sent_alerts?: IncidentSentAlert[];
+  operations?: IncidentOperationRecord[];
+  history_entries?: IncidentHistoryEntry[];
   read_state?: { sequence: number; read_sequence: number; unread: boolean };
 }
 
@@ -601,4 +647,116 @@ export interface SentMessagesQuery {
   content_filter?: 'all' | 'with_content' | 'metadata_only';
   limit?: number;
   offset?: number;
+}
+
+// External Workflow Plugins
+export interface PluginFieldSchema {
+  key: string;
+  label?: string;
+  type?: 'string' | 'number' | 'integer' | 'boolean' | 'select' | 'secret' | 'textarea';
+  required?: boolean;
+  default?: unknown;
+  options?: string[];
+  description?: string;
+  secret?: boolean;
+}
+
+export interface PluginRowActionSpec {
+  action_id: string;
+  label?: string;
+  param_map?: Record<string, string>;
+  prompt_options?: boolean;
+}
+
+export interface PluginActionSpec {
+  id: string;
+  label: string;
+  description?: string;
+  scope?: 'global' | 'incident';
+  mode?: 'sync' | 'async';
+  output_type?: 'table' | 'markdown' | 'json' | 'file';
+  input_schema?: PluginFieldSchema[];
+  row_action?: PluginRowActionSpec;
+  row_actions?: PluginRowActionSpec[];
+}
+
+export interface PluginManifest {
+  protocol_version?: string;
+  plugin_id?: string;
+  name?: string;
+  version?: string;
+  description?: string;
+  config_schema?: PluginFieldSchema[];
+  actions?: PluginActionSpec[];
+}
+
+export interface PluginTableOutput {
+  columns: { key: string; label?: string }[];
+  rows: Record<string, unknown>[];
+  row_action?: PluginRowActionSpec;
+  row_actions?: PluginRowActionSpec[];
+}
+
+export interface PluginRun {
+  run_id: string;
+  plugin_id: string;
+  action_id: string;
+  profile_id: string;
+  triggered_by: string;
+  mode: 'sync' | 'async';
+  status: 'running' | 'accepted' | 'succeeded' | 'failed';
+  inputs: Record<string, unknown>;
+  output_type: 'table' | 'markdown' | 'json' | 'file' | null;
+  output_data: unknown;
+  summary: string | null;
+  error_message: string | null;
+  artifact_filename: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface PluginOperatorUser {
+  id: number;
+  username: string;
+  role: string;
+  is_active: boolean;
+}
+
+export interface PluginInviteCode {
+  code: string;
+  status: 'active' | 'used' | 'revoked';
+  created_by: string;
+  created_at: string;
+  assigned_user_id: number | null;
+  assigned_username?: string | null;
+  assigned_by: string | null;
+  assigned_at: string | null;
+  used_by_plugin_id: string | null;
+  used_at: string | null;
+  note: string;
+}
+
+export interface PluginRecord {
+  plugin_id: string;
+  registration_id: string;
+  name: string;
+  description: string;
+  version: string;
+  base_url: string;
+  status: 'pending' | 'approved' | 'rejected';
+  enabled: boolean;
+  health_status: string;
+  last_health_check_at: string | null;
+  service_user_id: number | null;
+  manifest: PluginManifest;
+  config: Record<string, unknown>;
+  assigned_user_ids: number[];
+  claimed: boolean;
+  local_path?: string;
+  local_command?: string;
+  auto_start?: boolean;
+  managed_running?: boolean;
+  managed_pid?: number | null;
+  created_at: string;
+  updated_at: string;
 }

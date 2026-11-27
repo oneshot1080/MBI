@@ -235,9 +235,10 @@ async def test_config_api_never_returns_secret_values(client: AsgiClient) -> Non
 
     sni_response = await client.get("/api/profiles/sni/config")
     assert sni_response.status_code == 200
+    sni_names = [f["name"] for f in sni_response.json()["files"]]
+    assert sni_names == ["settings.toml", "profile.toml"]
     for file in sni_response.json()["files"]:
-        if file["name"].endswith(".toml"):
-            assert file["form_schema"]["parameters"]
+        assert file["form_schema"]["parameters"]
 
 
 @pytest.mark.asyncio
@@ -358,42 +359,29 @@ async def test_profile_create_and_delete_lifecycle(
 
         config_resp = await client.get("/api/profiles/gamma/config")
         assert config_resp.status_code == 200
-        components = next(
-            item for item in config_resp.json()["files"] if item["name"] == "components.toml"
-        )
-        assert components["metadata"]["title"]
-        assert components["metadata"]["docs"]["analyzer"]
-        assert "api" in components["component_options"]["analyzer"]
-        service = next(
-            item for item in config_resp.json()["files"] if item["name"] == "service.toml"
+        file_names = [item["name"] for item in config_resp.json()["files"]]
+        assert "settings.toml" in file_names
+        assert "profile.toml" in file_names
+        assert "rules.toml" not in file_names
+        settings_item = next(
+            item for item in config_resp.json()["files"] if item["name"] == "settings.toml"
         )
         mode = next(
-            item for item in service["form_schema"]["parameters"] if item["key"] == "service.mode"
+            item for item in settings_item["form_schema"]["parameters"] if item["key"] == "service.mode"
         )
         assert mode["control_type"] == "select"
         assert mode["options"] == ["triggered", "realtime"]
 
-        component_update = await client.put(
-            "/api/profiles/gamma/config",
-            json={
-                "filename": "components.toml",
-                "content": components["content"],
-                "component_values": {"analyzer": "api"},
-            },
-        )
-        assert component_update.status_code == 200
-        assert component_update.json()["deployment_state"] in {"applied_locally", "pending"}
-
         typed_update = await client.put(
             "/api/profiles/gamma/config",
-            json={"filename": "service.toml", "parameters": {"service.mode": "realtime"}},
+            json={"filename": "settings.toml", "parameters": {"service.mode": "realtime"}},
         )
         assert typed_update.status_code == 200, typed_update.json()
-        assert 'mode = "realtime"' in (gamma_dir / "service.toml").read_text(encoding="utf-8")
+        assert 'mode = "realtime"' in (gamma_dir / "settings.toml").read_text(encoding="utf-8")
 
         invalid_update = await client.put(
             "/api/profiles/gamma/config",
-            json={"filename": "service.toml", "parameters": {"service.mode": "invalid"}},
+            json={"filename": "settings.toml", "parameters": {"service.mode": "invalid"}},
         )
         assert invalid_update.status_code == 400
 

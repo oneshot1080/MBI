@@ -1,0 +1,35 @@
+# ==============================================================================
+# @title: Cấu hình Vận hành X-MTI-News (Settings)
+# @description: Toàn bộ tham số vận hành cho profile X-MTI-News.
+# ==============================================================================
+
+[service]
+mode = "realtime"
+timezone = "Asia/Ho_Chi_Minh"
+
+[service.realtime]
+continuous = true
+morning_report_at = "08:00"
+evening_report_at = "18:00"
+dispatch_policy = "micro_batch"
+micro_batch_interval_minutes = 10
+
+[pipeline]
+messages_per_batch = 4
+max_characters = 80000
+emit_batch_report = false
+
+[incidents]
+mode = "enforce"
+identity_threshold = 0.95
+duplicate_threshold = 0.98
+
+[incidents.entity_aliases]
+"lockbit 3.0" = "lockbit"
+
+[resilience]
+delivery_max_attempts = 3
+delivery_retry_delay_seconds = 2.0
+
+[retention]
+report_days = 30

@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from html import escape as _html_escape
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -91,8 +92,36 @@ class RealtimeIncidentAlert:
     is_kev: bool = False
     epss: str | None = None
     update_label: str = ""
+    delta_points: tuple[str, ...] = ()
     fallback_new_alert: RealtimeIncidentAlert | None = None
     incident_age_hours: float = 0.0
+
+
+_DELTA_ALLOWED_LABELS = frozenset({
+    "Bản vá mới",
+    "Khai thác thực tế",
+    "Công bố PoC",
+    "Định danh mới",
+    "Quy kết tác nhân",
+    "Mở rộng ảnh hưởng",
+    "Chi tiết mới",
+})
+_HIGH_PRIORITY_LABELS = frozenset({"Khai thác thực tế", "Công bố PoC", "Bản vá mới"})
+_DELTA_SYSTEM_PROMPT = (
+    "Bạn là chuyên gia phân tích tình báo mối đe dọa (CTI) cho tổ chức tài chính.\n"
+    "Nhiệm vụ: So sánh [CÁC TIN ĐÃ GỬI TELEGRAM TRƯỚC ĐÓ] với [THÔNG TIN MỚI THU ĐƯỢC] của cùng một sự cố, "
+    "và CHỈ trích xuất phần thông tin MỚI (delta) chưa từng xuất hiện trong các tin đã gửi.\n"
+    "Quy tắc nghiêm ngặt:\n"
+    "1. KHÔNG lặp lại bối cảnh sự cố cũ (vì tin cập nhật sẽ reply trực tiếp vào tin gốc trên Telegram).\n"
+    "2. Nếu tin mới chỉ diễn đạt lại (paraphrase) hoặc gộp lại những ý đã gửi trước đó mà không có dữ kiện kỹ thuật, "
+    "bản vá, CVE, nạn nhân, mức độ khai thác hoặc hành động ứng phó mới đáng kể -> đặt has_new_info = false và delta_points = [].\n"
+    "3. Nếu có thông tin mới thực sự -> đặt has_new_info = true, chọn 1 update_label phù hợp nhất trong: "
+    "['Bản vá mới', 'Khai thác thực tế', 'Công bố PoC', 'Định danh mới', 'Quy kết tác nhân', 'Mở rộng ảnh hưởng', 'Chi tiết mới'], "
+    "và viết 1 đến 3 gạch đầu dòng ngắn gọn bằng tiếng Việt vào delta_points (mỗi ý 1 câu súc tích, chỉ chứa thông tin mới).\n"
+    "4. CHỈ xuất JSON hợp lệ theo schema: "
+    '{"has_new_info": boolean, "update_label": string, "delta_points": [string]}. '
+    "Không thêm markdown, không giải thích."
+)
 
 
 class PublishRealtimeIncidentAlertUseCase:
@@ -555,6 +584,102 @@ class PublishRealtimeIncidentAlertUseCase:
             incident_age_hours=incident_age_hours,
         )
 
+    async def refine_update_with_llm(
+        self,
+        alert: RealtimeIncidentAlert,
+        *,
+        published_texts: Sequence[str],
+        new_facts: Sequence[Mapping[str, Any]],
+        raw_new_summary: str,
+        complete_json: Callable[[str, str], Awaitable[Mapping[str, Any] | None]],
+    ) -> RealtimeIncidentAlert | None:
+        """Use a lightweight LLM diff against prior Telegram messages to emit delta-only bullets.
+
+        Returns None when the LLM confirms no meaningful new information (paraphrase/duplicate).
+        Falls back to the original deterministic alert on any LLM error or malformed output.
+        """
+        pub_list = [t.strip() for t in published_texts if isinstance(t, str) and t.strip()]
+        if not pub_list or alert.is_new:
+            return alert
+
+        history_chunks: list[str] = []
+        budget = 2600
+        for idx, text in enumerate(pub_list[-5:], start=1):
+            clipped = text[:800]
+            if len(clipped) > budget and history_chunks:
+                break
+            history_chunks.append(f"[{idx}] {clipped}")
+            budget -= len(clipped)
+
+        facts_lines = [
+            f"- {str(f.get('type', '')).strip()}: {str(f.get('value', '')).strip()}"
+            for f in new_facts
+            if str(f.get("value", "")).strip()
+        ][:12]
+        user_parts = [
+            "[CÁC TIN ĐÃ GỬI TELEGRAM TRƯỚC ĐÓ]\n" + "\n\n".join(history_chunks),
+            "[THÔNG TIN MỚI THU ĐƯỢC]",
+        ]
+        if raw_new_summary.strip():
+            user_parts.append(f"Tóm tắt tin mới: {raw_new_summary.strip()[:1200]}")
+        if facts_lines:
+            user_parts.append("Các dữ kiện mới trích xuất:\n" + "\n".join(facts_lines))
+        user_content = "\n\n".join(user_parts)
+
+        try:
+            result = await complete_json(_DELTA_SYSTEM_PROMPT, user_content)
+        except Exception as exc:
+            logger.warning(
+                "[realtime_alert] LLM delta refinement failed for %s, falling back to deterministic: %s",
+                alert.incident_id,
+                exc,
+            )
+            return alert
+
+        if not isinstance(result, Mapping):
+            return alert
+
+        has_new = result.get("has_new_info")
+        if has_new is False:
+            logger.info(
+                "[realtime_alert] Suppressed redundant update for %s (LLM confirmed no new info)",
+                alert.incident_id,
+            )
+            return None
+
+        raw_points = result.get("delta_points")
+        if not isinstance(raw_points, list):
+            return alert
+
+        clean_points: list[str] = []
+        for item in raw_points:
+            if not isinstance(item, str):
+                continue
+            cleaned = re.sub(r"^[\s•\-*]+", "", " ".join(item.split())).strip()
+            if cleaned and cleaned not in clean_points:
+                clean_points.append(cleaned[:260])
+            if len(clean_points) >= 3:
+                break
+
+        if not clean_points:
+            return None if has_new is False else alert
+
+        raw_label = str(result.get("update_label", "")).strip()
+        llm_label = raw_label if raw_label in _DELTA_ALLOWED_LABELS else ""
+        if alert.update_label in _HIGH_PRIORITY_LABELS:
+            final_label = alert.update_label
+        elif llm_label:
+            final_label = llm_label
+        else:
+            final_label = alert.update_label
+
+        return replace(
+            alert,
+            update_label=final_label,
+            delta_points=tuple(clean_points),
+            summary="; ".join(clean_points),
+        )
+
     @staticmethod
     def apply_enrichment(
         alert: RealtimeIncidentAlert,
@@ -633,8 +758,16 @@ class PublishRealtimeIncidentAlertUseCase:
         """Render alert into clean, human-readable Telegram HTML without heavy tables."""
         source_html = f"\n\n<a href='{alert.source_link}'>Xem nguồn tin tức</a>" if alert.source_link else ""
 
-        # Case 1: Incident Update -> "Cập nhật: [<Nhãn>] <summary>"
+        # Case 1: Incident Update -> Delta-only bullets (preferred) or concise fallback summary
         if not alert.is_new:
+            if alert.delta_points:
+                header = (
+                    f"<b>Cập nhật</b> [{_html_escape(alert.update_label)}]"
+                    if alert.update_label
+                    else "<b>Cập nhật</b>"
+                )
+                bullets = "\n".join(f"• {_html_escape(point)}" for point in alert.delta_points)
+                return f"{header}\n{bullets}{source_html}"
             prefix = f"<b>Cập nhật:</b> [{alert.update_label}]" if alert.update_label else "<b>Cập nhật:</b>"
             return f"{prefix} {alert.summary}{source_html}"
 

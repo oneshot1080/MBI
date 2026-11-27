@@ -31,10 +31,14 @@ def test_profile_bundle_loads_without_parent_defaults(tmp_path: Path) -> None:
     (profile_dir / "profile.toml").write_text(
         manifest.replace('id = "mti"', 'id = "alpha"'), encoding="utf-8"
     )
-    runtime = (profile_dir / "runtime.toml").read_text(encoding="utf-8")
-    import re
-    (profile_dir / "runtime.toml").write_text(
-        re.sub(r'database\s*=\s*".*?"', 'database = "/var/lib/alpha/alpha-state.sqlite"', runtime),
+    settings_path = profile_dir / "settings.toml"
+    settings_text = settings_path.read_text(encoding="utf-8")
+    settings_path.write_text(
+        settings_text
+        + '\n[runtime]\ndatabase = "/var/lib/alpha/alpha-state.sqlite"\n'
+        + 'work_directory = "/var/lib/alpha/work"\n'
+        + 'report_directory = "/var/lib/alpha/reports"\n'
+        + 'lock_directory = "/var/lib/alpha/locks"\n',
         encoding="utf-8",
     )
 
@@ -42,6 +46,7 @@ def test_profile_bundle_loads_without_parent_defaults(tmp_path: Path) -> None:
 
     assert config.metadata.id == "alpha"
     assert config.runtime.database == Path("/var/lib/alpha/alpha-state.sqlite")
+    assert config.components.analyzer == "api"
 
 
 def test_profile_loading_rejects_invalid_summary_metadata(tmp_path: Path) -> None:
@@ -71,6 +76,15 @@ def test_enabled_profiles_cannot_share_database_path(tmp_path: Path) -> None:
         manifest_path.write_text(
             manifest.replace('id = "mti"', f'id = "{profile_id}"'), encoding="utf-8"
         )
+        sp = profiles / profile_id / "settings.toml"
+        sp.write_text(
+            sp.read_text(encoding="utf-8")
+            + '\n[runtime]\ndatabase = "/var/lib/shared/state.sqlite"\n'
+            + f'work_directory = "/var/lib/{profile_id}/work"\n'
+            + f'report_directory = "/var/lib/{profile_id}/reports"\n'
+            + f'lock_directory = "/var/lib/{profile_id}/locks"\n',
+            encoding="utf-8",
+        )
 
     with pytest.raises(ConfigError, match="database path is shared"):
         load_platform_inventory(profiles, ENV)
@@ -83,6 +97,22 @@ def test_mti_and_sni_resolve_distinct_telegram_sessions() -> None:
     assert mti.providers["telegram"]["session"] == ENV["MTI_SOURCE_SESSION"]
     assert sni.providers["telegram"]["session"] == ENV["SNI_SOURCE_SESSION"]
     assert mti.providers["telegram"]["session"] != sni.providers["telegram"]["session"]
+
+
+def test_realtime_manager_reads_digest_schedule_from_settings_toml(tmp_path: Path) -> None:
+    from mbi.runtime.session_realtime import SessionRealtimeManager
+
+    pdir = tmp_path / "mti"
+    pdir.mkdir(parents=True)
+    (pdir / "settings.toml").write_text(
+        '[service]\nmode = "realtime"\ntimezone = "Asia/Ho_Chi_Minh"\n\n'
+        '[service.realtime]\ncontinuous = true\ndispatch_policy = "adaptive_debounce"\n'
+        'morning_report_at = "08:30"\nevening_report_at = "17:45"\n',
+        encoding="utf-8",
+    )
+    mgr = SessionRealtimeManager(["mti"], {}, config_root=tmp_path)
+    assert mgr._resolve_digest_schedule_hm("morning_report_at", 8, 0) == (8, 30)
+    assert mgr._resolve_digest_schedule_hm("evening_report_at", 18, 0) == (17, 45)
 
 
 def test_neutral_profile_template_is_complete(tmp_path: Path) -> None:

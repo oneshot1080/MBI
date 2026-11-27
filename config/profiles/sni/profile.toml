@@ -1,3 +1,8 @@
+# ==============================================================================
+# @title: Danh tính & Kết nối Kênh SNI (Profile & Providers)
+# @description: Khai báo thông tin nhận diện profile SNI và tham chiếu biến môi trường kết nối Telegram / LLM API.
+# ==============================================================================
+
 [profile]
 id = "sni"
 name = "SNI — Service Intelligence"
@@ -5,3 +10,14 @@ domain = "Service Intelligence"
 description = "Giám sát phản ánh và khiếu nại của khách hàng về dịch vụ MB."
 enabled = false
 config_version = 1
+
+[providers.telegram]
+api_id = "${MTI_API_ID}"
+api_hash = "${MTI_API_HASH}"
+session = "${SNI_SOURCE_SESSION}"
+source_channel = "${SNI_SOURCE_CHANNEL}"
+bot_token = "${MTI_BOT_TOKEN}"
+destination_chat = "${SNI_DESTINATION_CHAT}"
+
+[providers.api]
+models_file = "config/profiles/mti/models.toml"

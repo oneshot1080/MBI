@@ -28,14 +28,51 @@ def _discover_bundle_files() -> tuple[str, ...]:
         else ["mti", "sni", "x-mti-news"]
     )
     for pid in profile_ids:
-        for member in ("runtime.toml", "providers.toml", "rules.toml"):
-            base.append(f"profiles/{pid}/{member}")
+        pdir = profiles_dir / pid
+        candidates = ("profile.toml", "settings.toml", "models.toml", "rules.toml")
+        for member in candidates:
+            if (pdir / member).is_file():
+                base.append(f"profiles/{pid}/{member}")
     return tuple(base)
 
 
 BUNDLE_FILES: tuple[str, ...] = _discover_bundle_files()
 
 BUNDLE_DOCS: dict[str, dict[str, Any]] = {
+    "profile.toml": {
+        "title": "Danh tính & Kết nối Kênh (Profile & Providers)",
+        "summary": "Khai báo thông tin nhận diện profile và tham chiếu biến môi trường kết nối Telegram / LLM API.",
+        "parameters": [
+            ("profile.id", "Mã định danh duy nhất của profile (trùng tên thư mục)."),
+            ("profile.name", "Tên hiển thị của profile trên Web Console."),
+            ("profile.enabled", "Bật hoặc tắt profile này trong tiến trình realtime và digest."),
+            ("providers.telegram.source_channel", "Kênh Telegram nguồn cần theo dõi (dùng biến môi trường)."),
+            ("providers.telegram.destination_chat", "Nhóm/kênh Telegram nhận cảnh báo và báo cáo đầu ra."),
+            ("providers.api.models_file", "Đường dẫn tệp cấu hình danh mục model AI."),
+        ],
+    },
+    "settings.toml": {
+        "title": "Cấu hình Vận hành (Settings)",
+        "summary": "Tham số vận hành hằng ngày: chế độ realtime & giờ gửi digest, kích thước batch AI, gom nhóm sự cố và chính sách retry/lưu trữ.",
+        "parameters": [
+            ("service.mode", "Chế độ hoạt động ('realtime' chạy thường trực hoặc 'triggered' chạy theo batch)."),
+            ("service.realtime.morning_report_at", "Giờ gửi báo cáo tổng hợp buổi sáng hằng ngày (HH:MM)."),
+            ("service.realtime.evening_report_at", "Giờ gửi báo cáo tổng hợp buổi tối hằng ngày (HH:MM)."),
+            ("service.realtime.dispatch_policy", "Chính sách xả mẻ realtime ('adaptive_debounce', 'micro_batch', 'immediate')."),
+            ("pipeline.messages_per_batch", "Số tin nhắn tối đa mỗi lần gọi AI trích xuất."),
+            ("incidents.mode", "Chế độ gom nhóm và chống trùng lặp sự cố ('enforce' hoặc 'shadow')."),
+            ("retention.report_days", "Số ngày lưu giữ file báo cáo trên đĩa."),
+        ],
+    },
+    "models.toml": {
+        "title": "Cấu hình Danh mục Model AI (Models & Strategy)",
+        "summary": "Danh mục model ưu tiên / dự phòng, chiến lược sticky KV-cache và endpoint API.",
+        "parameters": [
+            ("provider.base_url", "URL gốc của API tương thích OpenAI."),
+            ("strategy.mode", "Chiến lược chọn model ('priority' để tối ưu KV cache)."),
+            ("strategy.sticky", "Giữ cố định model đang khỏe thay vì đổi vòng lặp."),
+        ],
+    },
     "vulnerability_report.md": {
         "title": "Prompt Báo cáo Lỗ hổng Bảo mật (Vulnerability Alert Prompt)",
         "summary": "Quy định vai trò, văn phong, quy tắc biên tập và schema cấu trúc JSON khi AI tạo dự thảo báo cáo Lỗ hổng bảo mật.",
@@ -402,12 +439,17 @@ CONFIG_FIELD_SCHEMA: dict[str, dict[str, Any]] = {
     "service.trigger.every_minutes": {"control_type": "integer", "required": True, "label": "Chu kỳ triggered (phút)"},
     "service.trigger.active_start": {"control_type": "time", "required": True, "label": "Giờ bắt đầu triggered"},
     "service.trigger.active_end": {"control_type": "time", "required": True, "label": "Giờ kết thúc triggered"},
-    "service.realtime.dispatch_policy": {"control_type": "select", "options": ["micro_batch"], "required": True, "label": "Chính sách realtime"},
+    "service.realtime.dispatch_policy": {"control_type": "select", "options": ["adaptive_debounce", "micro_batch", "immediate"], "required": True, "label": "Chính sách realtime"},
+    "service.realtime.continuous": {"control_type": "boolean", "required": False, "label": "Chạy liên tục 24/7"},
+    "service.realtime.debounce_seconds": {"control_type": "number", "required": False, "label": "Thời gian chờ yên lặng (giây)"},
+    "service.realtime.max_debounce_seconds": {"control_type": "number", "required": False, "label": "Thời gian chờ tối đa (giây)"},
     "service.realtime.micro_batch_interval_minutes": {"control_type": "integer", "required": True, "label": "Chu kỳ micro-batch (phút)"},
-    "service.realtime.active_start": {"control_type": "time", "required": True, "label": "Giờ bắt đầu realtime"},
-    "service.realtime.active_end": {"control_type": "time", "required": True, "label": "Giờ kết thúc realtime"},
-    "service.realtime.overnight_report_at": {"control_type": "time", "required": True, "label": "Giờ báo cáo qua đêm"},
-    "service.realtime.morning_report_at": {"control_type": "time", "required": True, "label": "Giờ báo cáo buổi sáng"},
+    "service.realtime.micro_batch_max_messages": {"control_type": "integer", "required": False, "label": "Số tin tối đa mỗi mẻ"},
+    "service.realtime.active_start": {"control_type": "time", "required": False, "label": "Giờ bắt đầu realtime"},
+    "service.realtime.active_end": {"control_type": "time", "required": False, "label": "Giờ kết thúc realtime"},
+    "service.realtime.overnight_report_at": {"control_type": "time", "required": False, "label": "Giờ báo cáo qua đêm"},
+    "service.realtime.morning_report_at": {"control_type": "time", "required": False, "label": "Giờ báo cáo buổi sáng"},
+    "service.realtime.evening_report_at": {"control_type": "time", "required": False, "label": "Giờ báo cáo buổi tối"},
     "components.source": {"control_type": "select", "options": [], "required": True, "label": "Nguồn dữ liệu"},
     "components.analyzer": {"control_type": "select", "options": [], "required": True, "label": "Động cơ phân tích"},
     "components.renderer": {"control_type": "select", "options": [], "required": True, "label": "Bộ kết xuất"},
@@ -422,19 +464,14 @@ CONFIG_FIELD_SCHEMA: dict[str, dict[str, Any]] = {
     "providers.api.api_key": {"control_type": "string", "required": False, "label": "API Key xác thực LLM"},
     "providers.fallback.strategy": {"control_type": "select", "options": ["priority", "round_robin"], "required": True, "label": "Chiến lược xoay tua"},
     "providers.fallback.chain": {"control_type": "string_list", "required": True, "label": "Chuỗi xoay tua (Fallback Chain)"},
-    "resilience.codex_timeout_seconds": {"control_type": "integer", "required": True, "label": "Thời gian chờ AI (giây)"},
-    "resilience.codex_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử lại AI tối đa"},
     "resilience.delivery_max_attempts": {"control_type": "integer", "required": True, "label": "Số lần thử gửi tối đa"},
     "resilience.delivery_retry_delay_seconds": {"control_type": "number", "required": True, "label": "Độ trễ thử lại gửi (giây)"},
-    "resilience.catch_up_page_messages": {"control_type": "integer", "required": True, "label": "Số tin mỗi trang catch-up"},
-    "resilience.analysis_max_parallel_chunks": {"control_type": "integer", "required": True, "label": "Số luồng phân tích song song"},
-    "resilience.max_catch_up_messages": {"control_type": "integer", "required": True, "label": "Giới hạn tối đa tin catch-up"},
-    "incidents.mode": {"control_type": "select", "options": ["enforce", "shadow", "disabled"], "required": True, "label": "Chế độ quản lý sự cố"},
+    "resilience.catch_up_page_messages": {"control_type": "integer", "required": False, "label": "Số tin mỗi trang catch-up"},
+    "resilience.analysis_max_parallel_chunks": {"control_type": "integer", "required": False, "label": "Số luồng phân tích song song"},
+    "resilience.max_catch_up_messages": {"control_type": "integer", "required": False, "label": "Giới hạn tối đa tin catch-up"},
+    "incidents.mode": {"control_type": "select", "options": ["enforce", "shadow"], "required": True, "label": "Chế độ quản lý sự cố"},
     "incidents.identity_threshold": {"control_type": "number", "required": True, "label": "Ngưỡng định danh sự cố"},
     "incidents.duplicate_threshold": {"control_type": "number", "required": True, "label": "Ngưỡng tin trùng lặp"},
-    "incidents.summary.enabled": {"control_type": "boolean", "required": False, "label": "Bật tổng hợp sự cố"},
-    "incidents.summary.daily_at": {"control_type": "time", "required": False, "label": "Giờ tổng hợp sự cố"},
-    "incidents.summary.destination": {"control_type": "select", "options": ["admin_console", "destination_chat"], "required": False, "label": "Kênh nhận tổng hợp"},
     "retention.report_days": {"control_type": "integer", "required": True, "label": "Số ngày lưu trữ báo cáo"},
     "rules.numeric_ranges.cvss_min": {"control_type": "number_list", "required": False, "label": "Khoảng điểm CVSS"},
 }

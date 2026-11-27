@@ -1016,6 +1016,24 @@ def test_active_context_digest_formats_recent_incidents(tmp_path: Path) -> None:
     assert "Cryptocurrency clipper injected into JS snippet" in digest
     assert "inc-stale" not in digest
 
+    # Append-only KV-cache stability: adding a newer incident appends at the bottom,
+    # keeping earlier lines identical in order and date-level granularity.
+    newer = Incident(
+        incident_id="inc-newer",
+        first_seen_at=_now() - timedelta(hours=2),
+        last_seen_at=_now() + timedelta(minutes=5),
+        identity_keys=("CVE-2026-9999",),
+        current_facts=(
+            ObservationFact(type="impact", value="RCE", claim_status="confirmed", evidence=("m2",)),
+        ),
+    )
+    with store.transaction() as uow:
+        uow.incidents.create(newer)
+        uow.commit()
+    digest_after = store.incidents.active_context_digest(limit=40, lookback_days=14)
+    assert digest_after.startswith(digest)
+    assert digest_after.index("[inc-072529]") < digest_after.index("[inc-newer]")
+
 
 def test_upsert_rule_state_merges_fields_and_does_not_regress_specific_identity_to_placeholder(
     tmp_path: Path,

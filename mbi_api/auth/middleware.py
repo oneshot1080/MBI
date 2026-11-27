@@ -154,7 +154,16 @@ class RBACMiddleware(BaseHTTPMiddleware):
         "/robots.txt",
         "/sitemap.xml",
         "/api/auth/login",
+        "/api/plugins/register",
     }
+
+    @staticmethod
+    def _is_public_plugin_claim(path: str, method: str) -> bool:
+        return (
+            method.upper() == "POST"
+            and path.startswith("/api/plugins/register/")
+            and path.endswith("/claim")
+        )
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
@@ -164,8 +173,12 @@ class RBACMiddleware(BaseHTTPMiddleware):
         if os.environ.get("MBI_AUTH_ENABLED", "1") in {"0", "false", "False", "no"}:
             return await call_next(request)
 
-        # 1. Allow health check and login endpoint unconditionally, as well as frontend assets
-        if path in self.PUBLIC_PATHS or not path.startswith("/api/"):
+        # 1. Allow health check, login, and public plugin bootstrap endpoints unconditionally
+        if (
+            path in self.PUBLIC_PATHS
+            or self._is_public_plugin_claim(path, method)
+            or not path.startswith("/api/")
+        ):
             return await call_next(request)
 
         # 2. Enforce authentication on all /api/* routes

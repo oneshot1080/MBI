@@ -269,3 +269,41 @@ async def test_review_approval_survives_telegram_delivery_error(tmp_path, monkey
     assert body["telegram_alert"]["sent"] is False
     assert "Telegram network timeout" in body["telegram_alert"]["error"]
 
+
+@pytest.mark.asyncio
+async def test_review_queue_enforces_72h_and_auto_dismisses_expired(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from datetime import UTC, datetime, timedelta
+
+    db = tmp_path / "state.sqlite"
+    seed(db)
+    now = datetime.now(UTC)
+    old_iso = (now - timedelta(hours=96)).isoformat().replace("+00:00", "Z")
+    recent_iso = (now - timedelta(hours=12)).isoformat().replace("+00:00", "Z")
+
+    with sqlite3.connect(db) as c:
+        c.execute(
+            "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) VALUES (?, NULL, ?, 'uncertain', ?)",
+            (9001, json.dumps({"summary": "Old expired item"}), json.dumps({"published_at": old_iso, "reason_codes": ["uncertain"]})),
+        )
+        c.execute(
+            "INSERT INTO observations(message_id, incident_id, features_json, decision, audit_json) VALUES (?, NULL, ?, 'uncertain', ?)",
+            (9002, json.dumps({"summary": "Recent item"}), json.dumps({"published_at": recent_iso, "reason_codes": ["uncertain"]})),
+        )
+
+    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    client = AsgiClient(app)
+
+    # Even if caller passes a larger hours param, endpoint caps to 72h and auto-dismisses >72h items
+    res = await client.request("GET", "/api/profiles/mti/incidents/review?hours=999")
+    assert res.status_code == 200
+    msg_ids = [it["message_id"] for it in res.json()["items"]]
+    assert 9002 in msg_ids
+    assert 9001 not in msg_ids
+
+    with sqlite3.connect(db) as c:
+        row = c.execute("SELECT action FROM observation_reviews WHERE message_id = 9001").fetchone()
+    assert row is not None and row[0] == "ignore"
+
+

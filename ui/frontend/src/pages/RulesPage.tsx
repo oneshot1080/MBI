@@ -11,6 +11,9 @@ import {
   Edit3,
   Search,
   Loader2,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
 } from 'lucide-react';
 import { RuleEntry, RuleFieldSchema, RulesData } from '../types';
 import { api } from '../api';
@@ -24,6 +27,74 @@ interface RulesPageProps {
   onRefresh: () => void | Promise<void>;
   onDirtyChange?: (isDirty: boolean, label?: string) => void;
 }
+
+interface RulePreset {
+  key: string;
+  label: string;
+  hint: string;
+  priority: string;
+  dedup: NonNullable<RuleEntry['dedup']>;
+  criteria: Record<string, unknown>;
+}
+
+const RULE_PRESETS: RulePreset[] = [
+  {
+    key: 'vuln_product',
+    label: 'Lỗ hổng sản phẩm / hãng',
+    hint: 'Gộp theo CVE + sản phẩm, cập nhật khi có bản vá / khai thác mới',
+    priority: 'high',
+    dedup: {
+      enabled: true,
+      ttl_hours: 'unlimited',
+      identity_fields: ['identifiers', 'vendors_products'],
+      material_fact_types: ['cve', 'affected_product', 'exploitation'],
+      authoritative_sources: [],
+    },
+    criteria: { requires_explicit_source_evidence: true },
+  },
+  {
+    key: 'malware',
+    label: 'Mã độc / Chiến dịch mới',
+    hint: 'Gộp theo tên dòng mã độc, theo dõi nhóm tấn công & nạn nhân',
+    priority: 'high',
+    dedup: {
+      enabled: true,
+      ttl_hours: 'unlimited',
+      identity_fields: ['malware'],
+      material_fact_types: ['victims', 'actors', 'malware'],
+      authoritative_sources: [],
+    },
+    criteria: { requires_explicit_source_evidence: true },
+  },
+  {
+    key: 'intrusion',
+    label: 'Sự cố xâm nhập / Nạn nhân',
+    hint: 'Gộp theo tổ chức bị tấn công trong 7 ngày (168h)',
+    priority: 'high',
+    dedup: {
+      enabled: true,
+      ttl_hours: 168,
+      identity_fields: ['victims'],
+      material_fact_types: ['victims', 'actors', 'malware', 'impact'],
+      authoritative_sources: [],
+    },
+    criteria: { requires_explicit_source_evidence: true },
+  },
+  {
+    key: 'advisory',
+    label: 'Advisory / Bản vá định kỳ',
+    hint: 'Gộp theo mã advisory + hãng trong 72h',
+    priority: 'critical',
+    dedup: {
+      enabled: true,
+      ttl_hours: 72,
+      identity_fields: ['advisory_id', 'vendor'],
+      material_fact_types: ['cve', 'affected_product', 'exploitation'],
+      authoritative_sources: [],
+    },
+    criteria: { requires_explicit_source_evidence: true },
+  },
+];
 
 interface RuleDraft {
   id: string;
@@ -105,6 +176,8 @@ export const RulesPage: React.FC<RulesPageProps> = ({
 
   const [ruleEditorMode, setRuleEditorMode] = useState<'create' | 'edit' | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
+  const [selectedPresetKey, setSelectedPresetKey] = useState<string>('vuln_product');
+  const [showAdvancedRuleConfig, setShowAdvancedRuleConfig] = useState<boolean>(false);
   const [ruleInitialSnapshot, setRuleInitialSnapshot] = useState<string>('');
   const [isSavingRule, setIsSavingRule] = useState(false);
   const [togglingRuleId, setTogglingRuleId] = useState<string | null>(null);
@@ -211,20 +284,51 @@ export const RulesPage: React.FC<RulesPageProps> = ({
   };
 
   const openCreateRule = () => {
+    const defaultPreset = RULE_PRESETS[0];
+    const allowedPrios = rulesData?.priorities || [];
+    const prio = allowedPrios.includes(defaultPreset.priority) ? defaultPreset.priority : (allowedPrios[0] || 'high');
     const initialDraft: RuleDraft = {
       id: '',
-      priority: rulesData?.priorities[0] || 'medium',
+      priority: prio,
       description: '',
       enabled: true,
-      criteria: {},
-      dedup: { enabled: false, ttl_hours: 'unlimited', identity_fields: [], material_fact_types: [], authoritative_sources: [] },
+      criteria: { ...defaultPreset.criteria },
+      dedup: {
+        ...defaultPreset.dedup,
+        identity_fields: [...defaultPreset.dedup.identity_fields],
+        material_fact_types: [...defaultPreset.dedup.material_fact_types],
+        authoritative_sources: [...defaultPreset.dedup.authoritative_sources],
+      },
       admission: {},
     };
     setRuleEditorMode('create');
+    setSelectedPresetKey(defaultPreset.key);
+    setShowAdvancedRuleConfig(false);
     setRuleDraft(initialDraft);
     setRuleInitialSnapshot(JSON.stringify(initialDraft));
     setNewCriterionKey('');
     setRuleEditorError(null);
+  };
+
+  const applyPresetToDraft = (preset: RulePreset) => {
+    setSelectedPresetKey(preset.key);
+    const allowedPrios = rulesData?.priorities || [];
+    const prio = allowedPrios.includes(preset.priority) ? preset.priority : (allowedPrios[0] || 'high');
+    setRuleDraft((draft) =>
+      draft
+        ? {
+            ...draft,
+            priority: prio,
+            criteria: { ...preset.criteria, ...draft.criteria },
+            dedup: {
+              ...preset.dedup,
+              identity_fields: [...preset.dedup.identity_fields],
+              material_fact_types: [...preset.dedup.material_fact_types],
+              authoritative_sources: [...preset.dedup.authoritative_sources],
+            },
+          }
+        : draft
+    );
   };
 
   const handleOpenEdit = (rule: RuleEntry) => {
@@ -238,6 +342,7 @@ export const RulesPage: React.FC<RulesPageProps> = ({
       admission: rule.admission ? { ...rule.admission } : {},
     };
     setRuleEditorMode('edit');
+    setShowAdvancedRuleConfig(false);
     setRuleDraft(initialDraft);
     setRuleInitialSnapshot(JSON.stringify(initialDraft));
     setNewCriterionKey('');
@@ -1177,29 +1282,77 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                 <span>{ruleEditorError}</span>
               </div>
             )}
-            {ruleDraft.enabled && ruleDraft.dedup.enabled && (
+            {ruleDraft.enabled && ruleDraft.dedup.enabled && (ruleDraft.dedup.identity_fields.length === 0 || !ruleDraft.dedup.material_fact_types.length) && (
               <div role="status" className="mb-4 rounded-lg border border-amber-700/70 bg-amber-950/20 p-3 text-xs text-amber-200 space-y-1">
+                {ruleDraft.dedup.identity_fields.length === 0 && (
+                  <p>• Bắt buộc chọn ít nhất 1 trường định danh (identity field) khi bật chống trùng lặp.</p>
+                )}
                 {!ruleDraft.dedup.material_fact_types.length && (
-                  <p>• Chưa chọn sự kiện trọng yếu (material facts): tin cập nhật mới về cùng sự việc có thể bị bỏ qua thay vì cập nhật sự cố.</p>
-                )}
-                {ruleDraft.dedup.identity_fields.length <= 1 && (
-                  <p>• Chỉ chọn 0–1 trường định danh: phạm vi gộp khá rộng, hãy kiểm tra kỹ để tránh gộp nhầm nhiều sự cố khác nhau.</p>
-                )}
-                {ruleDraft.dedup.ttl_hours === 'unlimited' && (
-                  <p>• Thời gian ghi nhớ (TTL) đang đặt vô hạn: tin tức nhiều năm sau vẫn có thể bị gộp vào sự cố cũ này.</p>
+                  <p>• Chưa chọn sự kiện trọng yếu (material facts): tin cập nhật mới về cùng sự việc có thể bị bỏ qua.</p>
                 )}
               </div>
             )}
             <form id="mbi-rule-editor-form" onSubmit={handleSaveRule} className="space-y-5">
+              {ruleEditorMode === 'create' && (
+                <section className="rounded-lg border border-sky-500/30 bg-sky-950/15 p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-300">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Chọn mẫu nhanh (tự điền sẵn cấu hình chống trùng lặp phù hợp)</span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {RULE_PRESETS.map((preset) => {
+                      const active = selectedPresetKey === preset.key;
+                      return (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          onClick={() => applyPresetToDraft(preset)}
+                          className={`text-left p-2.5 rounded-lg border transition ${
+                            active
+                              ? 'bg-sky-500/20 border-sky-400 text-white'
+                              : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">{preset.label}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{preset.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               <section className="grid gap-4 rounded-lg border border-slate-800 bg-slate-950/40 p-4 md:grid-cols-2">
                 <label className="text-xs text-slate-300">Mã quy tắc <span className="text-rose-300">*</span><input required pattern="[A-Za-z0-9_-]+" disabled={ruleEditorMode === 'edit'} value={ruleDraft.id} onChange={(event) => updateDraft({ id: event.target.value })} placeholder="rule-critical-cve" className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500 disabled:opacity-60" /><span className="mt-1 block text-[10px] text-slate-500">Chỉ dùng chữ, số, dấu gạch ngang hoặc gạch dưới.</span></label>
                 <label className="text-xs text-slate-300">Mức độ ưu tiên <span className="text-rose-300">*</span><select required value={ruleDraft.priority} onChange={(event) => updateDraft({ priority: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500">{(rulesData?.priorities || []).map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select><span className="mt-1 block text-[10px] text-slate-500">Profile này cho phép: {(rulesData?.priorities || []).join(', ')}.</span></label>
-                <label className="text-xs text-slate-300 md:col-span-2">Mô tả quy tắc <span className="text-rose-300">*</span><textarea required rows={3} value={ruleDraft.description} onChange={(event) => updateDraft({ description: event.target.value })} placeholder="Mô tả điều kiện và mục đích của quy tắc..." className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500" /></label>
+                <label className="text-xs text-slate-300 md:col-span-2">Mô tả quy tắc (AI đọc trực tiếp để phân loại tin) <span className="text-rose-300">*</span><textarea required rows={3} value={ruleDraft.description} onChange={(event) => updateDraft({ description: event.target.value })} placeholder="Ví dụ: Cảnh báo lỗ hổng RCE hoặc rò rỉ dữ liệu ảnh hưởng trực tiếp đến hệ thống thanh toán..." className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 outline-none focus:border-sky-500" /></label>
                 <label className="flex items-center gap-2 text-xs text-slate-300 md:col-span-2"><input type="checkbox" checked={ruleDraft.enabled} onChange={(event) => updateDraft({ enabled: event.target.checked })} /> Kích hoạt ngay sau khi lưu <span className="text-slate-500">(tùy chọn)</span></label>
               </section>
 
               <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Dedup / TTL theo rule</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedRuleConfig((v) => !v)}
+                  className="w-full flex items-center justify-between text-left"
+                >
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Cài đặt nâng cao: Chống trùng lặp (Dedup/TTL) &amp; Điều kiện thu nhận
+                    </h4>
+                    <p className="text-[11px] text-slate-400 mt-0.5 font-mono">
+                      {ruleDraft.dedup.enabled
+                        ? `Bật · TTL: ${ruleDraft.dedup.ttl_hours === 'unlimited' ? 'Vô hạn' : `${ruleDraft.dedup.ttl_hours}h`} · Định danh: ${ruleDraft.dedup.identity_fields.join(', ') || 'chưa chọn'}`
+                        : 'Đang tắt chống trùng lặp'}
+                    </p>
+                  </div>
+                  {showAdvancedRuleConfig ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                  )}
+                </button>
+                {showAdvancedRuleConfig && (
+                  <div className="pt-3 border-t border-slate-800 space-y-3">
                 <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={ruleDraft.dedup.enabled} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, enabled: event.target.checked } })} /> Bật dedup</label>
                 <label className="block text-xs text-slate-300">TTL (giờ hoặc 'unlimited')<input disabled={!ruleDraft.dedup.enabled} value={ruleDraft.dedup.ttl_hours} onChange={(event) => updateDraft({ dedup: { ...ruleDraft.dedup, ttl_hours: event.target.value === 'unlimited' ? 'unlimited' : Number(event.target.value) || 0 } })} className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-200 disabled:opacity-50" /></label>
 
@@ -1288,9 +1441,11 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                     rows={3}
                   />
                 </div>
+                  </div>
+                )}
               </section>
 
-              {admissionFieldOptions.length > 0 && (
+              {showAdvancedRuleConfig && admissionFieldOptions.length > 0 && (
                 <section className="rounded-lg border border-slate-800 bg-slate-950/40 p-4 space-y-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
                     Thu nhận theo điều kiện (Rule Admission)
@@ -1397,6 +1552,19 @@ export const RulesPage: React.FC<RulesPageProps> = ({
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Thêm</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCatalogName('');
+                        setNewCatalogItems('');
+                        setAddCatalogError(null);
+                        setShowAddCatalogModal(true);
+                      }}
+                      className="rounded-lg border border-sky-700/60 bg-sky-950/40 hover:bg-sky-900/50 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition"
+                      title="Tạo danh mục sản phẩm/từ khóa mới mà không cần thoát form"
+                    >
+                      + Tạo Catalog
                     </button>
                     <button
                       type="button"
