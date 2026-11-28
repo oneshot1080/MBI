@@ -34,6 +34,9 @@ services:
       - ./data:/app/data
       - ./secrets:/app/secrets
       - ./config/profiles:/app/config/profiles
+      - ./models:/app/models:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/health')"]
       interval: 30s

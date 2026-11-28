@@ -17,7 +17,7 @@ FROM python:3.12-slim AS python-builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project && uv cache clean
+RUN uv sync --frozen --no-dev --no-install-project --extra gatekeeper && uv cache clean
 
 # ==========================================
 # Stage 3: Lean Runtime Environment (Python 3.12 Slim)
@@ -25,8 +25,8 @@ RUN uv sync --frozen --no-dev --no-install-project && uv cache clean
 # ==========================================
 FROM python:3.12-slim AS runner
 
-# Pre-create non-root appuser and data/secrets directories BEFORE copying app files
-RUN mkdir -p /app/data /app/secrets && \
+# Pre-create non-root appuser and data/secrets/models directories BEFORE copying app files
+RUN mkdir -p /app/data /app/secrets /app/models && \
     useradd -u 10001 -m -s /bin/bash appuser && \
     chown -R appuser:appuser /app /home/appuser
 
