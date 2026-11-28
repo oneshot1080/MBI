@@ -20,6 +20,15 @@ sticky = true
 enabled = false
 top_n = 4
 
+# [STAGE-1 GATEKEEPER - CPU ONNX A1]: Lọc trước ~57% tin excluded rõ ràng, fail-open nếu thiếu file
+[gatekeeper]
+enabled = true
+onnx_model_path = "models/gatekeeper/e5_small_int8.onnx"
+tokenizer_path = "models/gatekeeper/e5_tokenizer.json"
+classifier_path = "models/gatekeeper/mti_a1_classifier.json"
+use_hard_pass = true
+num_threads = 4
+
 # ==============================================================================
 # DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
 # ==============================================================================
