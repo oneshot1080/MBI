@@ -1,0 +1,266 @@
+"""Tests for Stage-1 ONNX Gatekeeper config, scoring, fail-open, and ApiAnalysisBackend integration."""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+
+from mbi.adapters.analysis.api import ApiAnalysisBackend, load_api_config
+from mbi.adapters.analysis.gatekeeper import (
+    HARD_PASS_RE,
+    GatekeeperConfig,
+    GatekeeperDecision,
+    LinearArtifact,
+    Stage1Gatekeeper,
+    score_embedding,
+)
+from mbi.adapters.analysis.openai_client import ModelConfig, OpenAIConfig
+from mbi.application.analysis_pipeline import ExtractionCall
+from mbi.application.stages import MessageChunk, validate_extraction
+from mbi.domain.models import AnalysisPolicy, AnalysisRule, Message
+
+
+class _RecordingWrapper:
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    async def chat_completion(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 0.1,
+        max_tokens: int = 4096,
+        response_format: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
+        **kwargs: Any,
+    ) -> tuple[str, dict[str, int]]:
+        self.calls.append({"model": model, "messages": messages})
+        return self._responses.pop(0), {"prompt_tokens": 50, "completion_tokens": 20, "cached_tokens": 0}
+
+    async def close(self) -> None:
+        return None
+
+
+class _FakeGatekeeper(Stage1Gatekeeper):
+    def __init__(self, decisions_by_id: dict[int, GatekeeperDecision], *, enabled: bool = True) -> None:
+        super().__init__(GatekeeperConfig(enabled=enabled, threshold=0.05))
+        self._decisions_by_id = decisions_by_id
+
+    def evaluate_batch(self, messages: Any) -> list[tuple[Message, GatekeeperDecision]]:
+        return [(m, self._decisions_by_id[m.id]) for m in messages]
+
+
+def _sample_policy() -> AnalysisPolicy:
+    return AnalysisPolicy(
+        rules_hash="gk_test",
+        rules=(
+            AnalysisRule(
+                id="vulnerability",
+                priority="high",
+                description="Security vulnerability.",
+                criteria=MappingProxyType({}),
+                dedup=MappingProxyType({"enabled": True, "ttl_hours": "unlimited"}),
+                admission=MappingProxyType({}),
+            ),
+        ),
+        catalogs=MappingProxyType({}),
+        schema_directory=str((Path(__file__).parents[1] / "mbi/schemas").resolve()),
+    )
+
+
+def _sample_msg(mid: int, text: str) -> Message:
+    return Message(
+        id=mid,
+        timestamp=datetime(2026, 11, 28, 0, 0, tzinfo=UTC),
+        text=text,
+        url=f"https://t.me/test/{mid}",
+        media_type=None,
+        reply_to_id=None,
+        forwarded_from=None,
+    )
+
+
+def test_load_openai_config_parses_gatekeeper_defaults_and_custom(tmp_path: Path) -> None:
+    default_cfg_file = tmp_path / "default_models.toml"
+    default_cfg_file.write_text("[[models]]\nid='m1'\n", encoding="utf-8")
+    default_cfg = load_api_config(models_path=default_cfg_file)
+    assert default_cfg.gatekeeper.enabled is False
+    assert default_cfg.gatekeeper.use_hard_pass is True
+
+    custom_cfg_file = tmp_path / "custom_models.toml"
+    custom_cfg_file.write_text(
+        """
+[gatekeeper]
+enabled = true
+onnx_model_path = "models/gatekeeper/custom.onnx"
+tokenizer_path = "models/gatekeeper/tok.json"
+classifier_path = "/abs/cls.json"
+threshold = 0.08
+use_hard_pass = false
+num_threads = 2
+
+[[models]]
+id = "m1"
+""",
+        encoding="utf-8",
+    )
+    custom_cfg = load_api_config(models_path=custom_cfg_file)
+    gk = custom_cfg.gatekeeper
+    assert gk.enabled is True
+    assert gk.onnx_model_path.endswith("models/gatekeeper/custom.onnx")
+    assert Path(gk.onnx_model_path).is_absolute()
+    assert gk.classifier_path == "/abs/cls.json"
+    assert gk.threshold == 0.08
+    assert gk.use_hard_pass is False
+    assert gk.num_threads == 2
+
+
+def test_hard_pass_regex_and_linear_score_math() -> None:
+    assert HARD_PASS_RE.search("Critical RCE CVE-2026-12345 exploited in wild")
+    assert HARD_PASS_RE.search("Cảnh báo chiến dịch mới nhắm vào ngân hàng Việt Nam")
+    assert HARD_PASS_RE.search("Added to CISA KEV catalog today")
+    assert not HARD_PASS_RE.search("Join our free security webinar next Tuesday!")
+
+    artifact = LinearArtifact(
+        scaler_mean=(0.1, -0.2),
+        scaler_scale=(0.5, 0.25),
+        coef=(1.5, -0.8),
+        intercept=-0.4,
+        threshold=0.05,
+    )
+    # z = [(0.6 - 0.1)/0.5 = 1.0, (0.05 - (-0.2))/0.25 = 1.0] -> logit = 1.5 - 0.8 - 0.4 = 0.3
+    prob = score_embedding((0.6, 0.05), artifact)
+    assert math.isclose(prob, 1.0 / (1.0 + math.exp(-0.3)), rel_tol=1e-9)
+
+
+def test_gatekeeper_hard_pass_and_fail_open(tmp_path: Path) -> None:
+    gk = Stage1Gatekeeper(
+        GatekeeperConfig(
+            enabled=True,
+            onnx_model_path=str(tmp_path / "missing.onnx"),
+            tokenizer_path=str(tmp_path / "missing_tok.json"),
+            classifier_path=str(tmp_path / "missing_cls.json"),
+            use_hard_pass=True,
+        )
+    )
+    hp = gk.evaluate_text("New CVE-2026-99999 affects FooBar")
+    assert hp == GatekeeperDecision(passed=True, probability=None, reason="hard_pass")
+
+    # Missing files trigger fail-open rather than crashing extraction
+    fo = gk.evaluate_text("Weekly meetup announcement without keywords")
+    assert fo == GatekeeperDecision(passed=True, probability=None, reason="fail_open")
+
+
+@pytest.mark.asyncio
+async def test_api_backend_gatekeeper_partial_and_full_filtering(tmp_path: Path) -> None:
+    cfg = OpenAIConfig(
+        base_url="http://127.0.0.1:8080/v1",
+        api_key="local",
+        timeout_seconds=30.0,
+        max_retries_per_model=1,
+        cooldown_seconds=60.0,
+        strategy="priority",
+        sticky=True,
+        models=(ModelConfig(id="mock-llm", name="Mock LLM"),),
+        gatekeeper=GatekeeperConfig(enabled=True, threshold=0.05),
+    )
+    policy = _sample_policy()
+    schema_dir = Path(policy.schema_directory)
+
+    # Partial filter: msg 1 filtered, msg 2 hard-passed, msg 3 above_threshold -> order preserved (1, 2, 3)
+    llm_resp = json.dumps(
+        {
+            "accounts": [
+                {
+                    "message_id": 2,
+                    "disposition": "matched",
+                    "matched_rule_ids": ["vulnerability"],
+                    "evidence": ["CVE-2026-5555"],
+                    "observation": {
+                        "identifiers": ["CVE-2026-5555"],
+                        "actors": [],
+                        "malware": [],
+                        "victims": [],
+                        "vendors_products": ["Acme; App"],
+                        "event_time": None,
+                        "facts": [],
+                        "impact": [],
+                        "exploitation": [],
+                        "source_role": "news",
+                        "confidence": 0.9,
+                        "summary": "Lỗ hổng trên Acme App.",
+                    },
+                },
+                {
+                    "message_id": 3,
+                    "disposition": "excluded",
+                    "matched_rule_ids": [],
+                    "evidence": ["Writeup cũ"],
+                    "observation": {
+                        "identifiers": [],
+                        "actors": [],
+                        "malware": [],
+                        "victims": [],
+                        "vendors_products": [],
+                        "event_time": None,
+                        "facts": [],
+                        "impact": [],
+                        "exploitation": [],
+                        "source_role": "news",
+                        "confidence": 0.9,
+                        "summary": "",
+                    },
+                },
+            ]
+        }
+    )
+    wrapper = _RecordingWrapper([llm_resp])
+    fake_gk = _FakeGatekeeper(
+        {
+            1: GatekeeperDecision(passed=False, probability=0.0123, reason="filtered"),
+            2: GatekeeperDecision(passed=True, probability=None, reason="hard_pass"),
+            3: GatekeeperDecision(passed=True, probability=0.22, reason="above_threshold"),
+        }
+    )
+    backend = ApiAnalysisBackend(cfg, client_wrapper=wrapper, gatekeeper=fake_gk)  # type: ignore[arg-type]
+    msgs = (
+        _sample_msg(1, "Join our webinar"),
+        _sample_msg(2, "CVE-2026-5555 critical bug"),
+        _sample_msg(3, "Old 2021 writeup"),
+    )
+    out = await backend.extract(ExtractionCall(chunk=MessageChunk(msgs), policy=policy), tmp_path / "p1")
+    assert len(wrapper.calls) == 1
+    assert "Target Message IDs to evaluate: [2, 3]" in wrapper.calls[0]["messages"][1]["content"]
+    assert [a["message_id"] for a in out["accounts"]] == [1, 2, 3]
+    assert out["accounts"][0]["disposition"] == "excluded"
+    assert "Stage-1 gatekeeper" in out["accounts"][0]["evidence"][0]
+    assert out["accounts"][1]["disposition"] == "matched"
+    validate_extraction(out, expected_ids={1, 2, 3}, enabled_rule_ids={"vulnerability"}, schema_dir=schema_dir)
+
+    telem = backend.telemetry()
+    assert telem["gatekeeper_evaluated"] == 3
+    assert telem["gatekeeper_filtered"] == 1
+    assert telem["gatekeeper_hard_passed"] == 1
+
+    # Full filter: all filtered -> 0 LLM calls
+    wrapper2 = _RecordingWrapper([])
+    fake_gk_all = _FakeGatekeeper(
+        {
+            1: GatekeeperDecision(passed=False, probability=0.005, reason="filtered"),
+            3: GatekeeperDecision(passed=False, probability=0.011, reason="filtered"),
+        }
+    )
+    backend2 = ApiAnalysisBackend(cfg, client_wrapper=wrapper2, gatekeeper=fake_gk_all)  # type: ignore[arg-type]
+    out2 = await backend2.extract(ExtractionCall(chunk=MessageChunk((msgs[0], msgs[2])), policy=policy), tmp_path / "p2")
+    assert len(wrapper2.calls) == 0
+    assert [a["message_id"] for a in out2["accounts"]] == [1, 3]
+    assert all(a["disposition"] == "excluded" for a in out2["accounts"])
+    validate_extraction(out2, expected_ids={1, 3}, enabled_rule_ids={"vulnerability"}, schema_dir=schema_dir)

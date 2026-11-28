@@ -1,6 +1,7 @@
 # ==============================================================================
-# @title: Mẫu cấu hình Local Fine-Tuned MBI v2 Model + Cloud Fallback
-# @description: Chạy phân tích stage `extract` bằng Qwen3.5-2B fine-tuned v2 trên llama-server local
+# @title: Mẫu cấu hình Local Fine-Tuned MBI v2 Model + Stage-1 Gatekeeper + Cloud Fallback
+# @description: Lọc trước tin rác rõ ràng trên CPU bằng Stage-1 ONNX Gatekeeper (A1: ~24ms/tin, 0 VRAM),
+#               đẩy các tin tiềm năng qua Qwen3.5-2B fine-tuned v2 trên llama-server local
 #               (4 Core Rules + Sparse v2 JSON, batch=1, 2 luồng song song -np 2 -kvu, không CPU grammar),
 #               tự động fallback về Cloud API khi local lỗi hoặc ở stage `synthesize`.
 # ==============================================================================
@@ -20,6 +21,15 @@ sticky = true
 
 [dynamic]
 enabled = false
+
+# [STAGE-1 GATEKEEPER - CPU ONNX A1]: Lọc trước ~57% tin excluded rõ ràng, fail-open nếu thiếu file
+[gatekeeper]
+enabled = true
+onnx_model_path = "models/gatekeeper/e5_small_int8.onnx"
+tokenizer_path = "models/gatekeeper/e5_tokenizer.json"
+classifier_path = "models/gatekeeper/mti_a1_classifier.json"
+use_hard_pass = true
+num_threads = 4
 
 # [PRIMARY - Stage `extract`]: Model MBI 2B fine-tuned v2 chạy trên llama-server local
 [[models]]

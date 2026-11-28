@@ -12,6 +12,8 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
 3. **Parallel Auto-Split (`max_messages_per_request = 1`, `max_concurrency = 2`):**
    - Tách từng chunk thành các request đơn tin gửi song song tới `llama-server` (`-np 2 -kvu`, tắt CPU JSON grammar ở `temperature = 0.0`), đạt ~36 tin/phút trên Arc A370M.
    - Giới hạn `stages = ["extract"]` để `synthesize` và failover khi local tắt/lỗi tự động đi qua Cloud API.
+4. **Stage-1 Gatekeeper ONNX A1 tùy chọn (`[gatekeeper]` trong `models.toml`):**
+   - Dùng `intfloat/multilingual-e5-small` ONNX INT8 + `LogisticRegression` pure-JSON (~24 ms/tin trên CPU, `0` VRAM) + Hard-pass regex (`CVE-2025..2029`, `KEV`, `0-day`, `ransomware`, `vietnam`, `banking`, `swift`) để chặn trước tin `excluded` rõ ràng (fail-open hoàn toàn nếu thiếu file model).
 
 ## Quy trình re-train & triển khai nhanh
 
@@ -19,14 +21,18 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
    ```bash
    python tools/local_finetune/export_dataset.py --profile mti --out-dir data/finetune
    ```
-2. **Train LoRA bằng `uv` + Unsloth (ví dụ trên Colab T4) và xuất `Q4_K_M` GGUF:**
+2. **Train lại bộ lọc Stage-1 Gatekeeper A1 trực tiếp trên CPU (~5 giây):**
+   ```bash
+   python tools/local_finetune/train_gatekeeper.py --profile mti --out-dir models/gatekeeper
+   ```
+3. **Train LoRA bằng `uv` + Unsloth (ví dụ trên Colab T4) và xuất `Q4_K_M` GGUF:**
    ```bash
    python tools/local_finetune/train_unsloth_qwen35.py \
      --model_id unsloth/Qwen3.5-2B \
      --out_name qwen35-2b-mbi-v2-ft \
      --train_file data/finetune/train.jsonl
    ```
-3. **Chạy `llama-server` local (`-np 2 -kvu`) và copy `config/models.local-ft.example.toml` thành `config/models.toml` (hoặc `config/profiles/mti/models.toml`):**
+4. **Chạy `llama-server` local (`-np 2 -kvu`) và copy `config/models.local-ft.example.toml` thành `config/models.toml` (hoặc `config/profiles/mti/models.toml`):**
    ```bash
    bash tools/local_finetune/run_local_server.sh models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf
    ```

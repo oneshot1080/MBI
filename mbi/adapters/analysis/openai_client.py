@@ -19,6 +19,7 @@ from typing import Any, cast
 
 from openai import AsyncOpenAI
 
+from mbi.adapters.analysis.gatekeeper import GatekeeperConfig
 from mbi.application.stages import JsonObject
 from mbi.domain.models import JsonValue
 from mbi.errors import AnalysisError
@@ -63,6 +64,7 @@ class OpenAIConfig:
     sticky: bool
     models: tuple[ModelConfig, ...]
     mode: str = "api"
+    gatekeeper: GatekeeperConfig = GatekeeperConfig()
 
 
 
@@ -344,6 +346,41 @@ def _parse_model_list(raw_models: Any) -> list[ModelConfig]:
     return models_list
 
 
+def _resolve_gatekeeper_path(repo_root: Path, raw_path: str) -> str:
+    candidate = Path(raw_path.strip())
+    return str(candidate if candidate.is_absolute() else (repo_root / candidate))
+
+
+def _parse_gatekeeper_config(data: Mapping[str, Any], repo_root: Path) -> GatekeeperConfig:
+    table = data.get("gatekeeper")
+    if not isinstance(table, Mapping):
+        return GatekeeperConfig()
+    defaults = GatekeeperConfig()
+    raw_th = table.get("threshold")
+    threshold = float(raw_th) if isinstance(raw_th, (int, float)) and not isinstance(raw_th, bool) else None
+    raw_threads = table.get("num_threads")
+    num_threads = (
+        int(raw_threads)
+        if isinstance(raw_threads, int) and not isinstance(raw_threads, bool) and raw_threads > 0
+        else defaults.num_threads
+    )
+    return GatekeeperConfig(
+        enabled=bool(table.get("enabled", defaults.enabled)),
+        onnx_model_path=_resolve_gatekeeper_path(
+            repo_root, str(table.get("onnx_model_path") or defaults.onnx_model_path)
+        ),
+        tokenizer_path=_resolve_gatekeeper_path(
+            repo_root, str(table.get("tokenizer_path") or defaults.tokenizer_path)
+        ),
+        classifier_path=_resolve_gatekeeper_path(
+            repo_root, str(table.get("classifier_path") or defaults.classifier_path)
+        ),
+        threshold=threshold,
+        use_hard_pass=bool(table.get("use_hard_pass", defaults.use_hard_pass)),
+        num_threads=num_threads,
+    )
+
+
 def load_openai_config(
     models_path: Path | str | None = None,
     settings: Mapping[str, JsonValue] | None = None,
@@ -432,6 +469,7 @@ def load_openai_config(
         sticky=sticky,
         models=tuple(models_list),
         mode=mode,
+        gatekeeper=_parse_gatekeeper_config(data, repo_root),
     )
 
 

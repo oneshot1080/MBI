@@ -37,6 +37,7 @@ from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
 
+from .gatekeeper import GatekeeperDecision, Stage1Gatekeeper
 from .prompts import load_and_render_local_ft_prompt, load_and_render_prompt
 from .sparse_codec import SPARSE_PROMPT_PROFILE, expand_sparse_extraction
 
@@ -108,8 +109,12 @@ class ApiAnalysisBackend:
         session: aiohttp.ClientSession | None = None,
         client: AsyncOpenAI | None = None,
         client_wrapper: OpenAIClientWrapper | None = None,
+        gatekeeper: Stage1Gatekeeper | None = None,
     ) -> None:
         self._config = config or load_api_config(models_path=models_path)
+        self._gatekeeper = gatekeeper or (
+            Stage1Gatekeeper(self._config.gatekeeper) if self._config.gatekeeper.enabled else None
+        )
         self._custom_session = session
         self._session = session
         self._owns_session = False
@@ -142,6 +147,9 @@ class ApiAnalysisBackend:
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "cached_tokens": 0,
+            "gatekeeper_evaluated": 0,
+            "gatekeeper_filtered": 0,
+            "gatekeeper_hard_passed": 0,
         }
 
         self._active_context_digest: str | None = None
@@ -243,8 +251,60 @@ class ApiAnalysisBackend:
                 self._cooldowns[model.id] = time.monotonic() + self._config.cooldown_seconds
         return None
 
+    def _filtered_account(self, message_id: int, decision: GatekeeperDecision) -> dict[str, Any]:
+        assert self._gatekeeper is not None
+        prob_str = f"{decision.probability:.4f}" if decision.probability is not None else "n/a"
+        th_str = f"{self._gatekeeper.effective_threshold:.4f}"
+        obs = self._default_observation()
+        obs["source_role"] = "unknown"
+        obs["confidence"] = round(max(0.5, 1.0 - (decision.probability or 0.0)), 4)
+        return {
+            "message_id": message_id,
+            "disposition": "excluded",
+            "matched_rule_ids": [],
+            "evidence": [f"Filtered by Stage-1 gatekeeper (p={prob_str} < {th_str})"],
+            "observation": obs,
+        }
+
     async def extract(self, call: ExtractionCall, artifacts: Path) -> JsonObject:
         expected_ids = {message.id for message in call.chunk.messages}
+        policy_proj = call.policy.projection()
+        if self._gatekeeper is not None and self._gatekeeper.config.enabled:
+            decisions = await asyncio.to_thread(self._gatekeeper.evaluate_batch, call.chunk.messages)
+            filtered_by_id: dict[int, dict[str, Any]] = {}
+            passed_messages = []
+            for msg, dec in decisions:
+                self._telemetry["gatekeeper_evaluated"] += 1
+                if dec.reason == "hard_pass":
+                    self._telemetry["gatekeeper_hard_passed"] += 1
+                if dec.passed:
+                    passed_messages.append(msg)
+                else:
+                    self._telemetry["gatekeeper_filtered"] += 1
+                    filtered_by_id[msg.id] = self._filtered_account(msg.id, dec)
+
+            if not passed_messages:
+                ordered = [filtered_by_id[m.id] for m in call.chunk.messages]
+                return self._normalize_extraction({"accounts": ordered}, expected_ids=expected_ids)
+
+            if filtered_by_id:
+                passed_ids = {m.id for m in passed_messages}
+                llm_payload = await self._run_with_fallback(
+                    "extract",
+                    {"messages": [json.loads(canonical_message_json(m)) for m in passed_messages]},
+                    policy_proj,
+                    artifacts,
+                    passed_ids,
+                )
+                normalized_llm = self._normalize_extraction(llm_payload, expected_ids=passed_ids)
+                by_id = {
+                    int(acc["message_id"]): acc
+                    for acc in cast(list[dict[str, Any]], normalized_llm.get("accounts", []))
+                }
+                by_id.update(filtered_by_id)
+                ordered_accounts = [by_id[m.id] for m in call.chunk.messages if m.id in by_id]
+                return self._normalize_extraction({"accounts": ordered_accounts}, expected_ids=expected_ids)
+
         payload = await self._run_with_fallback(
             "extract",
             {
@@ -252,7 +312,7 @@ class ApiAnalysisBackend:
                     json.loads(canonical_message_json(message)) for message in call.chunk.messages
                 ],
             },
-            call.policy.projection(),
+            policy_proj,
             artifacts,
             expected_ids,
         )
