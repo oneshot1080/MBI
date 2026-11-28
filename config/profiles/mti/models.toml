@@ -33,6 +33,21 @@ num_threads = 4
 # DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
 # ==============================================================================
 
+# [OPTIONAL - Local Fine-Tuned Stage `extract`]: Bật `enabled = true` sau khi chạy `tools/local_finetune/run_local_server.sh`
+[[models]]
+id = "qwen35-2b-mbi-v2-ft"
+name = "Qwen3.5-2B MBI v2 Fine-Tuned (Local Vulkan)"
+base_url = "http://127.0.0.1:18080/v1"
+endpoint = "chat/completions"
+temperature = 0.0
+max_tokens = 512
+enabled = false
+prompt_profile = "mbi_finetuned_sparse"
+use_json_grammar = false
+max_messages_per_request = 1
+max_concurrency = 2
+stages = ["extract"]
+
 # [PRIMARY - Ưu tiên số 1] Siêu nhanh, DeepSeek Flash trực tiếp trên Mistral platform
 [[models]]
 id = "deepseek-v4-1-flash-1017"
