@@ -33,11 +33,11 @@ num_threads = 4
 # DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
 # ==============================================================================
 
-# [OPTIONAL - Local Fine-Tuned Stage `extract`]: Bật `enabled = true` sau khi chạy `tools/local_finetune/run_local_server.sh`
+# [OPTIONAL - Local Fine-Tuned Stage `extract`]: Đang tắt để dùng Mistral; khi đủ dữ liệu bật `enabled = true` và chạy `docker compose --profile local-llm up -d`
 [[models]]
 id = "qwen35-2b-mbi-v2-ft"
 name = "Qwen3.5-2B MBI v2 Fine-Tuned (Local Vulkan)"
-base_url = "http://127.0.0.1:18080/v1"
+base_url = "http://local-llm:18080/v1"
 endpoint = "chat/completions"
 temperature = 0.0
 max_tokens = 512

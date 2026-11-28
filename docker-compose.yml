@@ -3,7 +3,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        APP_UID: "${MBI_UID:-1000}"
+        APP_GID: "${MBI_GID:-1000}"
     container_name: mti-platform
+    user: "${MBI_UID:-1000}:${MBI_GID:-1000}"
     restart: unless-stopped
     ports:
       - "${MBI_PORT:-8501}:8501"
@@ -35,6 +39,7 @@ services:
       - ./secrets:/app/secrets
       - ./config/profiles:/app/config/profiles
       - ./models:/app/models:ro
+      - ./admin-audit.jsonl:/app/admin-audit.jsonl
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -42,3 +47,54 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  local-llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+    container_name: mbi-local-llm
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    mem_limit: 4g
+    devices:
+      - "${LOCAL_LLM_RENDER_DEVICE:-/dev/dri/renderD129}:/dev/dri/renderD129"
+    group_add:
+      - "${LOCAL_LLM_RENDER_GID:-105}"
+      - "${LOCAL_LLM_VIDEO_GID:-39}"
+    ports:
+      - "127.0.0.1:${LOCAL_LLM_PORT:-18080}:18080"
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "-m"
+      - "/models/${LOCAL_LLM_MODEL_FILE:-qwen35-2b-mbi-v2-ft-q4_k_m.gguf}"
+      - "-dev"
+      - "Vulkan0"
+      - "-ngl"
+      - "99"
+      - "-c"
+      - "${LOCAL_LLM_CTX:-8192}"
+      - "-np"
+      - "${LOCAL_LLM_NP:-2}"
+      - "-kvu"
+      - "-fa"
+      - "on"
+      - "-ctk"
+      - "q8_0"
+      - "-ctv"
+      - "q8_0"
+      - "--jinja"
+      - "--reasoning"
+      - "off"
+      - "--reasoning-format"
+      - "deepseek"
+      - "--alias"
+      - "qwen35-2b-mbi-v2-ft"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "18080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:18080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

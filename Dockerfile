@@ -25,9 +25,13 @@ RUN uv sync --frozen --no-dev --no-install-project --extra gatekeeper && uv cach
 # ==========================================
 FROM python:3.12-slim AS runner
 
-# Pre-create non-root appuser and data/secrets/models directories BEFORE copying app files
+ARG APP_UID=1000
+ARG APP_GID=1000
+
+# Pre-create non-root appuser matching host UID/GID and data/secrets/models directories BEFORE copying app files
 RUN mkdir -p /app/data /app/secrets /app/models && \
-    useradd -u 10001 -m -s /bin/bash appuser && \
+    groupadd -g ${APP_GID} appuser && \
+    useradd -u ${APP_UID} -g ${APP_GID} -m -s /bin/bash appuser && \
     chown -R appuser:appuser /app /home/appuser
 
 WORKDIR /app
@@ -48,6 +52,8 @@ COPY --chown=appuser:appuser config/ ./config/
 COPY --chown=appuser:appuser templates/ ./templates/
 COPY --chown=appuser:appuser scripts/ ./scripts/
 COPY --chown=appuser:appuser start.py ./
+
+RUN chmod -R a+rX /app/mbi /app/mbi_api /app/mbi_plugin_sdk /app/ui /app/config /app/templates /app/scripts /app/start.py
 
 USER appuser
 
