@@ -217,10 +217,20 @@ def test_mti_bundle_enables_database_summary_and_declares_focus_rules(environmen
     assert config.service.realtime.morning_report_at == time(8, 0)
     assert config.service.realtime.evening_report_at == time(18, 0)
     assert config.components.analyzer == "api"
-    patch_tuesday = next(rule for rule in config.rules.rules if rule.id == "microsoft-patch-tuesday")
-    assert patch_tuesday.attention == "focus"
-    assert patch_tuesday.exclusive is True
-    assert {field["key"] for field in schema["x-mbi-fields"]} >= {"release_cycle", "advisory_id"}
+    bulletin = next(rule for rule in config.rules.rules if rule.id == "vendor-bulletin")
+    assert bulletin.attention == "focus"
+    assert bulletin.exclusive is True
+    assert bulletin.category == "vulnerability"
+    assert [rule.id for rule in config.rules.rules if rule.enabled] == [
+        "vulnerability",
+        "malware",
+        "cyber-intrusion",
+        "vendor-bulletin",
+    ]
+    assert {field["key"] for field in schema["x-mbi-fields"]} >= {"release_cycle", "advisory_id", "vendor", "victims"}
+    pop_low = {str(x).lower() for x in config.rules.catalogs["popular_products"]}
+    tv_low = {str(x).lower() for x in config.rules.catalogs["technology_vendors"]}
+    assert pop_low.isdisjoint(tv_low)
 
 
 def test_every_enabled_mti_rule_has_safe_deduplication(environment) -> None:
@@ -565,3 +575,28 @@ def test_rejects_incident_alias_cycles_with_full_path(tmp_path, environment):
 
     with pytest.raises(ConfigError, match=r"incidents\.entity_aliases"):
         load_production_config(_write_config(tmp_path, *includes), environment)
+
+
+def test_loads_tiered_identity_key_groups_secondary_ttl_and_category(tmp_path, environment) -> None:
+    includes = list(_valid_includes())
+    includes[5] = (
+        "rules.toml",
+        includes[5][1]
+        .replace(
+            'description = "High severity"',
+            'category = "vulnerability"\ndescription = "High severity"',
+        )
+        .replace(
+            'enabled = false\nttl_hours = "unlimited"\nidentity_fields = []',
+            'enabled = true\nttl_hours = "unlimited"\nsecondary_ttl_hours = 72\nidentity_key_groups = [["identifiers"], ["vendors_products"]]',
+        ),
+    )
+
+    config = load_production_config(_write_config(tmp_path, *includes), environment)
+    rule = config.rules.rules[0]
+    assert rule.category == "vulnerability"
+    assert rule.dedup.secondary_ttl_hours == 72
+    assert rule.dedup.identity_key_groups == (("identifiers",), ("vendors_products",))
+    assert rule.dedup.identity_fields == ("identifiers", "vendors_products")
+    assert rule.dedup.effective_key_groups() == (("identifiers",), ("vendors_products",))
+    assert rule.dedup.all_identity_fields() == ("identifiers", "vendors_products")

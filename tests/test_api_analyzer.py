@@ -20,7 +20,7 @@ from mbi.adapters.analysis.api import (
 from mbi.application.analysis_pipeline import ExtractionCall
 from mbi.application.stages import MessageChunk
 from mbi.configuration.models import ResilienceConfig
-from mbi.domain.models import AnalysisPolicy, ChunkResult, Message
+from mbi.domain.models import AnalysisPolicy, AnalysisRule, ChunkResult, Message
 from mbi.errors import AnalysisError
 
 
@@ -834,5 +834,90 @@ async def test_api_backend_tracks_cached_tokens_telemetry(tmp_path: Path) -> Non
     assert telemetry["prompt_tokens"] == 2000
     assert telemetry["completion_tokens"] == 100
     assert telemetry["cached_tokens"] == 1500
+
+
+@pytest.mark.asyncio
+async def test_api_backend_preserves_tags_and_escalates_critical_priority(tmp_path: Path) -> None:
+    models = (ModelConfig(id="deepseek-v4", name="DeepSeek V4"),)
+    config = ApiConfig(
+        base_url="https://api.test/v1",
+        api_key="sk-test",
+        timeout_seconds=30.0,
+        max_retries_per_model=1,
+        cooldown_seconds=300.0,
+        strategy="priority",
+        sticky=True,
+        models=models,
+    )
+    response_body = json.dumps({
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps({
+                        "accounts": [{
+                            "message_id": 101,
+                            "disposition": "matched",
+                            "matched_rule_ids": ["vulnerability"],
+                            "evidence": ["CVE-2026-9999 added to CISA KEV"],
+                            "observation": {
+                                "identifiers": ["CVE-2026-9999"],
+                                "actors": [],
+                                "malware": [],
+                                "victims": [],
+                                "vendors_products": ["Cisco; IOS XE"],
+                                "event_time": None,
+                                "facts": [],
+                                "impact": [],
+                                "exploitation": ["in the wild"],
+                                "tags": ["KEV", "zero-day", "kev"],
+                                "source_role": "news",
+                                "confidence": 0.95,
+                                "summary": "Lỗ hổng CVE-2026-9999 trên Cisco IOS XE đang bị khai thác thực tế.",
+                            },
+                        }]
+                    }),
+                }
+            }
+        ]
+    })
+    mock_session = MagicMock()
+    mock_session.closed = False
+    mock_session.post.side_effect = lambda url, **kwargs: MockHttpResponse(200, response_body)
+
+    ts = datetime(2026, 11, 27, 0, 0, tzinfo=timezone.utc)
+    chunk = MessageChunk((Message(101, ts, "Cisco IOS XE zero-day added to CISA KEV", None, "text", None, None),))
+    policy = AnalysisPolicy(
+        "hash-v2",
+        (AnalysisRule("vulnerability", "high", "Vuln", {}),),
+        {},
+        {"critical": 100, "high": 80, "medium": 50, "low": 20},
+        {},
+    )
+    from mbi.application.stages import validate_extraction
+
+    backend = ApiAnalysisBackend(config, session=mock_session)
+    raw_payload = await backend.extract(ExtractionCall(chunk, policy), tmp_path)
+    assert raw_payload["accounts"][0]["observation"]["tags"] == ["kev", "zero-day"]
+    validated = validate_extraction(
+        raw_payload,
+        {101},
+        {"vulnerability"},
+        Path("config/profiles/mti/schemas"),
+        rule_priorities={"vulnerability": "high"},
+        priority_ranks={"critical": 100, "high": 80, "medium": 50, "low": 20},
+    )
+    assert len(validated.observations) == 1
+    obs = validated.observations[0]
+    assert obs.tags == ("kev", "zero-day")
+    assert obs.priority == "critical"
+
+    # Verify prompt [OUTPUT SCHEMA] includes "tags" in observation.required
+    sent_messages = mock_session.post.call_args.kwargs["json"]["messages"]
+    system_prompt = sent_messages[0]["content"]
+    schema_marker = "[OUTPUT SCHEMA]\n"
+    prompt_schema = json.loads(system_prompt.split(schema_marker, 1)[1])
+    assert "tags" in prompt_schema["properties"]["accounts"]["items"]["properties"]["observation"]["required"]
+    assert "identity_by_rule" in prompt_schema["properties"]["accounts"]["items"]["required"]
 
 

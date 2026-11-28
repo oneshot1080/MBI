@@ -338,7 +338,43 @@ _BROAD_SQL_IDENTITY_KEYS = frozenset({
     "server", "web server", "database", "browser", "365",
     "office 365", "microsoft 365", "active directory", "aws customers",
 })
+_GENERIC_VICTIM_TERMS_SQL = frozenset({
+    "organisation", "organisations", "organization", "organizations",
+    "users", "user", "người dùng", "khách hàng", "customers",
+    "developer", "developers", "lập trình viên", "nhà phát triển",
+    "doanh nghiệp", "tổ chức", "các tổ chức", "enterprises", "companies",
+    "ngân hàng", "các ngân hàng", "bank", "banks", "financial institutions",
+    "tổ chức tài chính", "ngành tài chính", "ngành ngân hàng",
+    "chính phủ", "cơ quan nhà nước", "government", "government agencies",
+    "hạ tầng trọng yếu", "critical infrastructure",
+    "người dùng android", "android users", "mobile banking users",
+    "vietnam", "việt nam", "asia", "southeast asia", "đông nam á",
+    "global organizations", "major global organizations",
+})
 _PLACEHOLDER_CVE_RE = re.compile(r"^CVE-(?:\d{4}|XXXX)-(?:X+|0{4,}|(\d)\1{4,})$", re.IGNORECASE)
+_PURE_CVE_SQL_RE = re.compile(r"^CVE-\d{4}-\d+$", re.IGNORECASE)
+_VENDOR_ADVISORY_SQL_RE = re.compile(
+    r"^(?:GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}|PAN-SA-\d{4}-\d+|VMSA-\d{4}-\d+"
+    r"|FG-IR-\d{2}-\d+|CISCO-SA-[A-Z0-9-]+|APSB\d{2}-\d+|SSSB-\d{4}-\d+|ZDI-\d{2}-\d+"
+    r"|RUSTSEC-\d{4}-\d+|PYSEC-\d{4}-\d+|GO-\d{4}-\d+|DSA-\d{4}-\d+|USN-\d{4}-\d+"
+    r"|RHSA-\d{4}:\d+|ICSA-\d{2}-\d+-\d+|VDE-\d{4}-\d+|CPU-[A-Z0-9-]+|MSRC-[A-Z0-9-]+"
+    r"|ADV-\d{2,4}-[A-Z0-9-]+|SA-\d{4}-\d+|SEC-\d{4}-\d+|(?!CVE-)[A-Z]{2,8}-\d{2,4}-\d+)$",
+    re.IGNORECASE,
+)
+
+
+def _is_broad_victim_sql(val: str) -> bool:
+    low = " ".join(val.strip().split()).lower()
+    if not low or len(low) < 3 or low.isdigit():
+        return True
+    return low in _JUNK_IDENTITY_WORDS or low in _GENERIC_VICTIM_TERMS_SQL or low in _BROAD_SQL_IDENTITY_KEYS
+
+
+def _is_non_cve_advisory_sql(val: str) -> bool:
+    cleaned = val.strip()
+    if not cleaned or _PURE_CVE_SQL_RE.match(cleaned) or _PLACEHOLDER_CVE_RE.match(cleaned):
+        return False
+    return _VENDOR_ADVISORY_SQL_RE.match(cleaned) is not None
 
 
 def _is_broad_sql_key(val: str) -> bool:
@@ -628,7 +664,9 @@ class SQLiteIncidentRepository:
 
     def candidates(
         self, features: ObservationFeatures, as_of: datetime, rule_id: str | None = None,
-        *, identity_fields: tuple[str, ...] = (),
+        *,
+        identity_fields: tuple[str, ...] = (),
+        identity_key_groups: tuple[tuple[str, ...], ...] = (),
     ) -> tuple[Incident, ...]:
         """Return deterministic candidate incidents for an observation.
 
@@ -639,6 +677,10 @@ class SQLiteIncidentRepository:
         semantics are owned by the Task 6 candidate-matching slice.
         """
         as_of_iso = _timestamp(as_of) if as_of.tzinfo is not None else _timestamp(as_of.replace(tzinfo=UTC))
+        effective_fields = tuple(dict.fromkeys((
+            *identity_fields,
+            *(field for group in identity_key_groups for field in group),
+        )))
         cross_field_raw: list[str] = []
         for raw_val in features.identifiers:
             cleaned = raw_val.strip()
@@ -670,25 +712,46 @@ class SQLiteIncidentRepository:
                 and lower not in _GENERIC_MALWARE_TERMS
             ):
                 cross_field_raw.append(cleaned.upper())
+        if "victims" in effective_fields:
+            for raw_victim in features.victims:
+                cleaned = raw_victim.strip()
+                if not _is_broad_victim_sql(cleaned) and not _is_broad_sql_key(cleaned):
+                    cross_field_raw.append(cleaned.upper())
+        if "actors" in effective_fields:
+            for raw_actor in features.actors:
+                cleaned = raw_actor.strip()
+                if len(cleaned) >= 3 and cleaned.lower() not in _JUNK_IDENTITY_WORDS and not _is_broad_sql_key(cleaned):
+                    cross_field_raw.append(cleaned.upper())
         cross_field_keys = list(dict.fromkeys(cross_field_raw))
 
         if rule_id:
             mapped = dict(features.identity_by_rule.get(rule_id, {}))
-            for field in identity_fields:
+            for field in effective_fields:
                 if not str(mapped.get(field, "")).strip():
                     if field == "identifiers" and features.identifiers and str(features.identifiers[0]).strip():
                         mapped[field] = str(features.identifiers[0]).strip()
+                    elif field == "advisory_id" and features.identifiers:
+                        adv = next((i.strip() for i in features.identifiers if _is_non_cve_advisory_sql(i)), None)
+                        if adv:
+                            mapped[field] = adv
                     elif field == "malware" and features.malware and str(features.malware[0]).strip():
                         mapped[field] = str(features.malware[0]).strip()
                     elif field == "actors" and features.actors and str(features.actors[0]).strip():
                         mapped[field] = str(features.actors[0]).strip()
-                    elif field == "victims" and features.victims and str(features.victims[0]).strip():
-                        mapped[field] = str(features.victims[0]).strip()
+                    elif field == "victims" and features.victims:
+                        concrete = next((v.strip() for v in features.victims if not _is_broad_victim_sql(v)), None)
+                        if concrete:
+                            mapped[field] = concrete
                     elif field == "vendors_products" and features.vendors_products and str(features.vendors_products[0]).strip():
                         mapped[field] = str(features.vendors_products[0]).strip()
+                    elif field == "vendor" and features.vendors_products and str(features.vendors_products[0]).strip():
+                        raw_vp = str(features.vendors_products[0]).strip()
+                        vendor_name = raw_vp.split(";", 1)[0].strip() if ";" in raw_vp else raw_vp
+                        if vendor_name:
+                            mapped[field] = vendor_name
 
             mapped_identity: dict[str, str] = {}
-            for field in identity_fields:
+            for field in effective_fields:
                 if field not in mapped:
                     continue
                 val_str = str(mapped[field]).strip()
@@ -701,18 +764,23 @@ class SQLiteIncidentRepository:
                     continue
                 if field == "malware" and val_lower in _GENERIC_MALWARE_TERMS:
                     continue
+                if field == "victims" and _is_broad_victim_sql(val_str):
+                    continue
+                if identity_key_groups and field == "advisory_id" and _PURE_CVE_SQL_RE.match(val_str):
+                    continue
                 mapped_identity[field] = val_str
 
             if not mapped_identity and not cross_field_keys:
                 return ()
 
-            match_clauses: list[str] = []
             rule_params: list[str] = []
-            for k, v in mapped_identity.items():
+
+            def _build_field_clause(k: str, v: str) -> str:
                 if k == "vendors_products" and ";" in v and len(v.split(";", 1)[0].strip()) >= 4:
                     vendor_prefix = v.split(";", 1)[0].strip()
                     if vendor_prefix.lower() not in _UMBRELLA_VENDORS_SQL:
-                        match_clauses.append(
+                        rule_params.extend((k, v, v, v, v, vendor_prefix))
+                        return (
                             "EXISTS ("
                             "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
                             "WHERE identity_pair.key = ? "
@@ -723,21 +791,9 @@ class SQLiteIncidentRepository:
                             ")"
                             ")"
                         )
-                        rule_params.extend((k, v, v, v, v, vendor_prefix))
-                    else:
-                        match_clauses.append(
-                            "EXISTS ("
-                            "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
-                            "WHERE identity_pair.key = ? "
-                            "AND ("
-                            "identity_pair.value = ? "
-                            "OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%'))"
-                            ")"
-                            ")"
-                        )
-                        rule_params.extend((k, v, v, v, v))
-                elif k == "identifiers" and "vendors_products" in mapped_identity:
-                    match_clauses.append(
+                if k == "identifiers" and "vendors_products" in mapped_identity and not identity_key_groups:
+                    rule_params.extend((k, v, v, v, v, as_of_iso))
+                    return (
                         "("
                         "EXISTS ("
                         "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
@@ -751,17 +807,25 @@ class SQLiteIncidentRepository:
                         ")"
                         ")"
                     )
-                    rule_params.extend((k, v, v, v, v, as_of_iso))
-                else:
-                    match_clauses.append(
-                        "EXISTS ("
-                        "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
-                        "WHERE identity_pair.key = ? "
-                        "AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')))"
-                        ")"
-                    )
-                    rule_params.extend((k, v, v, v, v))
-            rule_match = " AND ".join(match_clauses) if match_clauses else "0 = 1"
+                rule_params.extend((k, v, v, v, v))
+                return (
+                    "EXISTS ("
+                    "SELECT 1 FROM json_each(rule_state.identity_json) AS identity_pair "
+                    "WHERE identity_pair.key = ? "
+                    "AND (identity_pair.value = ? OR (length(?) >= 4 AND (identity_pair.value LIKE '%' || ? || '%' OR ? LIKE '%' || identity_pair.value || '%')))"
+                    ")"
+                )
+
+            if identity_key_groups:
+                group_clauses: list[str] = []
+                for grp in identity_key_groups:
+                    if all(field in mapped_identity for field in grp):
+                        parts = [_build_field_clause(field, mapped_identity[field]) for field in grp]
+                        group_clauses.append(f"({' AND '.join(parts)})")
+                rule_match = " OR ".join(group_clauses) if group_clauses else "0 = 1"
+            else:
+                match_clauses = [_build_field_clause(k, v) for k, v in mapped_identity.items()]
+                rule_match = " AND ".join(match_clauses) if match_clauses else "0 = 1"
 
             if cross_field_keys:
                 cve_placeholders = ",".join("?" for _ in cross_field_keys)

@@ -70,17 +70,38 @@ def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> s
 
     if dedup:
         ident_fields = _get_attr(dedup, "identity_fields", []) or []
-        if ident_fields:
+        key_groups = _get_attr(dedup, "identity_key_groups", []) or []
+        if key_groups and len(key_groups) > 1:
+            groups_str = " HOẶC ".join(
+                f"[{' + '.join(f'`{f}`' for f in grp)}]" for grp in key_groups
+            )
+            lines.append(
+                f"  - **Trường định danh (identity_by_rule)**: Chỉ cần đủ 1 trong các nhóm định danh theo thứ tự ưu tiên: "
+                f"{groups_str} vào `identity_by_rule['{rule_id}']`."
+            )
+            flat_fields = {f for grp in key_groups for f in grp}
+            if "advisory_id" in flat_fields:
+                lines.append(
+                    f"    + `advisory_id`: CHỈ điền mã advisory/bulletin hãng tường minh (ví dụ `APSB26-10`, `FG-IR-26-01`, `PAN-SA-2026-001`, `cisco-sa-...`, `VMSA-...`), "
+                    f"KHÔNG dùng mã `CVE-*` thuần để kích hoạt quy tắc advisory."
+                )
+            if "release_cycle" in flat_fields:
+                lines.append(
+                    "    + `release_cycle`: Điền theo định dạng `<vendor>:<cycle-name>:YYYY-MM` cho bản vá định kỳ (ví dụ `microsoft:patch-tuesday:2026-11`, `google:chrome:2026-11`) "
+                    "HOẶC `<product>:<version>` cho đợt phát hành bảo mật gộp nhiều lỗ hổng theo phiên bản (ví dụ `wordpress:7.1.5`, `ruby:4.0.10`, `php:8.5.13`; nếu phát hành cùng lúc nhiều nhánh, chọn phiên bản chính/cao nhất)."
+                )
+        elif ident_fields:
             if "release_cycle" in ident_fields:
                 lines.append(
                     f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất "
                     f"`identity_by_rule['{rule_id}'].release_cycle` theo định dạng `<vendor>:<cycle-name>:YYYY-MM` "
-                    f"(ví dụ: `microsoft:patch-tuesday:2026-09`) khi nguồn đề cập chu kỳ phát hành này."
+                    f"(ví dụ: `microsoft:patch-tuesday:2026-09`) HOẶC `<product>:<version>` cho bản phát hành bảo mật gộp nhiều lỗ hổng (ví dụ: `wordpress:7.1.5`, `ruby:4.0.10`)."
                 )
             elif "advisory_id" in ident_fields:
                 lines.append(
                     f"  - **Trường định danh (identity_by_rule)**: Bắt buộc trích xuất "
-                    f"`identity_by_rule['{rule_id}'].advisory_id` khi nguồn nêu mã advisory ID hoặc CVE ổn định; không đoán giá trị."
+                    f"`identity_by_rule['{rule_id}'].advisory_id` CHỈ khi nguồn nêu mã advisory ID hãng tường minh "
+                    f"(như `APSB`, `FG-IR`, `PAN-SA`, `cisco-sa`, `VMSA`, `CPU`); KHÔNG gán mã CVE thuần làm advisory ID."
                 )
             elif "malware" in ident_fields and "actors" not in ident_fields:
                 lines.append(

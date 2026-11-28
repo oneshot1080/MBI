@@ -42,7 +42,9 @@ class IncidentRepository(Protocol):
     def add_rule_decision(self, decision: RuleIncidentDecision, message_id: int) -> None: ...
     def candidates(
         self, features: ObservationFeatures, as_of: datetime, rule_id: str | None = None,
-        *, identity_fields: tuple[str, ...] = (),
+        *,
+        identity_fields: tuple[str, ...] = (),
+        identity_key_groups: tuple[tuple[str, ...], ...] = (),
     ) -> tuple[Incident, ...]: ...
 
     def get(self, incident_id: str) -> Incident | None: ...

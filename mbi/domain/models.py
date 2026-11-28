@@ -77,6 +77,7 @@ class AnalysisPolicy:
                             "admission": rule.admission,
                             "attention": rule.attention,
                             "exclusive": rule.exclusive,
+                            "category": rule.category,
                         }
                     )
                     for rule in self.rules
@@ -102,6 +103,7 @@ class AnalysisRule:
     admission: Mapping[str, tuple[str, ...]] = MappingProxyType({})
     attention: str = "standard"
     exclusive: bool = False
+    category: str = "auto"
 
 
 @dataclass(frozen=True, slots=True)

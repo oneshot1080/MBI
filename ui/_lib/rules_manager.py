@@ -31,10 +31,20 @@ def _validate_dedup(
     ttl = value.get("ttl_hours", "unlimited")
     if isinstance(ttl, bool) or not (ttl == "unlimited" or isinstance(ttl, int) and ttl > 0):
         raise RuleValidationError("dedup.ttl_hours must be a positive integer or 'unlimited'")
+    secondary_ttl = value.get("secondary_ttl_hours")
+    if secondary_ttl is not None:
+        if isinstance(secondary_ttl, bool) or not isinstance(secondary_ttl, int) or secondary_ttl <= 0:
+            raise RuleValidationError("dedup.secondary_ttl_hours must be a positive integer")
     fields = value.get("identity_fields", [])
     if not isinstance(fields, list) or len(fields) != len(set(fields)) or not all(isinstance(item, str) and item.strip() for item in fields):
         raise RuleValidationError("dedup.identity_fields must be a unique string array")
-    if value.get("enabled") and not fields:
+    key_groups = value.get("identity_key_groups", [])
+    if not isinstance(key_groups, list):
+        raise RuleValidationError("dedup.identity_key_groups must be an array of string arrays")
+    for grp in key_groups:
+        if not isinstance(grp, list) or not grp or len(grp) != len(set(grp)) or not all(isinstance(item, str) and item.strip() for item in grp):
+            raise RuleValidationError("dedup.identity_key_groups entries must be non-empty unique string arrays")
+    if value.get("enabled") and not fields and not key_groups:
         raise RuleValidationError("dedup.identity_fields is required when dedup is enabled")
 
     material_facts = value.get("material_fact_types", [])
@@ -46,6 +56,10 @@ def _validate_dedup(
         for field in fields:
             if field not in allowed_set:
                 raise RuleValidationError(f"identity field '{field}' not found in profile metadata")
+        for grp in key_groups:
+            for field in grp:
+                if field not in allowed_set:
+                    raise RuleValidationError(f"identity field '{field}' not found in profile metadata")
         for mfield in material_facts:
             if mfield not in allowed_set:
                 raise RuleValidationError(f"material fact field '{mfield}' not found in profile metadata")

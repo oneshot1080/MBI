@@ -461,7 +461,7 @@ class RunDigest:
             try:
                 snapshot = policies_by_message.get(features.message_id)
                 active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver
-                features = active_resolver.populate_rule_identities(features)
+                features = active_resolver.populate_rule_identities(features, observed_at=feature_observed_at)
                 if features.matched_rule_ids:
                     feature_stable_ids = {
                         v.strip().upper() for v in features.identifiers
@@ -475,6 +475,7 @@ class RunDigest:
                         rule_id: store.incidents.candidates(
                             features, feature_observed_at, rule_id,
                             identity_fields=active_resolver.identity_fields(rule_id),
+                            identity_key_groups=active_resolver.identity_key_groups(rule_id),
                         )
                         for rule_id in dict.fromkeys(features.matched_rule_ids)
                     }
@@ -1316,6 +1317,7 @@ def _alert_feature_payload(feat: object) -> dict[str, Any]:
         "identity_by_rule": {str(k): dict(v) for k, v in raw_ibr.items() if isinstance(v, Mapping)},
         "priority": getattr(feat, "priority", None),
         "rules_matched": matched_rules,
+        "tags": list(getattr(feat, "tags", ()) or ()),
         "summary": str(getattr(feat, "summary", "") or "").strip(),
     }
 

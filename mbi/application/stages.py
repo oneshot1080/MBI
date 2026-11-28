@@ -153,7 +153,9 @@ def _observation(
         _raise("confidence must be within [0, 1]")
     profile_data = _profile_data(value)
     summary = (_optional_string(value, "summary") or "").strip()
-    _validate_rule_admission(_strings(account, "matched_rule_ids"), profile_data, rule_admissions)
+    tags = _normalized_tags(value.get("tags"))
+    matched_rules = _strings(account, "matched_rule_ids")
+    _validate_rule_admission(matched_rules, profile_data, rule_admissions)
     return ObservationFeatures(
         message_id=message_id,
         identifiers=_strings(value, "identifiers"),
@@ -167,14 +169,33 @@ def _observation(
         exploitation=_strings(value, "exploitation"),
         source_role=_string(value, "source_role"),
         confidence=confidence,
-        matched_rule_ids=_strings(account, "matched_rule_ids"),
+        matched_rule_ids=matched_rules,
         priority=_highest_matched_rule_priority(
-            _strings(account, "matched_rule_ids"), rule_priorities, priority_ranks
+            matched_rules, rule_priorities, priority_ranks, tags=tags
         ),
-        identity_by_rule=_identity_by_rule(account, _strings(account, "matched_rule_ids")),
+        identity_by_rule=_identity_by_rule(account, matched_rules),
         profile_data=profile_data,
         summary=summary,
+        tags=tags,
     )
+
+
+_CRITICAL_ESCALATION_TAGS = frozenset({"kev", "in-the-wild", "zero-day", "rce", "banking", "vietnam"})
+
+
+def _normalized_tags(raw: object) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        _raise("tags must be an array of strings")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        tag = item.strip().casefold()
+        if tag and tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+    return tuple(cleaned)
 
 
 def _profile_data(value: JsonObject) -> Mapping[str, object]:
@@ -434,10 +455,14 @@ def _highest_matched_rule_priority(
     rule_ids: tuple[str, ...],
     rule_priorities: Mapping[str, str] | None,
     priority_ranks: Mapping[str, int] | None,
+    *,
+    tags: tuple[str, ...] = (),
 ) -> str | None:
     if not rule_priorities or not priority_ranks:
         return None
     priorities = [rule_priorities[rule_id].casefold() for rule_id in rule_ids]
+    if priorities and "critical" in priority_ranks and any(tag in _CRITICAL_ESCALATION_TAGS for tag in tags):
+        priorities.append("critical")
     return max(priorities, key=lambda priority: priority_ranks[priority]) if priorities else None
 
 

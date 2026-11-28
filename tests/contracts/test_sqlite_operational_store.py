@@ -1078,4 +1078,49 @@ def test_upsert_rule_state_merges_fields_and_does_not_regress_specific_identity_
     assert stored["actors"] == "UNC1234"
 
 
+def test_tiered_identity_key_groups_retrieve_release_cycle_and_specific_victims(tmp_path: Path) -> None:
+    store = SQLiteOperationalStore(tmp_path / "state.sqlite")
+    store.initialize()
+    bulletin = _incident("inc-pt-nov")
+    intrusion = Incident(
+        incident_id="inc-vcb",
+        first_seen_at=_now() - timedelta(days=1),
+        last_seen_at=_now(),
+        identity_keys=("Vietcombank",),
+        current_facts=(),
+    )
+    with store.transaction() as uow:
+        uow.incidents.create(bulletin)
+        uow.incidents.upsert_rule_state(
+            bulletin.incident_id, "vendor-bulletin", _now(), _now(),
+            {"release_cycle": "microsoft:patch-tuesday:2026-11"},
+        )
+        uow.incidents.create(intrusion)
+        uow.incidents.upsert_rule_state(
+            intrusion.incident_id, "cyber-intrusion", intrusion.first_seen_at, intrusion.last_seen_at,
+            {"victims": "Vietcombank"},
+        )
+        uow.commit()
+
+    rc_obs = replace(_features(), identity_by_rule={
+        "vendor-bulletin": {"release_cycle": "microsoft:patch-tuesday:2026-11"}
+    })
+    assert store.incidents.candidates(
+        rc_obs, _now(), "vendor-bulletin",
+        identity_key_groups=(("advisory_id", "vendor"), ("release_cycle",)),
+    ) == (bulletin,)
+
+    vcb_obs = replace(_features(), victims=("Vietcombank",))
+    assert store.incidents.candidates(
+        vcb_obs, _now(), "cyber-intrusion",
+        identity_key_groups=(("victims",), ("actors", "vendors_products")),
+    ) == (intrusion,)
+
+    broad_obs = replace(_features(), victims=("ngân hàng",))
+    assert store.incidents.candidates(
+        broad_obs, _now(), "cyber-intrusion",
+        identity_key_groups=(("victims",), ("actors", "vendors_products")),
+    ) == ()
+
+
 

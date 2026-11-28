@@ -121,6 +121,30 @@ class DedupPolicy:
     identity_fields: tuple[str, ...]
     material_fact_types: tuple[str, ...]
     authoritative_sources: tuple[str, ...]
+    identity_key_groups: tuple[tuple[str, ...], ...] = ()
+    secondary_ttl_hours: int | None = None
+
+    def effective_key_groups(self) -> tuple[tuple[str, ...], ...]:
+        """Return OR-of-AND identity key groups, falling back to identity_fields."""
+        if self.identity_key_groups:
+            return self.identity_key_groups
+        if self.identity_fields:
+            return (self.identity_fields,)
+        return ()
+
+    def all_identity_fields(self) -> tuple[str, ...]:
+        """Return deduplicated union of identity_fields and identity_key_groups."""
+        ordered = list(self.identity_fields)
+        seen = set(ordered)
+        for group in self.identity_key_groups:
+            for field_name in group:
+                if field_name not in seen:
+                    seen.add(field_name)
+                    ordered.append(field_name)
+        return tuple(ordered)
+
+
+RuleCategory = Literal["vulnerability", "campaign", "auto"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +158,7 @@ class RuleDefinition:
     admission: Mapping[str, tuple[str, ...]] = MappingProxyType({})
     attention: RuleAttention = "standard"
     exclusive: bool = False
+    category: RuleCategory = "auto"
 
 
 @dataclass(frozen=True, slots=True)

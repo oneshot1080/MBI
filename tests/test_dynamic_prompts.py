@@ -212,3 +212,24 @@ def test_format_dynamic_rules_expands_only_referenced_catalogs_sorted() -> None:
     assert rendered.index("`asia_sea_countries`") < rendered.index("`banking_technology`")
     assert "unused_catalog" not in rendered
     assert "ShouldNotAppear" not in rendered
+
+
+def test_format_rule_entry_renders_tiered_identity_key_groups() -> None:
+    bulletin_rule = {
+        "id": "vendor-bulletin",
+        "priority": "critical",
+        "attention": "focus",
+        "exclusive": True,
+        "description": "Vendor bulletin release.",
+        "dedup": {
+            "enabled": True,
+            "identity_fields": ["advisory_id", "vendor", "release_cycle"],
+            "identity_key_groups": [["advisory_id", "vendor"], ["release_cycle"]],
+        },
+    }
+    formatted = format_rule_entry(bulletin_rule)
+    assert "HOẶC" in formatted
+    assert "`advisory_id` + `vendor`" in formatted
+    assert "`release_cycle`" in formatted
+    assert "<product>:<version>" in formatted
+    assert "KHÔNG dùng mã `CVE-*`" in formatted

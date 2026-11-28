@@ -50,6 +50,7 @@ class ObservationFeatures:
     identity_by_rule: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     profile_data: Mapping[str, JsonValue] = field(default_factory=dict)
     summary: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

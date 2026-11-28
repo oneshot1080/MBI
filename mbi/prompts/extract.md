@@ -20,9 +20,9 @@ Phân loại từng tin nhắn đầu vào vào đúng một trong các trạng 
 
 Kỷ luật dữ liệu và trích xuất (Observation Discipline):
 - Tuyệt đối không tự bịa đặt sản phẩm, nhà cung cấp, mức độ tác động hay tính liên quan nếu nguồn tin không đề cập.
-- Tiêu chuẩn mã định danh và chuỗi cung ứng (Advisories & Identifiers):
-  + Chấp nhận các mã định danh bảo mật chuẩn quốc tế gồm `CVE-YYYY-NNNNN` và `GHSA-xxxx-xxxx-xxxx` (GitHub Security Advisory) với giá trị định danh tương đương.
-  + Khi tin nhắn công bố lỗ hổng bảo mật thực tế, bản vá hoặc nguy cơ khai thác ảnh hưởng tới trình quản lý gói (Composer, npm, PyPI, Cargo, Maven...), thư viện mã nguồn mở, công cụ lập trình hay CI/CD: BẮT BUỘC phân loại `matched` với quy tắc `software-supply-chain` hoặc `popular-products`, trích xuất đầy đủ mã định danh (CVE/GHSA), sản phẩm và các tác động như path traversal, token leak, code execution.
+- Tiêu chuẩn mã định danh, nhãn tags và chuỗi cung ứng (Advisories, Identifiers & Tags):
+  + Chấp nhận các mã định danh bảo mật chuẩn quốc tế gồm `CVE-YYYY-NNNNN`, `GHSA-xxxx-xxxx-xxxx` và mã advisory hãng tường minh (APSB, FG-IR, PAN-SA, cisco-sa, VMSA, CPU).
+  + Khi tin nhắn công bố lỗ hổng bảo mật thực tế, bản vá hoặc nguy cơ khai thác ảnh hưởng tới hệ thống/phần mềm/package manager (Composer, npm, PyPI, Cargo, Maven...), thư viện mã nguồn mở hay CI/CD: phân loại `matched` bằng rule cốt lõi phù hợp (như `vulnerability` hoặc `vendor-bulletin` khi có mã advisory/chu kỳ phát hành), đồng thời gắn thẻ phù hợp trong `observation.tags` (`kev`, `zero-day`, `rce`, `lpe`, `auth-bypass`, `supply-chain`, `banking`, `vietnam`, `asia-sea`, `android`, `patch-tuesday`) khi nguồn có bằng chứng trực tiếp.
 
 Trả về chính xác một đối tượng `observation` cho mỗi tài khoản tin nhắn. Mọi thông tin (facts) trích xuất phải có trích dẫn trực tiếp từ chính tin nhắn đó; bỏ qua các thông tin không có bằng chứng trực tiếp. Chỉ trích xuất `vendors_products` và `malware` là ĐỐI TƯỢNG TRUNG TÂM trực tiếp có lỗ hổng hoặc tham gia tấn công trong bài viết; không đưa sản phẩm/mã độc nhắc phụ để so sánh lịch sử và tuyệt đối KHÔNG nối nhiều sản phẩm bằng dấu `|`. Sử dụng mảng rỗng `[]` hoặc `null` cho các trường chưa rõ thông tin thay vì tự suy diễn. Nếu observation có `event_time`, giá trị bắt buộc phải là chuỗi thời gian định dạng chuẩn ISO-8601 UTC (ví dụ: '2026-09-05T00:00:00Z') hoặc null; tuyệt đối không dùng cụm từ ngôn ngữ tự nhiên.
 - Kỷ luật trường `observation.facts` (Structured Facts Discipline — CHỈ trả về giá trị gọn, đúng kiểu):

@@ -42,6 +42,45 @@ from mbi.domain.incidents import (
 
 __all__ = ["IncidentResolver"]
 
+_PURE_CVE_RE = re.compile(r"^CVE-\d{4}-\d+$", re.IGNORECASE)
+_VENDOR_ADVISORY_RE = re.compile(
+    r"^(?:"
+    r"GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+    r"|PAN-SA-\d{4}-\d+"
+    r"|VMSA-\d{4}-\d+"
+    r"|FG-IR-\d{2}-\d+"
+    r"|CISCO-SA-[a-z0-9-]+"
+    r"|APSB\d{2}-\d+"
+    r"|SSSB-\d{4}-\d+"
+    r"|ZDI-\d{2}-\d+"
+    r"|RUSTSEC-\d{4}-\d+"
+    r"|PYSEC-\d{4}-\d+"
+    r"|GO-\d{4}-\d+"
+    r"|DSA-\d{4}-\d+"
+    r"|USN-\d{4}-\d+"
+    r"|RHSA-\d{4}:\d+"
+    r"|ICSA-\d{2}-\d+-\d+"
+    r"|VDE-\d{4}-\d+"
+    r"|CPU-[A-Z0-9-]+"
+    r"|MSRC-[A-Z0-9-]+"
+    r"|ADV-\d{2,4}-[A-Z0-9-]+"
+    r"|SA-\d{4}-\d+"
+    r"|SEC-\d{4}-\d+"
+    r"|(?!CVE-)[A-Z]{2,8}-\d{2,4}-\d+"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def _is_non_cve_advisory_id(val: str) -> bool:
+    cleaned = val.strip()
+    if not cleaned or _is_placeholder_identifier(cleaned):
+        return False
+    if _PURE_CVE_RE.match(cleaned):
+        return False
+    return _VENDOR_ADVISORY_RE.match(cleaned) is not None
+
+
 _CVE_RE = re.compile(
     r"^(?:"
     r"CVE-\d{4}-\d+"
@@ -115,7 +154,128 @@ _GENERIC_VICTIM_TERMS = frozenset({
     "users", "user", "người dùng", "khách hàng", "customers",
     "developer", "developers", "lập trình viên", "nhà phát triển",
     "doanh nghiệp", "tổ chức", "các tổ chức", "enterprises", "companies",
+    "ngân hàng", "các ngân hàng", "bank", "banks", "financial institutions",
+    "tổ chức tài chính", "ngành tài chính", "ngành ngân hàng",
+    "chính phủ", "cơ quan nhà nước", "government", "government agencies",
+    "hạ tầng trọng yếu", "critical infrastructure",
+    "người dùng android", "android users", "mobile banking users",
+    "vietnam", "việt nam", "asia", "southeast asia", "đông nam á",
+    "global organizations", "major global organizations",
 })
+
+
+_BARE_PLATFORM_STANDALONE = frozenset({
+    "microsoft", "google", "apple", "linux", "windows", "windows 10", "windows 11",
+    "windows server", "android", "ios", "macos", "ubuntu", "debian", "github", "gitlab",
+    "aws", "amazon", "amazon web services", "meta", "openai", "anthropic",
+    "cloud", "server", "web server", "database", "browser",
+    "office 365", "microsoft 365", "active directory",
+    "ai model", "ai models", "ai agent", "ai agents",
+})
+_RELEASE_VERSION_RE = re.compile(r"\b(\d+\.\d+(?:\.\d+)*)\b")
+
+
+def _is_broad_standalone_vp(value: str) -> bool:
+    """Return True only for bare generic OS/platform/giant-ecosystem labels too broad for standalone dedup."""
+    collapsed = _collapse_entity(value)
+    if not collapsed or len(collapsed) < 3 or collapsed.isdigit():
+        return True
+    if collapsed in _PLACEHOLDER_ENTITIES or collapsed in _BARE_PLATFORM_STANDALONE:
+        return True
+    if ";" in collapsed:
+        vendor, product = (part.strip() for part in collapsed.split(";", 1))
+        if (vendor in _BARE_PLATFORM_STANDALONE or vendor in _PLACEHOLDER_ENTITIES) and (
+            not product or product == vendor or product in _PLACEHOLDER_ENTITIES or product in _BARE_PLATFORM_STANDALONE
+        ):
+            return True
+    return False
+
+
+_BULLETIN_SIGNAL_WORDS = (
+    "patch tuesday",
+    "security update",
+    "security bulletin",
+    "security release",
+    "critical patch update",
+    "bản cập nhật bảo mật",
+    "bản vá định kỳ",
+    "phát hành bản vá",
+    "đợt vá",
+    "dự án",
+)
+
+
+def _derive_release_cycle(features: ObservationFeatures, observed_at: datetime | None) -> str | None:
+    """Best-effort release_cycle (<product>:<version> or <vendor>:security-update:YYYY-MM) from extracted facts."""
+    slug_source = ""
+    if features.vendors_products:
+        raw_vp = features.vendors_products[0]
+        if ";" in raw_vp:
+            vendor_part, product_part = (p.strip() for p in raw_vp.split(";", 1))
+            slug_source = product_part if product_part and _collapse_entity(product_part) not in _PLACEHOLDER_ENTITIES else vendor_part
+        else:
+            slug_source = raw_vp.strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug_source.lower()).strip("-")
+    if not slug or len(slug) < 2:
+        return None
+    texts = [features.summary or ""]
+    for fact in features.facts:
+        if fact.type.strip().lower() in {"affected_versions", "patch", "affected_product"}:
+            texts.append(fact.value)
+    combined = " ".join(texts)
+    for m in _RELEASE_VERSION_RE.finditer(combined):
+        prefix = combined[max(0, m.start() - 12):m.start()].lower()
+        if "cvss" in prefix:
+            continue
+        ver = m.group(1)
+        if len(ver.split(".")) >= 2:
+            return f"{slug}:{ver}"
+    combined_low = combined.lower()
+    has_pure_cve = any(_PURE_CVE_RE.match(i.strip()) for i in features.identifiers)
+    if (any(sig in combined_low for sig in _BULLETIN_SIGNAL_WORDS) or not has_pure_cve) and (features.summary or "").strip():
+        dt = features.event_time or observed_at
+        if dt is not None:
+            return f"{slug}:security-update:{dt.strftime('%Y-%m')}"
+    return None
+
+
+def _candidate_overlap_score(
+    features: ObservationFeatures, incident: Incident, aliases: Mapping[str, str]
+) -> int:
+    """Count distinct normalized entities shared between features and candidate incident."""
+    inc_norm = {_normalize_identifier(k) for k in incident.identity_keys if k and not _is_placeholder_identifier(k)}
+    inc_ents = {_normalize_entity(k, aliases) for k in incident.identity_keys if k and not _is_placeholder_identifier(k)}
+    obs_norm: set[str] = set()
+    for val in features.identifiers:
+        if val and not _is_placeholder_identifier(val):
+            obs_norm.add(_normalize_identifier(val))
+    obs_ents: set[str] = set()
+    for val in (
+        *features.actors,
+        *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
+        *(v for v in features.victims if not _is_broad_victim(v)),
+    ):
+        norm = _normalize_entity(val, aliases)
+        if norm and norm not in _PLACEHOLDER_ENTITIES:
+            obs_ents.add(norm)
+    for raw_vp in features.vendors_products:
+        if not raw_vp or _is_broad_identity_key(raw_vp):
+            continue
+        obs_ents.add(_normalize_entity(raw_vp, aliases))
+    return len(obs_norm & inc_norm) + len(obs_ents & inc_ents)
+
+
+_GENERICS_MARKER_END = True  # keeps anchor clean
+def _is_broad_victim(value: str) -> bool:
+    """Return True when a victim label is too broad to link unrelated intrusion incidents alone."""
+    collapsed = _collapse_entity(value)
+    if not collapsed or len(collapsed) < 3 or collapsed.isdigit():
+        return True
+    return (
+        collapsed in _PLACEHOLDER_ENTITIES
+        or collapsed in _GENERIC_VICTIM_TERMS
+        or collapsed in _BROAD_IDENTITY_KEYS
+    )
 _MAX_WEAK_MERGE_IDENTITY_KEYS = 15
 _MAX_ACCUMULATED_NON_STABLE_KEYS = 15
 _MAX_WEAK_PRODUCT_MERGE_HOURS = 72.0
@@ -571,6 +731,7 @@ def _merge_incident_identity_keys(
         *features.identifiers,
         *features.actors,
         *(m for m in features.malware if _collapse_entity(m) not in _GENERIC_MALWARE_ENTITIES),
+        *(v for v in features.victims if not _is_broad_victim(v)),
         *features.vendors_products,
         *rule_mapped_values,
     ):
@@ -812,7 +973,7 @@ def _identity_confidence(
         _normalize_entity(v, aliases)
         for v in features.victims
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
-        and not _is_broad_identity_key(v)
+        and not _is_broad_victim(v)
     }
     vendors = {
         _normalize_entity(v, aliases)
@@ -820,12 +981,41 @@ def _identity_confidence(
         if _normalize_entity(v, aliases) not in _PLACEHOLDER_ENTITIES
         and not _is_broad_identity_key(v)
     }
+    vp_pair_hit = False
+    if not has_disjoint_cves and not primary_malware_conflict:
+        feat_vps = [
+            (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
+            for raw in (*features.vendors_products, mapped.get("vendors_products", ""))
+            if ";" in raw and not _is_broad_identity_key(raw)
+            for vendor, product in (raw.split(";", 1),)
+        ]
+        inc_vps = [
+            (_normalize_entity(vendor, aliases), _normalize_entity(product, aliases))
+            for raw in incident.identity_keys
+            if ";" in raw and not _is_broad_identity_key(raw)
+            for vendor, product in (raw.split(";", 1),)
+        ]
+        vp_pair_hit = any(
+            vn == ivn and vn not in _UMBRELLA_VENDORS and vn not in _PLACEHOLDER_ENTITIES
+            for vn, pn in feat_vps
+            for ivn, ipn in inc_vps
+        ) or any(
+            vn == ivn and pn and ipn and pn != vn and ipn != ivn and (pn in ipn or ipn in pn)
+            for vn, pn in feat_vps
+            for ivn, ipn in inc_vps
+        )
     if not primary_malware_conflict and malware and (malware & incident_entities):
         return (0.97, False)
     actor_hit = bool(actors and (actors & incident_entities))
-    victim_hit = bool((victims | vendors) and ((victims | vendors) & incident_entities))
-    if actor_hit and victim_hit and age_hours <= 168.0:
-        return (0.96, False)
+    specific_victim_hit = bool(victims and (victims & incident_entities))
+    vendor_hit = bool(vendors and (vendors & incident_entities))
+    if not has_disjoint_cves and not primary_malware_conflict:
+        if specific_victim_hit and actor_hit and age_hours <= 336.0:
+            return (0.99, False)
+        if specific_victim_hit and age_hours <= 336.0:
+            return (0.97, False)
+        if actor_hit and (vendor_hit or vp_pair_hit) and age_hours <= 168.0:
+            return (0.96, False)
     return (0.0, False)
 
 
@@ -860,12 +1050,17 @@ class IncidentResolver:
         rule_policies: dict[str, DedupPolicy] = {}
         for rule in snapshot.rules:
             dedup = rule.dedup
+            groups_raw = dedup.get("identity_key_groups", ()) or ()
+            key_groups = tuple(tuple(str(item) for item in grp) for grp in groups_raw if grp)
+            sec_ttl = dedup.get("secondary_ttl_hours")
             rule_policies[rule.id] = DedupPolicy(
                 enabled=bool(dedup.get("enabled", False)),
                 ttl_hours=dedup.get("ttl_hours", "unlimited"),
                 identity_fields=tuple(dedup.get("identity_fields", ())),
                 material_fact_types=tuple(dedup.get("material_fact_types", ())),
                 authoritative_sources=tuple(dedup.get("authoritative_sources", ())),
+                identity_key_groups=key_groups,
+                secondary_ttl_hours=int(sec_ttl) if sec_ttl is not None else None,
             )
         return IncidentResolver(
             self._policy,
@@ -875,9 +1070,14 @@ class IncidentResolver:
         )
 
     def identity_fields(self, rule_id: str) -> tuple[str, ...]:
-        return tuple(self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).identity_fields)
+        return self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).all_identity_fields()
 
-    def populate_rule_identities(self, features: ObservationFeatures) -> ObservationFeatures:
+    def identity_key_groups(self, rule_id: str) -> tuple[tuple[str, ...], ...]:
+        return self._rule_policies.get(rule_id, DedupPolicy(False, "unlimited", (), (), ())).effective_key_groups()
+
+    def populate_rule_identities(
+        self, features: ObservationFeatures, *, observed_at: datetime | None = None
+    ) -> ObservationFeatures:
         """Backfill missing per-rule identity fields from top-level observation features."""
         if not features.matched_rule_ids:
             return features
@@ -891,29 +1091,53 @@ class IncidentResolver:
             if not rule_policy.enabled:
                 continue
             mapped = dict(updated_ibr.get(rule_id, {}))
-            for field in rule_policy.identity_fields:
+            for field in rule_policy.all_identity_fields():
                 if not str(mapped.get(field, "")).strip():
                     if field == "identifiers" and features.identifiers:
                         mapped[field] = features.identifiers[0]
                     elif field == "advisory_id" and features.identifiers:
-                        mapped[field] = features.identifiers[0]
+                        adv = next((ident for ident in features.identifiers if _is_non_cve_advisory_id(ident)), None)
+                        if adv is not None:
+                            mapped[field] = adv
                     elif field == "malware" and features.malware:
                         mapped[field] = features.malware[0]
                     elif field == "actors" and features.actors:
                         mapped[field] = features.actors[0]
                     elif field == "victims" and features.victims:
-                        mapped[field] = features.victims[0]
+                        concrete_victim = next((v for v in features.victims if not _is_broad_victim(v)), None)
+                        if concrete_victim is not None:
+                            mapped[field] = concrete_victim
                     elif field == "vendors_products" and features.vendors_products:
-                        mapped[field] = features.vendors_products[0]
+                        specific_vp = next(
+                            (vp for vp in features.vendors_products if not _is_broad_standalone_vp(vp)),
+                            features.vendors_products[0],
+                        )
+                        mapped[field] = specific_vp
                     elif field == "vendor" and features.vendors_products:
                         raw_vp = features.vendors_products[0]
                         vendor_name = raw_vp.split(";", 1)[0].strip() if ";" in raw_vp else raw_vp.strip()
                         if vendor_name:
                             mapped[field] = vendor_name
-            if "identifiers" in rule_policy.identity_fields and not str(mapped.get("identifiers", "")).strip():
-                if features.vendors_products:
-                    mapped["identifiers"] = "Chưa rõ"
-            if "malware" in rule_policy.identity_fields and not str(mapped.get("malware", "")).strip():
+            if (
+                "release_cycle" in rule_policy.all_identity_fields()
+                and not str(mapped.get("release_cycle", "")).strip()
+                and not _is_non_cve_advisory_id(str(mapped.get("advisory_id", "")))
+            ):
+                derived_rc = _derive_release_cycle(features, observed_at)
+                if derived_rc is not None:
+                    mapped["release_cycle"] = derived_rc
+            if (
+                not rule_policy.identity_key_groups
+                and "identifiers" in rule_policy.identity_fields
+                and not str(mapped.get("identifiers", "")).strip()
+                and features.vendors_products
+            ):
+                mapped["identifiers"] = "Chưa rõ"
+            if (
+                not rule_policy.identity_key_groups
+                and "malware" in rule_policy.identity_fields
+                and not str(mapped.get("malware", "")).strip()
+            ):
                 mapped["malware"] = "Chưa rõ"
             if mapped != updated_ibr.get(rule_id, {}):
                 updated_ibr[rule_id] = mapped
@@ -957,29 +1181,21 @@ class IncidentResolver:
                 )
                 if resolved_idx is not None:
                     resolved = fallback_plans[resolved_idx]
-                    exclusive_rules = tuple(r for r in rule_ids if r in self._exclusive_rules)
-                    extra_decisions = (
-                        tuple(
-                            replace(resolved.rule_decisions[0], rule_id=rule_id)
-                            for rule_id in exclusive_rules
-                        )
-                        if resolved.rule_decisions
-                        else ()
-                    )
+                    updated_ibr = dict(features.identity_by_rule)
+                    updated_ibr.pop(owner, None)
                     updated = replace(
                         resolved,
                         observation=replace(
                             resolved.observation,
                             features=replace(
                                 resolved.observation.features,
-                                matched_rule_ids=rule_ids,
+                                matched_rule_ids=non_exclusive,
                                 identity_by_rule={
-                                    **features.identity_by_rule,
+                                    **{k: v for k, v in updated_ibr.items() if k in non_exclusive},
                                     **resolved.observation.features.identity_by_rule,
                                 },
                             ),
                         ),
-                        rule_decisions=resolved.rule_decisions + extra_decisions,
                     )
                     return (
                         *fallback_plans[:resolved_idx],
@@ -1146,16 +1362,19 @@ class IncidentResolver:
             if first_rule is not None
             else None
         ) or next(iter(self._rule_policies.values()), DedupPolicy(False, "unlimited", (), (), ()))
+        matched_group_idx: int = 0
+        key_groups = rule_policy.effective_key_groups()
         if rule_policy.enabled and features.matched_rule_ids:
-            updated_features = self.populate_rule_identities(features)
+            updated_features = self.populate_rule_identities(features, observed_at=observed_at)
             if updated_features is not features:
                 features = updated_features
                 observation = replace(observation, features=features)
             rule_id = features.matched_rule_ids[0]
             mapped = dict(features.identity_by_rule.get(rule_id, {}))
-            missing = tuple(field for field in rule_policy.identity_fields if not str(mapped.get(field, "")).strip())
-            if missing:
+            found_idx = _satisfied_identity_group_index(mapped, rule_policy)
+            if found_idx is None:
                 return self._uncertain(observation, candidate_ids, ("missing_identity",), 0.0)
+            matched_group_idx = found_idx
         if not ordered:
             incident = self._new_incident(features, observed_at)
             decision = IncidentDecision(
@@ -1195,8 +1414,18 @@ class IncidentResolver:
 
         eligible: list[tuple[Incident, float]] = []
         expired: list[tuple[Incident, float]] = []
+        matched_group = key_groups[matched_group_idx] if matched_group_idx < len(key_groups) else ()
         for item, conf, stable in matched:
-            ttl = _ttl_hours(rule_policy)
+            use_secondary_ttl = (
+                rule_policy.secondary_ttl_hours is not None
+                and not stable
+                and (
+                    matched_group_idx > 0
+                    or "release_cycle" in matched_group
+                    or (matched_group == ("identifiers",) and conf < 0.99)
+                )
+            )
+            ttl = rule_policy.secondary_ttl_hours if use_secondary_ttl else _ttl_hours(rule_policy)
             if _within_ttl(item, observed_at, ttl):
                 eligible.append((item, conf))
             else:
@@ -1216,11 +1445,20 @@ class IncidentResolver:
                 observation=observation, decision=decision, incident=incident, revision=None
             )
         if len(eligible) > 1:
-            eligible.sort(key=lambda item: (item[1], item[0].last_seen_at), reverse=True)
-            if eligible[0][1] > eligible[1][1]:
-                item, confidence = eligible[0]
+            ranked = [
+                (
+                    conf,
+                    _candidate_overlap_score(features, item, self._policy.entity_aliases),
+                    item.last_seen_at,
+                    item,
+                )
+                for item, conf in eligible
+            ]
+            ranked.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
+            if (ranked[0][0], ranked[0][1]) > (ranked[1][0], ranked[1][1]):
+                item, confidence = ranked[0][3], ranked[0][0]
             else:
-                best = eligible[0][1]
+                best = ranked[0][0]
                 return self._uncertain(observation, candidate_ids, ("multiple_candidates",), best)
         else:
             item, confidence = eligible[0]
@@ -1376,6 +1614,7 @@ class IncidentResolver:
                 *features.identifiers,
                 *features.actors,
                 *features.malware,
+                *(v for v in features.victims if not _is_broad_victim(v)),
                 *features.vendors_products,
                 *(val for values in features.identity_by_rule.values() for val in values.values()),
             )
@@ -1391,3 +1630,38 @@ class IncidentResolver:
             identity_keys=tuple(keys),
             current_facts=facts,
         )
+
+
+def _satisfied_identity_group_index(
+    mapped: Mapping[str, str], rule_policy: DedupPolicy
+) -> int | None:
+    """Return index of first satisfied identity field group, or None."""
+    key_groups = rule_policy.effective_key_groups()
+    if not key_groups:
+        return 0
+    tiered = bool(rule_policy.identity_key_groups)
+    for idx, group in enumerate(key_groups):
+        ok = True
+        for field in group:
+            raw = str(mapped.get(field, "")).strip()
+            if not raw:
+                ok = False
+                break
+            if tiered and _is_placeholder_identifier(raw):
+                ok = False
+                break
+            if tiered and field == "advisory_id" and _PURE_CVE_RE.match(raw):
+                ok = False
+                break
+            if group == ("victims",) and _is_broad_victim(raw):
+                ok = False
+                break
+            if tiered and group == ("vendors_products",) and _is_broad_standalone_vp(raw):
+                ok = False
+                break
+            if tiered and group == ("actors",) and _is_broad_identity_key(raw):
+                ok = False
+                break
+        if ok:
+            return idx
+    return None

@@ -640,29 +640,82 @@ def test_narrative_facts_resolve_to_duplicate_and_outrank_secondary_new_incident
     assert combined.decision.candidate_ids == ("inc-072529",)
 
 
-def test_vendor_advisory_rule_populates_advisory_id_and_vendor_from_cve_and_product() -> None:
+def test_vendor_advisory_rule_rejects_pure_cve_and_accepts_explicit_advisory_id() -> None:
     resolver = IncidentResolver(
         _policy(),
         {
-            "vendor-security-advisory": DedupPolicy(
-                True, "unlimited", ("advisory_id", "vendor"), ("cve", "affected_product", "exploitation"), ()
+            "vendor-bulletin": DedupPolicy(
+                True,
+                "unlimited",
+                ("advisory_id", "vendor", "release_cycle"),
+                ("cve", "affected_product", "exploitation"),
+                (),
+                identity_key_groups=(("advisory_id", "vendor"), ("release_cycle",)),
+                secondary_ttl_hours=168,
             ),
         },
         "rules",
-        exclusive_rules=frozenset({"vendor-security-advisory"}),
+        exclusive_rules=frozenset({"vendor-bulletin"}),
     )
-    features = replace(
+    pure_cve = replace(
         _features(90, identifiers=("CVE-2026-114938",), vendors_products=("Oracle; Java SE",)),
-        matched_rule_ids=("vendor-security-advisory",),
+        matched_rule_ids=("vendor-bulletin",),
         identity_by_rule={},
     )
-    plans = resolver.resolve_rules(features, {"vendor-security-advisory": ()}, OBSERVED_AT)
-    assert len(plans) == 1
-    assert plans[0].decision.kind == "new_incident"
-    assert plans[0].observation.features.identity_by_rule["vendor-security-advisory"] == {
-        "advisory_id": "CVE-2026-114938",
-        "vendor": "Oracle",
+    cve_plans = resolver.resolve_rules(pure_cve, {"vendor-bulletin": ()}, OBSERVED_AT)
+    assert len(cve_plans) == 1
+    assert cve_plans[0].decision.kind == "uncertain"
+    assert cve_plans[0].decision.reason_codes == ("missing_identity",)
+
+    explicit_adv = replace(
+        _features(91, identifiers=("CISCO-SA-2026-1001", "CVE-2026-114938"), vendors_products=("Cisco; IOS XE",)),
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={},
+    )
+    adv_plans = resolver.resolve_rules(explicit_adv, {"vendor-bulletin": ()}, OBSERVED_AT)
+    assert len(adv_plans) == 1
+    assert adv_plans[0].decision.kind == "new_incident"
+    assert adv_plans[0].observation.features.identity_by_rule["vendor-bulletin"] == {
+        "advisory_id": "CISCO-SA-2026-1001",
+        "vendor": "Cisco",
     }
+
+    release_cycle = replace(
+        _features(92, identifiers=("CVE-2026-22222",), vendors_products=("Microsoft; Windows",)),
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={"vendor-bulletin": {"release_cycle": "microsoft:patch-tuesday:2026-11"}},
+    )
+    rc_plans = resolver.resolve_rules(release_cycle, {"vendor-bulletin": ()}, OBSERVED_AT)
+    assert len(rc_plans) == 1
+    assert rc_plans[0].decision.kind == "new_incident"
+
+    # Versioned multi-flaw release cycle (e.g. Ruby 4.0.10): same release merges within 168h, next release splits
+    ruby_a = replace(
+        _features(72704, vendors_products=("Ruby; Ruby",), facts=()),
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={"vendor-bulletin": {"release_cycle": "ruby:4.0.10"}},
+    )
+    ruby_plan_a = resolver.resolve_rules(ruby_a, {"vendor-bulletin": ()}, OBSERVED_AT - timedelta(hours=4))
+    assert ruby_plan_a[0].decision.kind == "new_incident"
+    assert ruby_plan_a[0].incident is not None
+
+    ruby_b = replace(
+        _features(72718, vendors_products=("Ruby; Ruby",), facts=()),
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={"vendor-bulletin": {"release_cycle": "ruby:4.0.10"}},
+    )
+    ruby_plan_b = resolver.resolve_rules(ruby_b, {"vendor-bulletin": (ruby_plan_a[0].incident,)}, OBSERVED_AT)
+    assert ruby_plan_b[0].decision.kind == "duplicate_observation"
+    assert ruby_plan_b[0].decision.incident_id == ruby_plan_a[0].incident.incident_id
+
+    ruby_next = replace(
+        _features(72799, vendors_products=("Ruby; Ruby",), facts=()),
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={"vendor-bulletin": {"release_cycle": "ruby:4.0.11"}},
+    )
+    assert resolver.resolve_rules(
+        ruby_next, {"vendor-bulletin": (ruby_plan_a[0].incident,)}, OBSERVED_AT
+    )[0].decision.kind == "new_incident"
 
 
 def test_exclusive_rule_missing_identity_falls_back_to_non_exclusive_rules() -> None:
@@ -693,11 +746,8 @@ def test_exclusive_rule_missing_identity_falls_back_to_non_exclusive_rules() -> 
     assert len(plans) == 1
     assert plans[0].decision.kind == "new_incident"
     assert plans[0].incident is not None
-    assert plans[0].observation.features.matched_rule_ids == ("vendor-security-advisory", "rce-lpe-vulnerability")
-    assert {item.rule_id for item in plans[0].rule_decisions} == {
-        "rce-lpe-vulnerability",
-        "vendor-security-advisory",
-    }
+    assert plans[0].observation.features.matched_rule_ids == ("rce-lpe-vulnerability",)
+    assert {item.rule_id for item in plans[0].rule_decisions} == {"rce-lpe-vulnerability"}
 
 
 def test_technical_detail_and_trigger_facts_are_non_material() -> None:
@@ -1277,6 +1327,176 @@ def test_per_vendor_patch_blackhole_cve_guard_and_major_cyber_intrusion() -> Non
     cia_plan = resolver.resolve(cia_obs, (), OBSERVED_AT)
     assert cia_plan.decision.kind == "new_incident"
     assert cia_plan.observation.features.identity_by_rule["major-cyber-intrusion"] == {"victims": "CIA"}
+
+
+def test_four_core_rules_tiered_dedup_and_guards() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vulnerability": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), (),
+                identity_key_groups=(("identifiers",), ("vendors_products",)),
+                secondary_ttl_hours=72,
+            ),
+            "malware": DedupPolicy(
+                True, "unlimited", ("malware", "actors", "victims", "vendors_products"), ("victims", "actors", "malware"), (),
+                identity_key_groups=(("malware",), ("actors", "victims"), ("actors", "vendors_products"), ("vendors_products",)),
+                secondary_ttl_hours=168,
+            ),
+            "cyber-intrusion": DedupPolicy(
+                True, 336, ("victims", "actors", "vendors_products"), ("victims", "actors", "malware", "impact"), (),
+                identity_key_groups=(("victims",), ("actors", "vendors_products"), ("actors", "victims")),
+                secondary_ttl_hours=168,
+            ),
+        },
+        "rules",
+    )
+
+    # 1. vulnerability: product-only fallback merges within 72h, splits > 72h
+    recent_vuln = _incident("inc-0day", last_seen_at=OBSERVED_AT - timedelta(hours=24), identity_keys=("Fortinet; FortiOS",))
+    stale_vuln = _incident("inc-old-vuln", last_seen_at=OBSERVED_AT - timedelta(hours=96), identity_keys=("Fortinet; FortiOS",))
+    prod_only = replace(
+        _features(74001, vendors_products=("Fortinet; FortiOS",), facts=()),
+        matched_rule_ids=("vulnerability",),
+    )
+    assert resolver.resolve(prod_only, (recent_vuln,), OBSERVED_AT).decision.kind == "duplicate_observation"
+    assert resolver.resolve(prod_only, (stale_vuln,), OBSERVED_AT).decision.kind == "new_incident"
+
+    # 2. malware: multi-variant APT campaign (Turla CerealBox -> CerealNeuron on Microsoft; Exchange Server) merges within 168h
+    turla_inc = _incident(
+        "inc-turla",
+        last_seen_at=OBSERVED_AT - timedelta(days=3),
+        identity_keys=("Turla", "CerealBox", "Microsoft; Exchange Server"),
+    )
+    turla_variant = replace(
+        _features(74002, malware=("CerealNeuron",), actors=("Turla",), vendors_products=("Microsoft; Exchange Server",), facts=()),
+        matched_rule_ids=("malware",),
+    )
+    turla_plan = resolver.resolve(turla_variant, (turla_inc,), OBSERVED_AT)
+    assert turla_plan.decision.kind in {"material_update", "duplicate_observation"}
+    assert turla_plan.decision.incident_id == "inc-turla"
+
+    # 2b. Unnamed malicious NuGet package campaign stays under `malware` via specific vendors_products fallback (168h),
+    #     while broad platform ("Microsoft; Windows") alone is still rejected as missing_identity
+    nuget_1 = replace(
+        _features(72944, vendors_products=("NuGet; NuGet packages", "GitHub; GitHub"), facts=()),
+        matched_rule_ids=("malware",),
+    )
+    nuget_plan_1 = resolver.resolve(nuget_1, (), OBSERVED_AT - timedelta(hours=12))
+    assert nuget_plan_1.decision.kind == "new_incident"
+    assert nuget_plan_1.incident is not None
+
+    nuget_2 = replace(
+        _features(73105, vendors_products=("NuGet; NuGet packages", "Microsoft; Windows"), facts=()),
+        matched_rule_ids=("malware",),
+    )
+    nuget_plan_2 = resolver.resolve(nuget_2, (nuget_plan_1.incident,), OBSERVED_AT)
+    assert nuget_plan_2.decision.kind in {"material_update", "duplicate_observation"}
+    assert nuget_plan_2.decision.incident_id == nuget_plan_1.incident.incident_id
+
+    broad_mw = replace(
+        _features(74009, vendors_products=("Microsoft; Windows",), facts=()),
+        matched_rule_ids=("malware",),
+    )
+    assert resolver.resolve(broad_mw, (), OBSERVED_AT).decision.reason_codes == ("missing_identity",)
+
+    # 3. cyber-intrusion: broad victim ("ngân hàng") rejected alone, specific victim ("Vietcombank") merges <=336h, splits >336h
+    broad_intrusion = replace(
+        _features(74003, victims=("ngân hàng",), facts=()),
+        matched_rule_ids=("cyber-intrusion",),
+    )
+    assert resolver.resolve(broad_intrusion, (), OBSERVED_AT).decision.reason_codes == ("missing_identity",)
+
+    vcb_recent = _incident("inc-vcb", last_seen_at=OBSERVED_AT - timedelta(days=5), identity_keys=("Vietcombank",))
+    vcb_stale = _incident("inc-vcb-old", last_seen_at=OBSERVED_AT - timedelta(days=20), identity_keys=("Vietcombank",))
+    vcb_follow = replace(
+        _features(74004, victims=("Vietcombank",), facts=()),
+        matched_rule_ids=("cyber-intrusion",),
+    )
+    assert resolver.resolve(vcb_follow, (vcb_recent,), OBSERVED_AT).decision.incident_id == "inc-vcb"
+    assert resolver.resolve(vcb_follow, (vcb_stale,), OBSERVED_AT).decision.kind == "new_incident"
+
+
+def test_uncertain_reduction_fixes_release_backfill_standalone_product_and_tie_breaker() -> None:
+    resolver = IncidentResolver(
+        _policy(),
+        {
+            "vulnerability": DedupPolicy(
+                True, "unlimited", ("identifiers", "vendors_products"), ("cve", "affected_product", "exploitation"), (),
+                identity_key_groups=(("identifiers",), ("vendors_products",)),
+                secondary_ttl_hours=72,
+            ),
+            "cyber-intrusion": DedupPolicy(
+                True, 336, ("victims", "actors", "vendors_products"), ("victims", "actors", "malware", "impact"), (),
+                identity_key_groups=(("victims",), ("actors", "vendors_products"), ("actors", "victims"), ("vendors_products",), ("actors",)),
+                secondary_ttl_hours=168,
+            ),
+            "vendor-bulletin": DedupPolicy(
+                True, "unlimited", ("advisory_id", "vendor", "release_cycle"), ("cve", "affected_product", "exploitation"), (),
+                identity_key_groups=(("advisory_id", "vendor"), ("release_cycle",)),
+                secondary_ttl_hours=168,
+            ),
+        },
+        "rules",
+        exclusive_rules=frozenset({"vendor-bulletin"}),
+    )
+
+    # Fix A: vendor-bulletin auto-backfills release_cycle from version or observed month when omitted
+    serv_u = replace(
+        _features(72985, identifiers=("CVE-2026-82316",), vendors_products=("SolarWinds; Serv-U",), facts=()),
+        summary="SolarWinds phát hành Serv-U 2026.4 để vá 18 lỗ hổng.",
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={},
+    )
+    serv_u_plan = resolver.resolve_rules(serv_u, {"vendor-bulletin": ()}, OBSERVED_AT)
+    assert serv_u_plan[0].decision.kind == "new_incident"
+    assert serv_u_plan[0].observation.features.identity_by_rule["vendor-bulletin"]["release_cycle"] == "serv-u:2026.4"
+
+    apache_multi = replace(
+        _features(72948, identifiers=("CVE-2026-86155",), vendors_products=("Apache; Apache Jena Fuseki",), facts=()),
+        summary="Apache phát hành bản cập nhật bảo mật cho 9 dự án.",
+        matched_rule_ids=("vendor-bulletin",),
+        identity_by_rule={},
+    )
+    apache_plan = resolver.resolve_rules(apache_multi, {"vendor-bulletin": ()}, OBSERVED_AT)
+    assert apache_plan[0].decision.kind == "new_incident"
+    assert apache_plan[0].observation.features.identity_by_rule["vendor-bulletin"]["release_cycle"] == "apache-jena-fuseki:security-update:2026-08"
+
+    # Fix B: standalone single product ("Drupal; Drupal") works, while broad ("Microsoft; Windows", "GitHub; GitHub") stay blocked
+    drupal_obs = replace(_features(72997, vendors_products=("Drupal; Drupal",), facts=()), matched_rule_ids=("vulnerability",))
+    assert resolver.resolve(drupal_obs, (), OBSERVED_AT).decision.kind == "new_incident"
+
+    win_obs = replace(_features(72869, vendors_products=("Microsoft; Windows",), facts=()), matched_rule_ids=("vulnerability",))
+    gh_obs = replace(_features(72714, vendors_products=("GitHub; GitHub",), facts=()), matched_rule_ids=("vulnerability",))
+    assert resolver.resolve(win_obs, (), OBSERVED_AT).decision.reason_codes == ("missing_identity",)
+    assert resolver.resolve(gh_obs, (), OBSERVED_AT).decision.reason_codes == ("missing_identity",)
+
+    # Fix C: multiple_candidates tie-breaker resolves strictly higher entity overlap (VMware 2-CVE bulletin),
+    #        while equal-overlap 2-vendor CISA KEV stays uncertain (multiple_candidates)
+    vmware_rich = _incident("inc-vmw-rich", identity_keys=("CVE-2026-123903", "CVE-2026-123890", "VMware; vCenter Server", "VMware; ESX"))
+    other_single = _incident("inc-vmw-single", identity_keys=("CVE-2026-123903",))
+    vmware_obs = replace(
+        _features(72971, identifiers=("CVE-2026-123903", "CVE-2026-123890"), vendors_products=("VMware; vCenter Server", "VMware; ESX"), facts=()),
+        matched_rule_ids=("vulnerability",),
+    )
+    vmw_plan = resolver.resolve(vmware_obs, (other_single, vmware_rich), OBSERVED_AT)
+    assert vmw_plan.decision.incident_id == "inc-vmw-rich"
+
+    kev_a = _incident("inc-monai", identity_keys=("CVE-2026-133968", "MONAI; MONAI Label"))
+    kev_b = _incident("inc-nable", identity_keys=("CVE-2026-134624", "N-able; MailAssure"))
+    kev_both = replace(
+        _features(72947, identifiers=("CVE-2026-133968", "CVE-2026-134624"), vendors_products=("MONAI; MONAI Label", "N-able; MailAssure"), facts=()),
+        matched_rule_ids=("vulnerability",),
+    )
+    kev_plan = resolver.resolve(kev_both, (kev_a, kev_b), OBSERVED_AT)
+    assert kev_plan.decision.kind == "uncertain"
+    assert kev_plan.decision.reason_codes == ("multiple_candidates",)
+
+    # Fix D: cyber-intrusion accepts specific actors or specific vendors_products fallback
+    cold = replace(_features(72745, actors=("Cold Relic", "COLDRIVER"), facts=()), matched_rule_ids=("cyber-intrusion",))
+    cyberpower = replace(_features(72954, vendors_products=("CyberPower; PowerPanel Business",), facts=()), matched_rule_ids=("cyber-intrusion",))
+    assert resolver.resolve(cold, (), OBSERVED_AT).decision.kind == "new_incident"
+    assert resolver.resolve(cyberpower, (), OBSERVED_AT).decision.kind == "new_incident"
 
 
 

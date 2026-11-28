@@ -692,7 +692,18 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
         _unknown(
             path,
             item,
-            {"id", "enabled", "priority", "description", "criteria", "dedup", "admission", "attention", "exclusive"},
+            {
+                "id",
+                "enabled",
+                "priority",
+                "description",
+                "criteria",
+                "dedup",
+                "admission",
+                "attention",
+                "exclusive",
+                "category",
+            },
         )
         rule_id = _string(item, "id", f"{path}.id")
         if rule_id in seen:
@@ -716,6 +727,9 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
             raise ConfigValueError(f"{path}.exclusive must be boolean")
         if exclusive and attention != "focus":
             raise ConfigValueError(f"{path}.exclusive requires focus attention")
+        category = item.get("category", "auto")
+        if category not in {"auto", "vulnerability", "campaign"}:
+            raise ConfigValueError(f"{path}.category must be auto, vulnerability, or campaign")
         result.append(
             RuleDefinition(
                 rule_id,
@@ -727,6 +741,7 @@ def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
                 admission,
                 cast(Any, attention),
                 exclusive,
+                cast(Any, category),
             )
         )
     catalogs = raw.get("catalogs", {})
@@ -882,19 +897,59 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
 def _dedup(raw: Any, path: str) -> DedupPolicy:
     if not isinstance(raw, dict):
         raise ConfigValueError(f"{path} must be a table")
-    _unknown(path, raw, {"enabled", "ttl_hours", "identity_fields", "material_fact_types", "authoritative_sources"})
+    _unknown(
+        path,
+        raw,
+        {
+            "enabled",
+            "ttl_hours",
+            "secondary_ttl_hours",
+            "identity_fields",
+            "identity_key_groups",
+            "material_fact_types",
+            "authoritative_sources",
+        },
+    )
     enabled = raw.get("enabled", False)
     if not isinstance(enabled, bool):
         raise ConfigValueError(f"{path}.enabled must be boolean")
     ttl = raw.get("ttl_hours", "unlimited")
     if isinstance(ttl, bool) or not (ttl == "unlimited" or (isinstance(ttl, int) and ttl > 0)):
         raise ConfigValueError(f"{path}.ttl_hours must be a positive integer or 'unlimited'")
+    secondary_ttl_raw = raw.get("secondary_ttl_hours")
+    if secondary_ttl_raw is not None:
+        if isinstance(secondary_ttl_raw, bool) or not isinstance(secondary_ttl_raw, int) or secondary_ttl_raw <= 0:
+            raise ConfigValueError(f"{path}.secondary_ttl_hours must be a positive integer")
     identity_raw = raw.get("identity_fields", [])
     if not isinstance(identity_raw, list) or not all(isinstance(item, str) and item.strip() for item in identity_raw):
         raise ConfigValueError(f"{path}.identity_fields must be a string array")
     identity = tuple(identity_raw)
     if len(identity) != len(set(identity)):
         raise ConfigValueError(f"{path}.identity_fields must not contain duplicates")
+    groups_raw = raw.get("identity_key_groups", [])
+    if not isinstance(groups_raw, list):
+        raise ConfigValueError(f"{path}.identity_key_groups must be a list of string arrays")
+    parsed_groups: list[tuple[str, ...]] = []
+    for idx, grp in enumerate(groups_raw):
+        if (
+            not isinstance(grp, list)
+            or not grp
+            or not all(isinstance(item, str) and item.strip() for item in grp)
+        ):
+            raise ConfigValueError(f"{path}.identity_key_groups[{idx}] must be a non-empty string array")
+        if len(grp) != len(set(grp)):
+            raise ConfigValueError(f"{path}.identity_key_groups[{idx}] must not contain duplicates")
+        parsed_groups.append(tuple(grp))
+    key_groups = tuple(parsed_groups)
+    if not identity and key_groups:
+        ordered_union = []
+        seen_fields: set[str] = set()
+        for grp in key_groups:
+            for item in grp:
+                if item not in seen_fields:
+                    seen_fields.add(item)
+                    ordered_union.append(item)
+        identity = tuple(ordered_union)
     def _optional_strings(name: str) -> tuple[str, ...]:
         values = raw.get(name, [])
         if not isinstance(values, list) or not all(isinstance(item, str) and item.strip() for item in values):
@@ -904,9 +959,9 @@ def _dedup(raw: Any, path: str) -> DedupPolicy:
         return tuple(values)
     facts = _optional_strings("material_fact_types")
     authorities = _optional_strings("authoritative_sources")
-    if enabled and not identity:
+    if enabled and not identity and not key_groups:
         raise ConfigValueError(f"{path}.identity_fields must be non-empty when dedup is enabled")
-    return DedupPolicy(enabled, ttl, identity, facts, authorities)
+    return DedupPolicy(enabled, ttl, identity, facts, authorities, key_groups, secondary_ttl_raw)
 
 
 def _admission(raw: Any, path: str) -> Mapping[str, tuple[str, ...]]:

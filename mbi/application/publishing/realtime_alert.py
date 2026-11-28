@@ -261,6 +261,7 @@ class PublishRealtimeIncidentAlertUseCase:
         title: str | None = None,
         features_list: list[dict[str, Any]] | None = None,
         rules_matched: Sequence[str] | str | None = None,
+        rule_categories: Mapping[str, str] | None = None,
     ) -> RealtimeIncidentAlert:
         """Evaluate a confirmed new incident and build a structured real-time alert."""
         actor, targets, cves, prods, ev_list, malware = extract_incident_entities(
@@ -294,6 +295,8 @@ class PublishRealtimeIncidentAlertUseCase:
         )
 
         _VULN_RULES = {
+            "vulnerability",
+            "vendor-bulletin",
             "rce-lpe-vulnerability",
             "popular-products",
             "technology-vendor-exposure",
@@ -301,17 +304,25 @@ class PublishRealtimeIncidentAlertUseCase:
             "vendor-security-advisory",
             "microsoft-patch-tuesday",
             "zero-day",
+            "exploited-in-the-wild",
             "banking-technology-exposure",
         }
         _CAMPAIGN_RULES = {
+            "malware",
+            "cyber-intrusion",
             "asia-malware",
             "novel-malware",
             "ransomware-leak-monitoring",
             "android-banking-malware",
             "major-cyber-intrusion",
         }
-        has_vuln_rule = any(r in _VULN_RULES for r in rule_list)
-        has_campaign_rule = any(r in _CAMPAIGN_RULES for r in rule_list)
+        categories = {
+            rule_categories[r].casefold()
+            for r in rule_list
+            if rule_categories and r in rule_categories and rule_categories[r] in {"vulnerability", "campaign"}
+        }
+        has_vuln_rule = "vulnerability" in categories or any(r in _VULN_RULES for r in rule_list)
+        has_campaign_rule = "campaign" in categories or any(r in _CAMPAIGN_RULES for r in rule_list)
 
         has_cve = bool(cves) or any("cve" in str(f.get("type", "")).lower() for f in facts)
         has_malware = bool(malware) or any(

@@ -354,7 +354,30 @@ def _query_matched_rules(cursor: sqlite3.Cursor, incident_id: str) -> tuple[dict
     return tuple(result)
 
 
+_LEGACY_MTI_RULE_PRIORITIES: dict[str, str] = {
+    "rce-lpe-vulnerability": "critical",
+    "banking-technology-exposure": "critical",
+    "microsoft-patch-tuesday": "critical",
+    "exploited-in-the-wild": "critical",
+    "zero-day": "critical",
+    "popular-products": "high",
+    "asia-malware": "high",
+    "technology-vendor-exposure": "high",
+    "software-supply-chain": "high",
+    "vendor-security-advisory": "high",
+    "android-banking-malware": "high",
+    "novel-malware": "high",
+    "major-cyber-intrusion": "high",
+}
+
+
 def _current_rule_metadata(profile_id: str) -> dict[str, dict[str, str]]:
+    meta: dict[str, dict[str, str]] = {}
+    if profile_id == "mti":
+        meta.update({
+            rid: {"description": "", "priority": prio}
+            for rid, prio in _LEGACY_MTI_RULE_PRIORITIES.items()
+        })
     try:
         document = tomllib.loads(
             (_DEFAULT_CONFIG_PATH.parent / "profiles" / profile_id / "rules.toml").read_text(
@@ -362,16 +385,15 @@ def _current_rule_metadata(profile_id: str) -> dict[str, dict[str, str]]:
             )
         )
         entries = document.get("rules", {}).get("entries", ())
-        return {
-            str(rule["id"]): {
-                "description": str(rule.get("description", "")),
-                "priority": str(rule.get("priority", "")),
-            }
-            for rule in entries
-            if isinstance(rule, dict) and rule.get("id")
-        }
+        for rule in entries:
+            if isinstance(rule, dict) and rule.get("id"):
+                meta[str(rule["id"])] = {
+                    "description": str(rule.get("description", "")),
+                    "priority": str(rule.get("priority", "")),
+                }
+        return meta
     except (OSError, tomllib.TOMLDecodeError, AttributeError):
-        return {}
+        return meta
 
 
 def load_incident_cards(

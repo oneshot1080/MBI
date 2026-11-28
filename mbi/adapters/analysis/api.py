@@ -269,7 +269,7 @@ class ApiAnalysisBackend:
 
         self._write_json(input_path, payload)
         self._write_json(rules_path, policy)
-        schema_dict = self._generic_schema(stage, policy.get("schema_directory"))
+        schema_dict = self._schema_for_prompt(stage, policy.get("schema_directory"))
         self._write_json(schema_path, schema_dict)
 
         prompt = load_and_render_prompt(stage, self._prompts, policy, compact_rules=False)
@@ -501,6 +501,34 @@ class ApiAnalysisBackend:
 
         return False, last_error
 
+    def _schema_for_prompt(self, stage: str, schema_dir: object) -> JsonObject:
+        schema = deepcopy(dict(self._generic_schema(stage, schema_dir)))
+        if stage == "extract":
+            try:
+                item_schema = schema["properties"]["accounts"]["items"]  # type: ignore[index]
+                item_props = item_schema.get("properties", {})  # type: ignore[union-attr]
+                item_req = item_schema.get("required", [])  # type: ignore[union-attr]
+                if (
+                    isinstance(item_props, dict)
+                    and "identity_by_rule" in item_props
+                    and isinstance(item_req, list)
+                    and "identity_by_rule" not in item_req
+                ):
+                    item_req.append("identity_by_rule")
+                obs_schema = item_props["observation"]
+                obs_props = obs_schema.get("properties", {})
+                obs_req = obs_schema.get("required", [])
+                if (
+                    isinstance(obs_props, dict)
+                    and "tags" in obs_props
+                    and isinstance(obs_req, list)
+                    and "tags" not in obs_req
+                ):
+                    obs_req.append("tags")
+            except (KeyError, TypeError):
+                pass
+        return cast(JsonObject, schema)
+
     def _generic_schema(self, stage: str, schema_dir: object) -> JsonObject:
         dir_path = Path(str(schema_dir)) if schema_dir else self._schemas
         candidates = [
@@ -623,6 +651,17 @@ class ApiAnalysisBackend:
                 obs[list_field] = [val.strip()]
             else:
                 obs[list_field] = []
+
+        if "tags" in obs:
+            raw_tags = obs.get("tags")
+            raw_tag_items = (
+                raw_tags if isinstance(raw_tags, list) else ([raw_tags] if isinstance(raw_tags, str) else [])
+            )
+            norm_tags = list(dict.fromkeys(str(t).strip().casefold() for t in raw_tag_items if str(t).strip()))
+            if norm_tags:
+                obs["tags"] = norm_tags
+            else:
+                obs.pop("tags", None)
 
         obs.setdefault("event_time", None)
 

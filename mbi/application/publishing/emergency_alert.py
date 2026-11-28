@@ -68,12 +68,14 @@ class PublishEmergencyAlertUseCase:
         facts: list[dict] | tuple | list,
         identities: list[str] | None = None,
         source_link: str | None = None,
+        tags: tuple[str, ...] | list[str] | None = None,
     ) -> EmergencyAlert | None:
         """Evaluate if an incident meets emergency criteria (Critical or Vietnam target)."""
         p_lower = priority.lower()
+        normalized_tags = {str(t).strip().casefold() for t in (tags or ()) if str(t).strip()}
         ident_text = " ".join(identities or []).lower()
         fact_texts = []
-        is_in_the_wild = False
+        is_in_the_wild = bool(normalized_tags & {"kev", "in-the-wild", "exploited-in-the-wild"})
         has_critical_cvss = False
 
         for f in facts:
@@ -90,10 +92,15 @@ class PublishEmergencyAlertUseCase:
         all_text = f"{title.lower()} {ident_text} {' '.join(fact_texts)}"
 
         # Check Condition 1: Targeting Vietnam State / Infrastructure
-        is_vietnam_target = any(kw in all_text for kw in self._target_keywords)
+        is_vietnam_target = "vietnam" in normalized_tags or any(kw in all_text for kw in self._target_keywords)
 
         # Check Condition 2: Critical Severity
-        is_critical = p_lower == "critical" or is_in_the_wild or has_critical_cvss
+        is_critical = (
+            p_lower == "critical"
+            or is_in_the_wild
+            or has_critical_cvss
+            or "zero-day" in normalized_tags
+        )
 
         if not (is_vietnam_target or is_critical):
             return None

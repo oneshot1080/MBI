@@ -366,13 +366,16 @@ def _analysis_policy(config: ProfileConfig, profile: ProfileMetadata) -> Analysi
                 _json_mapping({
                     "enabled": rule.dedup.enabled,
                     "ttl_hours": rule.dedup.ttl_hours,
+                    "secondary_ttl_hours": rule.dedup.secondary_ttl_hours,
                     "identity_fields": rule.dedup.identity_fields,
+                    "identity_key_groups": rule.dedup.identity_key_groups,
                     "material_fact_types": rule.dedup.material_fact_types,
                     "authoritative_sources": rule.dedup.authoritative_sources,
                 }),
                 MappingProxyType(dict(rule.admission)),
                 rule.attention,
                 rule.exclusive,
+                rule.category,
             )
             for rule in config.rules.rules
             if rule.enabled

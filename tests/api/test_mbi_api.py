@@ -876,15 +876,33 @@ async def test_api_rule_update_rejects_unknown_identity_key(client: AsgiClient) 
 @pytest.mark.asyncio
 async def test_api_rule_update_mti_material_fact_fields(client: AsgiClient) -> None:
     resp = await client.put(
-        "/api/profiles/mti/rules/entry/microsoft-patch-tuesday",
+        "/api/profiles/mti/rules/entry/vendor-bulletin",
         json={
-            "description": "Microsoft Patch Tuesday release coverage, including associated zero-days and advisories.",
+            "description": "Bản tin bảo mật tổng hợp chính thức, bản vá định kỳ hàng tháng từ nhà cung cấp (Patch Tuesday, SAP Security Patch Day, Oracle CPU, Chrome monthly update) hoặc đợt phát hành bảo mật gộp nhiều lỗ hổng theo phiên bản (vd WordPress 7.1.5 vá 18 lỗ hổng, Ruby 4.0.10 vá 7 lỗ hổng, PHP 8.5.13 vá 18 lỗ hổng) khi bài viết nêu rõ mã advisory tường minh (`APSB`, `FG-IR`, `PAN-SA`, `cisco-sa`, `VMSA`, `CPU`) + tên hãng, HOẶC nêu rõ `release_cycle` (`<vendor>:<cycle>:YYYY-MM` hoặc `<product>:<version>`). Không gán cho tin chỉ nêu một lỗ hổng/CVE đơn lẻ.",
             "dedup": {
                 "enabled": True,
-                "ttl_hours": 72,
-                "identity_fields": ["release_cycle"],
+                "ttl_hours": "unlimited",
+                "secondary_ttl_hours": 168,
+                "identity_fields": ["advisory_id", "vendor", "release_cycle"],
+                "identity_key_groups": [["advisory_id", "vendor"], ["release_cycle"]],
                 "material_fact_types": ["cve", "affected_product", "exploitation"],
-                "authoritative_sources": ["microsoft.com", "cisa.gov"],
+                "authoritative_sources": [
+                    "microsoft.com", "google.com", "apple.com", "cisco.com",
+                    "fortinet.com", "paloaltonetworks.com", "sap.com", "oracle.com",
+                    "adobe.com", "broadcom.com", "vmware.com", "cisa.gov",
+                ],
+            },
+            "criteria": {
+                "custom_terms": [
+                    "Patch Tuesday",
+                    "Security Update Guide",
+                    "security advisory",
+                    "security bulletin",
+                    "Critical Patch Update",
+                    "security update",
+                    "security release",
+                ],
+                "requires_explicit_source_evidence": True,
             },
         },
     )

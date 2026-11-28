@@ -1243,3 +1243,56 @@ async def test_refine_update_with_llm_emits_delta_bullets_suppresses_duplicates_
         complete_json=fake_llm_error,
     )
     assert fallback == base_alert
+
+
+def test_core_rules_v2_category_routing_and_emergency_tags() -> None:
+    from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
+    from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
+
+    realtime_uc = PublishRealtimeIncidentAlertUseCase()
+    vuln_alert = realtime_uc.evaluate_new_incident(
+        incident_id="inc-v1",
+        facts=[{"type": "cve", "value": "CVE-2026-50001"}],
+        identities=["CVE-2026-50001", "Fortinet; FortiOS"],
+        rules_matched=["vulnerability"],
+    )
+    bulletin_alert = realtime_uc.evaluate_new_incident(
+        incident_id="inc-v2",
+        facts=[{"type": "cve", "value": "FG-IR-26-001"}],
+        identities=["FG-IR-26-001", "Fortinet; FortiOS"],
+        rules_matched=["vendor-bulletin"],
+    )
+    malware_alert = realtime_uc.evaluate_new_incident(
+        incident_id="inc-m1",
+        facts=[{"type": "malware", "value": "Lazarus RAT"}],
+        identities=["Lazarus RAT"],
+        rules_matched=["malware"],
+    )
+    intrusion_alert = realtime_uc.evaluate_new_incident(
+        incident_id="inc-i1",
+        facts=[{"type": "victims", "value": "Vietcombank"}],
+        identities=["Vietcombank"],
+        rules_matched=["cyber-intrusion"],
+    )
+    assert vuln_alert.category == "vulnerability"
+    assert bulletin_alert.category == "vulnerability"
+    assert malware_alert.category == "campaign"
+    assert intrusion_alert.category == "campaign"
+
+    emergency_uc = PublishEmergencyAlertUseCase()
+    vn_alert = emergency_uc.evaluate(
+        incident_id="inc-vn",
+        title="Sự cố xâm nhập nhắm vào ngân hàng",
+        priority="high",
+        facts=[{"type": "impact", "value": "Rò rỉ dữ liệu khách hàng"}],
+        tags=("vietnam", "banking"),
+    )
+    kev_alert = emergency_uc.evaluate(
+        incident_id="inc-kev",
+        title="FortiOS auth bypass",
+        priority="high",
+        facts=[],
+        tags=("kev",),
+    )
+    assert vn_alert is not None and vn_alert.reason == "vietnam_target"
+    assert kev_alert is not None and kev_alert.reason == "critical_vulnerability"
