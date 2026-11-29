@@ -51,6 +51,7 @@ class ObservationFeatures:
     profile_data: Mapping[str, JsonValue] = field(default_factory=dict)
     summary: str = ""
     tags: tuple[str, ...] = ()
+    filtered_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

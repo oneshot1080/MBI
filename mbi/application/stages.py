@@ -30,6 +30,9 @@ Input = TypeVar("Input", contravariant=True)
 Output = TypeVar("Output", covariant=True)
 JsonObject = Mapping[str, object]
 
+GATEKEEPER_FILTERED_BY = "stage1_gatekeeper"
+GATEKEEPER_EVIDENCE_MARKER = "Filtered by Stage-1 gatekeeper"
+
 
 class AnalysisStage(Protocol[Input, Output]):
     """One deterministic transformation in the configured analysis chain."""
@@ -156,6 +159,14 @@ def _observation(
     tags = _normalized_tags(value.get("tags"))
     matched_rules = _strings(account, "matched_rule_ids")
     _validate_rule_admission(matched_rules, profile_data, rule_admissions)
+    filtered_by = (
+        GATEKEEPER_FILTERED_BY
+        if any(
+            item.strip().startswith(GATEKEEPER_EVIDENCE_MARKER)
+            for item in _strings(account, "evidence")
+        )
+        else None
+    )
     return ObservationFeatures(
         message_id=message_id,
         identifiers=_strings(value, "identifiers"),
@@ -177,6 +188,7 @@ def _observation(
         profile_data=profile_data,
         summary=summary,
         tags=tags,
+        filtered_by=filtered_by,
     )
 
 

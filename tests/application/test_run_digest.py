@@ -411,3 +411,47 @@ def test_has_security_signals_keeps_genuine_unmatched_security_threats() -> None
         )
     ) is True
     assert _has_security_signals(_obs_features(matched_rule_ids=("rce-lpe-vulnerability",))) is True
+
+
+class _EmptyCandidates:
+    def candidates(self, _features, _observed_at, *_args, **_kwargs):
+        return ()
+
+
+class _FakeOperationalStore:
+    def __init__(self) -> None:
+        self.incidents = _EmptyCandidates()
+
+
+class _PassthroughResolver:
+    def for_snapshot(self, _snapshot):
+        return self
+
+    def populate_rule_identities(self, features, *, observed_at):
+        return features
+
+
+@pytest.mark.parametrize(
+    ("filtered_by", "expected_reason"),
+    [(None, "non_security_noise"), ("stage1_gatekeeper", "gatekeeper_filtered")],
+)
+def test_gatekeeper_filtered_observation_keeps_its_own_reason_code(
+    tmp_path: Path, filtered_by: str | None, expected_reason: str
+) -> None:
+    message = Message(72000, datetime(2026, 7, 20, tzinfo=UTC), "chat", None, None, None, None)
+    dependencies = replace(
+        _deps(tmp_path, State(), (message,)),
+        operational_store=_FakeOperationalStore(),
+        incident_resolver=_PassthroughResolver(),
+    )
+
+    plans, _ = RunDigest()._resolve_incident_plans(
+        (_obs_features(filtered_by=filtered_by),),
+        (message,),
+        datetime(2026, 7, 20, tzinfo=UTC),
+        dependencies,
+        {},
+    )
+
+    assert plans[0].decision.kind == "excluded"
+    assert plans[0].decision.reason_codes == (expected_reason,)

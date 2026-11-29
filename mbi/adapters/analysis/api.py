@@ -32,7 +32,12 @@ from mbi.application.analysis_pipeline import (
     ExtractionCall,
     SynthesisCall,
 )
-from mbi.application.stages import JsonObject, MessageChunk, canonical_message_json
+from mbi.application.stages import (
+    GATEKEEPER_EVIDENCE_MARKER,
+    JsonObject,
+    MessageChunk,
+    canonical_message_json,
+)
 from mbi.configuration.models import ResilienceSettings
 from mbi.domain.models import AnalysisPolicy, AnalysisResult, ChunkResult, JsonValue
 from mbi.errors import AnalysisError, ConfigError
@@ -262,7 +267,7 @@ class ApiAnalysisBackend:
             "message_id": message_id,
             "disposition": "excluded",
             "matched_rule_ids": [],
-            "evidence": [f"Filtered by Stage-1 gatekeeper (p={prob_str} < {th_str})"],
+            "evidence": [f"{GATEKEEPER_EVIDENCE_MARKER} (p={prob_str} < {th_str})"],
             "observation": obs,
         }
 

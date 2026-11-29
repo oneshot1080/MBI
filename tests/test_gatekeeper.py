@@ -405,3 +405,27 @@ def test_failed_gatekeeper_retries_after_backoff_and_recovers(monkeypatch, caplo
     assert len(attempts) == 2
     assert sum("Recovered after" in record.message for record in caplog.records) == 1
     assert gk.last_problem is None
+
+
+def test_filtered_account_marks_observation_provenance() -> None:
+    policy = _sample_policy()
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, threshold=0.05))
+    decision = GatekeeperDecision(passed=False, probability=0.004, reason="filtered")
+    account = _filtered_account_for(gk, decision)
+
+    result = validate_extraction(
+        {"accounts": [account]},
+        expected_ids={1},
+        enabled_rule_ids={"vulnerability"},
+        schema_dir=Path(policy.schema_directory),
+    )
+
+    assert result.observations[0].filtered_by == "stage1_gatekeeper"
+
+
+def _filtered_account_for(gk: Stage1Gatekeeper, decision: GatekeeperDecision) -> dict[str, Any]:
+    from mbi.adapters.analysis.api import ApiAnalysisBackend
+
+    backend = ApiAnalysisBackend.__new__(ApiAnalysisBackend)
+    backend._gatekeeper = gk
+    return backend._filtered_account(1, decision)

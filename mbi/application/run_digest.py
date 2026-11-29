@@ -516,7 +516,13 @@ class RunDigest:
                             features, candidates, feature_observed_at, source_urls.get(features.message_id)
                         )
                         if plan.decision.kind == "new_incident":
-                            if not _has_security_signals(features):
+                            if features.filtered_by:
+                                plan = _excluded_plan(
+                                    features,
+                                    "gatekeeper_filtered",
+                                    source_urls.get(features.message_id),
+                                )
+                            elif not _has_security_signals(features):
                                 plan = _excluded_plan(
                                     features, "non_security_noise", source_urls.get(features.message_id)
                                 )
@@ -525,7 +531,13 @@ class RunDigest:
                                     features, "no_rule_match", source_urls.get(features.message_id)
                                 )
                     else:
-                        if not _has_security_signals(features):
+                        if features.filtered_by:
+                            plan = _excluded_plan(
+                                features,
+                                "gatekeeper_filtered",
+                                source_urls.get(features.message_id),
+                            )
+                        elif not _has_security_signals(features):
                             plan = _excluded_plan(
                                 features, "non_security_noise", source_urls.get(features.message_id)
                             )
