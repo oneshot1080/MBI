@@ -22,6 +22,7 @@ The registry is an append-only, durable state store—not an ephemeral cache tha
 | `duplicate_observation` | Persists observation and source link; suppresses publication if enforcement is enabled |
 | `authoritative_confirmation` | Configured authoritative domain confirms incident; records confirmation revision |
 | `uncertain` | Resolution is ambiguous; fails open to ensure visibility without discarding messages |
+| `excluded` | Observation is deliberately dropped (Stage-1 gatekeeper or non-security noise); persisted with a reason code such as `gatekeeper_filtered` or `non_security_noise` |
 
 Detection rules define `identity_fields`, `ttl_hours`, `material_fact_types`, and `authoritative_sources`. Policy snapshots are hashed and stored for auditing. When multiple rules match, the engine selects a primary owner incident while preserving all individual rule decisions.
 

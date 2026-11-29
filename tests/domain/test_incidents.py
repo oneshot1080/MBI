@@ -69,6 +69,7 @@ def test_incident_decision_kind_has_only_the_approved_values() -> None:
         "duplicate_observation",
         "authoritative_confirmation",
         "uncertain",
+        "excluded",
     )
 
 

@@ -16,7 +16,7 @@ IncidentDecisionKind = Literal[
     "duplicate_observation",
     "authoritative_confirmation",
     "uncertain",
-
+    "excluded",
 ]
 
 

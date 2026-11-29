@@ -22,6 +22,18 @@ _RUN_LOCK_NAME = "run.lock"
 _STATE_FILE_NAME = "state.json"
 _MANIFEST_DIRECTORY = "manifests"
 
+_MIGRATABLE_DECISION_KINDS = frozenset(
+    {
+        "new_incident",
+        "material_update",
+        "duplicate_observation",
+        "authoritative_confirmation",
+        "uncertain",
+        "excluded",
+    }
+)
+
+
 
 @dataclass(frozen=True, slots=True)
 class MigrationResult:
@@ -164,7 +176,7 @@ def backfill_rule_state(database: Path, *, dry_run: bool = False, _ensure_schema
                                (message_id, rule_id, incident_id, policy_hash, decision_kind, reason_codes_json)
                                VALUES (?, ?, ?, ?, ?, ?)""",
                             (message_id, str(rule_id), incident_id, policy_hash,
-                             str(decision_kind) if decision_kind in {"new_incident", "material_update", "duplicate_observation", "authoritative_confirmation", "uncertain"} else "uncertain",
+                             str(decision_kind) if decision_kind in _MIGRATABLE_DECISION_KINDS else "uncertain",
                              "[\"legacy_backfill\"]"),
                         )
         if not dry_run:

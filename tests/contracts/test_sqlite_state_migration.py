@@ -223,3 +223,56 @@ def test_migration_never_mutates_legacy_files(tmp_path: Path) -> None:
     after = snapshot()
     assert {key: after[key] for key in before} == before
     assert set(after) - set(before) == {"mti-state.sqlite"}
+
+
+def test_rule_state_backfill_keeps_excluded_decisions(tmp_path: Path) -> None:
+    path = tmp_path / "mti-state.sqlite"
+    store = SQLiteOperationalStore(path)
+    store.initialize()
+    connection = __import__("sqlite3").connect(path)
+    try:
+        connection.execute(
+            "INSERT INTO incidents VALUES (?, ?, ?, ?, ?)",
+            ("inc-1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", '["CVE-2026-1"]', "[]"),
+        )
+        connection.execute(
+            "INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+            (
+                1,
+                "inc-1",
+                json.dumps(
+                    {
+                        "matched_rule_ids": ["breach"],
+                        "identity_by_rule": {"breach": {"service": "CVE-2026-1"}},
+                        "event_time": "2026-01-03T00:00:00Z",
+                    }
+                ),
+                "excluded",
+                json.dumps({"policy_hash": "rules-hash"}),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO rule_policy_snapshots(policy_hash, payload_json) VALUES (?, ?)",
+            ("rules-hash", json.dumps({"rules_hash": "rules-hash"})),
+        )
+        connection.execute(
+            "INSERT INTO runs(run_id, payload_json, status, updated_at) VALUES (?, ?, ?, ?)",
+            ("run-1", json.dumps({"rules_hash": "rules-hash"}), "committed", "2026-01-03T00:00:00Z"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    backfill_rule_state(path)
+
+    connection = __import__("sqlite3").connect(path)
+    try:
+        kinds = [
+            row[0]
+            for row in connection.execute(
+                "SELECT decision_kind FROM observation_rule_decisions WHERE message_id = 1"
+            ).fetchall()
+        ]
+    finally:
+        connection.close()
+    assert kinds == ["excluded"]
