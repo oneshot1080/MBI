@@ -15,8 +15,8 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from mbi_api.auth.rbac import rbac_enforcer
-from mbi_api.auth.store import validate_api_key, validate_session
+from api.auth.rbac import rbac_enforcer
+from api.auth.store import validate_api_key, validate_session
 
 
 class MbiUser(BaseUser):

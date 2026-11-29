@@ -62,9 +62,9 @@ Do not navigate the codebase alphabetically. Follow this top-down path from high
 
 ### Session 4: Runtime, API & Operational Control
 1. `start.py` and `mbi/local_runtime.py`: Trace local environment initialization.
-2. `mbi_api/app.py` and `mbi/runtime/session_realtime.py`: Understand how `SessionRealtimeManager` manages background workers.
+2. `api/app.py` and `mbi/runtime/session_realtime.py`: Understand how `SessionRealtimeManager` manages background workers.
 3. `mbi/runtime/realtime.py` & `triggered.py`: Compare realtime dispatch policies with batch runs.
-4. `mbi_api/`: Inspect Starlette route handlers and the background job runner (`data/admin/jobs.sqlite`).
+4. `api/`: Inspect Starlette route handlers and the background job runner (`data/admin/jobs.sqlite`).
 5. `docs/control-and-activation.md` and [Operations Runbook](operations-runbook.md).
 
 *Self-Check Questions*:
@@ -339,7 +339,7 @@ Adding a new LLM provider (such as the zero-binary Command Code REST API adapter
 ## 30c. Recipe: Kiến trúc Fullstack Decoupled (Starlette ASGI API + React SPA)
 
 The Admin Console decouples the Starlette backend from the React SPA:
-1. API endpoints live under `mbi_api/`.
+1. API endpoints live under `api/`.
 2. Frontend source lives under `ui/frontend/`.
 3. `start.py` serves compiled assets from `ui/frontend/dist` on port 8501.
 4. When editing React code, run `npm run dev` in `ui/frontend` (port 5173 proxies to 8501).

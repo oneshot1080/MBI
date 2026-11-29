@@ -35,7 +35,7 @@ def test_handbook_has_required_documents_sections_and_depth() -> None:
 
 def test_architecture_explains_every_major_production_area() -> None:
     architecture = _text("docs/architecture.md")
-    for path in ("start.py", "mbi/local_runtime.py", "mbi_api/", "ui/frontend/", "ui/_lib/", "mbi/domain/", "mbi/application/", "mbi/configuration/", "mbi/composition/", "mbi/adapters/", "mbi/runtime/", "mbi/deployment/", "scripts/", "tests/", "config/platform.toml"):
+    for path in ("start.py", "mbi/local_runtime.py", "api/", "ui/frontend/", "ui/_lib/", "mbi/domain/", "mbi/application/", "mbi/configuration/", "mbi/composition/", "mbi/adapters/", "mbi/runtime/", "mbi/deployment/", "scripts/", "tests/", "config/platform.toml"):
         assert path in architecture
         assert (ROOT / path).exists()
     assert "SessionRealtimeManager" in architecture

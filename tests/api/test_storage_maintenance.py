@@ -9,9 +9,8 @@ import sqlite3
 import time
 from pathlib import Path
 
-from mbi.adapters.state.incident_management import create_safety_backup, rotate_safety_backups
-from mbi_api.app import _prune_stale_files
-from mbi_api.plugin_store import (
+from api.app import _prune_stale_files
+from api.plugin_store import (
     approve_plugin_registration,
     complete_run,
     create_or_replay_run,
@@ -24,6 +23,7 @@ from mbi_api.plugin_store import (
     prune_plugin_artifacts,
     register_plugin_request,
 )
+from mbi.adapters.state.incident_management import create_safety_backup, rotate_safety_backups
 
 
 def test_plugin_run_stores_artifact_on_disk_and_strips_base64_from_sqlite(monkeypatch, tmp_path: Path):

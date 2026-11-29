@@ -9,7 +9,7 @@ def test_development_quality_workflow_runs_full_repository_checks() -> None:
     assert validate_quality.QUALITY_COMMANDS == (
         ("uv", "run", "ruff", "check", "."),
         ("uv", "run", "ruff", "format", "--check", "."),
-        ("uv", "run", "mypy", "mbi", "scripts", "ui", "mbi_api"),
+        ("uv", "run", "mypy", "mbi", "scripts", "ui", "api"),
         ("uv", "run", "pytest", "-q"),
     )
 

@@ -23,7 +23,7 @@ Tài liệu này cung cấp danh mục tra cứu toàn diện về kiến trúc,
 ## Lộ trình theo vai trò (Role-based Navigation Paths)
 
 - **Kỹ sư vận hành (SRE / Operators):** Bắt đầu với [README](../README.md), [Điều khiển & Kích hoạt](control-and-activation.md), và [Runbook vận hành](operations-runbook.md).
-- **Lập trình viên mới (New Developers):** Đọc [Hướng dẫn mở rộng](software-design-learning.md), sau đó lần theo luồng thực thi: `start.py` -> `mbi/local_runtime.py` -> `mbi_api/app.py` -> `mbi/runtime/session_realtime.py`.
+- **Lập trình viên mới (New Developers):** Đọc [Hướng dẫn mở rộng](software-design-learning.md), sau đó lần theo luồng thực thi: `start.py` -> `mbi/local_runtime.py` -> `api/app.py` -> `mbi/runtime/session_realtime.py`.
 - **Reviewers & Quản trị viên:** Xem lại các bất biến hệ thống, hợp đồng schema SQLite, bộ test suite và phân tích phạm vi ảnh hưởng (impact analysis) qua GitNexus.
 
 ---

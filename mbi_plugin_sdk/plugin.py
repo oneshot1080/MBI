@@ -522,7 +522,7 @@ class MBIPlugin:
                 }
 
             sdk_dir = (target_dir or Path(__file__).resolve().parent).resolve()
-            if target_dir is None and (sdk_dir.parent / "mbi_api").is_dir():
+            if target_dir is None and (sdk_dir.parent / "api").is_dir():
                 logger.debug("[%s] Skipping SDK self-update inside MBI source tree (%s)", self.plugin_id, sdk_dir)
                 return {
                     "updated": False,

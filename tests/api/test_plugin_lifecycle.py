@@ -11,15 +11,15 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from mbi_api.app import app
-from mbi_api.auth.store import (
+from api.app import app
+from api.auth.store import (
     create_api_key,
     ensure_plugin_service_user,
     get_user_by_username,
     init_auth_db,
 )
-from mbi_api.plugin_manager import PluginLifecycleManager, is_local_base_url, resolve_local_command
-from mbi_api.plugin_store import (
+from api.plugin_manager import PluginLifecycleManager, is_local_base_url, resolve_local_command
+from api.plugin_store import (
     approve_plugin_registration,
     get_plugin_raw,
     init_plugin_db,
@@ -107,7 +107,7 @@ def _seed_approved_plugin(
     init_plugin_db()
     admin = get_user_by_username("admin")
     assert admin is not None
-    from mbi_api.plugin_store import list_invite_codes
+    from api.plugin_store import list_invite_codes
 
     invite = next(i["code"] for i in list_invite_codes(role="admin", user_id=int(admin["id"])) if i["status"] == "active")
     _, reg = register_plugin_request(

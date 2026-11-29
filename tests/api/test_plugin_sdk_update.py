@@ -9,20 +9,20 @@ from typing import Any
 
 from starlette.testclient import TestClient
 
-from mbi_api.app import app
-from mbi_api.auth.store import (
+from api.app import app
+from api.auth.store import (
     create_api_key,
     create_user,
     ensure_plugin_service_user,
     get_user_by_username,
     init_auth_db,
 )
-from mbi_api.plugin_sdk_dist import (
+from api.plugin_sdk_dist import (
     DEFAULT_SDK_DIR,
     build_sdk_manifest,
     read_sdk_version,
 )
-from mbi_api.plugin_store import (
+from api.plugin_store import (
     approve_plugin_registration,
     init_plugin_db,
     list_invite_codes,

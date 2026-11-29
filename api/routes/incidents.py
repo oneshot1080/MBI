@@ -847,7 +847,7 @@ async def incident_workflow(request: Request) -> JSONResponse:  # noqa: C901
                 workflow.undo_operation, db, request.path_params["operation_id"]
             )
         elif path.endswith("/backup"):
-            from mbi_api.job_store import get_job_store
+            from api.job_store import get_job_store
 
             backup = (
                 db.parent

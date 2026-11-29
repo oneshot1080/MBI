@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mbi_api.app import app
-from tests.api.test_mbi_api import AsgiClient
+from api.app import app
+from tests.api.test_api_app import AsgiClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = PROJECT_ROOT / "tests" / "fixtures" / "sug_vuln_2026_oct_sample.json"
@@ -40,7 +40,7 @@ class _StubAdapter:
 @pytest.mark.asyncio
 async def test_draft_patch_tuesday_route(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
     rows = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    import mbi_api.routes.reports as reports_module
+    import api.routes.reports as reports_module
 
     monkeypatch.setattr(
         reports_module, "fetch_sug_vulnerabilities", lambda month_id, **kw: rows, raising=False
@@ -85,7 +85,7 @@ async def test_draft_patch_tuesday_rejects_unknown_month(
         raise PatchTuesdayError(f"MSRC chưa publish dữ liệu cho tháng {month_id}")
 
     monkeypatch.setattr(
-        "mbi_api.routes.reports.fetch_sug_vulnerabilities", _raise, raising=False
+        "api.routes.reports.fetch_sug_vulnerabilities", _raise, raising=False
     )
 
     response = await client.post("/api/reports/draft", {

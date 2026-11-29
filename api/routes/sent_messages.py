@@ -9,11 +9,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from api.routes.incidents import _resolve_profile_database
 from mbi.adapters.state.alert_tracker import (
     get_sent_telegram_message,
     list_sent_telegram_messages,
 )
-from mbi_api.routes.incidents import _resolve_profile_database
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROFILES_DIR = _PROJECT_ROOT / "config" / "profiles"

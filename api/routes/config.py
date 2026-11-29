@@ -12,12 +12,12 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.composition.builtins import create_builtin_registry
-from mbi.configuration.loader import load_profile_config
-from mbi_api.profile_transactions import (
+from api.profile_transactions import (
     ConfigTransactionError,
     create_profile_config_transaction,
 )
+from mbi.composition.builtins import create_builtin_registry
+from mbi.configuration.loader import load_profile_config
 from ui._lib.config_bundle import (
     parse_toml_doc,
     serialize_toml_doc,

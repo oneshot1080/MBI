@@ -51,7 +51,7 @@ line-length = 100
 exclude = [".git", ".venv", ".uv-cache", ".uv-cache-task2", ".uv-cache-integration"]
 include = [
     "mbi/**/*.py",
-    "mbi_api/**/*.py",
+    "api/**/*.py",
     "mbi_plugin_sdk/**/*.py",
     "scripts/**/*.py",
     "tests/**/*.py",

@@ -5,8 +5,8 @@
 #   bash scripts/ci.sh ruff       # only the named checks (ruff|mypy|pytest)
 #
 # Scope notes:
-#   * ruff covers mbi, mbi_api, ui, scripts and tests.
-#   * mypy gates the `mbi` package only; `mbi_api` and `ui` still carry
+#   * ruff covers mbi, api, ui, scripts and tests.
+#   * mypy gates the `mbi` package only; `api` and `ui` still carry
 #     pre-existing errors and are added once they are clean.
 #   * The 29 `# noqa: C901` markers are a ratchet: remove one when the function
 #     is split, never add a new one.
@@ -33,7 +33,7 @@ for check in "${checks[@]}"; do
     case "$check" in
         ruff)
             echo "== ruff"
-            "${PY[@]}" -m ruff check mbi mbi_api ui scripts tests || status=1
+            "${PY[@]}" -m ruff check mbi api ui scripts tests || status=1
             ;;
         mypy)
             echo "== mypy (mbi)"

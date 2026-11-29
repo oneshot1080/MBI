@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from mbi_api.job_store import JobRunner, JobStore
+from api.job_store import JobRunner, JobStore
 
 
 @pytest.mark.asyncio

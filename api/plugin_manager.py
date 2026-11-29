@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from mbi_api.plugin_store import get_plugin_db_path, list_plugins_raw, update_plugin
+from api.plugin_store import get_plugin_db_path, list_plugins_raw, update_plugin
 
-logger = logging.getLogger("mbi_api.plugin_manager")
+logger = logging.getLogger("api.plugin_manager")
 
 LOCAL_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1", "0.0.0.0", "host.docker.internal"})
 _ENTRYPOINT_CANDIDATES = ("plugin.py", "main.py", "app.py")
@@ -129,7 +129,7 @@ class PluginLifecycleManager:
     async def check_plugin_health(
         self, row: dict[str, Any], *, timeout: float = 4.0  # noqa: ASYNC109 - aiohttp timeout
     ) -> tuple[str, dict[str, Any] | None]:
-        from mbi_api.routes.plugins import _fetch_remote_manifest_and_health
+        from api.routes.plugins import _fetch_remote_manifest_and_health
 
         return await _fetch_remote_manifest_and_health(
             str(row["base_url"]),

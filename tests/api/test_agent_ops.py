@@ -1,11 +1,11 @@
-"""Unit tests for mbi_api.routes.agent_ops."""
+"""Unit tests for api.routes.agent_ops."""
 
 from __future__ import annotations
 
 import pytest
 from starlette.testclient import TestClient
 
-from mbi_api.app import app
+from api.app import app
 
 
 @pytest.fixture

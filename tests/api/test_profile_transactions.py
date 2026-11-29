@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mbi_api.profile_transactions import (
+from api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
     create_profile_config_transaction,
@@ -19,8 +19,8 @@ def test_new_local_profile_has_local_runtime_paths(tmp_path: Path, monkeypatch: 
     shutil.copytree(Path("config/templates/profile"), tmp_path / "config/templates/profile")
     tx = ProfileConfigTransaction(tmp_path, {"MBI_LOCAL_BUNDLE": "1", "MBI_LOCAL_ROOT": str(tmp_path)})
     monkeypatch.setattr(tx, "_run_git", lambda *a: "abc")
-    monkeypatch.setattr("mbi_api.profile_transactions.load_profile_config", lambda *a: SimpleNamespace(bundle_hash="hash"))
-    monkeypatch.setattr("mbi_api.profile_transactions.append_audit_event", lambda *a: None)
+    monkeypatch.setattr("api.profile_transactions.load_profile_config", lambda *a: SimpleNamespace(bundle_hash="hash"))
+    monkeypatch.setattr("api.profile_transactions.append_audit_event", lambda *a: None)
     tx.create_profile("alpha", "Alpha", "Threat", "Test")
     settings_data = tomllib.loads((tmp_path / "config/profiles/alpha/settings.toml").read_text())
     runtime = settings_data["runtime"]
@@ -36,7 +36,7 @@ def test_deactivate_profile_units_stops_active_and_disables_enabled_units(
 ) -> None:
     calls: list[tuple[str, ...]] = []
 
-    monkeypatch.setattr("mbi_api.profile_transactions.shutil.which", lambda _: "/bin/systemctl")
+    monkeypatch.setattr("api.profile_transactions.shutil.which", lambda _: "/bin/systemctl")
 
     def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(tuple(argv))
@@ -47,7 +47,7 @@ def test_deactivate_profile_units_stops_active_and_disables_enabled_units(
             return subprocess.CompletedProcess(argv, 0)
         return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr("mbi_api.profile_transactions.subprocess.run", fake_run)
+    monkeypatch.setattr("api.profile_transactions.subprocess.run", fake_run)
 
     ProfileConfigTransaction()._deactivate_profile_units("alpha")
 
@@ -59,7 +59,7 @@ def test_deactivate_profile_units_stops_active_and_disables_enabled_units(
 def test_deactivate_profile_units_aborts_when_stop_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("mbi_api.profile_transactions.shutil.which", lambda _: "/bin/systemctl")
+    monkeypatch.setattr("api.profile_transactions.shutil.which", lambda _: "/bin/systemctl")
 
     def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         if argv[1] == "is-active":
@@ -68,7 +68,7 @@ def test_deactivate_profile_units_aborts_when_stop_fails(
             return subprocess.CompletedProcess(argv, 1, stderr="stop failed")
         return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr("mbi_api.profile_transactions.subprocess.run", fake_run)
+    monkeypatch.setattr("api.profile_transactions.subprocess.run", fake_run)
 
     with pytest.raises(ConfigTransactionError, match="stop"):
         ProfileConfigTransaction()._deactivate_profile_units("alpha")

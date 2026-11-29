@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mbi_api.app import app
-from tests.api.test_mbi_api import AsgiClient
+from api.app import app
+from tests.api.test_api_app import AsgiClient
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 CVE_SAMPLES = FIXTURES / "mongodb_cve_samples.json"
@@ -51,7 +51,7 @@ def _stub_records():
 
 @pytest.mark.asyncio
 async def test_draft_mongodb_patch_route(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    import mbi_api.routes.reports as reports_module
+    import api.routes.reports as reports_module
 
     monkeypatch.setattr(
         reports_module,
@@ -96,7 +96,7 @@ async def test_draft_mongodb_patch_error_maps_422(client: AsgiClient, monkeypatc
     def _raise(**kw):
         raise MongoDbPatchError("Không tìm thấy bản phát hành MongoDB 9.0.99")
 
-    monkeypatch.setattr("mbi_api.routes.reports.fetch_mongodb_release_cves", _raise, raising=False)
+    monkeypatch.setattr("api.routes.reports.fetch_mongodb_release_cves", _raise, raising=False)
     response = await client.post(
         "/api/reports/draft",
         {

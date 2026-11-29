@@ -769,7 +769,7 @@ async def promote_ops_observation(request: Request) -> JSONResponse:  # noqa: C9
         and promote_payload.get("incident_id")
         and body.get("publish_telegram", True)
     ):
-        from mbi_api.routes.incidents import dispatch_review_telegram_alert
+        from api.routes.incidents import dispatch_review_telegram_alert
 
         promote_payload["telegram_alert"] = await dispatch_review_telegram_alert(
             profile_id,

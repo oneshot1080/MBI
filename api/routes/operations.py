@@ -7,9 +7,9 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi_api.executor import build_operation_argv, execute_operation
-from mbi_api.job_store import get_job_runner
-from mbi_api.job_store import get_job_store as get_job_store
+from api.executor import build_operation_argv, execute_operation
+from api.job_store import get_job_runner
+from api.job_store import get_job_store as get_job_store
 from ui._lib.operations import OperationArea, OperationSpec, operation_keys, operation_spec
 
 _LEGACY_HIDDEN_OPERATIONS = frozenset(

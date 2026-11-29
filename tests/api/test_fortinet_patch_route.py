@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mbi_api.app import app
-from tests.api.test_mbi_api import AsgiClient
+from api.app import app
+from tests.api.test_api_app import AsgiClient
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def _stub_advisories():
 
 @pytest.mark.asyncio
 async def test_draft_fortinet_patch_route(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    import mbi_api.routes.reports as reports_module
+    import api.routes.reports as reports_module
 
     monkeypatch.setattr(
         reports_module, "fetch_psirt_advisories", lambda publish_date, **kw: _stub_advisories(), raising=False
@@ -99,7 +99,7 @@ async def test_draft_fortinet_patch_unknown_day_maps_422(
         raise FortinetPatchError(f"Fortinet PSIRT không có advisory nào công bố ngày {publish_date}")
 
     monkeypatch.setattr(
-        "mbi_api.routes.reports.fetch_psirt_advisories", _raise, raising=False
+        "api.routes.reports.fetch_psirt_advisories", _raise, raising=False
     )
     response = await client.post("/api/reports/draft", {
         "type": "fortinet_patch",

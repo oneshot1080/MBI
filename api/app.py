@@ -25,11 +25,9 @@ from starlette.responses import (
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from mbi.local_runtime import is_local_bundle
-from mbi.runtime.session_realtime import SessionRealtimeManager
-from mbi_api.auth import MbiAuthBackend, RBACMiddleware, SecurityHeadersMiddleware, init_auth_db
-from mbi_api.plugin_manager import PluginLifecycleManager
-from mbi_api.routes.agent_ops import (
+from api.auth import MbiAuthBackend, RBACMiddleware, SecurityHeadersMiddleware, init_auth_db
+from api.plugin_manager import PluginLifecycleManager
+from api.routes.agent_ops import (
     batch_merge_ops_duplicates,
     clean_ops_roundup,
     get_ops_health,
@@ -44,7 +42,7 @@ from mbi_api.routes.agent_ops import (
     test_ops_alert,
     vacuum_ops_database,
 )
-from mbi_api.routes.auth import (
+from api.routes.auth import (
     auth_admin_reset_password,
     auth_change_password,
     auth_create_api_key,
@@ -60,7 +58,7 @@ from mbi_api.routes.auth import (
     auth_update_user_role,
     auth_update_user_status,
 )
-from mbi_api.routes.config import (
+from api.routes.config import (
     get_config_file,
     get_profile_config,
     get_profile_prompts,
@@ -69,15 +67,15 @@ from mbi_api.routes.config import (
     update_profile_config,
     update_profile_prompts,
 )
-from mbi_api.routes.docs import get_doc_file, list_docs
-from mbi_api.routes.incidents import (
+from api.routes.docs import get_doc_file, list_docs
+from api.routes.incidents import (
     api_merge_incidents,
     api_split_incident,
     get_incident,
     incident_workflow,
     list_incidents,
 )
-from mbi_api.routes.operations import (
+from api.routes.operations import (
     get_job,
     list_jobs,
     list_profile_operations,
@@ -85,7 +83,7 @@ from mbi_api.routes.operations import (
     run_operation,
     run_profile_operation,
 )
-from mbi_api.routes.plugins import (
+from api.routes.plugins import (
     approve_plugin,
     assign_plugin_invite_route,
     claim_plugin,
@@ -110,7 +108,7 @@ from mbi_api.routes.plugins import (
     stop_local_plugin_route,
     update_plugin_route,
 )
-from mbi_api.routes.profiles import (
+from api.routes.profiles import (
     create_profile,
     get_profile_by_id,
     get_profile_status,
@@ -119,13 +117,13 @@ from mbi_api.routes.profiles import (
     remove_profile,
     update_profile,
 )
-from mbi_api.routes.reports import (
+from api.routes.reports import (
     draft_report,
     list_profile_reports,
     render_report,
     scrape_content,
 )
-from mbi_api.routes.rules import (
+from api.routes.rules import (
     add_catalog_entry,
     add_rule_entry,
     delete_catalog_entry,
@@ -137,8 +135,10 @@ from mbi_api.routes.rules import (
     update_catalog_entry,
     update_rule_entry,
 )
-from mbi_api.routes.sent_messages import get_sent_message_detail, list_sent_messages
-from mbi_api.routes.telemetry import get_telemetry
+from api.routes.sent_messages import get_sent_message_detail, list_sent_messages
+from api.routes.telemetry import get_telemetry
+from mbi.local_runtime import is_local_bundle
+from mbi.runtime.session_realtime import SessionRealtimeManager
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _FRONTEND_DIST = _PROJECT_ROOT / "ui" / "frontend" / "dist"
@@ -247,7 +247,7 @@ def _prune_stale_files(directory: Path, max_age_days: int) -> int:
 
 
 def _run_startup_storage_maintenance() -> None:
-    from mbi_api.plugin_store import prune_plugin_artifacts
+    from api.plugin_store import prune_plugin_artifacts
 
     root = Path(os.environ.get("MBI_LOCAL_ROOT", str(_PROJECT_ROOT)))
     admin_dir = root / "data" / "admin"
@@ -267,7 +267,7 @@ def _should_run_plugin_startup_check() -> bool:
 @asynccontextmanager
 async def lifespan(app: Starlette):
     init_auth_db()
-    from mbi_api.plugin_store import init_plugin_db
+    from api.plugin_store import init_plugin_db
     init_plugin_db()
     manager = None
     plugin_manager = PluginLifecycleManager()
@@ -309,7 +309,7 @@ async def lifespan(app: Starlette):
             await plugin_manager.shutdown()
             if manager is not None:
                 await manager.stop()
-            from mbi_api.job_store import shutdown_job_runner
+            from api.job_store import shutdown_job_runner
             await shutdown_job_runner()
         finally:
             if console_lock is not None:

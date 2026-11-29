@@ -40,7 +40,7 @@ The codebase is structured as a **Modular Monolith** adhering to the **Ports and
 - **Configuration (`mbi/configuration/`)**: Discovery, loading, and strict validation of TOML configuration bundles.
 - **Composition (`mbi/composition/`)**: Pure Dependency Injection (DI) Composition Root assembling the runtime object graph.
 - **Runtime (`mbi/runtime/`)**: Execution strategies (triggered, realtime), state machines, and the `SessionRealtimeManager`.
-- **API (`mbi_api/`)**: Starlette REST API providing the control plane, telemetry endpoints, and persistent administrative job execution via `data/admin/jobs.sqlite`.
+- **API (`api/`)**: Starlette REST API providing the control plane, telemetry endpoints, and persistent administrative job execution via `data/admin/jobs.sqlite`.
 - **UI (`ui/frontend/`, `ui/_lib/`)**: React Single Page Application (SPA) compiled to static assets and served by the Starlette API.
 
 ---
@@ -72,7 +72,7 @@ The codebase is structured as a **Modular Monolith** adhering to the **Ports and
 | `mbi/runtime/` | Triggered/realtime execution strategies, state machine, and session management |
 | `mbi/cli.py`, `mbi/errors.py` | Command-line interface and structured error taxonomy |
 | `mbi/prompts/`, `mbi/schemas/` | Fallback LLM prompt templates and JSON schemas |
-| `mbi_api/` | Starlette routes, async job executor, job database (`data/admin/jobs.sqlite`) |
+| `api/` | Starlette routes, async job executor, job database (`data/admin/jobs.sqlite`) |
 | `ui/frontend/`, `ui/_lib/` | React frontend and backend documentation helpers |
 | `scripts/` | Tooling, health checks, setup scripts, and `agent_ops.py` (Incident Curator) |
 | `tests/` | Comprehensive test suite (unit, contract, API, runtime, architecture, docs) |
@@ -86,7 +86,7 @@ The codebase is structured as a **Modular Monolith** adhering to the **Ports and
 1. `start.py` invokes `prepare_local_environment()` in `mbi/local_runtime.py` before importing the web application. Environment variables in `.env` are loaded safely without overriding preexisting system variables.
 2. The runtime ensures local directory trees exist under `data/` and sets `MBI_LOCAL_BUNDLE=1`, `MBI_LOCAL_MANUAL_ONLY=1`, and root configuration paths. Missing `.env` is fatal; missing SQLite databases or Telegram sessions trigger warnings without blocking startup.
 3. `start.py` sets `MBI_SESSION_REALTIME=1` and binds the server to `127.0.0.1:8501`. `MBI_REALTIME_PROFILES` defaults to `mti`.
-4. Starlette application lifespan (`mbi_api/app.py`) instantiates the `SessionRealtimeManager`.
+4. Starlette application lifespan (`api/app.py`) instantiates the `SessionRealtimeManager`.
 5. The session manager skips disabled profiles, constructs background asyncio tasks for enabled profiles, bootstraps uninitialized checkpoints to the newest channel message, and invokes `app.realtime()`.
 6. **Resilience & Backoff**:
    - Recoverable analysis failures (`AnalysisError`, `ValidationError`) transition the worker to `status=degraded`, `reason=analysis_failed` with exponential backoff (starting at 300s up to 3600s) to prevent hammering external LLM endpoints.

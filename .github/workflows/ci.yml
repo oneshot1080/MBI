@@ -24,9 +24,9 @@ jobs:
         run: uv sync --frozen
 
       - name: ruff
-        run: uv run --frozen python -m ruff check mbi mbi_api ui scripts tests
+        run: uv run --frozen python -m ruff check mbi api ui scripts tests
 
-      # Only the mbi package is gated today; mbi_api and ui still carry
+      # Only the mbi package is gated today; api and ui still carry
       # pre-existing errors and are added here once they are clean.
       - name: mypy
         run: uv run --frozen python -m mypy mbi

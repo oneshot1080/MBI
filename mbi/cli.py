@@ -451,7 +451,7 @@ def _start_external_job_history(
     if environ.get(_JOB_HISTORY_SUPPRESS_ENV):
         return None
     try:
-        from mbi_api.job_store import JobStore
+        from api.job_store import JobStore
 
         db_path = Path(environ.get(_ADMIN_STATE_DIR_ENV, "/var/lib/mbi/admin")) / "jobs.sqlite"
         store = JobStore(db_path=db_path, mark_orphans=False)

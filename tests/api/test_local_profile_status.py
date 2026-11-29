@@ -1,4 +1,4 @@
-from mbi_api.routes.profiles import _profile_runtime_state
+from api.routes.profiles import _profile_runtime_state
 
 
 def test_local_profile_runtime_state_is_manual_only(monkeypatch) -> None:

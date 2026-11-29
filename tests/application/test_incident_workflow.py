@@ -93,8 +93,8 @@ def test_unknown_fact_is_reviewed_for_every_decision(tmp_path):
 
 
 def test_jobs_backup_can_be_restored_offline(tmp_path):
+    from api.job_store import JobStore
     from mbi.adapters.state.local_backup import backup_database
-    from mbi_api.job_store import JobStore
     from scripts.restore_local_state import restore_local_state
 
     target = tmp_path / "data/admin/jobs.sqlite"

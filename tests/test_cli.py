@@ -107,7 +107,7 @@ def test_run_dispatches_to_immutable_application_with_dry_run(cli) -> None:
 
 
 def test_cli_records_external_job_history(cli, tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     deps, _application, _load_application, _load_config, _stdout, _stderr = cli
     deps.environ = {
@@ -131,7 +131,7 @@ def test_cli_records_external_job_history(cli, tmp_path: Path) -> None:
 
 
 def test_cli_suppresses_external_history_when_admin_api_owns_job(cli, tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     deps, _application, _load_application, _load_config, _stdout, _stderr = cli
     deps.environ = {

@@ -1,7 +1,7 @@
 import pytest
 
-from mbi_api.app import app
-from tests.api.test_mbi_api import AsgiClient
+from api.app import app
+from tests.api.test_api_app import AsgiClient
 from tests.application.test_incident_workflow import seed
 
 
@@ -14,7 +14,7 @@ async def test_detail_never_marks_an_unseen_update_read(tmp_path, monkeypatch):
 
     db = tmp_path / "db.sqlite"
     seed(db)
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db)
     original = incident_management.get_incident_detail
 
     def concurrent_update(*args):
@@ -34,7 +34,7 @@ async def test_review_read_preview_and_undo_endpoints(tmp_path, monkeypatch):
     db = tmp_path / "db.sqlite"
     seed(db)
     monkeypatch.setattr(
-        "mbi_api.routes.incidents._resolve_profile_database",
+        "api.routes.incidents._resolve_profile_database",
         lambda pid: db if pid == "mti" else None,
     )
     client = AsgiClient(app)
@@ -77,13 +77,13 @@ async def test_review_read_preview_and_undo_endpoints(tmp_path, monkeypatch):
 async def test_backup_includes_jobs_as_a_separate_verified_snapshot(tmp_path, monkeypatch):
     from pathlib import Path
 
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     db = tmp_path / "state.sqlite"
     seed(db)
     jobs = JobStore(tmp_path / "jobs.sqlite")
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db)
-    monkeypatch.setattr("mbi_api.job_store.get_job_store", lambda: jobs)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db)
+    monkeypatch.setattr("api.job_store.get_job_store", lambda: jobs)
     result = (
         await AsgiClient(app).request("POST", "/api/profiles/mti/incidents/backup", json_data={})
     ).json()
@@ -96,7 +96,7 @@ async def test_backup_includes_jobs_as_a_separate_verified_snapshot(tmp_path, mo
 async def test_auto_promote_and_dismiss_legacy_api(tmp_path, monkeypatch):
     db = tmp_path / "state.sqlite"
     seed(db)
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
     client = AsgiClient(app)
 
     res_promote = await client.request("POST", "/api/profiles/mti/incidents/auto-promote", json_data={"hours": 72})
@@ -177,12 +177,12 @@ async def test_review_approvals_immediately_broadcast_to_telegram(tmp_path, monk
             return self.seq
 
     fake_notifier = _FakeNotifier()
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
     monkeypatch.setattr(
-        "mbi_api.routes.incidents._resolve_telegram_notifier_config",
+        "api.routes.incidents._resolve_telegram_notifier_config",
         lambda pid: TelegramNotifierConfig(bot_token="tok", destination_chat="-100777"),
     )
-    monkeypatch.setattr("mbi_api.routes.incidents._create_review_telegram_notifier", lambda cfg, http: fake_notifier)
+    monkeypatch.setattr("api.routes.incidents._create_review_telegram_notifier", lambda cfg, http: fake_notifier)
 
     client = AsgiClient(app)
     base = "/api/profiles/mti/incidents"
@@ -247,12 +247,12 @@ async def test_review_approval_survives_telegram_delivery_error(tmp_path, monkey
         async def send_html(self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None) -> int:
             raise RuntimeError("Telegram network timeout")
 
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
     monkeypatch.setattr(
-        "mbi_api.routes.incidents._resolve_telegram_notifier_config",
+        "api.routes.incidents._resolve_telegram_notifier_config",
         lambda pid: TelegramNotifierConfig(bot_token="tok", destination_chat="-100777"),
     )
-    monkeypatch.setattr("mbi_api.routes.incidents._create_review_telegram_notifier", lambda cfg, http: _FailingNotifier())
+    monkeypatch.setattr("api.routes.incidents._create_review_telegram_notifier", lambda cfg, http: _FailingNotifier())
 
     client = AsgiClient(app)
     base = "/api/profiles/mti/incidents"
@@ -292,7 +292,7 @@ async def test_review_queue_enforces_72h_and_auto_dismisses_expired(tmp_path, mo
             (9002, json.dumps({"summary": "Recent item"}), json.dumps({"published_at": recent_iso, "reason_codes": ["uncertain"]})),
         )
 
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda pid: db if pid == "mti" else None)
     client = AsgiClient(app)
 
     # Even if caller passes a larger hours param, endpoint caps to 72h and auto-dismisses >72h items

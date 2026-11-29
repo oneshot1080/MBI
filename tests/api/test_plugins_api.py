@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from mbi_api.app import app
-from mbi_api.auth.store import create_api_key, create_user, init_auth_db
-from mbi_api.plugin_store import init_plugin_db
-from mbi_api.routes import plugins as plugins_routes
+from api.app import app
+from api.auth.store import create_api_key, create_user, init_auth_db
+from api.plugin_store import init_plugin_db
+from api.routes import plugins as plugins_routes
 
 SAMPLE_MANIFEST: dict[str, Any] = {
     "protocol_version": "1.0",
@@ -60,7 +60,7 @@ def plugin_env(monkeypatch, tmp_path: Path):
     init_plugin_db()
 
     # Create admin key, two operators, and one viewer
-    from mbi_api.auth.store import get_user_by_username
+    from api.auth.store import get_user_by_username
 
     admin = get_user_by_username("admin")
     assert admin is not None

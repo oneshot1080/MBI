@@ -11,13 +11,13 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.configuration.discovery import discover_profiles, load_profile
-from mbi.errors import ConfigError
-from mbi_api.profile_transactions import (
+from api.profile_transactions import (
     ConfigTransactionError,
     ProfileConfigTransaction,
     create_profile_config_transaction,
 )
+from mbi.configuration.discovery import discover_profiles, load_profile
+from mbi.errors import ConfigError
 from ui._lib.profiles_manager import get_profile_metrics
 
 _PROJECT_ROOT = Path(os.environ.get("MBI_CONFIG_SOURCE", Path(__file__).resolve().parents[2]))

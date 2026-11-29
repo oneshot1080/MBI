@@ -149,8 +149,8 @@ bash scripts/ci.sh          # ruff + mypy + pytest
 bash scripts/ci.sh ruff     # chỉ một cổng: ruff | mypy | pytest
 ```
 
-- `ruff check` phủ `mbi`, `mbi_api`, `mbi_plugin_sdk`, `ui`, `scripts`, `tests`.
-- `mypy` đang gate riêng package `mbi` (0 lỗi); `mbi_api` và `ui` sẽ được thêm khi sạch.
+- `ruff check` phủ `mbi`, `api`, `mbi_plugin_sdk`, `ui`, `scripts`, `tests`.
+- `mypy` đang gate riêng package `mbi` (0 lỗi); `api` và `ui` sẽ được thêm khi sạch.
 - Các marker `# noqa: C901` là ratchet cho hàm quá dài đã biết: tách hàm thì xoá marker, không thêm marker mới.
 
 ---
@@ -170,7 +170,7 @@ bash scripts/ci.sh ruff     # chỉ một cổng: ruff | mypy | pytest
 │   ├── application/              # Use cases (Incidents, Publishing, Digest, Outbox)
 │   ├── adapters/                 # Cổng kết nối (SQLite state, Telegram, LLM Analyzers)
 │   └── runtime/                  # SessionRealtimeManager và bộ điều phối phiên
-├── mbi_api/                      # REST API backend (Starlette) phục vụ Web Console
+├── api/                          # REST API backend (Starlette) phục vụ Web Console
 ├── ui/
 │   ├── frontend/                 # Giao diện người dùng SPA (React, TypeScript, Tailwind)
 │   └── _lib/                     # Thư viện hỗ trợ API và điều hướng tài liệu

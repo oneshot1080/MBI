@@ -19,7 +19,7 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 def test_domain_and_application_do_not_import_adapters_or_deployment() -> None:
-    forbidden = ("mbi.adapters", "mbi.deployment", "mbi_api", "ui", "sqlite3", "tomllib")
+    forbidden = ("mbi.adapters", "mbi.deployment", "api", "ui", "sqlite3", "tomllib")
     for package in ("domain", "application"):
         for path in (ROOT / "mbi" / package).rglob("*.py"):
             imported = _imported_modules(path)
@@ -40,7 +40,7 @@ def test_domain_has_zero_outer_mbi_layer_imports() -> None:
 
 
 def test_runtime_does_not_import_ui_or_api_layers() -> None:
-    forbidden = ("ui", "mbi_api")
+    forbidden = ("ui", "api")
     for path in (ROOT / "mbi" / "runtime").rglob("*.py"):
         imported = _imported_modules(path)
         for mod in imported:
@@ -59,7 +59,7 @@ def test_cli_delegates_provider_construction_to_the_composition_root() -> None:
 
 
 def test_rbac_blocks_operator_from_mutating_legacy_config_routes() -> None:
-    from mbi_api.auth.rbac import rbac_enforcer
+    from api.auth.rbac import rbac_enforcer
 
     assert rbac_enforcer.is_allowed("operator", "/api/config/files", "GET")
     assert rbac_enforcer.is_allowed("operator", "/api/config/file", "GET")

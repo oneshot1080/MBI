@@ -60,7 +60,7 @@ def main() -> int:
     if fatal_errors:
         print("MBI_local is not ready:\n- " + "\n- ".join(errors), file=sys.stderr)
         return 2
-    # Single-instance guard is held by the ASGI lifespan (mbi_api/app.py).
+    # Single-instance guard is held by the ASGI lifespan (api/app.py).
     if errors:
         print("MBI_local readiness warnings:\n- " + "\n- ".join(errors), file=sys.stderr)
 
@@ -75,7 +75,7 @@ def main() -> int:
     import uvicorn
 
     logging.getLogger("uvicorn.access").addFilter(_AccessEndpointFilter())
-    uvicorn.run("mbi_api.app:app", server_header=False, **options)
+    uvicorn.run("api.app:app", server_header=False, **options)
     return 0
 
 

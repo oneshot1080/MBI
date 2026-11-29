@@ -10,7 +10,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi_api.profile_transactions import (
+from api.profile_transactions import (
     ConfigTransactionError,
     create_profile_config_transaction,
 )

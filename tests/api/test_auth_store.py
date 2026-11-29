@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from mbi_api.auth.store import (
+from api.auth.store import (
     create_api_key,
     create_session,
     hash_password,
@@ -147,7 +147,7 @@ def test_update_password_changes_credentials(tmp_path: Path):
     conn.commit()
     conn.close()
 
-    from mbi_api.auth.store import authenticate_user
+    from api.auth.store import authenticate_user
 
     assert update_password(user_id, "new-pass-9", db_path=db)
     assert authenticate_user("carol", "new-pass-9", db_path=db)

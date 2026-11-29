@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mbi_api.app import app
+from api.app import app
 from ui._lib.incident_feed import IncidentCard
 from ui._lib.report_generator.contracts import ScrapedArticle, VulnerabilityReportData
 
@@ -206,7 +206,7 @@ async def test_operations_jobs_list(client: AsgiClient) -> None:
 
 
 def test_profile_timer_status_returns_empty_in_local_runtime() -> None:
-    from mbi_api.routes.operations import _profile_timer_status
+    from api.routes.operations import _profile_timer_status
 
     assert _profile_timer_status("mti") == []
 
@@ -302,9 +302,9 @@ async def test_profiles_endpoints(client: AsgiClient) -> None:
 async def test_profile_create_and_delete_lifecycle(
     client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import mbi_api.profile_transactions as transactions
-    import mbi_api.routes.config as config_routes
-    import mbi_api.routes.profiles as profile_routes
+    import api.profile_transactions as transactions
+    import api.routes.config as config_routes
+    import api.routes.profiles as profile_routes
 
     project_root = tmp_path
     profiles_dir = project_root / "config" / "profiles"
@@ -451,8 +451,8 @@ async def test_rules_endpoints(client: AsgiClient) -> None:
 async def test_profile_rules_lifecycle_and_catalog_update(
     client: AsgiClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import mbi_api.profile_transactions as transactions
-    import mbi_api.routes.rules as rules_routes
+    import api.profile_transactions as transactions
+    import api.routes.rules as rules_routes
 
     profiles_dir = tmp_path / "config" / "profiles"
     profiles_dir.mkdir(parents=True)
@@ -621,7 +621,7 @@ async def test_scrape_endpoint_rejects_successful_empty_extraction(client: AsgiC
         raw_text="",
         error="Không trích xuất được nội dung bài viết từ URL",
     )
-    with patch("mbi_api.routes.reports.scrape_article", return_value=empty_article):
+    with patch("api.routes.reports.scrape_article", return_value=empty_article):
         response = await client.post(
             "/api/reports/scrape",
             json={"url": "https://example.com/empty"},
@@ -657,8 +657,8 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
             raise AssertionError("malware adapter should not be called")
 
     with (
-        patch("mbi_api.routes.reports.scrape_article", return_value=source),
-        patch("mbi_api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()),
+        patch("api.routes.reports.scrape_article", return_value=source),
+        patch("api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()),
     ):
         response = await client.post(
             "/api/reports/draft",
@@ -686,7 +686,7 @@ async def test_draft_endpoint_keeps_every_supplied_source_url(client: AsgiClient
         "https://vendor.example/advisories/CVE-2026-1001",
         "https://vendor.example/advisories/CVE-2026-1002",
     ]
-    with patch("mbi_api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()):
+    with patch("api.routes.reports.get_available_drafting_adapter", return_value=FakeAdapter()):
         response = await client.post(
             "/api/reports/draft",
             json={
@@ -764,7 +764,7 @@ async def test_list_incidents_endpoint(
     conn.commit()
     conn.close()
 
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _pid: db_path)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda _pid: db_path)
 
     resp = await client.get("/api/profiles/sni/incidents")
     assert resp.status_code == 200
@@ -804,8 +804,8 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(
 
     cards = [card(index, f"2026-09-09T{index:02}:00:00Z") for index in range(13)]
     cards.append(card(99, "2026-09-08T23:00:00Z"))
-    monkeypatch.setattr("mbi_api.routes.incidents.load_incident_cards", lambda **_kwargs: cards)
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _: None)
+    monkeypatch.setattr("api.routes.incidents.load_incident_cards", lambda **_kwargs: cards)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda _: None)
 
     first = await client.get(
         "/api/profiles/mti/incidents",
@@ -834,7 +834,7 @@ async def test_incidents_endpoint_uses_cursor_and_time_range(
 
 @pytest.mark.asyncio
 async def test_incidents_endpoint_sorts_by_latest_when_requested(client: AsgiClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mbi_api.routes.incidents._resolve_profile_database", lambda _: None)
+    monkeypatch.setattr("api.routes.incidents._resolve_profile_database", lambda _: None)
     def card(incident_id: str, severity: str, timestamp: str) -> IncidentCard:
         return IncidentCard(
             incident_id=incident_id, matched_rules=(), severity=severity,
@@ -843,7 +843,7 @@ async def test_incidents_endpoint_sorts_by_latest_when_requested(client: AsgiCli
             evidence_summary=(), source_message_id=1, source_url=None,
         )
 
-    monkeypatch.setattr("mbi_api.routes.incidents.load_incident_cards", lambda **_kwargs: [
+    monkeypatch.setattr("api.routes.incidents.load_incident_cards", lambda **_kwargs: [
         card("critical-old", "CRITICAL", "2026-09-08T09:00:00Z"),
         card("low-new", "LOW", "2026-09-09T09:00:00Z"),
     ])
@@ -912,7 +912,7 @@ async def test_api_rule_update_mti_material_fact_fields(client: AsgiClient) -> N
 
 
 def test_job_store_list_jobs_clamps_limit(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
     for i in range(105):
@@ -922,7 +922,7 @@ def test_job_store_list_jobs_clamps_limit(tmp_path: Path) -> None:
 
 
 def test_job_store_list_jobs_clamps_negative_and_zero(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
     store.create_job("p1", "op", "Op")
@@ -931,7 +931,7 @@ def test_job_store_list_jobs_clamps_negative_and_zero(tmp_path: Path) -> None:
 
 
 def test_job_store_marks_orphaned_running_job_interrupted_on_restart(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     database = tmp_path / "jobs.sqlite"
     first = JobStore(db_path=database)
@@ -946,7 +946,7 @@ def test_job_store_marks_orphaned_running_job_interrupted_on_restart(tmp_path: P
 
 
 def test_job_store_keeps_external_cli_running_jobs_on_admin_restart(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobStore
+    from api.job_store import JobStore
 
     database = tmp_path / "jobs.sqlite"
     first = JobStore(db_path=database)
@@ -965,7 +965,7 @@ def test_job_store_keeps_external_cli_running_jobs_on_admin_restart(tmp_path: Pa
 
 
 def test_execute_operation_suppresses_nested_cli_job_history() -> None:
-    import mbi_api.executor as executor
+    import api.executor as executor
 
     captured: dict[str, str] = {}
 
@@ -982,7 +982,7 @@ def test_execute_operation_suppresses_nested_cli_job_history() -> None:
 
 @pytest.mark.asyncio
 async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobRunner, JobStore
+    from api.job_store import JobRunner, JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
     runner = JobRunner(store=store)
@@ -1003,7 +1003,7 @@ async def test_job_runner_truncates_huge_log_output(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_job_runner_marks_dict_failure_with_its_cli_exit_code(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobRunner, JobStore
+    from api.job_store import JobRunner, JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
     runner = JobRunner(store=store)
@@ -1022,7 +1022,7 @@ async def test_job_runner_marks_dict_failure_with_its_cli_exit_code(tmp_path: Pa
 
 @pytest.mark.asyncio
 async def test_job_runner_truncates_error_log_output(tmp_path: Path) -> None:
-    from mbi_api.job_store import JobRunner, JobStore
+    from api.job_store import JobRunner, JobStore
 
     store = JobStore(db_path=tmp_path / "jobs.sqlite")
     runner = JobRunner(store=store)
@@ -1039,7 +1039,7 @@ async def test_job_runner_truncates_error_log_output(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_operations_jobs_route_clamps_limit(client: AsgiClient) -> None:
-    import mbi_api.routes.operations as ops_routes
+    import api.routes.operations as ops_routes
 
     captured: dict[str, object] = {}
     real_list_jobs = ops_routes.get_job_store().list_jobs
@@ -1058,7 +1058,7 @@ async def test_operations_jobs_route_clamps_limit(client: AsgiClient) -> None:
 def test_execute_operation_timeout(tmp_path: Path) -> None:
     import subprocess as sp
 
-    import mbi_api.executor as executor
+    import api.executor as executor
 
     def fake_run(*args: object, **kwargs: object) -> object:
         assert kwargs.get("timeout") == 600

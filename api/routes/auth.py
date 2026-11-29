@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from mbi_api.auth.store import (
+from api.auth.store import (
     authenticate_user,
     create_api_key,
     create_session,

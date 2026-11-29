@@ -1173,7 +1173,7 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
 
 
 def cmd_user_create(args: argparse.Namespace) -> None:
-    from mbi_api.auth.store import create_user, init_auth_db
+    from api.auth.store import create_user, init_auth_db
     init_auth_db()
     user = create_user(args.username, args.password, args.role)
     if args.json:
@@ -1183,7 +1183,7 @@ def cmd_user_create(args: argparse.Namespace) -> None:
 
 
 def cmd_user_list(args: argparse.Namespace) -> None:
-    from mbi_api.auth.store import init_auth_db, list_users
+    from api.auth.store import init_auth_db, list_users
     init_auth_db()
     users = list_users()
     if args.json:
@@ -1196,7 +1196,7 @@ def cmd_user_list(args: argparse.Namespace) -> None:
 
 
 def cmd_user_reset_password(args: argparse.Namespace) -> None:
-    from mbi_api.auth.store import get_user_by_username, init_auth_db, update_password
+    from api.auth.store import get_user_by_username, init_auth_db, update_password
     init_auth_db()
     user = get_user_by_username(args.username)
     if not user:
@@ -1209,7 +1209,7 @@ def cmd_user_reset_password(args: argparse.Namespace) -> None:
 
 
 def cmd_user_api_key(args: argparse.Namespace) -> None:
-    from mbi_api.auth.store import create_api_key, get_user_by_username, init_auth_db
+    from api.auth.store import create_api_key, get_user_by_username, init_auth_db
     init_auth_db()
     user = get_user_by_username(args.username)
     if not user:

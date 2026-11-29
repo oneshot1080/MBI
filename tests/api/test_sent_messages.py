@@ -9,6 +9,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
+from api.app import app
 from mbi.adapters.state.alert_tracker import (
     SQLiteAlertTracker,
     backfill_sent_messages_from_alert_tracker,
@@ -21,7 +22,6 @@ from mbi.application.publishing.realtime_alert import (
     PublishRealtimeIncidentAlertUseCase,
     RealtimeIncidentAlert,
 )
-from mbi_api.app import app
 
 
 class _StubNotifier:
@@ -156,8 +156,8 @@ def test_sent_messages_api_endpoints(tmp_path: Path, monkeypatch) -> None:
     assert rec1 is not None and rec2 is not None
 
     monkeypatch.setenv("MBI_AUTH_ENABLED", "0")
-    monkeypatch.setattr("mbi_api.routes.sent_messages._resolve_profile_database", lambda _pid: db_path)
-    monkeypatch.setattr("mbi_api.routes.sent_messages._destination_chat", lambda _pid: "-100999")
+    monkeypatch.setattr("api.routes.sent_messages._resolve_profile_database", lambda _pid: db_path)
+    monkeypatch.setattr("api.routes.sent_messages._destination_chat", lambda _pid: "-100999")
 
     client = TestClient(app)
 

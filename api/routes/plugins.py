@@ -12,14 +12,14 @@ import aiohttp
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
-from mbi_api.auth.store import (
+from api.auth.store import (
     create_api_key,
     ensure_plugin_service_user,
     list_operator_users,
     update_user_status,
 )
-from mbi_api.plugin_sdk_dist import build_sdk_manifest, read_sdk_version
-from mbi_api.plugin_store import (
+from api.plugin_sdk_dist import build_sdk_manifest, read_sdk_version
+from api.plugin_store import (
     approve_plugin_registration,
     assign_invite_code,
     check_idempotency_record,
