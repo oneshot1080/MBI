@@ -11,7 +11,6 @@ import pytest
 from ui._lib.report_generator.patch_tuesday import (
     CveEvidence,
     PatchTuesdayError,
-    PatchTuesdayReportData,
     build_report_data,
     fetch_affected_products,
     fetch_sug_vulnerabilities,

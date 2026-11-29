@@ -138,7 +138,7 @@ def compare_inspects(original: dict, reproduced: dict) -> dict:
     r_cves = {m.group(1) for t in r_texts for m in [cve_head.match(t.strip())] if m}
     _check("cve_headers_superset", set(o_cves) <= set(r_cves), f"thiếu CVE deep-dive: {sorted(o_cves - r_cves)}")
     labels = ("Phân tích lỗ hổng:", "Điều kiện khai thác:", "Phiên bản bị ảnh hưởng", "Khuyến cáo thực hiện:", "Thông tin tham khảo:")
-    missing = [l for l in labels if (l in o_texts) and (l not in r_texts)]
+    missing = [label for label in labels if (label in o_texts) and (label not in r_texts)]
     _check("labels", not missing, f"thiếu label {missing}")
 
     # 10. hyperlink thật (chuẩn mới)
@@ -229,11 +229,14 @@ def main() -> int:
     if len(sys.argv) > 1:
         _configure(month_id=sys.argv[1], original_name=sys.argv[2] if len(sys.argv) > 2 else _DEFAULT_ORIGINAL)
 
-    from ui._lib.report_generator.patch_tuesday import build_report_data, fetch_affected_products, fetch_sug_vulnerabilities
-    from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
-
     # .env của máy chứa credentials analyzer; nạp vào environ (không in ra)
     from mbi.local_runtime import load_dotenv
+    from ui._lib.report_generator.patch_tuesday import (
+        build_report_data,
+        fetch_affected_products,
+        fetch_sug_vulnerabilities,
+    )
+    from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
     load_dotenv(PROJECT_ROOT / ".env", __import__("os").environ)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

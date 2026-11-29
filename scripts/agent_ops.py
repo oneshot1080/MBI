@@ -14,12 +14,10 @@ import os
 import re
 import sqlite3
 import sys
-import tomllib
 import urllib.request
-from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 # Ensure stdout handles UTF-8
 if hasattr(sys.stdout, "reconfigure"):
@@ -36,8 +34,6 @@ from mbi.adapters.analysis.semantic_matcher import (  # noqa: E402
     cosine_similarity,
 )
 from mbi.adapters.state.incident_management import (  # noqa: E402
-    _cluster_by_cve,
-    _cluster_by_ttl_and_campaigns,
     _load_incidents_meta,
     auto_merge_eligible_uncertain,
     compute_eligible_merge_plans,

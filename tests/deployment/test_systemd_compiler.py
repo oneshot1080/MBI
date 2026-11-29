@@ -128,6 +128,7 @@ def test_mti_schedule_generates_twelve_hourly_calendars() -> None:
 
 def test_sni_schedule_generates_thirty_four_twenty_minute_calendars() -> None:
     from datetime import time
+
     from mbi.configuration.models import TriggerSchedule
 
     compiler = SystemdCompiler()

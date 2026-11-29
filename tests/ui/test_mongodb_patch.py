@@ -104,7 +104,6 @@ def test_build_report_data_filters_high_and_critical_cvss3_only() -> None:
 
 
 def test_fetch_mongodb_release_cves_caches_and_handles_http_error(tmp_path: Path) -> None:
-    html = RELEASE_NOTES_SAMPLE.read_text(encoding="utf-8")
     samples = json.loads(CVE_SAMPLES.read_text(encoding="utf-8"))
 
     # Create a mini HTML with only the 3 sample CVEs
@@ -149,6 +148,7 @@ def test_fetch_mongodb_release_cves_caches_and_handles_http_error(tmp_path: Path
 # ---------------------------------------------------------------- Task 2: LLM adapter
 
 from unittest.mock import AsyncMock  # noqa: E402
+
 from ui._lib.report_generator.ai_adapters import ApiDraftingAdapter  # noqa: E402
 
 

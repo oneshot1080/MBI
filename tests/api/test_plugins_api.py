@@ -14,7 +14,6 @@ from mbi_api.auth.store import create_api_key, create_user, init_auth_db
 from mbi_api.plugin_store import init_plugin_db
 from mbi_api.routes import plugins as plugins_routes
 
-
 SAMPLE_MANIFEST: dict[str, Any] = {
     "protocol_version": "1.0",
     "plugin_id": "partner-reader",

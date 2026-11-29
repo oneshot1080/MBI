@@ -30,14 +30,14 @@ from mbi.application.publishing.ports import (
 )
 from mbi.domain.incident_summary import (
     _DANGLING_STARTS,
-    _clean_product_name,
     _derive_quick_summary,
     _extract_incident_entities,
-    _is_invalid_product_name,
-    dedupe_product_names as _dedupe_products,
     derive_quick_summary,
     extract_incident_entities,
     extract_llm_summary,
+)
+from mbi.domain.incident_summary import (
+    dedupe_product_names as _dedupe_products,
 )
 
 logger = logging.getLogger("mbi.application.publishing.realtime_alert")

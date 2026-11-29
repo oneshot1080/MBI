@@ -22,18 +22,18 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from ui._lib.report_generator.fortinet_patch import FortinetPatchReportData, PSIRT_BASE
+from ui._lib.report_generator.fortinet_patch import PSIRT_BASE, FortinetPatchReportData
 from ui._lib.report_generator.patch_tuesday_docx import (
-    _add_paragraph,
-    _add_runs_paragraph,
-    _alert_paragraph,
-    _append_hyperlink,
     _COLOR_ALERT,
     _COLOR_INTRO_TAG,
     _COLOR_STATUS,
     _COLOR_TITLE,
     _LINE_TIGHT,
     _NUMID_BREAKDOWN,
+    _add_paragraph,
+    _add_runs_paragraph,
+    _alert_paragraph,
+    _append_hyperlink,
     _render_deep_dive,
     _style_table_cell,
 )

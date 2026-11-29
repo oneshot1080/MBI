@@ -846,11 +846,6 @@ def _identity_confidence(
         if v and not _is_placeholder_identifier(v)
     ]
     feature_all_ids = {_normalize_identifier(v) for v in raw_feature_ids}
-    incident_all_ids = {
-        _normalize_identifier(v)
-        for v in incident.identity_keys
-        if v and not _is_placeholder_identifier(v)
-    }
 
     # 1. Exact stable identifier (CVE / GHSA / Vendor Advisory ID) overlap always wins,
     #    except when a historical bloated black-hole incident (>15 keys and >=4 mixed CVEs)

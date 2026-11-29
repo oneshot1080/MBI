@@ -1055,8 +1055,8 @@ def test_bloated_black_hole_incident_blocks_weak_merges_but_allows_exact_cve() -
 
 
 def test_identity_merge_excludes_broad_keys_placeholders_and_caps_non_stable_growth() -> None:
-    from mbi.application.incidents import _merge_incident_identity_keys
     from mbi.adapters.state.sqlite_store import _sanitize_identity_value
+    from mbi.application.incidents import _merge_incident_identity_keys
 
     existing_keys = tuple(f"CustomApp{i}" for i in range(14))
     feats = _features(

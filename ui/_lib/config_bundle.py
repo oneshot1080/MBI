@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-import os
 import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+# Re-exported for callers that resolve profile paths through the config bundle.
+from mbi.adapters.state.profile_paths import (
+    resolve_profile_database as resolve_profile_database,
+)
+from mbi.adapters.state.profile_paths import (
+    resolve_profile_reports_dir as resolve_profile_reports_dir,
+)
+from mbi.adapters.state.profile_paths import resolve_state_dir as resolve_state_dir
+
 
 def _discover_bundle_files() -> tuple[str, ...]:
     base = [
@@ -910,11 +919,6 @@ def is_safe_config_text(content: str, environ: Mapping[str, str]) -> bool:
     )
 
 
-from mbi.adapters.state.profile_paths import (
-    resolve_profile_database,
-    resolve_profile_reports_dir,
-    resolve_state_dir,
-)
 
 
 def summarize_config(config_path: Path, environ: Mapping[str, str]) -> dict[str, str]:

@@ -7,7 +7,6 @@ import base64
 from pathlib import Path
 from typing import Any
 
-import aiohttp
 from starlette.testclient import TestClient
 
 from mbi_api.app import app
@@ -18,9 +17,18 @@ from mbi_api.auth.store import (
     get_user_by_username,
     init_auth_db,
 )
-from mbi_api.plugin_sdk_dist import DEFAULT_SDK_DIR, build_sdk_manifest, compute_bundle_sha256, read_sdk_version
-from mbi_api.plugin_store import approve_plugin_registration, init_plugin_db, list_invite_codes, register_plugin_request
-from mbi_plugin_sdk import MBIPlugin, SDK_VERSION
+from mbi_api.plugin_sdk_dist import (
+    DEFAULT_SDK_DIR,
+    build_sdk_manifest,
+    read_sdk_version,
+)
+from mbi_api.plugin_store import (
+    approve_plugin_registration,
+    init_plugin_db,
+    list_invite_codes,
+    register_plugin_request,
+)
+from mbi_plugin_sdk import SDK_VERSION, MBIPlugin
 from mbi_plugin_sdk.plugin import parse_sdk_version
 
 

@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
-
-from types import MappingProxyType
 
 from mbi.adapters.analysis.api import ApiAnalysisBackend, load_api_config
 from mbi.adapters.analysis.openai_client import ModelConfig, OpenAIConfig, resolve_model_api_key

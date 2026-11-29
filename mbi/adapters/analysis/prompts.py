@@ -82,8 +82,8 @@ def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> s
             flat_fields = {f for grp in key_groups for f in grp}
             if "advisory_id" in flat_fields:
                 lines.append(
-                    f"    + `advisory_id`: CHỈ điền mã advisory/bulletin hãng tường minh (ví dụ `APSB26-10`, `FG-IR-26-01`, `PAN-SA-2026-001`, `cisco-sa-...`, `VMSA-...`), "
-                    f"KHÔNG dùng mã `CVE-*` thuần để kích hoạt quy tắc advisory."
+                    "    + `advisory_id`: CHỈ điền mã advisory/bulletin hãng tường minh (ví dụ `APSB26-10`, `FG-IR-26-01`, `PAN-SA-2026-001`, `cisco-sa-...`, `VMSA-...`), "
+                    "KHÔNG dùng mã `CVE-*` thuần để kích hoạt quy tắc advisory."
                 )
             if "release_cycle" in flat_fields:
                 lines.append(

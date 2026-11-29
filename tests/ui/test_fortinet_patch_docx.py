@@ -136,7 +136,7 @@ def test_render_flat_falls_back_on_unparsable_phien_ban(tmp_path: Path) -> None:
 
 
 def test_render_fortinet_patch_report_hyperlink_and_table(tmp_path: Path) -> None:
-    from docx import Document
+
     from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
 
     data = _report_data()
