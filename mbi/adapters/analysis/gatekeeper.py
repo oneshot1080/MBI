@@ -156,11 +156,14 @@ class Stage1Gatekeeper:
 
     @property
     def effective_threshold(self) -> float:
+        """Configured threshold, else the artifact threshold once it is loaded."""
         if self._config.threshold is not None:
             return float(self._config.threshold)
         if self._artifact is not None:
             return self._artifact.threshold
-        return 0.0
+        raise RuntimeError(
+            "gatekeeper threshold is unknown until the classifier artifact is loaded"
+        )
 
     def _record_failure(self, stage: str, error: Exception) -> None:
         """Fail open with exponential backoff; retry later instead of disabling for the process."""

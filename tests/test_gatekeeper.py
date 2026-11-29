@@ -513,3 +513,17 @@ def test_filtered_account_confidence_follows_the_gatekeeper_probability() -> Non
     assert account["observation"]["confidence"] == 0.004
     assert account["observation"]["facts"] == []
     assert account["observation"]["source_role"] == "unknown"
+
+
+def test_effective_threshold_is_never_silently_zero(monkeypatch) -> None:
+    with pytest.raises(RuntimeError, match="threshold is unknown"):
+        Stage1Gatekeeper(GatekeeperConfig(enabled=True)).effective_threshold
+
+    configured = Stage1Gatekeeper(GatekeeperConfig(enabled=True, threshold=0.08))
+    assert configured.effective_threshold == 0.08
+
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True))
+    gk._artifact = LinearArtifact(
+        scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.037
+    )
+    assert gk.effective_threshold == 0.037
