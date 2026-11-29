@@ -5,9 +5,11 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from mbi.adapters.state.incident_management import (
     load_raw_message_texts,
@@ -30,7 +32,7 @@ _TABLES = (
 )
 
 
-def _open(db: Path, *, readonly=False):
+def _open(db: Path, *, readonly: bool = False) -> sqlite3.Connection:
     if not db.is_file():
         raise ValueError("database does not exist")
     c = sqlite3.connect(db.resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw"), uri=True)
@@ -40,7 +42,7 @@ def _open(db: Path, *, readonly=False):
 
 
 @contextmanager
-def _write(db):
+def _write(db: Path) -> Iterator[sqlite3.Connection]:
     with closing(_open(db)) as c:
         c.execute("BEGIN IMMEDIATE")
         try:
@@ -52,32 +54,32 @@ def _write(db):
             raise
 
 
-def _now():
+def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _digest(value):
+def _digest(value: Any) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 
-def _snapshot(c, ids):
+def _snapshot(c: sqlite3.Connection, ids: Sequence[str]) -> dict[str, list[list[Any]]]:
     marks = ",".join("?" for _ in ids)
-    result = {}
+    result: dict[str, list[list[Any]]] = {}
     for table in _TABLES:
         where = f"incident_id IN ({marks})"
-        values = ids
+        values: Sequence[str] = ids
         if table == "incident_redirects":
             where = f"source_id IN ({marks}) OR target_id IN ({marks})"
-            values = ids + ids
+            values = [*ids, *ids]
         query = f"SELECT * FROM {table} WHERE {where}"  # nosec B608
         rows = c.execute(query, values).fetchall()
         result[table] = sorted([list(row) for row in rows], key=lambda row: json.dumps(row))
     return result
 
 
-def unread_state(db, incident_id):
+def unread_state(db: Path, incident_id: str) -> dict[str, int | bool]:
     with closing(_open(db, readonly=True)) as c:
         sequence = c.execute(
             "SELECT COALESCE(MAX(sequence),0) FROM incident_changes WHERE incident_id=?",
@@ -93,7 +95,7 @@ def unread_state(db, incident_id):
         }
 
 
-def mark_read(db, incident_id, sequence):
+def mark_read(db: Path, incident_id: str, sequence: int) -> None:
     if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
         raise ValueError("sequence must be a nonnegative integer")
     with _write(db) as c:
@@ -111,7 +113,7 @@ def mark_read(db, incident_id, sequence):
         )
 
 
-def _review_version(c, row):
+def _review_version(c: sqlite3.Connection, row: Sequence[Any]) -> str:
     audit = json.loads(row[4])
     ids = [i for i in audit.get("candidate_ids", []) if isinstance(i, str)]
     last = c.execute(
@@ -120,7 +122,9 @@ def _review_version(c, row):
     return _digest([list(row), last, _snapshot(c, ids) if ids else {}])
 
 
-def extract_observation_summary(features: dict, audit: dict) -> str:
+def extract_observation_summary(
+    features: dict[str, Any], audit: dict[str, Any]
+) -> str:
     """Extract or synthesize a concise informative Vietnamese summary from observation features."""
     if features.get("summary"):
         return str(features["summary"])
@@ -186,15 +190,15 @@ def extract_observation_summary(features: dict, audit: dict) -> str:
 
 
 def list_review_queue(
-    db,
+    db: Path,
     *,
-    limit=25,
-    after=0,
-    reason=None,
-    order="desc",
-    tier=None,
-    hours=None,
-):
+    limit: int = 25,
+    after: int = 0,
+    reason: str | None = None,
+    order: str = "desc",
+    tier: str | None = None,
+    hours: int | None = None,
+) -> dict[str, Any]:
     limit = max(1, min(100, int(limit)))
     with closing(_open(db, readonly=True)) as c:
         c.execute("BEGIN")
@@ -347,7 +351,15 @@ def list_review_queue(
         }
 
 
-def review_observation(db, message_id, *, action, reason, version, incident_id=None):
+def review_observation(
+    db: Path,
+    message_id: int,
+    *,
+    action: str,
+    reason: str,
+    version: str,
+    incident_id: str | None = None,
+) -> dict[str, Any]:
     if (
         action not in {"ignore", "link", "create"}
         or not isinstance(reason, str)
@@ -360,7 +372,7 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
             raise ValueError("observation or candidates changed; reload review")
         features, audit = json.loads(row[2]), json.loads(row[4])
         @contextmanager
-        def session():
+        def session() -> Iterator[sqlite3.Connection]:
             yield c
 
         repository = SQLiteIncidentRepository(session)
@@ -537,7 +549,7 @@ def review_observation(db, message_id, *, action, reason, version, incident_id=N
     return {"status": "reviewed", "incident_id": incident_id}
 
 
-def _operation_args(kind, args):
+def _operation_args(kind: str, args: Any) -> tuple[dict[str, Any], list[str]]:
     if not isinstance(args, dict):
         raise ValueError("operation arguments must be an object")
     if kind == "merge":
@@ -575,7 +587,7 @@ def _operation_args(kind, args):
     raise ValueError("unknown operation")
 
 
-def preview_operation(db, kind, args):
+def preview_operation(db: Path, kind: str, args: Any) -> dict[str, Any]:
     args, ids = _operation_args(kind, args)
     with closing(_open(db, readonly=True)) as c:
         c.execute("BEGIN")
@@ -602,7 +614,9 @@ def preview_operation(db, kind, args):
         }
 
 
-def apply_operation(db, kind, args, *, version, reason):
+def apply_operation(
+    db: Path, kind: str, args: Any, *, version: str, reason: str
+) -> dict[str, Any]:
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("reason is required")
     args, ids = _operation_args(kind, args)
@@ -639,7 +653,7 @@ def apply_operation(db, kind, args, *, version, reason):
     return {**result, "operation_id": op}
 
 
-def undo_operation(db, operation_id):
+def undo_operation(db: Path, operation_id: str) -> dict[str, Any]:
     with _write(db) as c:
         row = c.execute(
             "SELECT kind,args_json,before_json,after_json,undone_at FROM incident_operations WHERE operation_id=?",
@@ -716,6 +730,6 @@ def _resolve_incident_id(c: sqlite3.Connection, incident_id: str) -> str:
     return current
 
 
-def resolve_redirect(db, incident_id):
+def resolve_redirect(db: Path, incident_id: str) -> str:
     with closing(_open(db, readonly=True)) as c:
         return _resolve_incident_id(c, incident_id)
