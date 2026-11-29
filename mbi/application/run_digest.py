@@ -1296,6 +1296,9 @@ def _telemetry_delta(
         rules_bytes=total("rules_bytes"),
         schema_bytes=total("schema_bytes"),
         bytes_out=total("bytes_out"),
+        gatekeeper_evaluated=total("gatekeeper_evaluated"),
+        gatekeeper_filtered=total("gatekeeper_filtered"),
+        gatekeeper_hard_passed=total("gatekeeper_hard_passed"),
         duration_ms=max(0, duration_ms),
     )
 

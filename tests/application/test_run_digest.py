@@ -268,6 +268,9 @@ async def test_run_manifest_records_analyzer_telemetry_delta(tmp_path: Path) -> 
                 "rules_bytes": 3000,
                 "schema_bytes": 4000,
                 "bytes_out": 500,
+                "gatekeeper_evaluated": 11,
+                "gatekeeper_filtered": 5,
+                "gatekeeper_hard_passed": 3,
             }
 
         def telemetry(self) -> dict[str, int]:
@@ -281,6 +284,9 @@ async def test_run_manifest_records_analyzer_telemetry_delta(tmp_path: Path) -> 
             self.counts["rules_bytes"] += 300
             self.counts["schema_bytes"] += 400
             self.counts["bytes_out"] += 50
+            self.counts["gatekeeper_evaluated"] += 2
+            self.counts["gatekeeper_filtered"] += 1
+            self.counts["gatekeeper_hard_passed"] += 1
             return await super().extract(chunk, policy, run_dir)
 
     analyzer = TelemetryAnalyzer()
@@ -302,6 +308,9 @@ async def test_run_manifest_records_analyzer_telemetry_delta(tmp_path: Path) -> 
     assert telemetry.rules_bytes == 600
     assert telemetry.schema_bytes == 800
     assert telemetry.bytes_out == 100
+    assert telemetry.gatekeeper_evaluated == 4
+    assert telemetry.gatekeeper_filtered == 2
+    assert telemetry.gatekeeper_hard_passed == 2
     assert telemetry.duration_ms >= 0
 
 

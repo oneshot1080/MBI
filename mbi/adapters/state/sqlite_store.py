@@ -217,6 +217,9 @@ def _telemetry_from_payload(payload: Mapping[str, Any]) -> RunTelemetry:
         rules_bytes=count("rules_bytes"),
         schema_bytes=count("schema_bytes"),
         bytes_out=count("bytes_out"),
+        gatekeeper_evaluated=count("gatekeeper_evaluated"),
+        gatekeeper_filtered=count("gatekeeper_filtered"),
+        gatekeeper_hard_passed=count("gatekeeper_hard_passed"),
         duration_ms=count("duration_ms"),
     )
 
@@ -250,6 +253,9 @@ class SQLiteRunRepository:
                 "rules_bytes": manifest.telemetry.rules_bytes,
                 "schema_bytes": manifest.telemetry.schema_bytes,
                 "bytes_out": manifest.telemetry.bytes_out,
+                "gatekeeper_evaluated": manifest.telemetry.gatekeeper_evaluated,
+                "gatekeeper_filtered": manifest.telemetry.gatekeeper_filtered,
+                "gatekeeper_hard_passed": manifest.telemetry.gatekeeper_hard_passed,
                 "duration_ms": manifest.telemetry.duration_ms,
             },
         }

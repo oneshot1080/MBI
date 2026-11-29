@@ -271,6 +271,9 @@ def _manifest_payload(manifest: RunManifest) -> dict[str, Any]:
             "rules_bytes": manifest.telemetry.rules_bytes,
             "schema_bytes": manifest.telemetry.schema_bytes,
             "bytes_out": manifest.telemetry.bytes_out,
+            "gatekeeper_evaluated": manifest.telemetry.gatekeeper_evaluated,
+            "gatekeeper_filtered": manifest.telemetry.gatekeeper_filtered,
+            "gatekeeper_hard_passed": manifest.telemetry.gatekeeper_hard_passed,
             "duration_ms": manifest.telemetry.duration_ms,
         },
     }

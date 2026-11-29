@@ -54,6 +54,9 @@ def _manifest(run_id: str) -> RunManifest:
             rules_bytes=300,
             schema_bytes=400,
             bytes_out=50,
+            gatekeeper_evaluated=7,
+            gatekeeper_filtered=4,
+            gatekeeper_hard_passed=2,
             duration_ms=600,
         ),
     )

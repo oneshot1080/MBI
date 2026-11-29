@@ -212,6 +212,9 @@ class RunTelemetry:
     rules_bytes: int = 0
     schema_bytes: int = 0
     bytes_out: int = 0
+    gatekeeper_evaluated: int = 0
+    gatekeeper_filtered: int = 0
+    gatekeeper_hard_passed: int = 0
     duration_ms: int = 0
 
 
