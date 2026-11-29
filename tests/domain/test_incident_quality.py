@@ -112,3 +112,41 @@ def test_shadow_synthetic_labels(sample):
     assert (
         shadow_identity(sample["features"], sample["candidates"])["decision"] == sample["expected"]
     )
+
+
+def test_shadow_identity_accepts_dataclass_candidates_and_rejects_junk():
+    from mbi.domain.incident_quality import shadow_identity
+    from mbi.domain.incidents import Incident, ObservationFeatures
+
+    observed_at = __import__("datetime").datetime(2026, 7, 20, tzinfo=__import__("datetime").UTC)
+    features = ObservationFeatures(
+        message_id=1,
+        identifiers=("CVE-2026-1234",),
+        actors=(),
+        malware=(),
+        victims=(),
+        vendors_products=(),
+        event_time=None,
+        facts=(),
+        impact=(),
+        exploitation=(),
+        source_role="news",
+        confidence=0.9,
+        identity_by_rule={"r": {"event_id": "campaign-a"}},
+    )
+    incident = Incident(
+        "a",
+        observed_at,
+        observed_at,
+        ("CVE-2026-1234",),
+        (ObservationFact("event_id", "campaign-a", "confirmed", ("m1",)),),
+    )
+
+    result = shadow_identity(features, (incident, object()))
+
+    assert result["mode"] == "shadow"
+    assert result["candidate_ids"] == ["a"]
+    assert result["typed_identities"][0] == {"type": "cve", "value": "CVE-2026-1234"}
+
+    with pytest.raises(TypeError, match="unsupported features"):
+        shadow_identity(object(), ())
