@@ -118,6 +118,11 @@ def gatekeeper_setup_problems(config: GatekeeperConfig) -> list[str]:
 
 def score_embedding(embedding: Sequence[float] | Any, artifact: LinearArtifact) -> float:
     """Compute calibrated positive probability from a single L2-normalized embedding."""
+    if len(embedding) != len(artifact.coef):
+        raise ValueError(
+            f"embedding dimension {len(embedding)} does not match "
+            f"artifact dimension {len(artifact.coef)}"
+        )
     z = 0.0
     for idx, raw_val in enumerate(embedding):
         scaled = (float(raw_val) - artifact.scaler_mean[idx]) / artifact.scaler_scale[idx]
