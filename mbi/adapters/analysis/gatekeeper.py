@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,9 @@ HARD_PASS_RE = re.compile(
 )
 
 GATEKEEPER_DEPENDENCIES = ("numpy", "onnxruntime", "tokenizers")
+
+_BASE_RETRY_SECONDS = 30.0
+_MAX_RETRY_SECONDS = 600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,12 +134,23 @@ class Stage1Gatekeeper:
         self._input_names: set[str] = set()
         self._tokenizer: Any = None
         self._artifact: LinearArtifact | None = None
-        self._failed_open = False
         self._np: Any = None
+        self._failures = 0
+        self._disabled_until = 0.0
+        self._last_problem: str | None = None
 
     @property
     def config(self) -> GatekeeperConfig:
         return self._config
+
+    @property
+    def last_problem(self) -> str | None:
+        """Last fail-open reason, cleared as soon as the gatekeeper recovers."""
+        return self._last_problem
+
+    @property
+    def is_ready(self) -> bool:
+        return self._session is not None and self._tokenizer is not None and self._artifact is not None
 
     @property
     def effective_threshold(self) -> float:
@@ -145,47 +160,75 @@ class Stage1Gatekeeper:
             return self._artifact.threshold
         return 0.0
 
+    def _record_failure(self, stage: str, error: Exception) -> None:
+        """Fail open with exponential backoff; retry later instead of disabling for the process."""
+        signature = f"{stage}: {error}"
+        self._failures += 1
+        delay = min(
+            _MAX_RETRY_SECONDS, _BASE_RETRY_SECONDS * (2 ** min(self._failures - 1, 6))
+        )
+        self._disabled_until = time.monotonic() + delay
+        if signature != self._last_problem:
+            logger.warning(
+                "[gatekeeper] Failing open for %.0fs after %s error: %s",
+                delay,
+                stage,
+                error,
+            )
+        self._last_problem = signature
+
+    def _record_success(self) -> None:
+        if self._last_problem is not None:
+            logger.warning("[gatekeeper] Recovered after %s", self._last_problem)
+        self._failures = 0
+        self._disabled_until = 0.0
+        self._last_problem = None
+
     def _ensure_loaded(self) -> bool:
-        if self._failed_open:
+        if time.monotonic() < self._disabled_until:
             return False
-        if self._session is not None and self._tokenizer is not None and self._artifact is not None:
+        if self.is_ready:
             return True
         try:
-            import numpy as np
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-
-            artifact_path = Path(self._config.classifier_path)
-            onnx_path = Path(self._config.onnx_model_path)
-            tok_path = Path(self._config.tokenizer_path)
-            if not (artifact_path.is_file() and onnx_path.is_file() and tok_path.is_file()):
-                raise FileNotFoundError(
-                    f"Missing gatekeeper files: onnx={onnx_path.exists()}, "
-                    f"tok={tok_path.exists()}, cls={artifact_path.exists()}"
-                )
-
-            artifact = load_linear_artifact(artifact_path)
-            tok = Tokenizer.from_file(str(tok_path))
-            tok.enable_truncation(max_length=artifact.max_length)
-            tok.enable_padding(pad_id=1, pad_token="<pad>")
-
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = max(1, int(self._config.num_threads))
-            sess = ort.InferenceSession(
-                str(onnx_path),
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
-            self._np = np
-            self._artifact = artifact
-            self._tokenizer = tok
-            self._session = sess
-            self._input_names = {inp.name for inp in sess.get_inputs()}
-            return True
-        except Exception as exc:
-            logger.warning("[gatekeeper] Failing open after init error: %s", exc)
-            self._failed_open = True
+            self._load_runtime()
+        except Exception as exc:  # noqa: BLE001 - fail open by contract
+            self._record_failure("init", exc)
             return False
+        self._record_success()
+        return True
+
+    def _load_runtime(self) -> None:
+        """Load ONNX session, tokenizer and artifact; raises when setup is impossible."""
+        import numpy as np
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        artifact_path = Path(self._config.classifier_path)
+        onnx_path = Path(self._config.onnx_model_path)
+        tok_path = Path(self._config.tokenizer_path)
+        if not (artifact_path.is_file() and onnx_path.is_file() and tok_path.is_file()):
+            raise FileNotFoundError(
+                f"Missing gatekeeper files: onnx={onnx_path.exists()}, "
+                f"tok={tok_path.exists()}, cls={artifact_path.exists()}"
+            )
+
+        artifact = load_linear_artifact(artifact_path)
+        tok = Tokenizer.from_file(str(tok_path))
+        tok.enable_truncation(max_length=artifact.max_length)
+        tok.enable_padding(pad_id=1, pad_token="<pad>")
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = max(1, int(self._config.num_threads))
+        sess = ort.InferenceSession(
+            str(onnx_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+        self._np = np
+        self._artifact = artifact
+        self._tokenizer = tok
+        self._session = sess
+        self._input_names = {inp.name for inp in sess.get_inputs()}
 
     def _encode_single(self, text: str) -> Any:
         assert self._artifact is not None and self._np is not None
@@ -215,14 +258,15 @@ class Stage1Gatekeeper:
             assert self._artifact is not None
             emb = self._encode_single(text)
             prob = round(score_embedding(emb.tolist(), self._artifact), 6)
+            self._record_success()
             passed = prob >= self.effective_threshold
             return GatekeeperDecision(
                 passed=passed,
                 probability=prob,
                 reason="above_threshold" if passed else "filtered",
             )
-        except Exception as exc:
-            logger.warning("[gatekeeper] Failing open after inference error: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - fail open by contract
+            self._record_failure("inference", exc)
             return GatekeeperDecision(passed=True, probability=None, reason="fail_open")
 
     def evaluate_batch(self, messages: Sequence[Message]) -> list[tuple[Message, GatekeeperDecision]]:

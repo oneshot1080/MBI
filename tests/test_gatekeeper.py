@@ -334,3 +334,74 @@ def test_gatekeeper_setup_disabled_or_valid_reports_nothing(tmp_path: Path) -> N
     )
 
     assert gatekeeper_setup_problems(config) == []
+
+
+def _ready_gatekeeper(monkeypatch) -> tuple[Stage1Gatekeeper, dict[str, int]]:
+    """Build a gatekeeper with a fake loaded runtime so no ONNX file is needed."""
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, use_hard_pass=False, threshold=0.05))
+    gk._session = object()
+    gk._tokenizer = object()
+    gk._artifact = LinearArtifact(
+        scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.05
+    )
+    calls = {"encode": 0}
+
+    def _raise(text: str):
+        calls["encode"] += 1
+        raise RuntimeError("inference exploded")
+
+    monkeypatch.setattr(gk, "_encode_single", _raise)
+    return gk, calls
+
+
+def test_inference_error_backs_off_instead_of_retrying_every_message(monkeypatch, caplog) -> None:
+    gk, calls = _ready_gatekeeper(monkeypatch)
+
+    with caplog.at_level("WARNING"):
+        first = gk.evaluate_text("first message")
+        second = gk.evaluate_text("second message")
+
+    assert first.reason == "fail_open" and second.reason == "fail_open"
+    assert first.passed and second.passed
+    # The second message must not pay the 20ms inference attempt again.
+    assert calls["encode"] == 1
+    assert sum("Failing open" in record.message for record in caplog.records) == 1
+    assert gk.last_problem is not None and "inference exploded" in gk.last_problem
+
+
+def test_failed_gatekeeper_retries_after_backoff_and_recovers(monkeypatch, caplog) -> None:
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, use_hard_pass=False, threshold=0.5))
+    attempts: list[int] = []
+
+    def _load_then_succeed() -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ValueError("transient load failure")
+        gk._session = object()
+        gk._tokenizer = object()
+        gk._artifact = LinearArtifact(
+            scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.5
+        )
+
+    monkeypatch.setattr(gk, "_load_runtime", _load_then_succeed)
+    class _Embedding:
+        def tolist(self) -> list[float]:
+            return [0.5]
+
+    monkeypatch.setattr(gk, "_encode_single", lambda text: _Embedding())
+
+    with caplog.at_level("WARNING"):
+        assert gk.evaluate_text("m1").reason == "fail_open"
+        # Inside the backoff window the gatekeeper must not retry the load.
+        assert gk.evaluate_text("m2").reason == "fail_open"
+        assert len(attempts) == 1
+        # Jump past the 30s backoff window instead of sleeping in the test.
+        monkeypatch.setattr(
+            "mbi.adapters.analysis.gatekeeper.time.monotonic", lambda: 1_000_000_000.0
+        )
+        recovered = gk.evaluate_text("m3")
+
+    assert recovered.reason == "above_threshold"
+    assert len(attempts) == 2
+    assert sum("Recovered after" in record.message for record in caplog.records) == 1
+    assert gk.last_problem is None
