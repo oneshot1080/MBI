@@ -13,7 +13,12 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
    - Tách từng chunk thành các request đơn tin gửi song song tới `llama-server` (`-np 2 -kvu`, tắt CPU JSON grammar ở `temperature = 0.0`), đạt ~36 tin/phút trên Arc A370M.
    - Giới hạn `stages = ["extract"]` để `synthesize` và failover khi local tắt/lỗi tự động đi qua Cloud API.
 4. **Stage-1 Gatekeeper ONNX A1 tùy chọn (`[gatekeeper]` trong `models.toml`):**
-   - Dùng `intfloat/multilingual-e5-small` ONNX INT8 + `LogisticRegression` pure-JSON (~24 ms/tin trên CPU, `0` VRAM) + Hard-pass regex (`CVE-2025..2029`, `KEV`, `0-day`, `ransomware`, `vietnam`, `banking`, `swift`) để chặn trước tin `excluded` rõ ràng (fail-open hoàn toàn nếu thiếu file model).
+   - Dùng `intfloat/multilingual-e5-small` ONNX INT8 + `LogisticRegression` pure-JSON (~20 ms/tin trên CPU, `0` VRAM) + Hard-pass regex (`CVE-2025..2029`, `KEV`, `0-day`, `ransomware`, `vietnam`, `banking`, `swift`) để chặn trước tin `excluded` rõ ràng (fail-open hoàn toàn nếu thiếu file model).
+   - Hiệu quả đo trên mẫu vận hành 511 tin (2026-11, threshold `0.045415`): bắt 125/252 tin `excluded` (~50 %), giảm ~25 % số tin và ~25 % bytes gửi LLM; 158 tin bypass qua hard-pass.
+   - Rà độ lệch giữa artifact đã commit và dữ liệu hiện tại (read-only, exit code 1 nếu cần train lại):
+     ```bash
+     python tools/local_finetune/check_gatekeeper_drift.py --profile mti
+     ```
 
 ## Quy trình re-train & triển khai nhanh
 

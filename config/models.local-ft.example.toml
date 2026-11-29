@@ -22,7 +22,10 @@ sticky = true
 [dynamic]
 enabled = false
 
-# [STAGE-1 GATEKEEPER - CPU ONNX A1]: Lọc trước ~57% tin excluded rõ ràng, fail-open nếu thiếu file
+# [STAGE-1 GATEKEEPER - CPU ONNX A1]: lọc tin `excluded` rõ ràng trước khi gọi LLM
+# (~20 ms/tin, 0 VRAM, fail-open nếu thiếu file/deps). Đo trên 511 tin mẫu 2026-11:
+# bắt 125/252 tin excluded (~50%), giảm ~25% số tin và ~25% bytes gửi LLM.
+# Rà lại độ lệch dữ liệu: python tools/local_finetune/check_gatekeeper_drift.py --profile mti
 [gatekeeper]
 enabled = true
 onnx_model_path = "models/gatekeeper/e5_small_int8.onnx"
