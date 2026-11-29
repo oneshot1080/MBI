@@ -9,7 +9,9 @@ Detects and notifies substantive progress updates on confirmed incidents:
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 from .models import IncidentDelta
 from .ports import TelegramNotifierProtocol
@@ -32,8 +34,8 @@ class PublishEventDeltaAlertUseCase:
         incident_id: str,
         title: str,
         priority: str,
-        previous_facts: list[dict] | tuple | list,
-        new_facts: list[dict] | tuple | list,
+        previous_facts: Sequence[Mapping[str, Any]],
+        new_facts: Sequence[Mapping[str, Any]],
         source_link: str | None = None,
     ) -> list[IncidentDelta]:
         """Compare previous vs new facts to detect substantive updates."""

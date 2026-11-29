@@ -9,7 +9,9 @@ Instantly broadcasts Flash Alerts via Telegram for:
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 from .models import EmergencyAlert
 from .ports import TelegramNotifierProtocol
@@ -65,7 +67,7 @@ class PublishEmergencyAlertUseCase:
         incident_id: str,
         title: str,
         priority: str,
-        facts: list[dict] | tuple | list,
+        facts: Sequence[Mapping[str, Any]],
         identities: list[str] | None = None,
         source_link: str | None = None,
         tags: tuple[str, ...] | list[str] | None = None,

@@ -252,7 +252,7 @@ class ApiAnalysisBackend:
             )
             if success and isinstance(result_or_err, Mapping):
                 self._telemetry["api_successes"] += 1
-                return cast(JsonObject, result_or_err)
+                return dict(result_or_err)
             self._telemetry["api_failovers"] += 1
             err_lower = str(result_or_err).lower()
             if any(ind in err_lower for ind in ("429", "too many requests", "usage limit", "quota", "rate limit")):
@@ -706,8 +706,8 @@ class ApiAnalysisBackend:
         if stage == "extract":
             try:
                 item_schema = schema["properties"]["accounts"]["items"]  # type: ignore[index]
-                item_props = item_schema.get("properties", {})  # type: ignore[union-attr]
-                item_req = item_schema.get("required", [])  # type: ignore[union-attr]
+                item_props = item_schema.get("properties", {})
+                item_req = item_schema.get("required", [])
                 if (
                     isinstance(item_props, dict)
                     and "identity_by_rule" in item_props

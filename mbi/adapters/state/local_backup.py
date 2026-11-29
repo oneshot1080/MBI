@@ -7,6 +7,7 @@ import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 
 def _validate(connection: sqlite3.Connection) -> None:
@@ -16,7 +17,7 @@ def _validate(connection: sqlite3.Connection) -> None:
         raise ValueError("backup foreign key check failed")
 
 
-def backup_database(source: Path, destination: Path, *, profile_id: str) -> dict:
+def backup_database(source: Path, destination: Path, *, profile_id: str) -> dict[str, Any]:
     source, destination = source.resolve(), destination.resolve()
     manifest = destination.with_suffix(destination.suffix + ".json")
     if not source.is_file() or destination.exists() or manifest.exists() or source == destination:

@@ -133,7 +133,7 @@ class FallbackAnalysisBackend:
         active_backend = self._backends[self._active_index][1]
         warmer = getattr(active_backend, "warm", None)
         if callable(warmer):
-            return await warmer(policy)
+            return bool(await warmer(policy))
         return False
 
     def set_active_context_digest(self, digest: str | None) -> None:

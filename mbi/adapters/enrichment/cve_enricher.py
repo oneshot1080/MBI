@@ -352,7 +352,8 @@ class CachedThreatIntelEnricher:
 
         results: dict[str, CveEnrichment] = {}
         for ident, item in zip(normalized, resolved_list):
-            if isinstance(item, Exception):
+            enrichment: CveEnrichment
+            if isinstance(item, BaseException):
                 logger.debug("[enrichment] Lookup failed for %s: %s", ident, item)
                 enrichment = CveEnrichment(cve_id=ident, is_kev=ident in kev_set)
             else:

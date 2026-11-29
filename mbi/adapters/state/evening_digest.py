@@ -107,7 +107,7 @@ class PublishEveningDigestUseCase:
             )
 
             # Fetch matched rules
-            matched_rules = ()
+            matched_rules: tuple[str, ...] = ()
             try:
                 rule_rows = cur.execute(
                     "SELECT DISTINCT rule_id FROM observation_rule_decisions WHERE incident_id = ?",

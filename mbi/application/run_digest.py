@@ -461,7 +461,7 @@ class RunDigest:
         for features in observations:
             observed_ids.add(features.message_id)
             feature_observed_at = source_times.get(features.message_id, observed_at)
-            shadow_candidates = ()
+            shadow_candidates: tuple[Incident, ...] = ()
             try:
                 snapshot = policies_by_message.get(features.message_id)
                 active_resolver = resolver.for_snapshot(snapshot) if snapshot is not None else resolver

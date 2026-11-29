@@ -82,7 +82,7 @@ class TelegramReportPublisher:
             if caption:
                 form.add_field("caption", caption)
             form.add_field("document", bio, filename=filename, content_type="text/markdown")
-            return form, bio  # type: ignore
+            return form, bio
 
         return await self._request("sendDocument", payload)
 

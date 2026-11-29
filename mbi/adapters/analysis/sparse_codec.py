@@ -94,7 +94,7 @@ def expand_sparse_extraction(
     Full-schema payloads already containing ``"accounts"`` are passed through unchanged.
     """
     if "accounts" in parsed:
-        return dict(parsed)  # type: ignore[return-value]
+        return dict(parsed)
 
     raw_items = parsed.get("a")
     if isinstance(raw_items, Mapping):
