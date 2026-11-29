@@ -230,8 +230,9 @@ class Stage1Gatekeeper:
 
         artifact = load_linear_artifact(artifact_path)
         tok = Tokenizer.from_file(str(tok_path))
+        # One message per encode (batched encoding measured slower on this CPU model),
+        # so padding a batch of one would do nothing.
         tok.enable_truncation(max_length=artifact.max_length)
-        tok.enable_padding(pad_id=1, pad_token="<pad>")
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = max(1, int(self._config.num_threads))
