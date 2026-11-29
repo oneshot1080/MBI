@@ -265,7 +265,10 @@ class ApiAnalysisBackend:
         th_str = f"{self._gatekeeper.effective_threshold:.4f}"
         obs = self._default_observation()
         obs["source_role"] = "unknown"
-        obs["confidence"] = round(max(0.5, 1.0 - (decision.probability or 0.0)), 4)
+        if decision.probability is not None:
+            # No facts were extracted, so confidence can only mirror the gatekeeper:
+            # a low incident probability must not turn into a high confidence.
+            obs["confidence"] = round(max(0.0, min(1.0, float(decision.probability))), 6)
         return {
             "message_id": message_id,
             "disposition": "excluded",

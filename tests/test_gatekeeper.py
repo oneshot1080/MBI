@@ -502,3 +502,14 @@ async def test_backend_warm_preloads_the_gatekeeper(monkeypatch) -> None:
     )
     assert await backend_off.warm() is True
     assert not disabled.is_ready
+
+
+def test_filtered_account_confidence_follows_the_gatekeeper_probability() -> None:
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, threshold=0.05))
+    decision = GatekeeperDecision(passed=False, probability=0.004, reason="filtered")
+
+    account = _filtered_account_for(gk, decision)
+
+    assert account["observation"]["confidence"] == 0.004
+    assert account["observation"]["facts"] == []
+    assert account["observation"]["source_role"] == "unknown"
