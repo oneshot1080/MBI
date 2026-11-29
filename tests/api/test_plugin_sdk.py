@@ -1,4 +1,4 @@
-"""Tests for mbi_plugin_sdk: manifest, auth, idempotency, outputs, async callback."""
+"""Tests for sdk.python: manifest, auth, idempotency, outputs, async callback."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 from starlette.testclient import TestClient
 
-from mbi_plugin_sdk import ActionContext, Field, MBIPlugin, PluginResult, RowAction
+from sdk.python import ActionContext, Field, MBIPlugin, PluginResult, RowAction
 
 
 def _build_test_plugin(tmp_path: Path) -> tuple[MBIPlugin, dict[str, int]]:

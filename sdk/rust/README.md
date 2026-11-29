@@ -1,6 +1,6 @@
 # MBI Plugin SDK cho Rust (`mbi-plugin-sdk`)
 
-Crate Rust cho **MBI Remote Plugin Protocol v1** — bản song sinh của SDK Python `mbi_plugin_sdk`. Plugin viết bằng Rust công bố manifest, xác thực `Bearer`, chống chạy trùng và trả `PluginResult` **giống hệt** plugin Python: JSON do hai SDK sinh ra được so sánh từng key trong `tests/parity.rs`.
+Crate Rust cho **MBI Remote Plugin Protocol v1** — bản song sinh của SDK Python (`sdk/python`). Plugin viết bằng Rust công bố manifest, xác thực `Bearer`, chống chạy trùng và trả `PluginResult` **giống hệt** plugin Python: JSON do hai SDK sinh ra được so sánh từng key trong `tests/parity.rs`.
 
 ```
 ┌───────────────────────────┐   GET  /mbi/health                      ┌──────────────────────────┐

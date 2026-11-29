@@ -1,4 +1,4 @@
-"""Server-side helpers to inspect and bundle `mbi_plugin_sdk` for plugin auto-updates."""
+"""Server-side helpers to inspect and bundle `sdk/python` for plugin auto-updates."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULT_SDK_DIR = Path(__file__).resolve().parents[1] / "mbi_plugin_sdk"
+DEFAULT_SDK_DIR = Path(__file__).resolve().parents[1] / "sdk" / "python"
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _VERSION_ASSIGN_RE = re.compile(r'^(?:SDK_VERSION|__version__)\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
 _TOML_VERSION_RE = re.compile(r'^version\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
@@ -16,7 +16,7 @@ _ALLOWED_TEXT_DOCS = frozenset({"pyproject.toml", "README.md"})
 
 
 def iter_sdk_files(sdk_dir: Path | None = None) -> list[Path]:
-    """Return sorted top-level regular non-symlink files belonging to mbi_plugin_sdk."""
+    """Return sorted top-level regular non-symlink files belonging to the Python SDK."""
     root = (sdk_dir or DEFAULT_SDK_DIR).resolve()
     if not root.is_dir():
         return []

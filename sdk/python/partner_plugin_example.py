@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from mbi_plugin_sdk import ActionContext, Field, MBIPlugin, PluginResult, RowAction
+from sdk.python import ActionContext, Field, MBIPlugin, PluginResult, RowAction
 
 PLUGIN_PORT = int(os.environ.get("PLUGIN_PORT", "9101"))
 

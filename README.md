@@ -149,7 +149,7 @@ bash scripts/ci.sh          # ruff + mypy + pytest
 bash scripts/ci.sh ruff     # chỉ một cổng: ruff | mypy | pytest
 ```
 
-- `ruff check` phủ `mbi`, `api`, `mbi_plugin_sdk`, `ui`, `scripts`, `tests`.
+- `ruff check` phủ `mbi`, `api`, `sdk/python`, `ui`, `scripts`, `tests`.
 - `mypy` đang gate riêng package `mbi` (0 lỗi); `api` và `ui` sẽ được thêm khi sạch.
 - Các marker `# noqa: C901` là ratchet cho hàm quá dài đã biết: tách hàm thì xoá marker, không thêm marker mới.
 

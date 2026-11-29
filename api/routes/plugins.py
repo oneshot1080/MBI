@@ -782,14 +782,14 @@ async def plugin_self_manifest(request: Request) -> JSONResponse:
 
 
 async def plugin_sdk_version_route(request: Request) -> JSONResponse:
-    """Return latest mbi_plugin_sdk version and file checksums to authenticated plugins or admin."""
+    """Return latest Python SDK version and file checksums to authenticated plugins or admin."""
     if _user_role(request) not in {"admin", "plugin"}:
         return JSONResponse({"error": "Không có quyền truy cập thông tin SDK"}, status_code=403)
     return JSONResponse(build_sdk_manifest(include_content=False))
 
 
 async def plugin_sdk_bundle_route(request: Request) -> JSONResponse:
-    """Download latest mbi_plugin_sdk files + SHA-256 checksums for plugin self-update."""
+    """Download latest Python SDK files + SHA-256 checksums for plugin self-update."""
     if _user_role(request) not in {"admin", "plugin"}:
         return JSONResponse({"error": "Không có quyền tải gói cập nhật SDK"}, status_code=403)
     return JSONResponse(build_sdk_manifest(include_content=True))

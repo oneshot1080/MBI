@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.27,<1",
 ]
 
-[tool.setuptools.packages.find]
-where = [".."]
-include = ["mbi_plugin_sdk*"]
+[tool.setuptools]
+# The SDK lives flat in `sdk/python/`; pip installs it under its published name.
+package-dir = { "mbi_plugin_sdk" = "." }
+packages = ["mbi_plugin_sdk"]

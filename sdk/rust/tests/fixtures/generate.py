@@ -20,8 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO_ROOT))
 
 import httpx  # noqa: E402
-from mbi_plugin_sdk import MBIPlugin, PluginResult, RowAction  # noqa: E402
-from mbi_plugin_sdk.plugin import Field  # noqa: E402
+from sdk.python import MBIPlugin, PluginResult, RowAction  # noqa: E402
+from sdk.python.plugin import Field  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent
 TIMEOUT = httpx.Timeout(5.0)

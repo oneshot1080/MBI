@@ -52,7 +52,7 @@ exclude = [".git", ".venv", ".uv-cache", ".uv-cache-task2", ".uv-cache-integrati
 include = [
     "mbi/**/*.py",
     "api/**/*.py",
-    "mbi_plugin_sdk/**/*.py",
+    "sdk/python/**/*.py",
     "scripts/**/*.py",
     "tests/**/*.py",
     "ui/**/*.py",

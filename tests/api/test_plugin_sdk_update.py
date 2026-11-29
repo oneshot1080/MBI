@@ -28,8 +28,8 @@ from api.plugin_store import (
     list_invite_codes,
     register_plugin_request,
 )
-from mbi_plugin_sdk import SDK_VERSION, MBIPlugin
-from mbi_plugin_sdk.plugin import parse_sdk_version
+from sdk.python import SDK_VERSION, MBIPlugin
+from sdk.python.plugin import parse_sdk_version
 
 
 class _MockResponse:

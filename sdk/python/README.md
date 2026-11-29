@@ -1,4 +1,4 @@
-# MBI External Workflow Plugin SDK (`mbi_plugin_sdk`)
+# MBI External Workflow Plugin SDK (Python, `sdk/python`)
 
 Python SDK nhẹ giúp xây dựng các **Workflow Plugin** chạy độc lập ngoài MBI và kết nối trực tiếp vào **MBI Plugin Hub** thông qua **MBI Remote Plugin Protocol v1** (không cần sửa mã nguồn lõi của MBI).
 
@@ -35,12 +35,13 @@ Tính năng tích hợp sẵn trong SDK:
 Cài đặt trực tiếp ở chế độ editable trong project plugin của bạn:
 
 ```bash
-pip install -e /duong/dan/toi/MBI/mbi_plugin_sdk
+pip install -e /duong/dan/toi/MBI/sdk/python
 # Hoặc với uv:
-uv add --editable /duong/dan/toi/MBI/mbi_plugin_sdk
+uv add --editable /duong/dan/toi/MBI/sdk/python
 ```
 
-Hoặc copy nguyên thư mục `mbi_plugin_sdk/` vào thư mục gốc của plugin nếu muốn đóng gói độc lập.
+Hoặc copy nguyên thư mục `sdk/python/` vào project plugin (đặt tên thư mục tuỳ ý, ví dụ
+`mbi_plugin_sdk/`) nếu muốn đóng gói độc lập; import trong repo MBI là `sdk.python`.
 
 ---
 
@@ -50,7 +51,7 @@ Xem thêm mẫu đầy đủ trong [partner_plugin_example.py](./partner_plugin_
 
 ```python
 import os
-from mbi_plugin_sdk import ActionContext, Field, MBIPlugin, PluginResult, RowAction
+from sdk.python import ActionContext, Field, MBIPlugin, PluginResult, RowAction
 
 plugin = MBIPlugin(
     plugin_id="threat-feed-reader",
@@ -150,7 +151,7 @@ if __name__ == "__main__":
    # Bật linger 1 lần duy nhất nếu muốn plugin tự chạy ngay cả khi chưa đăng nhập desktop:
    sudo loginctl enable-linger "$USER"
    ```
-   Từ thời điểm này, plugin tự chạy nền, tự khởi động lại khi crash (`Restart=always`), tự chạy cùng máy khi boot và tự cập nhật `mbi_plugin_sdk` mỗi khi MBI có phiên bản mới.
+   Từ thời điểm này, plugin tự chạy nền, tự khởi động lại khi crash (`Restart=always`), tự chạy cùng máy khi boot và tự cập nhật SDK Python mỗi khi MBI có phiên bản mới.
 
 ---
 

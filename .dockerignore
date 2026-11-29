@@ -22,3 +22,6 @@ ui/frontend/dist
 .env
 .env.local
 .profile-backups
+
+# Rust SDK build artifacts
+sdk/rust/target

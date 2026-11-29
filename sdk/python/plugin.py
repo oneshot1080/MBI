@@ -522,7 +522,12 @@ class MBIPlugin:
                 }
 
             sdk_dir = (target_dir or Path(__file__).resolve().parent).resolve()
-            if target_dir is None and (sdk_dir.parent / "api").is_dir():
+            # The SDK lives at `<repo>/sdk/python/` (and previously at `<repo>/`), so the MBI
+            # source tree is one or two levels up; `start.py` + `api/` mark it reliably.
+            source_roots = (sdk_dir.parent, sdk_dir.parent.parent)
+            if target_dir is None and any(
+                (root / "api").is_dir() and (root / "start.py").is_file() for root in source_roots
+            ):
                 logger.debug("[%s] Skipping SDK self-update inside MBI source tree (%s)", self.plugin_id, sdk_dir)
                 return {
                     "updated": False,
