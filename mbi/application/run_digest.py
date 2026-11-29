@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from mbi.application.incident_ports import (
@@ -32,7 +32,10 @@ from mbi.application.ports import (
     RunLockFactory,
     RunManifestStore,
 )
-from mbi.application.publishing.ports import ThreatIntelEnricherProtocol
+from mbi.application.publishing.ports import (
+    TelegramNotifierProtocol,
+    ThreatIntelEnricherProtocol,
+)
 from mbi.application.stages import canonical_message_json, chunk_messages
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
@@ -832,6 +835,9 @@ class RunDigest:
         publisher = dependencies.publisher
         if publisher is None or not hasattr(publisher, "send_html"):
             return
+        # The publisher is typed as ReportPublisher; the guard above proves the
+        # configured adapter also speaks the Telegram notifier protocol.
+        notifier = cast(TelegramNotifierProtocol, publisher)
 
         from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
@@ -895,7 +901,7 @@ class RunDigest:
                                 incident.incident_id,
                             )
                             continue
-                        await realtime_uc.execute(alert, publisher, tracker=tracker)
+                        await realtime_uc.execute(alert, notifier, tracker=tracker)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",
                             incident.incident_id,
@@ -955,7 +961,7 @@ class RunDigest:
                             0.0,
                             (incident.last_seen_at - incident.first_seen_at).total_seconds() / 3600.0,
                         )
-                        alert = realtime_uc.evaluate_update(
+                        update_alert = realtime_uc.evaluate_update(
                             incident_id=incident.incident_id,
                             previous_facts=prev_facts_dict,
                             new_facts=new_facts_dict,
@@ -968,21 +974,21 @@ class RunDigest:
                             incident_age_hours=age_hours,
                         )
                         complete_json = getattr(dependencies.analyzer, "complete_json", None)
-                        if alert is not None and pub_texts and callable(complete_json):
+                        if update_alert is not None and pub_texts and callable(complete_json):
                             raw_llm_summary = (
                                 str(features_list[0].get("summary", "")).strip()
                                 if features_list
                                 else ""
                             ) or title
-                            alert = await realtime_uc.refine_update_with_llm(
-                                alert,
+                            update_alert = await realtime_uc.refine_update_with_llm(
+                                update_alert,
                                 published_texts=pub_texts,
                                 new_facts=new_facts_dict,
                                 raw_new_summary=raw_llm_summary,
                                 complete_json=complete_json,
                             )
-                        if alert is not None:
-                            await realtime_uc.execute(alert, publisher, tracker=tracker)
+                        if update_alert is not None:
+                            await realtime_uc.execute(update_alert, notifier, tracker=tracker)
                             logger.info(
                                 "[alerts] Published Realtime Update Alert for %s",
                                 incident.incident_id,
