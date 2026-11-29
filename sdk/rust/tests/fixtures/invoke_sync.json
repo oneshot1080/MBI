@@ -1,0 +1,12 @@
+{
+  "body": {
+    "output": {
+      "message": "xin chào",
+      "run_id": "run-1"
+    },
+    "output_type": "json",
+    "status": "succeeded",
+    "summary": "Đã echo"
+  },
+  "status": 200
+}

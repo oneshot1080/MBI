@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "Unknown action: nope",
+    "status": "failed"
+  },
+  "status": 404
+}

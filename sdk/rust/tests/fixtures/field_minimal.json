@@ -1,0 +1,6 @@
+{
+  "key": "message",
+  "label": "message",
+  "required": false,
+  "type": "string"
+}

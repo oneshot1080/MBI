@@ -142,3 +142,6 @@ data/**/*.lock
 *.session-journal
 *.session-wal
 *.session-shm
+
+# Rust SDK build artifacts (sdk/rust)
+sdk/rust/target/

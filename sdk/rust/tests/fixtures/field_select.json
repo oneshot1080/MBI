@@ -1,0 +1,12 @@
+{
+  "default": "fast",
+  "description": "Tốc độ xử lý",
+  "key": "mode",
+  "label": "Chế độ",
+  "options": [
+    "fast",
+    "slow"
+  ],
+  "required": false,
+  "type": "select"
+}

@@ -1,0 +1,30 @@
+{
+  "output": {
+    "columns": [
+      {
+        "key": "id",
+        "label": "id"
+      },
+      {
+        "key": "cvss",
+        "label": "Điểm CVSS"
+      }
+    ],
+    "row_action": {
+      "action_id": "detail",
+      "label": "Xem chi tiết",
+      "param_map": {
+        "id": "id"
+      }
+    },
+    "rows": [
+      {
+        "cvss": "9.8",
+        "id": 1
+      }
+    ]
+  },
+  "output_type": "table",
+  "status": "succeeded",
+  "summary": "1 dòng"
+}

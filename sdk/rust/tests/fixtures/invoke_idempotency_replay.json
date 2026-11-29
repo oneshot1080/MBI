@@ -1,0 +1,12 @@
+{
+  "body": {
+    "output": {
+      "message": "",
+      "run_id": "first"
+    },
+    "output_type": "json",
+    "status": "succeeded",
+    "summary": "Đã echo"
+  },
+  "status": 200
+}

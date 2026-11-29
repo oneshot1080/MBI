@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "Invalid JSON body",
+    "status": "failed"
+  },
+  "status": 400
+}

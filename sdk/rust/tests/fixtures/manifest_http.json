@@ -1,0 +1,85 @@
+{
+  "body": {
+    "actions": [
+      {
+        "description": "Trả lại nội dung đầu vào",
+        "id": "echo",
+        "input_schema": [
+          {
+            "key": "message",
+            "label": "Nội dung",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "label": "Echo tin nhắn",
+        "mode": "sync",
+        "output_type": "json",
+        "scope": "global"
+      },
+      {
+        "description": "",
+        "id": "report",
+        "input_schema": [
+          {
+            "default": 5,
+            "key": "limit",
+            "label": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "label": "Xuất báo cáo",
+        "mode": "async",
+        "output_type": "table",
+        "row_action": {
+          "action_id": "echo",
+          "label": "Echo lại",
+          "param_map": {}
+        },
+        "row_actions": [
+          {
+            "action_id": "echo",
+            "label": "Echo lại",
+            "param_map": {}
+          }
+        ],
+        "scope": "global"
+      }
+    ],
+    "config_schema": [
+      {
+        "default": "Xin chào",
+        "key": "greeting",
+        "label": "Lời chào",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "key": "api_token",
+        "label": "API token",
+        "required": true,
+        "secret": true,
+        "type": "secret"
+      },
+      {
+        "default": "fast",
+        "key": "mode",
+        "label": "Chế độ",
+        "options": [
+          "fast",
+          "slow"
+        ],
+        "required": false,
+        "type": "select"
+      }
+    ],
+    "description": "Parity fixture",
+    "name": "Demo Plugin",
+    "plugin_id": "demo-plugin",
+    "protocol_version": "1.0",
+    "sdk_version": "1.2.0",
+    "version": "1.2.3"
+  },
+  "status": 200
+}

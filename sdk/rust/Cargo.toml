@@ -1,0 +1,31 @@
+[package]
+name = "mbi-plugin-sdk"
+version = "1.2.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Rust SDK for the MBI Remote Plugin Protocol v1"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[dependencies.axum]
+version = "0.8"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt-multi-thread", "net", "macros"]
+optional = true
+
+[features]
+default = []
+# Ready-to-serve adapter: `axum::Router` wiring the three protocol routes.
+server = ["dep:axum", "dep:tokio"]
+
+[[example]]
+name = "echo_plugin"
+required-features = ["server"]

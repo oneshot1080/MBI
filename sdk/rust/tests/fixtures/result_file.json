@@ -1,0 +1,12 @@
+{
+  "artifact_content_b64": "IyBoaQ==",
+  "artifact_filename": "report.md",
+  "output": {
+    "content_base64": "IyBoaQ==",
+    "content_type": "text/markdown",
+    "filename": "report.md"
+  },
+  "output_type": "file",
+  "status": "succeeded",
+  "summary": "Đã tạo tệp report.md"
+}

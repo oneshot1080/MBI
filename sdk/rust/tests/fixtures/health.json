@@ -1,0 +1,10 @@
+{
+  "body": {
+    "claimed": true,
+    "plugin_id": "demo-plugin",
+    "sdk_version": "1.2.0",
+    "status": "ok",
+    "version": "1.2.3"
+  },
+  "status": 200
+}

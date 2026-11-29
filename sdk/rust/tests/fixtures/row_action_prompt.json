@@ -1,0 +1,8 @@
+{
+  "action_id": "detail",
+  "label": "Chi tiết",
+  "param_map": {
+    "id": "cve_id"
+  },
+  "prompt_options": true
+}
