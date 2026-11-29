@@ -396,7 +396,7 @@ def _current_rule_metadata(profile_id: str) -> dict[str, dict[str, str]]:
         return meta
 
 
-def load_incident_cards(
+def load_incident_cards(  # noqa: C901
     database_path: Path | None = None,
     source_channel: str | None = None,
     limit: int | None = 50,

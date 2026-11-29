@@ -35,7 +35,7 @@ def _clean_str_list(raw: Any, *, lowercase: bool = False) -> list[str]:
     return out
 
 
-def _build_identity_by_rule(
+def _build_identity_by_rule(  # noqa: C901
     rules: list[str],
     *,
     identifiers: list[str],

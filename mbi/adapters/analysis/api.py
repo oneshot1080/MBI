@@ -760,7 +760,7 @@ class ApiAnalysisBackend:
             "summary": "",
         }
 
-    def _normalize_single_account(
+    def _normalize_single_account(  # noqa: C901
         self, raw_item: Any, fallback_id: int | None = None
     ) -> dict[str, Any] | None:
         if isinstance(raw_item, (int, str)):

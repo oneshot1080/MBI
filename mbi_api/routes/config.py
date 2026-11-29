@@ -19,7 +19,6 @@ from mbi_api.profile_transactions import (
     create_profile_config_transaction,
 )
 from ui._lib.config_bundle import (
-    BUNDLE_DOCS,
     parse_toml_doc,
     serialize_toml_doc,
     update_toml_parameters,

@@ -13,7 +13,6 @@ from starlette.responses import FileResponse, JSONResponse
 
 from ui._lib.report_generator.ai_adapters import (
     get_available_drafting_adapter,
-    resolve_drafting_adapter,
 )
 from ui._lib.report_generator.contracts import (
     CveItem,
@@ -29,6 +28,24 @@ from ui._lib.report_generator.docx_renderer import (
     render_vulnerability_report,
     sanitize_filename,
 )
+from ui._lib.report_generator.fortinet_patch import (
+    FortinetPatchError,
+    FortinetPatchReportData,
+    fetch_psirt_advisories,
+)
+from ui._lib.report_generator.fortinet_patch import (
+    build_report_data as build_fortinet_report_data,
+)
+from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+from ui._lib.report_generator.mongodb_patch import (
+    MongoDbPatchError,
+    MongoDbPatchReportData,
+    fetch_mongodb_release_cves,
+)
+from ui._lib.report_generator.mongodb_patch import (
+    build_report_data as build_mongodb_report_data,
+)
+from ui._lib.report_generator.mongodb_patch_docx import render_mongodb_patch_report
 from ui._lib.report_generator.patch_tuesday import (
     PatchTuesdayError,
     PatchTuesdayReportData,
@@ -36,20 +53,6 @@ from ui._lib.report_generator.patch_tuesday import (
     fetch_affected_products,
     fetch_sug_vulnerabilities,
 )
-from ui._lib.report_generator.fortinet_patch import (
-    FortinetPatchError,
-    FortinetPatchReportData,
-    build_report_data as build_fortinet_report_data,
-    fetch_psirt_advisories,
-)
-from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
-from ui._lib.report_generator.mongodb_patch import (
-    MongoDbPatchError,
-    MongoDbPatchReportData,
-    build_report_data as build_mongodb_report_data,
-    fetch_mongodb_release_cves,
-)
-from ui._lib.report_generator.mongodb_patch_docx import render_mongodb_patch_report
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
 from ui._lib.report_generator.web_scraper import scrape_article
@@ -522,7 +525,7 @@ async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) 
     return JSONResponse({"type": "mongodb_patch", "report": payload})
 
 
-async def draft_report(request: Request) -> JSONResponse:
+async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
     """Use configured LLM adapter to draft structured report data."""
     try:
         body = await request.json()

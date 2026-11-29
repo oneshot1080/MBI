@@ -143,7 +143,7 @@ class PublishRealtimeIncidentAlertUseCase:
         return "Chưa rõ"
 
     @staticmethod
-    def _extract_vuln_type(facts: list[dict[str, Any]]) -> str:
+    def _extract_vuln_type(facts: list[dict[str, Any]]) -> str:  # noqa: C901
         types: list[str] = []
         for f in facts:
             f_type = str(f.get("type", "")).lower()
@@ -595,7 +595,7 @@ class PublishRealtimeIncidentAlertUseCase:
             incident_age_hours=incident_age_hours,
         )
 
-    async def refine_update_with_llm(
+    async def refine_update_with_llm(  # noqa: C901
         self,
         alert: RealtimeIncidentAlert,
         *,
@@ -692,7 +692,7 @@ class PublishRealtimeIncidentAlertUseCase:
         )
 
     @staticmethod
-    def apply_enrichment(
+    def apply_enrichment(  # noqa: C901
         alert: RealtimeIncidentAlert,
         enrichments: Mapping[str, CveEnrichment],
     ) -> RealtimeIncidentAlert:

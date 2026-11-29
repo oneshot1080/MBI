@@ -11,8 +11,6 @@ import json
 import os
 import re
 import sqlite3
-import tomllib
-from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -659,7 +657,7 @@ async def review_ops_uncertain(request: Request) -> JSONResponse:
     })
 
 
-async def promote_ops_observation(request: Request) -> JSONResponse:
+async def promote_ops_observation(request: Request) -> JSONResponse:  # noqa: C901
     """Promote an unassigned or uncertain observation directly into a verified incident."""
     profile_id = request.path_params.get("profile_id", "mti")
     db_path = get_profile_db_path(profile_id)

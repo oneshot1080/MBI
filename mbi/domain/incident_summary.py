@@ -344,7 +344,7 @@ def dedup_product_names(products: list[str]) -> list[str]:
     return unique
 
 
-def extract_from_features(
+def extract_from_features(  # noqa: C901
     features_list: list[dict[str, Any]],
     add_cve_fn: Any,
     add_product_fn: Any,
@@ -453,7 +453,7 @@ def extract_from_identity(
     return found_actor
 
 
-def extract_incident_entities(
+def extract_incident_entities(  # noqa: C901
     facts: list[dict[str, Any]],
     identity_keys: list[str] | None = None,
     features_list: list[dict[str, Any]] | None = None,
@@ -561,7 +561,7 @@ def is_complete_statement(text: str) -> bool:
     return True
 
 
-def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:
+def evaluate_fact_score(val: str, ftype: str, entities: list[str]) -> int:  # noqa: C901
     """Evaluate reading comprehension score for an incident summary candidate sentence."""
     if not is_complete_statement(val):
         return -100
@@ -745,7 +745,7 @@ def format_actor(actor: str | None, capitalize: bool = True) -> str:
     return f"nhóm {act}"
 
 
-def build_fallback_summary(
+def build_fallback_summary(  # noqa: C901
     rule_label: str,
     threat_actor: str | None,
     targets: list[str],
@@ -823,7 +823,7 @@ def _is_usable_summary_text(raw: str) -> bool:
     return True
 
 
-def combine_incident_summaries(
+def combine_incident_summaries(  # noqa: C901
     summaries_desc: list[str],
     entities: Iterable[str] | None = None,
 ) -> str | None:
@@ -909,7 +909,7 @@ def extract_llm_summary(features_list: list[dict[str, Any]] | None) -> str | Non
     return combine_incident_summaries(raw_summaries, entities)
 
 
-def derive_quick_summary(
+def derive_quick_summary(  # noqa: C901
     rule_label: str,
     facts: list[dict[str, Any]],
     threat_actor: str | None,

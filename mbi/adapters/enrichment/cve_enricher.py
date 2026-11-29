@@ -116,7 +116,7 @@ def _pick_best_cvss(candidates: Sequence[tuple[float, str]]) -> tuple[str | None
     return f"{best_score:.1f}", best_ver
 
 
-def parse_cve_org_record(cve_id: str, payload: dict[str, Any]) -> CveEnrichment:
+def parse_cve_org_record(cve_id: str, payload: dict[str, Any]) -> CveEnrichment:  # noqa: C901
     """Parse a CVE Services v5 JSON record into CveEnrichment."""
     containers = payload.get("containers") if isinstance(payload, dict) else None
     if not isinstance(containers, dict):
@@ -186,7 +186,7 @@ def parse_cve_org_record(cve_id: str, payload: dict[str, Any]) -> CveEnrichment:
     )
 
 
-def parse_nvd_record(cve_id: str, payload: dict[str, Any]) -> CveEnrichment:
+def parse_nvd_record(cve_id: str, payload: dict[str, Any]) -> CveEnrichment:  # noqa: C901
     """Parse an NVD API v2.0 response into CveEnrichment."""
     vulns = payload.get("vulnerabilities") if isinstance(payload, dict) else None
     if not isinstance(vulns, list) or not vulns:

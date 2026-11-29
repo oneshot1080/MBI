@@ -318,7 +318,7 @@ def _extract_tech_tokens(text: str) -> set[str]:
     }
 
 
-def _assign_images_to_paragraphs(
+def _assign_images_to_paragraphs(  # noqa: C901
     images: list[Any],
     analysis_paragraphs: list[str],
     raw_assignments: Any = None,

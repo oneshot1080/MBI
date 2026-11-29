@@ -8,13 +8,20 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+)
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -63,6 +70,21 @@ from mbi_api.routes.config import (
     update_profile_prompts,
 )
 from mbi_api.routes.docs import get_doc_file, list_docs
+from mbi_api.routes.incidents import (
+    api_merge_incidents,
+    api_split_incident,
+    get_incident,
+    incident_workflow,
+    list_incidents,
+)
+from mbi_api.routes.operations import (
+    get_job,
+    list_jobs,
+    list_profile_operations,
+    list_specs,
+    run_operation,
+    run_profile_operation,
+)
 from mbi_api.routes.plugins import (
     approve_plugin,
     assign_plugin_invite_route,
@@ -87,22 +109,6 @@ from mbi_api.routes.plugins import (
     start_local_plugin_route,
     stop_local_plugin_route,
     update_plugin_route,
-)
-from mbi_api.routes.sent_messages import get_sent_message_detail, list_sent_messages
-from mbi_api.routes.incidents import (
-    api_merge_incidents,
-    api_split_incident,
-    get_incident,
-    incident_workflow,
-    list_incidents,
-)
-from mbi_api.routes.operations import (
-    get_job,
-    list_jobs,
-    list_profile_operations,
-    list_specs,
-    run_operation,
-    run_profile_operation,
 )
 from mbi_api.routes.profiles import (
     create_profile,
@@ -131,6 +137,7 @@ from mbi_api.routes.rules import (
     update_catalog_entry,
     update_rule_entry,
 )
+from mbi_api.routes.sent_messages import get_sent_message_detail, list_sent_messages
 from mbi_api.routes.telemetry import get_telemetry
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]

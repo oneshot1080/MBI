@@ -95,7 +95,7 @@ def _format_cvss_lines(document: object, qualifier_sentence: str = "") -> None:
                 run.font.color.rgb = RGBColor(0xEE, 0x00, 0x00)
 
 
-def _format_malware_document(document: object, data: MalwareReportData) -> None:
+def _format_malware_document(document: object, data: MalwareReportData) -> None:  # noqa: C901
     empty_ioc_headers: set[str] = set()
     if not data.md5_list:
         empty_ioc_headers.update({"MD5:", "Mã băm MD5:"})

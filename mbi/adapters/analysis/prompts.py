@@ -20,7 +20,7 @@ def _get_attr(obj: Any, name: str, default: Any = None) -> Any:
     return getattr(obj, name, default)
 
 
-def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> str:
+def format_rule_entry(rule: Any, catalogs: Mapping[str, Any] | None = None) -> str:  # noqa: C901
     """Format a single rule into clear, structured markdown for LLM prompt context."""
     rule_id = _get_attr(rule, "id")
     if not rule_id:

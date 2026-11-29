@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import time
 from collections import defaultdict
 from typing import Any
@@ -86,7 +85,7 @@ async def _fetch_remote_manifest_and_health(
     base_url: str,
     invoke_secret: str,
     *,
-    timeout: float = 10.0,
+    timeout: float = 10.0,  # noqa: ASYNC109 - used as aiohttp timeout
 ) -> tuple[str, dict[str, Any] | None]:
     headers = {"Authorization": f"Bearer {invoke_secret}"} if invoke_secret else {}
     client_timeout = aiohttp.ClientTimeout(total=timeout)

@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: ruff
+        run: uv run --frozen python -m ruff check mbi mbi_api ui scripts tests
+
+      # Only the mbi package is gated today; mbi_api and ui still carry
+      # pre-existing errors and are added here once they are clean.
+      - name: mypy
+        run: uv run --frozen python -m mypy mbi
+
+      - name: pytest
+        run: uv run --frozen python -m pytest -q

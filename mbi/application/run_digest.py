@@ -823,7 +823,7 @@ class RunDigest:
         return RunOutcome("delivered", run_id, report_path, messages[-1].id, incident_counts)
 
 
-    async def _dispatch_incident_alerts(
+    async def _dispatch_incident_alerts(  # noqa: C901
         self,
         plans: tuple[IncidentMutationPlan, ...],
         dependencies: RunDigestDependencies,

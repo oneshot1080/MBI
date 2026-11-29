@@ -170,7 +170,7 @@ def _inclusive_upper_semver(less_than: str) -> str:
     return f"trước {less_than.strip()}"
 
 
-def parse_cve_json(payload: Mapping[str, Any]) -> MongoDbCveRecord:
+def parse_cve_json(payload: Mapping[str, Any]) -> MongoDbCveRecord:  # noqa: C901
     """Chuyển JSON CVE 5.2 từ MITRE API thành MongoDbCveRecord."""
     meta = payload.get("cveMetadata") or {}
     cve_id = str(meta.get("cveId") or "").strip()

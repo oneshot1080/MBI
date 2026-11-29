@@ -49,7 +49,14 @@ addopts = "--basetemp=.pytest-tmp-current"
 target-version = "py312"
 line-length = 100
 exclude = [".git", ".venv", ".uv-cache", ".uv-cache-task2", ".uv-cache-integration"]
-include = ["mbi/**/*.py", "scripts/**/*.py", "tests/**/*.py", "ui/**/*.py"]
+include = [
+    "mbi/**/*.py",
+    "mbi_api/**/*.py",
+    "mbi_plugin_sdk/**/*.py",
+    "scripts/**/*.py",
+    "tests/**/*.py",
+    "ui/**/*.py",
+]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "ASYNC", "C901"]

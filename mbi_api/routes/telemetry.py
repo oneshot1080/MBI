@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from mbi.adapters.state.profile_paths import resolve_profile_database, resolve_state_dir
+from mbi.adapters.state.profile_paths import resolve_profile_database
 from mbi.configuration.discovery import discover_profiles, load_profile
 from ui._lib.incident_feed import get_source_and_vendor_status
 from ui._lib.profiles_manager import get_profile_metrics

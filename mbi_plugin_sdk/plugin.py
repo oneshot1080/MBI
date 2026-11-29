@@ -472,7 +472,7 @@ class MBIPlugin:
             if own_session:
                 await client.close()
 
-    async def check_and_update_sdk(
+    async def check_and_update_sdk(  # noqa: C901
         self,
         *,
         session: aiohttp.ClientSession | None = None,

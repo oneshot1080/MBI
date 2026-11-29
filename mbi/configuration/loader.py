@@ -669,7 +669,7 @@ def _providers(raw: Mapping[str, Any]) -> ProvidersConfig:
     )
 
 
-def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:
+def _rules_config(raw: Mapping[str, Any]) -> RulesConfig:  # noqa: C901
     _unknown(
         "rules", raw, {"priorities", "evidence_policy", "catalogs", "numeric_ranges", "entries"}
     )
@@ -894,7 +894,7 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
     )
 
 
-def _dedup(raw: Any, path: str) -> DedupPolicy:
+def _dedup(raw: Any, path: str) -> DedupPolicy:  # noqa: C901
     if not isinstance(raw, dict):
         raise ConfigValueError(f"{path} must be a table")
     _unknown(

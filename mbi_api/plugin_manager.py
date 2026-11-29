@@ -127,7 +127,7 @@ class PluginLifecycleManager:
         }
 
     async def check_plugin_health(
-        self, row: dict[str, Any], *, timeout: float = 4.0
+        self, row: dict[str, Any], *, timeout: float = 4.0  # noqa: ASYNC109 - aiohttp timeout
     ) -> tuple[str, dict[str, Any] | None]:
         from mbi_api.routes.plugins import _fetch_remote_manifest_and_health
 

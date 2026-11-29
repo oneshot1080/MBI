@@ -4,7 +4,7 @@ Zero dependency on MBI core — external services can install or vendor this pac
 to register, claim credentials, and expose actions to an MBI Web Console.
 """
 
-from .plugin import ActionContext, Field, MBIPlugin, PluginResult, RowAction, SDK_VERSION
+from .plugin import SDK_VERSION, ActionContext, Field, MBIPlugin, PluginResult, RowAction
 
 __version__ = SDK_VERSION
 

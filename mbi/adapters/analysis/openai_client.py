@@ -191,7 +191,7 @@ def _resolve_base_url(
     return _DEFAULT_OPENAI_BASE_URL
 
 
-def _clean_json_text(text: str) -> JsonObject:
+def _clean_json_text(text: str) -> JsonObject:  # noqa: C901
     """Extract and parse pure JSON from model response text cleanly."""
     cleaned = text.strip()
 

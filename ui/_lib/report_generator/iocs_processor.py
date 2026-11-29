@@ -220,7 +220,7 @@ def extract_iocs(text: str) -> dict[str, list[str]]:
     }
 
 
-def enrich_iocs_with_virustotal(
+def enrich_iocs_with_virustotal(  # noqa: C901
     iocs: dict[str, list[str]],
     api_key: str | None = None,
     max_hash_lookups: int = 10,

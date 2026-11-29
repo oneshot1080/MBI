@@ -8,7 +8,6 @@ import logging
 import os
 import re
 import sqlite3
-import tomllib
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -333,6 +332,7 @@ async def get_incident(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Database not found for profile"}, status_code=404)
 
     from starlette.concurrency import run_in_threadpool
+
     from mbi.adapters.state.incident_management import get_incident_detail
     from mbi.adapters.state.incident_workflow import resolve_redirect, unread_state
 
@@ -524,7 +524,6 @@ async def dispatch_review_telegram_alert(
     from mbi.adapters.state.incident_management import get_incident_detail
     from mbi.application.publishing.realtime_alert import (
         PublishRealtimeIncidentAlertUseCase,
-        RealtimeIncidentAlert,
     )
 
     # Guard against accidental real Telegram sends during automated pytest runs
@@ -708,7 +707,7 @@ async def dispatch_review_telegram_alert(
         }
 
 
-async def incident_workflow(request: Request) -> JSONResponse:
+async def incident_workflow(request: Request) -> JSONResponse:  # noqa: C901
     """Profile-scoped incident workflow; broadcasts approved items to Telegram immediately."""
     import uuid
     from contextlib import closing

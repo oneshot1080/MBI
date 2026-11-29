@@ -22,7 +22,7 @@ class RuleValidationError(ValueError):
     """Raised when a rule definition fails validation constraints."""
 
 
-def _validate_dedup(
+def _validate_dedup(  # noqa: C901
     value: dict[str, Any],
     allowed_fields: Iterable[str] | None = None,
 ) -> dict[str, Any]:
@@ -200,7 +200,7 @@ def add_rule(
     return new_data
 
 
-def update_rule(
+def update_rule(  # noqa: C901
     data: dict[str, Any],
     rule_id: str,
     new_rule_id: str | None = None,

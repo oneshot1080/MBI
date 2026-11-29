@@ -334,7 +334,7 @@ class ProfileConfigTransaction:
 
             return commit_hash, config.bundle_hash
 
-    def create_profile(
+    def create_profile(  # noqa: C901
         self,
         profile_id: str,
         name: str,
