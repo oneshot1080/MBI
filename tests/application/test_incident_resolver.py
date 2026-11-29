@@ -1503,3 +1503,73 @@ def test_uncertain_reduction_fixes_release_backfill_standalone_product_and_tie_b
 
 
 
+
+
+def test_for_snapshot_tolerates_malformed_dedup_payload() -> None:
+    """A snapshot is external data: bad shapes must fall back, not raise."""
+    from types import MappingProxyType
+
+    from mbi.domain.models import AnalysisPolicy, AnalysisRule
+
+    policy = AnalysisPolicy(
+        rules_hash="bad-dedup",
+        rules=(
+            AnalysisRule(
+                id="unstable",
+                priority="high",
+                description="Rule with a hand-edited dedup block.",
+                criteria=MappingProxyType({}),
+                dedup=MappingProxyType(
+                    {
+                        "enabled": True,
+                        "ttl_hours": ["not", "a", "ttl"],
+                        "identity_fields": "identifiers",
+                        "identity_key_groups": "group",
+                        "secondary_ttl_hours": object(),
+                    }
+                ),
+            ),
+        ),
+    )
+
+    resolver = _resolver().for_snapshot(policy)
+
+    assert resolver.identity_fields("unstable") == ()
+    assert resolver.identity_key_groups("unstable") == ()
+
+
+def test_for_snapshot_reads_a_well_formed_dedup_payload() -> None:
+    from types import MappingProxyType
+
+    from mbi.domain.models import AnalysisPolicy, AnalysisRule
+
+    policy = AnalysisPolicy(
+        rules_hash="good-dedup",
+        rules=(
+            AnalysisRule(
+                id="stable",
+                priority="high",
+                description="Rule with a normal dedup block.",
+                criteria=MappingProxyType({}),
+                dedup=MappingProxyType(
+                    {
+                        "enabled": True,
+                        "ttl_hours": "48",
+                        "identity_fields": ["identifiers", "malware"],
+                        "identity_key_groups": [["vendor", "product"]],
+                        "secondary_ttl_hours": "12",
+                    }
+                ),
+            ),
+        ),
+    )
+
+    resolver = _resolver().for_snapshot(policy)
+
+    assert resolver.identity_fields("stable") == (
+        "identifiers",
+        "malware",
+        "vendor",
+        "product",
+    )
+    assert resolver.identity_key_groups("stable") == (("vendor", "product"),)

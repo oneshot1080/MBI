@@ -26,6 +26,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlparse
 
 from mbi.configuration.models import DedupPolicy, IncidentPolicyConfig
@@ -39,6 +40,7 @@ from mbi.domain.incidents import (
     ObservationFeatures,
     RuleIncidentDecision,
 )
+from mbi.domain.models import AnalysisPolicy
 
 __all__ = ["IncidentResolver"]
 
@@ -1023,6 +1025,17 @@ def _within_ttl(incident: Incident, observed_at: datetime, ttl_hours: int | None
     return delta_seconds <= float(ttl_hours) * 3600.0
 
 
+def _as_sequence(value: object) -> tuple[Any, ...]:
+    """Return a JSON payload as a tuple so callers can iterate it safely."""
+    if isinstance(value, (list, tuple)):
+        return tuple(value)
+    return ()
+
+
+def _as_str_tuple(value: object) -> tuple[str, ...]:
+    return tuple(str(item) for item in _as_sequence(value))
+
+
 class IncidentResolver:
     """Pure deterministic resolver; policy enters through the constructor."""
 
@@ -1038,24 +1051,28 @@ class IncidentResolver:
         self._policy_hash = policy_hash
         self._exclusive_rules = exclusive_rules
 
-    def for_snapshot(self, snapshot: object | None) -> "IncidentResolver":
+    def for_snapshot(self, snapshot: AnalysisPolicy | None) -> "IncidentResolver":
         """Create the resolver view for one immutable analysis snapshot."""
         if snapshot is None:
             return self
         rule_policies: dict[str, DedupPolicy] = {}
         for rule in snapshot.rules:
             dedup = rule.dedup
-            groups_raw = dedup.get("identity_key_groups", ()) or ()
-            key_groups = tuple(tuple(str(item) for item in grp) for grp in groups_raw if grp)
-            sec_ttl = dedup.get("secondary_ttl_hours")
+            key_groups = tuple(
+                tuple(str(item) for item in group)
+                for group in _as_sequence(dedup.get("identity_key_groups"))
+                if group
+            )
+            secondary_ttl = dedup.get("secondary_ttl_hours")
+            ttl_hours = dedup.get("ttl_hours", "unlimited")
             rule_policies[rule.id] = DedupPolicy(
                 enabled=bool(dedup.get("enabled", False)),
-                ttl_hours=dedup.get("ttl_hours", "unlimited"),
-                identity_fields=tuple(dedup.get("identity_fields", ())),
-                material_fact_types=tuple(dedup.get("material_fact_types", ())),
-                authoritative_sources=tuple(dedup.get("authoritative_sources", ())),
+                ttl_hours=ttl_hours if isinstance(ttl_hours, (str, int)) else "unlimited",
+                identity_fields=_as_str_tuple(dedup.get("identity_fields")),
+                material_fact_types=_as_str_tuple(dedup.get("material_fact_types")),
+                authoritative_sources=_as_str_tuple(dedup.get("authoritative_sources")),
                 identity_key_groups=key_groups,
-                secondary_ttl_hours=int(sec_ttl) if sec_ttl is not None else None,
+                secondary_ttl_hours=int(secondary_ttl) if isinstance(secondary_ttl, (int, str)) else None,
             )
         return IncidentResolver(
             self._policy,

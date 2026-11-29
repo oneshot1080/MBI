@@ -2,22 +2,25 @@
 
 import json
 import sqlite3
+from collections.abc import Mapping, Sequence
 from contextlib import closing
+from pathlib import Path
+from typing import Any
 
 
 def select_incident_page(
-    db,
+    db: Path,
     *,
-    limit=12,
-    sort="latest",
-    after=None,
-    unread=False,
-    severity=None,
-    from_time=None,
-    to_time=None,
-    current_priorities=None,
-    search=None,
-):
+    limit: int = 12,
+    sort: str = "latest",
+    after: Sequence[Any] | None = None,
+    unread: bool = False,
+    severity: str | None = None,
+    from_time: Any = None,
+    to_time: Any = None,
+    current_priorities: Mapping[str, Any] | None = None,
+    search: str | None = None,
+) -> dict[str, Any]:
     if sort not in {"latest", "severity"}:
         raise ValueError("invalid sort")
     limit = max(1, min(int(limit), 100))
@@ -49,7 +52,7 @@ def select_incident_page(
               (SELECT MIN(CASE UPPER(json_extract(features_json,'$.priority')) WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE NULL END) FROM observations WHERE incident_id=i.incident_id AND json_valid(features_json)),99)
             ELSE 99 END severity_rank FROM incidents i)
         """  # nosec B608
-        params = [json.dumps(current_priorities or {})]
+        params: list[Any] = [json.dumps(current_priorities or {})]
         conditions = []
         if unread:
             conditions.append("change_sequence>read_sequence")

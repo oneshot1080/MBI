@@ -8,11 +8,10 @@ import logging
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, ParamSpec, TypeVar
+from typing import Any, BinaryIO, ParamSpec, Protocol, TypeVar
 
 import aiohttp
 
-from mbi.configuration.models import TelegramProviderConfig
 from mbi.domain.models import DeliveryReceipt, RenderedReport
 from mbi.errors import DeliveryError
 
@@ -39,12 +38,22 @@ def _logged(operation: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, Corou
     return wrapped
 
 
+class TelegramBotConfig(Protocol):
+    """The minimum a Telegram publisher needs: a bot token and a destination chat."""
+
+    @property
+    def bot_token(self) -> str: ...
+
+    @property
+    def destination_chat(self) -> str | int: ...
+
+
 class TelegramReportPublisher:
     """Deliver summary first and document second; receipt means both succeeded."""
 
     def __init__(
         self,
-        config: TelegramProviderConfig,
+        config: TelegramBotConfig,
         *,
         http: aiohttp.ClientSession,
         max_attempts: int = 3,
@@ -240,7 +249,7 @@ class TelegramNotifierAdapter:
 
 
 def create_telegram_notifier(
-    config: TelegramProviderConfig | TelegramNotifierConfig | Any,
+    config: TelegramBotConfig,
     http: aiohttp.ClientSession,
 ) -> TelegramNotifierAdapter:
     """Factory creating a TelegramNotifierAdapter."""

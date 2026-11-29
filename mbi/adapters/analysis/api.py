@@ -86,7 +86,9 @@ def _account_map(
                     },
                 },
             }
-        value["required"] = sorted(set(value.get("required", [])).union(item_properties.keys()))
+        raw_required = value.get("required")
+        required = [str(item) for item in raw_required] if isinstance(raw_required, (list, tuple)) else []
+        value["required"] = sorted(set(required).union(item_properties.keys()))
         properties[str(message_id)] = value
     return {
         "type": "object",
@@ -798,7 +800,7 @@ class ApiAnalysisBackend:
             cand_id = fallback_id
 
         try:
-            m_id = int(cand_id)
+            m_id = int(cand_id) if cand_id is not None else -1
         except (TypeError, ValueError):
             if fallback_id is not None:
                 m_id = fallback_id

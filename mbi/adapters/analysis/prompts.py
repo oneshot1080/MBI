@@ -240,10 +240,12 @@ def render_stage_prompt(
     if stage != "extract" or not policy:
         return text
 
-    rules = policy.get("rules") if isinstance(policy, Mapping) else getattr(policy, "rules", None)
-    if rules is None:
-        rules = ()
-    catalogs = policy.get("catalogs") if isinstance(policy, Mapping) else getattr(policy, "catalogs", None)
+    raw_rules = policy.get("rules") if isinstance(policy, Mapping) else getattr(policy, "rules", None)
+    rules: Iterable[Any] = raw_rules if isinstance(raw_rules, Iterable) else ()
+    raw_catalogs = (
+        policy.get("catalogs") if isinstance(policy, Mapping) else getattr(policy, "catalogs", None)
+    )
+    catalogs: Mapping[str, Any] | None = raw_catalogs if isinstance(raw_catalogs, Mapping) else None
 
     dynamic_section = format_dynamic_rules(rules, catalogs, compact=compact_rules)
 

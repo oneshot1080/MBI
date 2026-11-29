@@ -36,7 +36,7 @@ from mbi.application.publishing.ports import (
     TelegramNotifierProtocol,
     ThreatIntelEnricherProtocol,
 )
-from mbi.application.stages import canonical_message_json, chunk_messages
+from mbi.application.stages import MessageChunk, canonical_message_json, chunk_messages
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
     Incident,
@@ -52,6 +52,7 @@ from mbi.domain.models import (
     AnalysisResult,
     BatchWindow,
     Checkpoint,
+    ChunkResult,
     DeliveryReceipt,
     Message,
     RenderedReport,
@@ -372,7 +373,7 @@ class RunDigest:
         run_dir = request.report_dir / ".runs" / run_id
         parallel_limit = request.analysis_max_parallel_chunks
         semaphore = asyncio.Semaphore(parallel_limit) if parallel_limit > 0 else None
-        extracted: list[tuple[object, AnalysisPolicy]] = []
+        extracted: list[tuple[ChunkResult, AnalysisPolicy]] = []
         observations: list[ObservationFeatures] = []
         policies_by_message: dict[int, AnalysisPolicy] = {}
 
@@ -384,7 +385,7 @@ class RunDigest:
                 except Exception:
                     pass
 
-        async def extract_chunk(index: int, chunk: object) -> tuple[object, AnalysisPolicy]:
+        async def extract_chunk(index: int, chunk: MessageChunk) -> tuple[ChunkResult, AnalysisPolicy]:
             policy = request.policy_loader(index) if request.policy_loader is not None else request.policy
             batch_dir = run_dir / f"extract-{index:04d}"
             batch_dir.mkdir(parents=True, exist_ok=True)
@@ -414,7 +415,7 @@ class RunDigest:
             if request.policy_loader is not None:
                 for observation in getattr(result, "observations", ()):
                     policies_by_message[observation.message_id] = policy
-        grouped: dict[str, tuple[AnalysisPolicy, list[object]]] = {}
+        grouped: dict[str, tuple[AnalysisPolicy, list[ChunkResult]]] = {}
         for result, policy in extracted:
             grouped.setdefault(policy.rules_hash, (policy, []))[1].append(result)
         analyses = []
