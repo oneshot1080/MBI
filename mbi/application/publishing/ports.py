@@ -46,9 +46,18 @@ class AlertTrackerProtocol(Protocol):
     """Protocol for tracking published alert message IDs."""
 
     def record_alert(
-        self, incident_id: str, telegram_message_id: int, alert_type: str = "new"
+        self,
+        incident_id: str,
+        telegram_message_id: int,
+        alert_type: str = "new",
+        *,
+        chat_id: str = "",
+        reply_to_message_id: int | None = None,
+        title: str = "",
+        content_html: str = "",
+        message_kind: str | None = None,
     ) -> None:
-        """Record the Telegram message ID of a published alert."""
+        """Record a published alert: message id, reply target and sent-message history."""
         ...
 
     def get_initial_alert_message_id(self, incident_id: str) -> int | None:
