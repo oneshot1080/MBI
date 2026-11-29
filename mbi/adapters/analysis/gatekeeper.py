@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import math
@@ -20,6 +21,8 @@ HARD_PASS_RE = re.compile(
     r"ransomware|vietnam|việt nam|ngân hàng|banking|swift)",
     re.IGNORECASE,
 )
+
+GATEKEEPER_DEPENDENCIES = ("numpy", "onnxruntime", "tokenizers")
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +79,36 @@ def load_linear_artifact(path: Path) -> LinearArtifact:
         query_prefix=str(raw.get("query_prefix", "query: ")),
         max_length=max(16, int(raw.get("max_length", 512))),
     )
+
+
+def gatekeeper_setup_problems(config: GatekeeperConfig) -> list[str]:
+    """Return the setup problems that would silently disable an enabled Stage-1 gatekeeper."""
+    if not config.enabled:
+        return []
+    problems: list[str] = []
+    for label, raw_path in (
+        ("onnx model", config.onnx_model_path),
+        ("tokenizer", config.tokenizer_path),
+        ("classifier artifact", config.classifier_path),
+    ):
+        path = Path(raw_path)
+        if not path.is_file():
+            problems.append(f"gatekeeper {label} missing: {path}")
+    missing = [
+        name for name in GATEKEEPER_DEPENDENCIES if importlib.util.find_spec(name) is None
+    ]
+    if missing:
+        problems.append(
+            "gatekeeper dependencies missing: "
+            + ", ".join(missing)
+            + " (install the optional extra: pip install '.[gatekeeper]')"
+        )
+    if not problems:
+        try:
+            load_linear_artifact(Path(config.classifier_path))
+        except Exception as error:  # noqa: BLE001 - readiness must never raise
+            problems.append(f"gatekeeper classifier artifact invalid: {error}")
+    return problems
 
 
 def score_embedding(embedding: Sequence[float] | Any, artifact: LinearArtifact) -> float:
@@ -198,11 +231,13 @@ class Stage1Gatekeeper:
 
 
 __all__ = [
+    "GATEKEEPER_DEPENDENCIES",
     "HARD_PASS_RE",
     "GatekeeperConfig",
     "GatekeeperDecision",
     "LinearArtifact",
     "Stage1Gatekeeper",
+    "gatekeeper_setup_problems",
     "load_linear_artifact",
     "score_embedding",
 ]

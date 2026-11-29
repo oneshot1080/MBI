@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from mbi.adapters.analysis.gatekeeper import (
     GatekeeperDecision,
     LinearArtifact,
     Stage1Gatekeeper,
+    gatekeeper_setup_problems,
     score_embedding,
 )
 from mbi.adapters.analysis.openai_client import ModelConfig, OpenAIConfig
@@ -264,3 +266,71 @@ async def test_api_backend_gatekeeper_partial_and_full_filtering(tmp_path: Path)
     assert [a["message_id"] for a in out2["accounts"]] == [1, 3]
     assert all(a["disposition"] == "excluded" for a in out2["accounts"])
     validate_extraction(out2, expected_ids={1, 3}, enabled_rule_ids={"vulnerability"}, schema_dir=schema_dir)
+
+
+def _valid_artifact_file(tmp_path: Path) -> Path:
+    path = tmp_path / "cls.json"
+    path.write_text(
+        json.dumps(
+            {
+                "scaler_mean": [0.0, 0.0],
+                "scaler_scale": [1.0, 1.0],
+                "coef": [1.0, 1.0],
+                "intercept": 0.0,
+                "threshold": 0.5,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_gatekeeper_setup_problems_flags_missing_files(tmp_path: Path) -> None:
+    config = GatekeeperConfig(
+        enabled=True,
+        onnx_model_path=str(tmp_path / "missing.onnx"),
+        tokenizer_path=str(tmp_path / "missing_tok.json"),
+        classifier_path=str(tmp_path / "missing_cls.json"),
+    )
+
+    problems = gatekeeper_setup_problems(config)
+
+    assert any("onnx model missing" in problem for problem in problems)
+    assert any("tokenizer missing" in problem for problem in problems)
+    assert any("classifier artifact missing" in problem for problem in problems)
+
+
+def test_gatekeeper_setup_problems_flags_missing_dependencies(tmp_path: Path, monkeypatch) -> None:
+    config = GatekeeperConfig(
+        enabled=True,
+        onnx_model_path=str(tmp_path / "m.onnx"),
+        tokenizer_path=str(tmp_path / "tok.json"),
+        classifier_path=str(_valid_artifact_file(tmp_path)),
+    )
+    (tmp_path / "m.onnx").write_bytes(b"")
+    (tmp_path / "tok.json").write_text("{}", encoding="utf-8")
+    real_find_spec = importlib.util.find_spec
+
+    def fake_find_spec(name: str):
+        return None if name == "onnxruntime" else real_find_spec(name)
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+
+    problems = gatekeeper_setup_problems(config)
+
+    assert problems and "onnxruntime" in problems[0]
+
+
+def test_gatekeeper_setup_disabled_or_valid_reports_nothing(tmp_path: Path) -> None:
+    assert gatekeeper_setup_problems(GatekeeperConfig(enabled=False)) == []
+
+    (tmp_path / "m.onnx").write_bytes(b"")
+    (tmp_path / "tok.json").write_text("{}", encoding="utf-8")
+    config = GatekeeperConfig(
+        enabled=True,
+        onnx_model_path=str(tmp_path / "m.onnx"),
+        tokenizer_path=str(tmp_path / "tok.json"),
+        classifier_path=str(_valid_artifact_file(tmp_path)),
+    )
+
+    assert gatekeeper_setup_problems(config) == []

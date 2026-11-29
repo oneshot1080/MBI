@@ -121,3 +121,32 @@ def test_only_missing_environment_file_blocks_console_startup() -> None:
 
     assert fatal_readiness_errors(errors) == ["missing .env"]
     assert fatal_readiness_errors(["sni: missing telegram.session"]) == []
+
+
+def _write_profile_models_toml(root: Path, *, enabled: bool) -> None:
+    profile_dir = root / "config" / "profiles" / "mti"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    (profile_dir / "models.toml").write_text(
+        "[gatekeeper]\n"
+        f"enabled = {str(enabled).lower()}\n"
+        'onnx_model_path = "models/gatekeeper/x.onnx"\n'
+        'tokenizer_path = "models/gatekeeper/tok.json"\n'
+        'classifier_path = "models/gatekeeper/cls.json"\n',
+        encoding="utf-8",
+    )
+
+
+def test_readiness_reports_enabled_gatekeeper_without_model_files(tmp_path: Path) -> None:
+    _write_profile_models_toml(tmp_path, enabled=True)
+
+    errors = check_local_readiness(LocalLayout.from_root(tmp_path), {}, profile_ids=("mti",))
+
+    assert any("gatekeeper onnx model missing" in error for error in errors)
+
+
+def test_readiness_ignores_disabled_gatekeeper(tmp_path: Path) -> None:
+    _write_profile_models_toml(tmp_path, enabled=False)
+
+    errors = check_local_readiness(LocalLayout.from_root(tmp_path), {}, profile_ids=("mti",))
+
+    assert not any("gatekeeper" in error for error in errors)

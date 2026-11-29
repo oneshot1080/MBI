@@ -3,6 +3,8 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mbi.adapters.analysis.gatekeeper import gatekeeper_setup_problems
+from mbi.adapters.analysis.openai_client import load_gatekeeper_config
 from mbi.configuration.loader import load_profile_config
 from mbi.errors import ConfigError
 
@@ -125,7 +127,22 @@ def check_local_readiness(
                 load_profile_config(profile_directory, environ)
             except ConfigError as error:
                 errors.append(f"{profile_id}: invalid profile configuration: {error}")
+            errors.extend(_gatekeeper_readiness_errors(profile_id, profile_directory, layout.root))
     return errors
+
+
+def _gatekeeper_readiness_errors(
+    profile_id: str, profile_directory: Path, repo_root: Path
+) -> list[str]:
+    """Report an enabled Stage-1 gatekeeper that cannot run, instead of failing open silently."""
+    models_file = profile_directory / "models.toml"
+    if not models_file.is_file():
+        return []
+    try:
+        config = load_gatekeeper_config(models_file, repo_root)
+    except Exception as error:  # noqa: BLE001 - readiness collects problems, never raises
+        return [f"{profile_id}: unreadable models.toml for gatekeeper check: {error}"]
+    return [f"{profile_id}: {problem}" for problem in gatekeeper_setup_problems(config)]
 
 
 def fatal_readiness_errors(errors: list[str]) -> list[str]:

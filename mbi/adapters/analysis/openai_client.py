@@ -381,6 +381,13 @@ def _parse_gatekeeper_config(data: Mapping[str, Any], repo_root: Path) -> Gateke
     )
 
 
+def load_gatekeeper_config(models_file: Path, repo_root: Path) -> GatekeeperConfig:
+    """Parse the [gatekeeper] table of a models.toml file with paths resolved from repo_root."""
+    with open(models_file, "rb") as handle:
+        data = tomllib.load(handle)
+    return _parse_gatekeeper_config(data, repo_root)
+
+
 def load_openai_config(
     models_path: Path | str | None = None,
     settings: Mapping[str, JsonValue] | None = None,
