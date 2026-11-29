@@ -30,14 +30,6 @@ _PRIORITY_WEIGHTS: dict[str, int] = {
     "low": 1,
 }
 
-_PRIORITY_EMOJIS: dict[str, int] = {
-    "critical": "🔴",
-    "high": "🟠",
-    "medium": "🟡",
-    "low": "🔵",
-}
-
-
 class PublishMorningDigestUseCase:
     """Compiles and publishes the daily 08:00 AM threat intelligence digest."""
 
