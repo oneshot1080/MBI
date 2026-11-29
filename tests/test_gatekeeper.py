@@ -22,6 +22,7 @@ from mbi.adapters.analysis.gatekeeper import (
     LinearArtifact,
     Stage1Gatekeeper,
     gatekeeper_setup_problems,
+    load_linear_artifact,
     score_embedding,
 )
 from mbi.adapters.analysis.openai_client import ModelConfig, OpenAIConfig
@@ -527,3 +528,110 @@ def test_effective_threshold_is_never_silently_zero(monkeypatch) -> None:
         scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.037
     )
     assert gk.effective_threshold == 0.037
+
+
+def test_load_linear_artifact_rejects_mismatched_dimensions(tmp_path: Path) -> None:
+    path = tmp_path / "cls.json"
+    path.write_text(
+        json.dumps(
+            {
+                "scaler_mean": [0.0, 0.0, 0.0],
+                "scaler_scale": [1.0, 1.0],
+                "coef": [1.0, 1.0, 1.0],
+                "intercept": 0.0,
+                "threshold": 0.5,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Mismatched feature dimensions"):
+        load_linear_artifact(path)
+
+
+def test_load_linear_artifact_rejects_non_object_and_sanitizes_zero_scale(tmp_path: Path) -> None:
+    array_path = tmp_path / "array.json"
+    array_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        load_linear_artifact(array_path)
+
+    zero_scale = tmp_path / "zero_scale.json"
+    zero_scale.write_text(
+        json.dumps(
+            {
+                "scaler_mean": [0.0, 0.0],
+                "scaler_scale": [0.0, 1.0],
+                "coef": [1.0, 1.0],
+                "intercept": 0.0,
+                "threshold": 0.5,
+                "max_length": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    artifact = load_linear_artifact(zero_scale)
+
+    assert artifact.scaler_scale[0] == 1.0
+    assert artifact.max_length >= 16  # a degenerate max_length is clamped
+
+
+def test_probability_equal_to_threshold_passes_and_logit_is_clamped() -> None:
+    artifact = LinearArtifact(
+        scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.5
+    )
+    assert score_embedding((0.0,), artifact) == pytest.approx(0.5)
+    assert score_embedding((10_000.0,), artifact) == pytest.approx(1.0)
+    assert score_embedding((-10_000.0,), artifact) == pytest.approx(0.0)
+
+
+def test_embedding_dimension_mismatch_fails_open_instead_of_raising(monkeypatch) -> None:
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, use_hard_pass=False, threshold=0.05))
+    gk._session = object()
+    gk._tokenizer = object()
+    gk._artifact = LinearArtifact(
+        scaler_mean=(0.0, 0.0), scaler_scale=(1.0, 1.0), coef=(1.0, 1.0), intercept=0.0, threshold=0.05
+    )
+
+    class _ShortEmbedding:
+        def tolist(self) -> list[float]:
+            return [0.5]
+
+    monkeypatch.setattr(gk, "_encode_single", lambda text: _ShortEmbedding())
+
+    decision = gk.evaluate_text("only one dimension")
+
+    assert decision.passed is True
+    assert decision.reason == "fail_open"
+
+
+def test_observation_provenance_ignores_unrelated_evidence() -> None:
+    account = {
+        "message_id": 7,
+        "disposition": "excluded",
+        "matched_rule_ids": [],
+        "evidence": ["Writeup cũ từ 2021"],
+        "observation": {
+            "identifiers": [],
+            "actors": [],
+            "malware": [],
+            "victims": [],
+            "vendors_products": [],
+            "event_time": None,
+            "facts": [],
+            "impact": [],
+            "exploitation": [],
+            "source_role": "unknown",
+            "confidence": 0.2,
+            "summary": "",
+        },
+    }
+
+    result = validate_extraction(
+        {"accounts": [account]},
+        expected_ids={7},
+        enabled_rule_ids={"vulnerability"},
+        schema_dir=Path(_sample_policy().schema_directory),
+    )
+
+    assert result.observations[0].filtered_by is None
