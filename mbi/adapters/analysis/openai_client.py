@@ -484,7 +484,7 @@ def load_openai_config(
 def _as_int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
-    return max(0, value)
+    return max(0, int(value))
 
 
 def _extract_cached_tokens(usage: Any) -> int:
@@ -590,18 +590,20 @@ class OpenAIClientWrapper:
             create_kwargs["reasoning_effort"] = reasoning_effort
 
         client = self.raw_client
+        # kwargs are assembled dynamically, so the typed overloads cannot apply.
+        completions: Any = client.chat.completions
 
         async def _execute_create(kwargs_to_use: dict[str, Any]) -> Any:
             if response_format is not None:
                 try:
-                    return await client.chat.completions.create(
+                    return await completions.create(
                         **kwargs_to_use,
                         response_format=response_format,
                     )
                 except Exception as exc:
                     exc_str = str(exc).lower()
                     if "response_format" in exc_str or "unsupported" in exc_str:
-                        return await client.chat.completions.create(**kwargs_to_use)
+                        return await completions.create(**kwargs_to_use)
                     raise
             return await client.chat.completions.create(**kwargs_to_use)
 

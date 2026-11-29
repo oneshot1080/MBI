@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, TypeVar, cast
+from typing import NoReturn, Protocol, TypeVar, cast
 
 from jsonschema import Draft202012Validator
 
@@ -21,6 +21,7 @@ from mbi.domain.models import (
     ChunkResult,
     DuplicateGroup,
     Finding,
+    JsonValue,
     Message,
     SourceReference,
 )
@@ -198,11 +199,13 @@ _CRITICAL_ESCALATION_TAGS = frozenset({"kev", "in-the-wild", "zero-day", "rce", 
 def _normalized_tags(raw: object) -> tuple[str, ...]:
     if raw is None:
         return ()
-    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+    if not isinstance(raw, list):
         _raise("tags must be an array of strings")
     cleaned: list[str] = []
     seen: set[str] = set()
     for item in raw:
+        if not isinstance(item, str):
+            _raise("tags must be an array of strings")
         tag = item.strip().casefold()
         if tag and tag not in seen:
             seen.add(tag)
@@ -210,11 +213,14 @@ def _normalized_tags(raw: object) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
-def _profile_data(value: JsonObject) -> Mapping[str, object]:
+def _profile_data(value: JsonObject) -> Mapping[str, JsonValue]:
     raw = value.get("profile_data", {})
     if not isinstance(raw, Mapping) or not _json_compatible(raw):
         _raise("profile_data must be a JSON-compatible object")
-    return _freeze_json(raw)
+    frozen = _freeze_json(raw)
+    if not isinstance(frozen, Mapping):
+        _raise("profile_data must be a JSON-compatible object")
+    return frozen
 
 
 def _validate_rule_admission(
@@ -584,5 +590,5 @@ def _json(value: JsonObject) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-def _raise(message: str) -> None:
+def _raise(message: str) -> NoReturn:
     raise ValidationError(message)

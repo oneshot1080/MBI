@@ -974,7 +974,7 @@ def _admission(raw: Any, path: str) -> Mapping[str, tuple[str, ...]]:
         if any(not isinstance(item, str) or not item.strip() for item in allowed):
             raise ConfigValueError(f"{path}.{key} must be a non-empty string array")
         values[key] = tuple(allowed)
-    return _freeze(values)
+    return cast(Mapping[str, tuple[str, ...]], _freeze(values))
 
 
 def _unique_strings(raw: Mapping[str, Any], name: str, path: str) -> tuple[str, ...]:
