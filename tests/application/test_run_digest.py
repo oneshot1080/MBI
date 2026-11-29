@@ -14,8 +14,14 @@ from mbi.application.run_digest import (
     RunDigestDependencies,
     RunDigestRequest,
     _has_security_signals,
+    _remember_planned_incident,
 )
-from mbi.domain.incidents import ObservationFact, ObservationFeatures
+from mbi.domain.incidents import (
+    Incident,
+    ObservationFact,
+    ObservationFeatures,
+    RuleIncidentDecision,
+)
 from mbi.domain.models import (
     AnalysisPolicy,
     AnalysisResult,
@@ -464,3 +470,21 @@ def test_gatekeeper_filtered_observation_keeps_its_own_reason_code(
 
     assert plans[0].decision.kind == "excluded"
     assert plans[0].decision.reason_codes == (expected_reason,)
+
+
+def test_planned_incident_index_never_keys_on_a_missing_incident_id() -> None:
+    observed_at = datetime(2026, 7, 20, tzinfo=UTC)
+    incident = Incident("inc-1", observed_at, observed_at, ("CVE-2026-1",), ())
+    unresolved = RuleIncidentDecision(
+        "breach", None, "uncertain", ("no_rule_match",), observed_at, "policy"
+    )
+    resolved = RuleIncidentDecision(
+        "breach", "inc-9", "new_incident", ("created",), observed_at, "policy"
+    )
+
+    planned: dict[str, dict[str, Incident]] = {}
+    _remember_planned_incident(planned, unresolved, incident)
+    _remember_planned_incident(planned, resolved, incident)
+
+    assert sorted(planned["breach"]) == ["inc-1", "inc-9"]
+    assert None not in planned["breach"]

@@ -42,6 +42,7 @@ from mbi.domain.incidents import (
     IncidentMutationPlan,
     Observation,
     ObservationFeatures,
+    RuleIncidentDecision,
 )
 from mbi.domain.models import (
     AnalysisPolicy,
@@ -557,11 +558,18 @@ class RunDigest:
                 planned_incidents[plan.incident.incident_id] = plan.incident
             for subplan in plan.per_rule_plans or (plan,):
                 for rule_decision in subplan.rule_decisions:
-                    target_inc = subplan.incident or plan.incident or planned_incidents.get(rule_decision.incident_id)
+                    decision_incident_id = rule_decision.incident_id
+                    target_inc = (
+                        subplan.incident
+                        or plan.incident
+                        or (
+                            planned_incidents.get(decision_incident_id)
+                            if decision_incident_id is not None
+                            else None
+                        )
+                    )
                     if target_inc is not None:
-                        planned_by_rule.setdefault(rule_decision.rule_id, {})[
-                            rule_decision.incident_id
-                        ] = target_inc
+                        _remember_planned_incident(planned_by_rule, rule_decision, target_inc)
         orphans = tuple(
             (
                 item.id,
@@ -1134,6 +1142,16 @@ def _has_security_signals(features: ObservationFeatures) -> bool:
         return True
 
     return False
+
+
+def _remember_planned_incident(
+    planned_by_rule: dict[str, dict[str, Incident]],
+    rule_decision: RuleIncidentDecision,
+    target_inc: Incident,
+) -> None:
+    """Index a resolved incident by the id its rule decision points at, never by None."""
+    key = rule_decision.incident_id or target_inc.incident_id
+    planned_by_rule.setdefault(rule_decision.rule_id, {})[key] = target_inc
 
 
 def _excluded_plan(
