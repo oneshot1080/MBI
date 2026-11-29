@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -138,6 +139,7 @@ class Stage1Gatekeeper:
         self._failures = 0
         self._disabled_until = 0.0
         self._last_problem: str | None = None
+        self._load_lock = threading.Lock()
 
     @property
     def config(self) -> GatekeeperConfig:
@@ -184,18 +186,29 @@ class Stage1Gatekeeper:
         self._disabled_until = 0.0
         self._last_problem = None
 
+    def ensure_loaded(self) -> bool:
+        """Load the Stage-1 model once; safe to call from several worker threads."""
+        return self._ensure_loaded()
+
     def _ensure_loaded(self) -> bool:
         if time.monotonic() < self._disabled_until:
             return False
         if self.is_ready:
             return True
-        try:
-            self._load_runtime()
-        except Exception as exc:  # noqa: BLE001 - fail open by contract
-            self._record_failure("init", exc)
-            return False
-        self._record_success()
-        return True
+        # Chunks are extracted in parallel through asyncio.to_thread, so the first
+        # touch can arrive from several threads at once: load the 400MB session once.
+        with self._load_lock:
+            if time.monotonic() < self._disabled_until:
+                return False
+            if self.is_ready:
+                return True
+            try:
+                self._load_runtime()
+            except Exception as exc:  # noqa: BLE001 - fail open by contract
+                self._record_failure("init", exc)
+                return False
+            self._record_success()
+            return True
 
     def _load_runtime(self) -> None:
         """Load ONNX session, tokenizer and artifact; raises when setup is impossible."""

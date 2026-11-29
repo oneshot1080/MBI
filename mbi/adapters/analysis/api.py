@@ -219,7 +219,10 @@ class ApiAnalysisBackend:
         return wrapper
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
-        return True
+        """Preload the Stage-1 gatekeeper so the first real chunk does not pay for it."""
+        if self._gatekeeper is None or not self._gatekeeper.config.enabled:
+            return True
+        return await asyncio.to_thread(self._gatekeeper.ensure_loaded)
 
     async def complete_json(
         self,
@@ -1074,7 +1077,7 @@ class ApiAnalysisAdapter:
         self._backend.set_active_context_digest(digest)
 
     async def warm(self, policy: AnalysisPolicy | Mapping[str, object] | None = None) -> bool:
-        return True
+        return await self._backend.warm(policy)
 
     async def complete_json(
         self,

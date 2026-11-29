@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -429,3 +431,74 @@ def _filtered_account_for(gk: Stage1Gatekeeper, decision: GatekeeperDecision) ->
     backend = ApiAnalysisBackend.__new__(ApiAnalysisBackend)
     backend._gatekeeper = gk
     return backend._filtered_account(1, decision)
+
+
+def test_concurrent_first_touch_loads_the_model_once(monkeypatch) -> None:
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, use_hard_pass=False, threshold=0.5))
+    loads: list[int] = []
+    started = threading.Event()
+
+    def _slow_load() -> None:
+        loads.append(1)
+        started.set()
+        time.sleep(0.05)
+        gk._session = object()
+        gk._tokenizer = object()
+        gk._artifact = LinearArtifact(
+            scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.5
+        )
+
+    class _Embedding:
+        def tolist(self) -> list[float]:
+            return [0.5]
+
+    monkeypatch.setattr(gk, "_load_runtime", _slow_load)
+    monkeypatch.setattr(gk, "_encode_single", lambda text: _Embedding())
+    results: list[bool] = []
+    threads = [threading.Thread(target=lambda: results.append(gk.ensure_loaded())) for _ in range(4)]
+
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert loads == [1]
+    assert results == [True, True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_backend_warm_preloads_the_gatekeeper(monkeypatch) -> None:
+    gk = Stage1Gatekeeper(GatekeeperConfig(enabled=True, threshold=0.05))
+    loaded: list[int] = []
+
+    def _load() -> None:
+        loaded.append(1)
+        gk._session = object()
+        gk._tokenizer = object()
+        gk._artifact = LinearArtifact(
+            scaler_mean=(0.0,), scaler_scale=(1.0,), coef=(1.0,), intercept=0.0, threshold=0.05
+        )
+
+    monkeypatch.setattr(gk, "_load_runtime", _load)
+    cfg = OpenAIConfig(
+        base_url="http://127.0.0.1:8080/v1",
+        api_key="local",
+        timeout_seconds=30.0,
+        max_retries_per_model=1,
+        cooldown_seconds=60.0,
+        strategy="priority",
+        sticky=True,
+        models=(ModelConfig(id="mock-llm", name="Mock LLM"),),
+        gatekeeper=GatekeeperConfig(enabled=True, threshold=0.05),
+    )
+    backend = ApiAnalysisBackend(cfg, client_wrapper=_RecordingWrapper([]), gatekeeper=gk)  # type: ignore[arg-type]
+
+    assert await backend.warm() is True
+    assert loaded == [1] and gk.is_ready
+
+    disabled = Stage1Gatekeeper(GatekeeperConfig(enabled=False))
+    backend_off = ApiAnalysisBackend(
+        cfg, client_wrapper=_RecordingWrapper([]), gatekeeper=disabled  # type: ignore[arg-type]
+    )
+    assert await backend_off.warm() is True
+    assert not disabled.is_ready
