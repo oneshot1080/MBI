@@ -41,3 +41,27 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
    ```bash
    bash tools/local_finetune/run_local_server.sh models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf
    ```
+
+## Đánh giá model local trước khi bật `enabled = true`
+
+`eval_local_ft.py` chấm một `llama-server` (hoặc file responses đã lưu) trên `test.jsonl` và
+**tự fail (exit 1)** nếu model không đạt ngưỡng, để quyết định "2B đã đủ chưa" bằng số liệu:
+
+```bash
+# 1) Bật llama-server với GGUF vừa train
+bash tools/local_finetune/run_local_server.sh models/qwen35-2b-xmti-v1-ft-q4_k_m.gguf
+
+# 2) Chấm trên tập test (301 mẫu, 293 cụm tách biệt hoàn toàn với train)
+python tools/local_finetune/eval_local_ft.py \
+  --base-url http://127.0.0.1:18080/v1 \
+  --out data/x-mti-news/work/gold_labeling/eval_local_ft_report.json
+```
+
+- Metric + ngưỡng mặc định: `schema_valid_rate ≥ 0,99`, `disp_f1 ≥ 0,90`, `rule_acc ≥ 0,85`,
+  `cve_recall ≥ 0,95`, `cve_precision ≥ 0,95`, `vuln_source_cve_recall ≥ 0,95`,
+  `summary_ok_rate ≥ 0,90`, `msgs_per_min ≥ 30` (đổi bằng `--min-<metric>`; `--no-gate` để chỉ báo cáo).
+- `--responses-file` để chấm lại output đã lưu mà không cần server (bỏ qua gate throughput).
+- Chuẩn tự kiểm: nhãn gold của chính bộ test phải đạt **1,0 ở mọi gate** — nếu không, lỗi nằm ở
+  thước đo chứ không phải ở model. Baseline đã lưu: `eval_gold_baseline.json`.
+- Còn `entity_grounded_rate` chỉ để tham khảo (nhãn vendor/product được chuẩn hoá nên khớp
+  chuỗi tuyệt đối sẽ báo sai).
