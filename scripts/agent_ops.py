@@ -1172,6 +1172,124 @@ def cmd_test_alert(args: argparse.Namespace) -> None:
 
 
 
+def _resolve_profile_session_file(profile_id: str) -> Path:
+    candidates = [
+        PROJECT_ROOT / "data" / profile_id / "telegram.session",
+        PROJECT_ROOT / "data" / "sni" / "telegram.session",
+        PROJECT_ROOT / "data" / "mti" / "telegram.session",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"No Telegram session file found for profile '{profile_id}' or fallback profiles"
+    )
+
+
+def cmd_fetch_sample(args: argparse.Namespace) -> None:
+    import asyncio
+    import shutil
+    import tempfile
+    from collections import Counter
+
+    from mbi.adapters.source.telegram import TelegramMessageSource
+    from mbi.configuration.models import TelegramProviderConfig
+    from scripts.export_unread import load_environment
+
+    limit = max(1, min(int(args.limit), 500))
+    env = load_environment(PROJECT_ROOT / ".env", os.environ)
+    prefix = args.profile.upper().replace("-", "_")
+    source_channel = (
+        env.get(f"{prefix}_SOURCE_CHANNEL")
+        or env.get("MTI_SOURCE_CHANNEL")
+        or ""
+    )
+    if not source_channel:
+        raise ValueError(f"Missing {prefix}_SOURCE_CHANNEL in environment or .env")
+
+    session_src = _resolve_profile_session_file(args.profile)
+
+    async def _fetch() -> tuple[Any, ...]:
+        with tempfile.TemporaryDirectory(prefix="mbi-fetch-") as tmp_dir:
+            session_copy = Path(tmp_dir) / "readonly.session"
+            shutil.copy2(session_src, session_copy)
+            cfg = TelegramProviderConfig(
+                api_id=int(env["MTI_API_ID"]),
+                api_hash=env["MTI_API_HASH"],
+                session=session_copy,
+                source_channel=source_channel,
+                bot_token=env.get("MTI_BOT_TOKEN", ""),
+                destination_chat=0,
+            )
+            return await TelegramMessageSource(cfg).fetch_recent(limit)
+
+    messages = asyncio.run(_fetch())
+    records = [
+        {
+            "id": m.id,
+            "timestamp": m.timestamp.isoformat() if m.timestamp else None,
+            "url": m.url,
+            "media_type": m.media_type,
+            "reply_to_id": m.reply_to_id,
+            "forwarded_from": m.forwarded_from,
+            "text": m.text,
+            "len": len(m.text or ""),
+        }
+        for m in messages
+    ]
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    result: dict[str, Any] = {
+        "status": "ok",
+        "profile": args.profile,
+        "count": len(records),
+        "id_range": f"{records[0]['id']}..{records[-1]['id']}" if records else "none",
+        "saved_to": str(args.output) if args.output else None,
+    }
+
+    if args.preprocess and messages:
+        import tomllib
+
+        from mbi.application.x_preprocess import extract_catalog_terms, preprocess_batch
+
+        catalog_terms: frozenset[str] = frozenset()
+        rules_file = PROJECT_ROOT / "config" / "profiles" / args.profile / "rules.toml"
+        if rules_file.is_file():
+            rules_doc = tomllib.loads(rules_file.read_text(encoding="utf-8"))
+            catalogs = rules_doc.get("rules", {}).get("catalogs", {})
+            if isinstance(catalogs, dict):
+                catalog_terms = extract_catalog_terms(catalogs)
+
+        decisions = preprocess_batch(
+            messages,
+            profile_id=args.profile,
+            catalog_terms=catalog_terms,
+        )
+        result["preprocess_summary"] = {
+            "total_atomic_items": len(decisions),
+            "split_modes": dict(Counter(d.item.split_mode for d in decisions)),
+            "actions": dict(Counter(d.action for d in decisions)),
+            "reasons": dict(Counter(d.reason for d in decisions)),
+            "unique_clusters": len({d.dedup_cluster_id for d in decisions}),
+        }
+
+    if args.json:
+        result["messages"] = records
+    else:
+        result["previews"] = [
+            {"id": r["id"], "len": r["len"], "text_preview": r["text"][:100].replace("\n", " ")}
+            for r in records[:10]
+        ]
+
+    output_result(result, as_json=args.json, title="TELEGRAM SAMPLE FETCH")
+
+
 def cmd_user_create(args: argparse.Namespace) -> None:
     from api.auth.store import create_user, init_auth_db
     init_auth_db()
@@ -1222,14 +1340,16 @@ def cmd_user_api_key(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     base_parser = argparse.ArgumentParser(add_help=False)
-    base_parser.add_argument("--profile", "-p", default="mti", help="Profile ID (default: mti)")
-    base_parser.add_argument("--json", action="store_true", help="Output results as machine-readable JSON")
+    base_parser.add_argument("--profile", "-p", default=argparse.SUPPRESS, help="Profile ID (default: mti)")
+    base_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output results as machine-readable JSON")
 
     parser = argparse.ArgumentParser(
         prog="agent_ops",
-        parents=[base_parser],
         description="MBI Agent Operations & Intelligent Database Management CLI Tool",
     )
+    parser.add_argument("--profile", "-p", default=argparse.SUPPRESS, help="Profile ID (default: mti)")
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output results as machine-readable JSON")
+    parser.set_defaults(profile="mti", json=False)
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
     # 1. Health
@@ -1314,6 +1434,12 @@ def main(argv: list[str] | None = None) -> int:
     vac_p = subparsers.add_parser("vacuum", parents=[base_parser], help="Run database vacuum and query optimization")
     vac_p.add_argument("--execute", action="store_true", help="Execute vacuum (omitting runs in dry-run mode)")
 
+    # Fetch Sample
+    fetch_p = subparsers.add_parser("fetch-sample", parents=[base_parser], help="Safely fetch recent Telegram messages for inspection")
+    fetch_p.add_argument("--limit", "-l", type=int, default=30, help="Number of recent messages to fetch (1..500, default: 30)")
+    fetch_p.add_argument("--preprocess", action="store_true", help="Run X-MTI-News preprocessor and show split/dedup stats")
+    fetch_p.add_argument("--output", "-o", help="Optional JSON output path to save fetched messages")
+
 
     # User Management Commands
     u_create_p = subparsers.add_parser("user-create", parents=[base_parser], help="Create a new user")
@@ -1347,6 +1473,7 @@ def main(argv: list[str] | None = None) -> int:
         "publish-morning-digest": cmd_publish_morning_digest,
         "publish-evening-digest": cmd_publish_evening_digest,
         "test-alert": cmd_test_alert,
+        "fetch-sample": cmd_fetch_sample,
         "user-create": cmd_user_create,
         "user-list": cmd_user_list,
         "user-reset-password": cmd_user_reset_password,

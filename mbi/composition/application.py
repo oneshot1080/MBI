@@ -240,6 +240,11 @@ class Application:
             incident_mode=self.config.incidents.mode,
             policy_loader=self._policy_loader,
             analysis_max_parallel_chunks=self.config.resilience.analysis_max_parallel_chunks,
+            profile_id=self.profile_id,
+            preprocessor=self.config.pipeline.preprocessor,
+            dedup_window_hours=self.config.pipeline.dedup_window_hours,
+            dedup_similarity_threshold=self.config.pipeline.dedup_similarity_threshold,
+            negative_sample_rate=self.config.pipeline.negative_sample_rate,
         )
         operational_store = self._operational_store
         dependencies = RunDigestDependencies(
