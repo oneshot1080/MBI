@@ -89,24 +89,32 @@ Chi tiết: `data/x-mti-news/work/gold_labeling/eval_baseline_mti_model.json`.
 
 Ba bước, tất cả đều **fail-fast** để không đốt cả lượt train rồi mới phát hiện lỗi:
 
+Đường **một lệnh** (khuyến nghị) — script tự tạo session, cài env, upload tools+dữ liệu, chạy
+preflight + smoke, rồi (với `train`) chạy full train và tải GGUF + lock file về:
+
 ```bash
-# 1) Ở máy local — kiểm tra hợp đồng dữ liệu (offline, không cần GPU)
+# kiểm tra hợp đồng dữ liệu offline trước (không cần GPU)
 python tools/local_finetune/check_ft_dataset.py \
   --file data/x-mti-news/finetune/train.jsonl \
   --test-file data/x-mti-news/finetune/test.jsonl \
   --system-prompt data/x-mti-news/finetune/system_prompt.txt --max-seq-length 2560
 
-# 2) Trên Colab — cài môi trường ghim + upload + preflight (đo token thật, chat template, smoke)
+bash tools/local_finetune/run_colab_x_mti.sh preflight        # GPU T4, có smoke 50 dòng
+bash tools/local_finetune/run_colab_x_mti.sh train --gpu L4   # chạy thật + tải GGUF
+```
+
+Nếu muốn làm thủ công từng bước, nhớ: `colab exec` **không nhận code qua tham số**, chỉ chạy
+được file (`-f`), và tham số truyền qua `--env KEY=VALUE` (lặp lại cho nhiều biến):
+
+```bash
 colab new -s mbi-x-ft --gpu T4
 colab install -s mbi-x-ft -r tools/local_finetune/requirements-finetune.txt
 colab upload -s mbi-x-ft data/x-mti-news/finetune/train_upload.jsonl /content/train.jsonl
-colab exec -s mbi-x-ft --timeout 3600 -f tools/local_finetune/preflight_colab.py -- \
-  --sha256 <sha256 trong data/x-mti-news/work/gold_labeling/upload_manifest.json> --smoke
-
-# 3) Chỉ khi preflight OK mới chạy full (không có --limit)
-colab exec -s mbi-x-ft --timeout 0 -- python tools/local_finetune/train_unsloth_qwen35.py \
-  --model_id unsloth/Qwen3.5-2B --out_name qwen35-2b-xmti-v1-ft \
-  --train_file /content/train.jsonl --max_seq_length 2560 --epochs 4 --lr 1.5e-4
+tar czf /tmp/mbi_ft_tools.tar.gz tools/local_finetune/{check_ft_dataset,preflight_colab,train_unsloth_qwen35,_colab_bootstrap}.py
+colab upload -s mbi-x-ft /tmp/mbi_ft_tools.tar.gz /content/mbi_ft_tools.tar.gz
+colab exec -s mbi-x-ft --timeout 5400 -f tools/local_finetune/_colab_bootstrap.py \
+  --env MBI_MODE=preflight \
+  --env MBI_SHA256=495fe82e7dffc7f1f2df433f25081c37dbf4b1bc9141a49ef0cf980803bed6d7
 ```
 
 `check_ft_dataset.py` bắt: sai shape message, system prompt khác nhau giữa các dòng (mất

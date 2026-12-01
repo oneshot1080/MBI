@@ -20,4 +20,6 @@ bot_token = "${MTI_BOT_TOKEN}"
 destination_chat = "${X_MTI_NEWS_DESTINATION_CHAT}"
 
 [providers.api]
-models_file = "config/profiles/mti/models.toml"
+# Model pool riêng của kênh X (không dùng chung với `mti`) để bật/tắt local model
+# và gatekeeper độc lập. Nội dung khởi tạo sao từ `mti/models.toml` + khối local riêng.
+models_file = "config/profiles/x-mti-news/models.toml"

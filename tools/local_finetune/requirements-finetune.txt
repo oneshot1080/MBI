@@ -1,12 +1,12 @@
 # Môi trường fine-tune LoRA trên Colab (Unsloth + TRL) cho model 2B–3B.
 #
 # Cài:  colab install -s <session> -r tools/local_finetune/requirements-finetune.txt
-#       (hoặc: pip install -r tools/local_finetune/requirements-finetune.txt)
+#       (hoặc local: uv pip install --python .venv-tokenizer/bin/python -r <file này>)
 #
 # LƯU Ý QUAN TRỌNG — GHIM CHÍNH XÁC:
 # Các dòng dưới đây chỉ chặn cận dưới (>=). Sau lần chạy THÀNH CÔNG đầu tiên, phải
 # chốt phiên bản thật để lần sau tái lập được:
-#     colab exec -s <session> -- "pip freeze > /content/finetune_env.lock.txt"
+#     (bootstrap tự ghi /content/finetune_env.lock.txt sau mỗi lần chạy)
 #     colab download -s <session> /content/finetune_env.lock.txt
 # rồi thay các `>=` bằng đúng số phiên bản trong lock và commit lại file này.
 # Không ghim thì mỗi tháng một kết quả khác nhau và không so sánh được eval.

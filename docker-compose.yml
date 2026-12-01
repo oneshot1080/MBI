@@ -87,7 +87,7 @@ services:
       - "--reasoning-format"
       - "deepseek"
       - "--alias"
-      - "qwen35-2b-mbi-v2-ft"
+      - "${LOCAL_LLM_ALIAS:-qwen35-2b-mbi-v2-ft}"
       - "--host"
       - "0.0.0.0"
       - "--port"

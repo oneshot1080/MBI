@@ -1,0 +1,101 @@
+# ==============================================================================
+# @title: Danh mục Model của kênh X-MTI-News (Priority Strategy)
+# @description: Model pool RIÊNG của `x-mti-news`, tách khỏi `mti` để mỗi kênh bật/tắt
+#               local model và gatekeeper độc lập, không giẫm chân nhau.
+# ==============================================================================
+#
+# Bản này khởi tạo bằng cách sao nguyên `config/profiles/mti/models.toml` để hành vi
+# hiện tại của `x-mti-news` KHÔNG đổi, sau đó chỉ thêm khối model local riêng cho kênh X
+# (đang `enabled = false`). Khi có GGUF fine-tune riêng:
+#   1. đặt file vào `models/` và trỏ `LOCAL_LLM_MODEL_FILE` (docker-compose) sang file đó;
+#   2. chạy `tools/local_finetune/eval_local_ft.py` trên `data/x-mti-news/finetune/test.jsonl`;
+#   3. chỉ bật `enabled = true` ở khối local bên dưới khi qua đủ gate.
+#
+# Khác biệt so với `mti/models.toml`: chỉ khối `[[models]] id = "qwen35-2b-xmti-v1-ft"`.
+# Gatekeeper vẫn dùng classifier A1 hiện có (train trên dữ liệu `mti`) — khi có đủ dữ liệu
+# kênh X thì train riêng: `python tools/local_finetune/train_gatekeeper.py --profile x-mti-news`.
+
+# [OPTIONAL - Local Fine-Tuned Stage `extract` của kênh X]: chỉ dùng cho `x-mti-news`.
+# Tách riêng khỏi khối local của `mti` để hai kênh có thể chạy hai GGUF khác nhau.
+[[models]]
+id = "qwen35-2b-xmti-v1-ft"
+name = "Qwen3.5-2B X-MTI-News v1 Fine-Tuned (Local Vulkan)"
+base_url = "http://local-llm:18080/v1"
+endpoint = "chat/completions"
+temperature = 0.0
+max_tokens = 512
+enabled = false
+prompt_profile = "mbi_finetuned_sparse"
+use_json_grammar = false
+max_messages_per_request = 1
+max_concurrency = 2
+stages = ["extract"]
+
+[provider]
+name = "api"
+mode = "api"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 300.0
+max_retries_per_model = 2
+cooldown_seconds = 300.0
+
+[strategy]
+mode = "priority"
+sticky = true
+
+[dynamic]
+enabled = false
+top_n = 4
+
+# [STAGE-1 GATEKEEPER - CPU ONNX A1]: lọc tin `excluded` rõ ràng trước khi gọi LLM
+# (~20 ms/tin, 0 VRAM, fail-open nếu thiếu file/deps). Đo trên 511 tin mẫu 2026-11:
+# bắt 125/252 tin excluded (~50%), giảm ~25% số tin và ~25% bytes gửi LLM.
+# Rà lại độ lệch dữ liệu: python tools/local_finetune/check_gatekeeper_drift.py --profile mti
+[gatekeeper]
+enabled = true
+onnx_model_path = "models/gatekeeper/e5_small_int8.onnx"
+tokenizer_path = "models/gatekeeper/e5_tokenizer.json"
+classifier_path = "models/gatekeeper/mti_a1_classifier.json"
+use_hard_pass = true
+num_threads = 4
+
+# ==============================================================================
+# DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
+# ==============================================================================
+
+# [PRIMARY - Ưu tiên số 1] Siêu nhanh, DeepSeek Flash trực tiếp trên Mistral platform
+[[models]]
+id = "deepseek-v4-1-flash-1017"
+name = "DeepSeek V4.1 Flash (Mistral)"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 1 - Dự phòng cấp 1] Zhipu GLM 5.3 Flash trực tiếp trên Mistral
+[[models]]
+id = "zai-glm-5-3-flash"
+name = "GLM 5.3 Flash (Mistral)"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 2 - Dự phòng cấp 2] Mistral Small Native
+[[models]]
+id = "mistral-small-latest"
+name = "Mistral Small"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 3 - Dự phòng cấp 3] Codestral Native chuyên dữ liệu cấu trúc JSON
+[[models]]
+id = "codestral-latest"
+name = "Codestral"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
