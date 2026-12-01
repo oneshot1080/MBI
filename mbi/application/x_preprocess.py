@@ -44,6 +44,12 @@ _STRICT_X_URL_RE = re.compile(
 _HASHTAG_LINE_RE = re.compile(r"^(?:#[a-z0-9_-]+\s*)+$", re.IGNORECASE)
 _HASHTAG_TOKEN_RE = re.compile(r"#[a-z0-9_-]+", re.IGNORECASE)
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+# Upstream bots occasionally typeset CVE ids with Unicode hyphen look-alikes
+# (``CVE‑2026‑132165``), which never match ``_CVE_RE``. Canonicalize them so a
+# real CVE is not silently lost from provenance/identity keys.
+_CVE_DASH_VARIANTS = dict.fromkeys(
+    (0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2212, 0xFE63, 0xFF0D), "-"
+)
 _ADVISORY_RE = re.compile(
     r"\b(?:"
     r"FLASH-\d{6,8}-\d+"
@@ -213,8 +219,14 @@ def _strip_affected_block(lines: Sequence[str]) -> list[str]:
     return kept
 
 
+def _canonicalize_cve_text(text: str) -> str:
+    """Fold Unicode hyphen look-alikes into ``-`` so CVE ids stay matchable."""
+    return text.translate(_CVE_DASH_VARIANTS)
+
+
 def _extract_cves(text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(match.upper() for match in _CVE_RE.findall(text)))
+    canonical = _canonicalize_cve_text(text)
+    return tuple(dict.fromkeys(match.upper() for match in _CVE_RE.findall(canonical)))
 
 
 def _extract_advisories(text: str) -> tuple[str, ...]:
@@ -253,7 +265,7 @@ def build_dedup_text(clean_text: str) -> str:
     carries a CVE or advisory identifier, keeps whole Vietnamese/ASCII words
     intact while removing stopwords, and folds diacritics for ``TFIDFVectorEncoder``.
     """
-    normalized = _normalize_text(clean_text)
+    normalized = _normalize_text(_canonicalize_cve_text(clean_text))
     if not normalized:
         return ""
     sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(normalized) if s.strip()]

@@ -120,6 +120,24 @@ def test_build_dedup_text_drops_boilerplate_keeps_cve_advisory_tail() -> None:
     assert "flash-20261113-001" in tail_cve
 
 
+def test_unicode_dash_cve_is_canonicalized() -> None:
+    """Regression (#3144600): X bot typeset CVE ids with U+2011 hyphens."""
+    msg = _msg(
+        31446,
+        "#cve #vulnerability\n\n"
+        "⭐️ Drupal có lỗ hổng CVE\u20112026\u2011132165 đã bị khai thác thực tế, "
+        "cần vá khẩn cấp.\n\n"
+        "Affected:\nDrupal\n\n"
+        "https://x.com/cvedotnow/status/2125711874117206049\n",
+    )
+    items = split_x_mti_message(msg)
+
+    assert len(items) == 1
+    assert items[0].extracted_cves == ("CVE-2026-132165",)
+    # The CVE keeps its identity in the dedup text instead of being folded away.
+    assert "cve-2026-132165" in items[0].dedup_text
+
+
 def test_medoid_clustering_prevents_chaining_and_supports_reenrich() -> None:
     msgs = [
         _msg(
