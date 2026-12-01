@@ -6,6 +6,7 @@ import argparse
 import gc
 import inspect
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -209,6 +210,30 @@ def main() -> None:
         cfg_kwargs["max_length"] = args.max_seq_length
     elif "max_seq_length" in sft_sig:
         cfg_kwargs["max_seq_length"] = args.max_seq_length
+
+    # `warmup_ratio` was dropped from TrainingArguments (transformers 5.x / trl 1.15);
+    # derive an equivalent `warmup_steps` from the estimated optimizer step count.
+    if "warmup_ratio" not in sft_sig and "warmup_steps" in sft_sig:
+        ratio = float(cfg_kwargs.pop("warmup_ratio", 0.1))
+        steps_per_epoch = max(
+            1,
+            math.ceil(
+                len(ds)
+                / max(1, int(cfg_kwargs["per_device_train_batch_size"]))
+                / max(1, int(cfg_kwargs["gradient_accumulation_steps"]))
+            ),
+        )
+        total_steps = max(1, steps_per_epoch * int(cfg_kwargs["num_train_epochs"]))
+        cfg_kwargs["warmup_steps"] = max(1, int(ratio * total_steps))
+        print(
+            f"[CFG] warmup_ratio {ratio} -> warmup_steps {cfg_kwargs['warmup_steps']}/{total_steps}"
+        )
+
+    dropped = sorted(key for key in cfg_kwargs if key not in sft_sig)
+    for key in dropped:
+        cfg_kwargs.pop(key)
+    if dropped:
+        print(f"[CFG] dropped kwargs unsupported by this trl/transformers: {dropped}", flush=True)
 
     trainer_sig = inspect.signature(SFTTrainer.__init__).parameters
     trainer_kwargs: dict = {"model": model, "train_dataset": ds, "args": SFTConfig(**cfg_kwargs)}

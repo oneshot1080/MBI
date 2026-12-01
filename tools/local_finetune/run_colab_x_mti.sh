@@ -79,7 +79,8 @@ colab exec -s "$SESSION" --timeout "$RUN_TIMEOUT" -f "$TOOLS_DIR/_colab_bootstra
   --env "MBI_EPOCHS=$EPOCHS" \
   --env "MBI_LR=$LR" \
   --env "MBI_MAX_SEQ=$MAX_SEQ" \
-  --env "MBI_SMOKE_ROWS=$SMOKE_ROWS"
+  --env "MBI_SMOKE_ROWS=$SMOKE_ROWS" \
+  --env "MBI_STREAM=1"
 
 if [ "$MODE" = "train" ]; then
   echo "== download GGUF + frozen env =="

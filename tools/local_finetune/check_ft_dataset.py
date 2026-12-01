@@ -27,6 +27,7 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,13 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from mbi.adapters.analysis.sparse_codec import expand_sparse_extraction  # noqa: E402
+_expand_sparse_extraction: Callable[..., object] | None
+try:  # full repo present (local dev): use the exact serving-time codec
+    from mbi.adapters.analysis.sparse_codec import (
+        expand_sparse_extraction as _expand_sparse_extraction,
+    )
+except ImportError:  # Colab only receives tools/, so fall back to a minimal contract
+    _expand_sparse_extraction = None
 
 _DASH_VARIANTS = dict.fromkeys(
     (0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2212, 0xFE63, 0xFF0D), "-"
@@ -181,6 +188,39 @@ def _check_matched_row(report: DatasetReport, row: Row, item: dict[str, Any]) ->
             )
 
 
+def _validate_sparse_minimal(parsed: dict[str, Any]) -> None:
+    """Serving-parity sparse v2 check that works without the MBI package installed.
+
+    Mirrors the essential rules of ``expand_sparse_extraction``: one item per payload,
+    a usable ``id``, a known disposition, and rules/summary for ``M``.
+    """
+    items: Any = parsed.get("a", parsed.get("accounts"))
+    if isinstance(items, dict):
+        items = [
+            {"id": key, **(val if isinstance(val, dict) else {})} for key, val in items.items()
+        ]
+    if not isinstance(items, list) or not items:
+        raise ValueError("missing non-empty 'a' list or mapping")
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("item is not an object")
+        raw_id = item.get("id", item.get("message_id"))
+        if raw_id is None or not str(raw_id).strip().lstrip("-").isdigit():
+            raise ValueError(f"item has no numeric id: {raw_id!r}")
+        disposition = str(item.get("d", "")).strip().upper()
+        if disposition not in ("M", "E", "D"):
+            raise ValueError(f"unknown disposition {disposition!r}")
+        if disposition == "M":
+            rules = item.get("r")
+            if not isinstance(rules, list) or not rules:
+                raise ValueError("matched item requires a non-empty 'r' list")
+            if not str(item.get("s") or "").strip():
+                raise ValueError("matched item requires a summary in 's'")
+        for key in ("c", "p", "m", "t", "v", "g"):
+            if key in item and not isinstance(item[key], list):
+                raise ValueError(f"field '{key}' must be a list")
+
+
 def _parse_assistant(report: DatasetReport, row: Row) -> dict[str, Any] | None:
     try:
         parsed = json.loads(row.assistant)
@@ -191,7 +231,12 @@ def _parse_assistant(report: DatasetReport, row: Row) -> dict[str, Any] | None:
         report.issues.append(RowIssue(row.line, row.message_id, "assistant JSON is not an object"))
         return None
     try:
-        expand_sparse_extraction(parsed, expected_ids={row.message_id} if row.message_id else None)
+        if _expand_sparse_extraction is None:
+            _validate_sparse_minimal(parsed)
+        else:
+            _expand_sparse_extraction(
+                parsed, expected_ids={row.message_id} if row.message_id else None
+            )
     except Exception as exc:  # noqa: BLE001 - codec raises varied validation errors
         report.issues.append(
             RowIssue(

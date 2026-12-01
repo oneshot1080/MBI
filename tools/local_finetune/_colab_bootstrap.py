@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -57,17 +58,38 @@ def _tools_dir(root: Path) -> Path:
     raise SystemExit(f"cannot find preflight_colab.py under {root}")
 
 
-def _run(command: list[str], *, timeout: int | None) -> dict[str, Any]:
+def _run(command: list[str], *, timeout: int | None, stream: bool = True) -> dict[str, Any]:
+    """Run a subprocess, streaming its output so long runs stay observable.
+
+    ``colab exec`` fails a call that produces no output for its ``--timeout`` window,
+    and a captured run would also hide training progress from the operator.
+    """
     _log("running: " + " ".join(command))
-    proc = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-    if proc.returncode != 0:
-        print(proc.stdout[-4000:], file=sys.stdout)
-        print(proc.stderr[-4000:], file=sys.stderr)
-    return {
-        "returncode": proc.returncode,
-        "stdout_tail": proc.stdout[-2000:],
-        "stderr_tail": proc.stderr[-2000:],
-    }
+    if not stream:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        return {
+            "returncode": completed.returncode,
+            "stdout_tail": completed.stdout[-2000:],
+            "stderr_tail": completed.stderr[-2000:],
+        }
+    tail: list[str] = []
+    started = time.time()
+    with subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+    ) as child:
+        assert child.stdout is not None
+        for line in child.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            tail.append(line)
+            if len(tail) > 400:
+                tail.pop(0)
+            if timeout and time.time() - started > timeout:
+                child.kill()
+                return {"returncode": -1, "stdout_tail": "".join(tail[-40:]), "timeout": True}
+        child.wait()
+        code = child.returncode
+    return {"returncode": code, "stdout_tail": "".join(tail[-40:]), "stderr_tail": ""}
 
 
 def _freeze(path: Path) -> None:

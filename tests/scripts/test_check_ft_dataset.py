@@ -42,6 +42,42 @@ def _write(path: Path, rows: list[dict]) -> Path:
     return path
 
 
+class TestFallbackValidatorWithoutMbi:
+    """Colab receives only tools/, so the checker must work without the MBI package."""
+
+    def test_fallback_accepts_clean_row(self, tmp_path: Path, monkeypatch) -> None:
+        import tools.local_finetune.check_ft_dataset as checker
+
+        monkeypatch.setattr(checker, "_expand_sparse_extraction", None)
+        path = _write(tmp_path / "train.jsonl", [_row(3022700, ANSWER_M)])
+
+        report, _test, _summary = checker.check(path)
+
+        assert report.ok
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            '{"a":[]}',
+            '{"a":[{"id":"abc","d":"E"}]}',
+            '{"a":[{"id":3022700,"d":"X"}]}',
+            '{"a":[{"id":3022700,"d":"M","r":[],"s":"có tóm tắt"}]}',
+            '{"a":[{"id":3022700,"d":"M","r":["vulnerability"]}]}',
+            '{"a":[{"id":3022700,"d":"M","r":["vulnerability"],"s":"tóm tắt","c":"CVE-2026-25769"}]}',
+        ],
+    )
+    def test_fallback_rejects_broken_rows(self, tmp_path: Path, monkeypatch, answer: str) -> None:
+        import tools.local_finetune.check_ft_dataset as checker
+
+        monkeypatch.setattr(checker, "_expand_sparse_extraction", None)
+        path = _write(tmp_path / "train.jsonl", [_row(3022700, answer)])
+
+        report, _test, _summary = checker.check(path)
+
+        assert not report.ok
+        assert any("sparse codec rejects" in issue.problem for issue in report.issues)
+
+
 class TestCleanDataset:
     def test_clean_split_passes(self, tmp_path: Path) -> None:
         train = _write(tmp_path / "train.jsonl", [_row(3022700, ANSWER_M)])
