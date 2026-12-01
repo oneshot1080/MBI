@@ -18,11 +18,16 @@ micro_batch_interval_minutes = 10
 messages_per_batch = 4
 max_characters = 80000
 emit_batch_report = false
+preprocessor = "x_mti_news"
+dedup_window_hours = 48
+dedup_similarity_threshold = 0.62
+negative_sample_rate = 0.12
 
 [incidents]
 mode = "enforce"
 identity_threshold = 0.95
 duplicate_threshold = 0.98
+incident_id_prefix = "xmti"
 
 [incidents.entity_aliases]
 "lockbit 3.0" = "lockbit"

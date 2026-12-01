@@ -82,6 +82,10 @@ class PipelineConfig:
     messages_per_batch: int
     max_characters: int
     emit_batch_report: bool = True
+    preprocessor: str = "none"
+    dedup_window_hours: int = 48
+    dedup_similarity_threshold: float = 0.62
+    negative_sample_rate: float = 0.12
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +197,7 @@ class IncidentPolicyConfig:
     duplicate_threshold: float
     entity_aliases: Mapping[str, str]
     summary: "IncidentSummaryConfig | None" = None
+    incident_id_prefix: str = "inc"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "entity_aliases", MappingProxyType(dict(self.entity_aliases)))

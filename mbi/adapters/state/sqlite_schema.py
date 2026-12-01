@@ -156,6 +156,47 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_observations_decision_inc ON observations(decision, incident_id, message_id)",
 )
 
-SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS + TELEGRAM_SENT_MESSAGES_STATEMENTS
+ATOMIC_ITEMS_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS atomic_items(
+        item_key TEXT PRIMARY KEY,
+        source_uid TEXT NOT NULL,
+        source_profile TEXT NOT NULL,
+        synthetic_obs_id INTEGER NOT NULL UNIQUE,
+        parent_msg_id INTEGER NOT NULL,
+        item_index INTEGER NOT NULL,
+        published_at TEXT NOT NULL,
+        telegram_url TEXT,
+        x_url TEXT,
+        x_handle TEXT NOT NULL DEFAULT '',
+        tweet_id TEXT NOT NULL DEFAULT '',
+        raw_text TEXT NOT NULL,
+        clean_text TEXT NOT NULL,
+        dedup_text TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        parent_tags_json TEXT NOT NULL DEFAULT '[]',
+        extracted_cves_json TEXT NOT NULL DEFAULT '[]',
+        extracted_advisories_json TEXT NOT NULL DEFAULT '[]',
+        split_mode TEXT NOT NULL,
+        source_tier TEXT NOT NULL,
+        action TEXT NOT NULL,
+        action_reason TEXT NOT NULL,
+        dedup_cluster_id TEXT NOT NULL,
+        cluster_rep_item_key TEXT NOT NULL,
+        similarity_score REAL NOT NULL DEFAULT 0.0,
+        preprocess_version TEXT NOT NULL,
+        teacher_model_id TEXT NOT NULL DEFAULT '',
+        label_tier TEXT NOT NULL DEFAULT 'pending_llm',
+        ingested_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_atomic_items_parent ON atomic_items(parent_msg_id)",
+    "CREATE INDEX IF NOT EXISTS idx_atomic_items_tweet ON atomic_items(tweet_id)",
+    "CREATE INDEX IF NOT EXISTS idx_atomic_items_cluster ON atomic_items(dedup_cluster_id, published_at)",
+    "CREATE INDEX IF NOT EXISTS idx_atomic_items_published ON atomic_items(published_at)",
+    "CREATE INDEX IF NOT EXISTS idx_atomic_items_label_tier ON atomic_items(label_tier, action)",
+)
 
-__all__ = ["PRAGMAS", "SCHEMA_STATEMENTS", "SCHEMA_VERSION"]
+SCHEMA_STATEMENTS += WORKFLOW_STATEMENTS + TELEGRAM_SENT_MESSAGES_STATEMENTS + ATOMIC_ITEMS_STATEMENTS
+
+__all__ = ["ATOMIC_ITEMS_STATEMENTS", "PRAGMAS", "SCHEMA_STATEMENTS", "SCHEMA_VERSION"]
