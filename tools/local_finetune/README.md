@@ -65,3 +65,22 @@ python tools/local_finetune/eval_local_ft.py \
   thước đo chứ không phải ở model. Baseline đã lưu: `eval_gold_baseline.json`.
 - Còn `entity_grounded_rate` chỉ để tham khảo (nhãn vendor/product được chuẩn hoá nên khớp
   chuỗi tuyệt đối sẽ báo sai).
+
+### Baseline đo được (2026-12-01, Arc A370M, container `local-llm`)
+
+GGUF `qwen35-2b-mbi-v2-ft` (train trên kênh `mti`) chấm trên `x-mti-news/test.jsonl` (301 mẫu):
+
+| Metric | Đo được | Ngưỡng |
+|---|---|---|
+| `schema_valid_rate` | 1,00 | ≥ 0,99 |
+| `disp_f1` | 0,595 | ≥ 0,90 |
+| `rule_acc` | 0,392 | ≥ 0,85 |
+| `cve_recall` | 0,762 | ≥ 0,95 |
+| `cve_precision` | 0,593 (7 CVE bịa) | ≥ 0,95 |
+| `summary_ok_rate` | 0,457 | ≥ 0,90 |
+| `msgs_per_min` | 52,0 (p50 1,32 s) | ≥ 30 |
+
+Nghĩa là: JSON luôn hợp lệ và tốc độ dư sức, nhưng **chuyển kênh thì lệch nặng** — model dự đoán
+`excluded` 196/301 trong khi gold chỉ 102, riêng `cyber-intrusion` gold bị đoán thành `E` **96/140**.
+Đây là lý do phải fine-tune riêng cho `x-mti-news` thay vì dùng lại model của `mti`.
+Chi tiết: `data/x-mti-news/work/gold_labeling/eval_baseline_mti_model.json`.
