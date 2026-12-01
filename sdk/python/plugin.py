@@ -707,6 +707,62 @@ class MBIPlugin:
                     text = await resp.text()
                     logger.error("[%s] Callback to %s failed (%s): %s", self.plugin_id, callback_url, resp.status, text)
 
+    async def notify(
+        self,
+        *,
+        event_type: str,
+        title: str,
+        message: str = "",
+        severity: str = "info",
+        dedupe_key: str = "",
+        metadata: dict[str, Any] | None = None,
+        artifact_filename: str = "",
+        artifact_bytes: bytes | None = None,
+        artifact_content_type: str = "",
+        review_status: str = "none",
+        session: aiohttp.ClientSession | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        """Push a plugin event notification (and optional artifact) to MBI."""
+        if not self.mbi_api_key:
+            return 0, {"error": "Plugin has not claimed mbi_api_key yet"}
+        payload: dict[str, Any] = {
+            "event_type": event_type,
+            "dedupe_key": dedupe_key,
+            "severity": severity,
+            "title": title,
+            "message": message,
+            "metadata": metadata or {},
+            "review_status": review_status,
+        }
+        if artifact_bytes is not None and artifact_filename:
+            payload["artifact_filename"] = artifact_filename
+            payload["artifact_content_b64"] = base64.b64encode(artifact_bytes).decode("ascii")
+            payload["artifact_content_type"] = artifact_content_type or "application/octet-stream"
+
+        headers = {
+            "Content-Type": "application/json",
+            "X-API-Key": self.mbi_api_key,
+        }
+        own_session = session is None
+        client = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30.0))
+        try:
+            async with client.post(
+                f"{self.mbi_url}/api/plugins/notifications",
+                json=payload,
+                headers=headers,
+            ) as resp:
+                try:
+                    data = await resp.json()
+                except Exception:
+                    data = {"raw": await resp.text()}
+                body = data if isinstance(data, dict) else {"data": data}
+                if resp.status >= 400:
+                    logger.error("[%s] Notification push failed (%s): %s", self.plugin_id, resp.status, body)
+                return resp.status, body
+        finally:
+            if own_session:
+                await client.close()
+
     async def _run_async_and_callback(self, handler: ActionHandler, ctx: ActionContext) -> None:
         result = await self._run_handler(handler, ctx)
         await self._send_callback(ctx.callback_url, result)

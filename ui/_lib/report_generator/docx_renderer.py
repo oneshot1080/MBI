@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from docx import Document
 from docx.image.exceptions import UnrecognizedImageError
@@ -64,21 +65,102 @@ def _version_groups(groups: list[VersionGroup], fallback_product: str, fallback_
     return []
 
 
-def _set_paragraph_justified(paragraph: object) -> None:
+_PPR_TAG_PRIORITY: dict[str, int] = {
+    qn(f"w:{tag}"): idx
+    for idx, tag in enumerate(
+        (
+            "pStyle",
+            "keepNext",
+            "keepLines",
+            "pageBreakBefore",
+            "framePr",
+            "widowControl",
+            "numPr",
+            "suppressLineNumbers",
+            "pBdr",
+            "shd",
+            "tabs",
+            "suppressAutoHyphens",
+            "kinsoku",
+            "wordWrap",
+            "overflowPunct",
+            "topLinePunct",
+            "autoSpaceDE",
+            "autoSpaceDN",
+            "bidi",
+            "adjustRightInd",
+            "snapToGrid",
+            "spacing",
+            "ind",
+            "contextualSpacing",
+            "mirrorIndents",
+            "suppressOverlap",
+            "jc",
+            "textDirection",
+            "textAlignment",
+            "textboxTightWrap",
+            "outlineLvl",
+            "divId",
+            "cnfStyle",
+            "rPr",
+            "sectPr",
+            "pPrChange",
+        )
+    )
+}
+
+
+def _normalize_ppr_order(p_pr: Any) -> None:
+    """Reorder direct children of <w:pPr> to comply with ECMA-376 CT_PPr order."""
+    children = list(p_pr)
+    ranks = [_PPR_TAG_PRIORITY.get(child.tag, len(_PPR_TAG_PRIORITY)) for child in children]
+    if ranks == sorted(ranks):
+        return
+    for _, child in sorted(zip(ranks, children), key=lambda item: item[0]):
+        p_pr.append(child)
+
+
+def _set_paragraph_justified(paragraph: Any) -> None:
     p_pr = paragraph._p.get_or_add_pPr()
     jc = p_pr.find(qn("w:jc"))
     if jc is None:
         jc = OxmlElement("w:jc")
         p_pr.append(jc)
     jc.set(qn("w:val"), "both")
+    _normalize_ppr_order(p_pr)
 
 
-def _format_cvss_lines(document: object, qualifier_sentence: str = "") -> None:
+def _ensure_zero_paragraph_spacing(p_pr: Any, *, clear_autospacing: bool = False) -> None:
+    spacing = p_pr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        p_pr.append(spacing)
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    if clear_autospacing:
+        spacing.set(qn("w:beforeAutospacing"), "0")
+        spacing.set(qn("w:afterAutospacing"), "0")
+    _normalize_ppr_order(p_pr)
+
+
+def _format_cvss_lines(document: Any, qualifier_sentence: str = "") -> None:
     qual_clean = qualifier_sentence.strip()
     for paragraph in document.paragraphs:
         txt = paragraph.text.strip()
         if txt:
             _set_paragraph_justified(paragraph)
+        elif paragraph._p.pPr is not None:
+            _normalize_ppr_order(paragraph._p.pPr)
+
+        p_pr_existing = paragraph._p.pPr
+        if p_pr_existing is not None:
+            p_style = p_pr_existing.find(qn("w:pStyle"))
+            style_id = p_style.get(qn("w:val")) if p_style is not None else None
+            if style_id == "NormalWeb":
+                _ensure_zero_paragraph_spacing(p_pr_existing, clear_autospacing=True)
+            elif style_id == "ListParagraph":
+                _ensure_zero_paragraph_spacing(p_pr_existing)
+
         if paragraph.text.startswith("Điểm CVSS:"):
             for run in paragraph.runs:
                 run.bold = True
@@ -90,9 +172,56 @@ def _format_cvss_lines(document: object, qualifier_sentence: str = "") -> None:
                 ind = OxmlElement("w:ind")
                 p_pr.append(ind)
             ind.set(qn("w:firstLine"), "567")
+            _normalize_ppr_order(p_pr)
             for run in paragraph.runs:
                 run.bold = False
-                run.font.color.rgb = RGBColor(0xEE, 0x00, 0x00)
+                run.font.color.rgb = RGBColor(0xFF, 0x00, 0x00)
+
+
+def _convert_reference_urls_to_hyperlinks(document: Any, reference_urls: list[str]) -> None:
+    """Convert URL paragraphs under 'Tham khảo tại:' into clickable Word hyperlinks."""
+    ref_set = {u.strip() for u in reference_urls if isinstance(u, str) and u.strip()}
+    in_references = False
+    for paragraph in document.paragraphs:
+        txt = paragraph.text.strip()
+        if txt == "Tham khảo tại:":
+            in_references = True
+            continue
+        if not in_references:
+            continue
+        if not (txt in ref_set or txt.startswith(("http://", "https://"))):
+            continue
+
+        r_id = paragraph.part.relate_to(
+            txt,
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+            is_external=True,
+        )
+        for run_el in list(paragraph._p.findall(qn("w:r"))):
+            paragraph._p.remove(run_el)
+
+        hyperlink = OxmlElement("w:hyperlink")
+        hyperlink.set(qn("r:id"), r_id)
+        hyperlink.set(qn("w:history"), "1")
+
+        run_el = OxmlElement("w:r")
+        r_pr = OxmlElement("w:rPr")
+        r_style = OxmlElement("w:rStyle")
+        r_style.set(qn("w:val"), "Hyperlink")
+        r_pr.append(r_style)
+        color_el = OxmlElement("w:color")
+        color_el.set(qn("w:val"), "0563C1")
+        r_pr.append(color_el)
+        underline = OxmlElement("w:u")
+        underline.set(qn("w:val"), "single")
+        r_pr.append(underline)
+        run_el.append(r_pr)
+
+        text_el = OxmlElement("w:t")
+        text_el.text = txt
+        run_el.append(text_el)
+        hyperlink.append(run_el)
+        paragraph._p.append(hyperlink)
 
 
 def _format_malware_document(document: object, data: MalwareReportData) -> None:  # noqa: C901
@@ -124,6 +253,7 @@ def _format_malware_document(document: object, data: MalwareReportData) -> None:
             ind.set(qn("w:left"), "927")
             ind.attrib.pop(qn("w:hanging"), None)
             ind.attrib.pop(qn("w:firstLine"), None)
+            _normalize_ppr_order(p_pr)
             _set_paragraph_justified(paragraph)
             continue
 
@@ -215,6 +345,7 @@ def render_vulnerability_report(
     doc.save(str(output_path))
     rendered_document = Document(str(output_path))
     _format_cvss_lines(rendered_document, str(context.get("qualifier_sentence", "")))
+    _convert_reference_urls_to_hyperlinks(rendered_document, list(context.get("reference_urls", [])))
     rendered_document.save(str(output_path))
     return output_path
 

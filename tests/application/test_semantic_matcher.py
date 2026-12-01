@@ -1,14 +1,11 @@
-"""Unit tests for semantic vector matcher and index."""
+"""Unit tests for semantic vector matcher."""
 
 from __future__ import annotations
-
-from pathlib import Path
 
 from mbi.adapters.analysis.semantic_matcher import (
     TFIDFVectorEncoder,
     cosine_similarity,
 )
-from mbi.adapters.state.semantic_store import SemanticIncidentIndex
 
 
 def test_vector_encoder_produces_normalized_vector() -> None:
@@ -32,31 +29,3 @@ def test_cosine_similarity_identical_and_different_texts() -> None:
     assert sim_related > sim_unrelated
     assert sim_related > 0.45
     assert sim_unrelated < 0.25
-
-
-def test_semantic_incident_index_persists_and_searches(tmp_path: Path) -> None:
-    db_path = tmp_path / "test_vec.sqlite"
-    index = SemanticIncidentIndex(db_path)
-
-    index.index_incident(
-        "inc-lockbit",
-        "LockBit 3.0 ransomware campaign targeting financial institutions with double extortion",
-    )
-    index.index_incident(
-        "inc-ddos",
-        "Distributed Denial of Service attack against Vietnamese banking portals and payment gateway",
-    )
-
-    # Search for ransomware
-    matches = index.search("LockBit ransomware extortion attack on bank", min_score=0.40)
-    assert len(matches) > 0
-    assert matches[0].incident_id == "inc-lockbit"
-
-    # Search for ddos
-    ddos_matches = index.search("DDoS attack on banking portal gateway", min_score=0.40)
-    assert len(ddos_matches) > 0
-    assert ddos_matches[0].incident_id == "inc-ddos"
-
-    # Test delete
-    index.delete_incident("inc-lockbit")
-    assert len(index.search("LockBit ransomware extortion", min_score=0.40)) == 0

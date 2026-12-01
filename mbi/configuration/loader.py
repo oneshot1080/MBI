@@ -977,17 +977,6 @@ def _admission(raw: Any, path: str) -> Mapping[str, tuple[str, ...]]:
     return cast(Mapping[str, tuple[str, ...]], _freeze(values))
 
 
-def _unique_strings(raw: Mapping[str, Any], name: str, path: str) -> tuple[str, ...]:
-    values = raw.get(name)
-    if not isinstance(values, list) or not values:
-        raise ConfigValueError(f"{path} must be a non-empty string array")
-    if any(not isinstance(value, str) or not value for value in values):
-        raise ConfigValueError(f"{path} must be a non-empty string array")
-    if len(set(values)) != len(values):
-        raise ConfigValueError(f"{path} must not contain duplicates")
-    return tuple(values)
-
-
 def _validate_aliases(aliases: Mapping[str, str]) -> None:
     for start in aliases:
         seen: set[str] = set()
@@ -1013,15 +1002,6 @@ def _threshold(raw: Mapping[str, Any], name: str, path: str) -> float:
     ):
         raise ConfigValueError(f"{path} must be a number between 0 and 1")
     return float(value)
-
-
-def _strict_positive_int(raw: Mapping[str, Any], name: str, path: str) -> int:
-    value = raw.get(name)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise ConfigValueError(f"{path} must be an integer")
-    if value < 1:
-        raise ConfigValueError(f"{path} must be positive")
-    return value
 
 
 def _table(raw: Mapping[str, Any], name: str, path: str | None = None) -> Mapping[str, Any]:

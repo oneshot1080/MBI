@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import math
 import time
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 import aiohttp
+from limits import RateLimitItemPerMinute
+from limits.storage import MemoryStorage
+from limits.strategies import MovingWindowRateLimiter
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
@@ -18,8 +24,13 @@ from api.auth.store import (
     list_operator_users,
     update_user_status,
 )
+from api.file_guard import FileValidationError, inspect_and_validate_artifact
 from api.plugin_sdk_dist import build_sdk_manifest, read_sdk_version
 from api.plugin_store import (
+    PluginDisabledError,
+    PluginPolicyDeniedError,
+    PluginQuotaError,
+    PluginRateLimitError,
     approve_plugin_registration,
     assign_invite_code,
     check_idempotency_record,
@@ -27,13 +38,19 @@ from api.plugin_store import (
     complete_run,
     create_invite_codes,
     create_or_replay_run,
+    create_plugin_notification,
     delete_plugin,
     get_plugin_assignments,
+    get_plugin_notification,
+    get_plugin_notify_context,
     get_plugin_raw,
     get_run,
     list_invite_codes,
+    list_plugin_notifications,
     list_plugin_runs,
     list_plugins_for_user,
+    mark_all_plugin_notifications_read,
+    mark_plugin_notification_read,
     payload_hash,
     register_plugin_request,
     reject_plugin_registration,
@@ -42,13 +59,44 @@ from api.plugin_store import (
     serialize_plugin,
     set_plugin_assignments,
     update_plugin,
+    update_plugin_notification_review,
     user_can_access_plugin,
 )
 
 # Simple in-memory sliding-window rate limiter for public /api/plugins/register (10 req / 60s per IP)
+logger = logging.getLogger(__name__)
 _REGISTER_HITS: dict[str, list[float]] = defaultdict(list)
 _REGISTER_LIMIT = 10
 _REGISTER_WINDOW_SECONDS = 60.0
+
+_MAX_NOTIFICATION_RAW_BODY_BYTES = 28 * 1024 * 1024
+_NOTIFY_LIMIT_STORAGE = MemoryStorage()
+_NOTIFY_RATE_LIMITER = MovingWindowRateLimiter(_NOTIFY_LIMIT_STORAGE)
+
+
+def reset_notification_rate_limiter() -> None:
+    """Reset in-memory per-plugin notification rate limit state (for test isolation)."""
+    _NOTIFY_LIMIT_STORAGE.reset()
+
+
+def _check_plugin_notify_minute_limit(
+    plugin_id: str, max_per_minute: int
+) -> tuple[bool, int, dict[str, str]]:
+    limit_val = max(1, int(max_per_minute))
+    item = RateLimitItemPerMinute(limit_val)
+    key = f"plugin_notify:{plugin_id}"
+    allowed = _NOTIFY_RATE_LIMITER.hit(item, key)
+    stats = _NOTIFY_RATE_LIMITER.get_window_stats(item, key)
+    reset_ts = int(math.ceil(float(stats.reset_time)))
+    retry_after = max(1, reset_ts - int(time.time()))
+    headers = {
+        "X-RateLimit-Limit": str(limit_val),
+        "X-RateLimit-Remaining": str(max(0, int(stats.remaining))),
+        "X-RateLimit-Reset": str(reset_ts),
+    }
+    if not allowed:
+        headers["Retry-After"] = str(retry_after)
+    return allowed, retry_after, headers
 
 
 def _check_register_rate_limit(client_ip: str) -> bool:
@@ -414,6 +462,7 @@ async def update_plugin_route(request: Request) -> JSONResponse:
             local_path=body.get("local_path") if "local_path" in body else None,
             local_command=raw_local_cmd if "local_command" in body else None,
             auto_start=bool(body["auto_start"]) if "auto_start" in body else None,
+            notify_policy_patch=body["notify_policy"] if "notify_policy" in body else None,
         )
         # Sync service account active status & stop managed process if disabled
         if "enabled" in body and updated.get("service_user_id"):
@@ -654,16 +703,32 @@ async def run_plugin_action(request: Request) -> JSONResponse:
         out_obj = ext_body.get("output") if isinstance(ext_body.get("output"), dict) else {}
         art_name = ext_body.get("artifact_filename") or out_obj.get("filename")
         art_b64 = ext_body.get("artifact_content_b64") or out_obj.get("content_base64")
-        _, done = complete_run(
-            run_id,
-            status="failed" if ext_body.get("status") == "failed" else "succeeded",
-            output_type=out_type,
-            summary=str(ext_body.get("summary") or ""),
-            result=ext_body,
-            artifact_filename=art_name,
-            artifact_content_b64=art_b64,
-            error_detail=ext_body.get("error"),
-        )
+        try:
+            _, done = complete_run(
+                run_id,
+                status="failed" if ext_body.get("status") == "failed" else "succeeded",
+                output_type=out_type,
+                summary=str(ext_body.get("summary") or ""),
+                result=ext_body,
+                artifact_filename=art_name,
+                artifact_content_b64=art_b64,
+                error_detail=ext_body.get("error"),
+            )
+        except FileValidationError as exc:
+            logger.warning(
+                "Blocked spoofed run artifact from plugin=%s run_id=%s filename=%s detected=%s (%s): %s",
+                plugin_id,
+                run_id,
+                exc.filename or art_name,
+                exc.detected_label,
+                exc.detected_mime,
+                exc,
+            )
+            _, failed = complete_run(run_id, status="failed", error_detail=str(exc))
+            return JSONResponse(
+                {"error": str(exc), "code": "file_spoofing_blocked", "run": failed},
+                status_code=400,
+            )
         return JSONResponse({"run": done}, status_code=200)
 
     _, failed = complete_run(
@@ -685,6 +750,13 @@ async def plugin_run_callback(request: Request) -> JSONResponse:
     expected_user = f"plugin:{run_record['plugin_id']}"
     if role != "admin" and _username(request).lower() != expected_user.lower():
         return JSONResponse({"error": "Tài khoản plugin không có quyền ghi kết quả cho plugin khác"}, status_code=403)
+    if role == "plugin":
+        ctx = get_plugin_notify_context(run_record["plugin_id"])
+        if ctx is None or ctx["status"] != "approved" or not ctx["enabled"]:
+            return JSONResponse(
+                {"error": "Plugin đang bị tắt hoặc chưa được phê duyệt", "code": "plugin_disabled"},
+                status_code=403,
+            )
 
     try:
         body = await request.json()
@@ -697,16 +769,32 @@ async def plugin_run_callback(request: Request) -> JSONResponse:
     out_obj = body.get("output") if isinstance(body.get("output"), dict) else {}
     art_name = body.get("artifact_filename") or out_obj.get("filename")
     art_b64 = body.get("artifact_content_b64") or out_obj.get("content_base64")
-    already_terminal, updated = complete_run(
-        run_id,
-        status=status_val,
-        output_type=str(body.get("output_type") or "json"),
-        summary=str(body.get("summary") or ""),
-        result=body,
-        artifact_filename=art_name,
-        artifact_content_b64=art_b64,
-        error_detail=body.get("error"),
-    )
+    try:
+        already_terminal, updated = complete_run(
+            run_id,
+            status=status_val,
+            output_type=str(body.get("output_type") or "json"),
+            summary=str(body.get("summary") or ""),
+            result=body,
+            artifact_filename=art_name,
+            artifact_content_b64=art_b64,
+            error_detail=body.get("error"),
+        )
+    except FileValidationError as exc:
+        logger.warning(
+            "Blocked spoofed callback artifact from plugin=%s run_id=%s filename=%s detected=%s (%s): %s",
+            run_record.get("plugin_id"),
+            run_id,
+            exc.filename or art_name,
+            exc.detected_label,
+            exc.detected_mime,
+            exc,
+        )
+        _, failed = complete_run(run_id, status="failed", error_detail=str(exc))
+        return JSONResponse(
+            {"error": str(exc), "code": "file_spoofing_blocked", "run": failed},
+            status_code=400,
+        )
     return JSONResponse({
         "status": "already_recorded" if already_terminal else "recorded",
         "already_recorded": already_terminal,
@@ -768,6 +856,11 @@ async def plugin_self_manifest(request: Request) -> JSONResponse:
     row = get_plugin_raw(plugin_id)
     if row is None:
         return JSONResponse({"error": "Plugin không tồn tại"}, status_code=404)
+    if str(row["status"]) != "approved" or not bool(row["enabled"]):
+        return JSONResponse(
+            {"error": "Plugin đang bị tắt hoặc chưa được phê duyệt", "code": "plugin_disabled"},
+            status_code=403,
+        )
     if request.method == "GET":
         return JSONResponse({"plugin": serialize_plugin(row, include_admin_fields=False)})
     try:
@@ -793,3 +886,390 @@ async def plugin_sdk_bundle_route(request: Request) -> JSONResponse:
     if _user_role(request) not in {"admin", "plugin"}:
         return JSONResponse({"error": "Không có quyền tải gói cập nhật SDK"}, status_code=403)
     return JSONResponse(build_sdk_manifest(include_content=True))
+
+
+async def _send_notification_document_to_telegram(
+    filename: str,
+    content: bytes,
+    caption: str,
+) -> int:
+    """Send a reviewed plugin document artifact to the MTI Telegram destination chat."""
+    from api.routes.agent_ops import _get_telegram_notifier
+    from mbi.adapters.publishing.telegram import create_telegram_notifier
+
+    cfg = _get_telegram_notifier("mti")
+    timeout = aiohttp.ClientTimeout(total=60.0)
+    async with aiohttp.ClientSession(timeout=timeout) as http:
+        notifier = create_telegram_notifier(cfg, http=http)
+        return await notifier.send_raw_document(filename=filename, content=content, caption=caption)
+
+
+def _check_early_notify_gate(plugin_id: str) -> tuple[JSONResponse | None, dict[str, str]]:
+    try:
+        ctx = get_plugin_notify_context(plugin_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400), {}
+    if ctx is None:
+        return JSONResponse({"error": "Plugin chưa được đăng ký"}, status_code=404), {}
+    if ctx["status"] != "approved" or not ctx["enabled"]:
+        return (
+            JSONResponse(
+                {"error": "Plugin đang bị tắt hoặc chưa được phê duyệt", "code": "plugin_disabled"},
+                status_code=403,
+            ),
+            {},
+        )
+    max_per_min = int(ctx["policy"]["max_per_minute"])
+    allowed, retry_after, rl_headers = _check_plugin_notify_minute_limit(plugin_id, max_per_min)
+    if not allowed:
+        logger.warning(
+            "Rate-limited notification push from plugin=%s (limit=%s/minute, retry_after=%ss)",
+            plugin_id,
+            max_per_min,
+            retry_after,
+        )
+        return (
+            JSONResponse(
+                {
+                    "error": f"Plugin '{plugin_id}' gửi thông báo quá nhanh (tối đa {max_per_min}/phút)",
+                    "code": "notification_rate_limited",
+                    "limit": max_per_min,
+                    "window": "minute",
+                    "retry_after": retry_after,
+                },
+                status_code=429,
+                headers=rl_headers,
+            ),
+            rl_headers,
+        )
+    return None, rl_headers
+
+
+async def _read_notification_json_body(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
+    content_length_raw = request.headers.get("content-length")
+    if content_length_raw:
+        try:
+            if int(content_length_raw) > _MAX_NOTIFICATION_RAW_BODY_BYTES:
+                return None, JSONResponse(
+                    {"error": "Kích thước payload vượt quá giới hạn 28 MiB", "code": "payload_too_large"},
+                    status_code=413,
+                )
+        except ValueError:
+            pass
+    raw_body = await request.body()
+    if len(raw_body) > _MAX_NOTIFICATION_RAW_BODY_BYTES:
+        return None, JSONResponse(
+            {"error": "Kích thước payload vượt quá giới hạn 28 MiB", "code": "payload_too_large"},
+            status_code=413,
+        )
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        return None, JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if not isinstance(body, dict):
+        return None, JSONResponse({"error": "JSON body must be an object"}, status_code=400)
+    return body, None
+
+
+def _map_notification_ingest_error(
+    exc: Exception,
+    *,
+    plugin_id: str,
+    artifact_filename: Any,
+    rl_headers: dict[str, str],
+) -> JSONResponse:
+    if isinstance(exc, KeyError):
+        return JSONResponse({"error": "Plugin chưa được đăng ký"}, status_code=404, headers=rl_headers)
+    if isinstance(exc, PluginDisabledError):
+        return JSONResponse({"error": str(exc), "code": "plugin_disabled"}, status_code=403, headers=rl_headers)
+    if isinstance(exc, PluginPolicyDeniedError):
+        logger.warning("Policy denied notification push from plugin=%s: %s", plugin_id, exc)
+        return JSONResponse({"error": str(exc), "code": "plugin_policy_denied"}, status_code=403, headers=rl_headers)
+    if isinstance(exc, PluginRateLimitError):
+        logger.warning("24h rate limit hit on plugin=%s: %s", plugin_id, exc)
+        headers = {**rl_headers, "Retry-After": str(exc.retry_after_seconds)}
+        return JSONResponse(
+            {
+                "error": str(exc),
+                "code": "notification_rate_limited",
+                "limit": exc.limit,
+                "window": exc.window,
+                "retry_after": exc.retry_after_seconds,
+            },
+            status_code=429,
+            headers=headers,
+        )
+    if isinstance(exc, PluginQuotaError):
+        logger.warning("Quota exceeded for plugin=%s (%s): %s", plugin_id, exc.code, exc)
+        return JSONResponse({"error": str(exc), "code": exc.code}, status_code=exc.status_code, headers=rl_headers)
+    if isinstance(exc, FileValidationError):
+        logger.warning(
+            "Blocked spoofed notification artifact from plugin=%s filename=%s detected=%s (%s): %s",
+            plugin_id,
+            exc.filename or artifact_filename,
+            exc.detected_label,
+            exc.detected_mime,
+            exc,
+        )
+        return JSONResponse({"error": str(exc), "code": "file_spoofing_blocked"}, status_code=400, headers=rl_headers)
+    return JSONResponse({"error": str(exc)}, status_code=400, headers=rl_headers)
+
+
+async def ingest_plugin_notification_route(request: Request) -> JSONResponse:
+    """Ingest a notification pushed by an authenticated plugin service account (or admin)."""
+    role = _user_role(request)
+    uname = _username(request)
+    rl_headers: dict[str, str] = {}
+
+    if role == "plugin":
+        if not uname.lower().startswith("plugin:"):
+            return JSONResponse({"error": "Tài khoản plugin không hợp lệ"}, status_code=403)
+        plugin_id = uname.split(":", 1)[1]
+        early_err, rl_headers = _check_early_notify_gate(plugin_id)
+        if early_err is not None:
+            return early_err
+    elif role != "admin":
+        return JSONResponse({"error": "Không có quyền gửi thông báo plugin"}, status_code=403)
+
+    body, body_err = await _read_notification_json_body(request)
+    if body_err is not None:
+        return body_err
+    assert body is not None
+
+    if role == "admin":
+        plugin_id = str(body.get("plugin_id") or "").strip()
+        if not plugin_id:
+            return JSONResponse({"error": "Thiếu plugin_id"}, status_code=400)
+        early_err, rl_headers = _check_early_notify_gate(plugin_id)
+        if early_err is not None:
+            return early_err
+
+    metadata = body.get("metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        return JSONResponse({"error": "metadata phải là JSON object"}, status_code=400)
+
+    try:
+        created, notif = create_plugin_notification(
+            plugin_id,
+            title=str(body.get("title") or ""),
+            message=str(body.get("message") or ""),
+            event_type=str(body.get("event_type") or "info"),
+            dedupe_key=str(body.get("dedupe_key") or "").strip() or None,
+            severity=str(body.get("severity") or "info"),
+            metadata=metadata,
+            artifact_filename=str(body.get("artifact_filename") or "").strip() or None,
+            artifact_content_b64=str(body.get("artifact_content_b64") or "").strip() or None,
+            artifact_content_type=str(body.get("artifact_content_type") or "application/octet-stream"),
+            review_status=str(body.get("review_status") or "none"),
+        )
+    except (
+        KeyError,
+        PluginDisabledError,
+        PluginPolicyDeniedError,
+        PluginRateLimitError,
+        PluginQuotaError,
+        FileValidationError,
+        ValueError,
+    ) as exc:
+        return _map_notification_ingest_error(
+            exc,
+            plugin_id=plugin_id,
+            artifact_filename=body.get("artifact_filename"),
+            rl_headers=rl_headers,
+        )
+
+    return JSONResponse(
+        {
+            "status": "created" if created else "duplicate",
+            "created": created,
+            "notification": notif,
+        },
+        status_code=201 if created else 200,
+        headers=rl_headers,
+    )
+
+
+async def list_plugin_notifications_route(request: Request) -> JSONResponse:
+    """List plugin notifications scoped to caller's role and plugin assignments."""
+    role = _user_role(request)
+    if role not in {"admin", "operator"}:
+        return JSONResponse({"error": "Không có quyền xem thông báo plugin"}, status_code=403)
+
+    unread_param = str(request.query_params.get("unread_only") or "").strip().lower()
+    unread_only = unread_param in {"1", "true", "yes"}
+    review_status = str(request.query_params.get("review_status") or "").strip() or None
+    plugin_id = str(request.query_params.get("plugin_id") or "").strip() or None
+    try:
+        limit = int(request.query_params.get("limit", "50"))
+    except ValueError:
+        limit = 50
+
+    try:
+        data = list_plugin_notifications(
+            role=role,
+            user_id=_user_id(request),
+            unread_only=unread_only,
+            review_status=review_status,
+            plugin_id=plugin_id,
+            limit=limit,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse(data)
+
+
+async def mark_plugin_notification_read_route(request: Request) -> JSONResponse:
+    """Mark a single plugin notification as read for the current user."""
+    uid = _user_id(request)
+    role = _user_role(request)
+    if uid is None or role not in {"admin", "operator"}:
+        return JSONResponse({"error": "Không có quyền thực hiện thao tác này"}, status_code=403)
+    notification_id = request.path_params["notification_id"]
+    notif = get_plugin_notification(notification_id)
+    if notif is None:
+        return JSONResponse({"error": "Thông báo không tồn tại"}, status_code=404)
+    if not user_can_access_plugin(notif["plugin_id"], role=role, user_id=uid):
+        return JSONResponse({"error": "Bạn không có quyền truy cập thông báo của plugin này"}, status_code=403)
+    mark_plugin_notification_read(notification_id, user_id=uid)
+    return JSONResponse({"status": "ok", "notification_id": notification_id})
+
+
+async def mark_all_plugin_notifications_read_route(request: Request) -> JSONResponse:
+    """Mark all accessible plugin notifications as read for the current user."""
+    uid = _user_id(request)
+    role = _user_role(request)
+    if uid is None or role not in {"admin", "operator"}:
+        return JSONResponse({"error": "Không có quyền thực hiện thao tác này"}, status_code=403)
+    marked = mark_all_plugin_notifications_read(role=role, user_id=uid)
+    return JSONResponse({"status": "ok", "marked": marked})
+
+
+async def download_plugin_notification_artifact_route(request: Request) -> Response:
+    """Download attached artifact from a plugin notification."""
+    role = _user_role(request)
+    uid = _user_id(request)
+    if role not in {"admin", "operator"}:
+        return JSONResponse({"error": "Không có quyền tải tệp đính kèm"}, status_code=403)
+    notification_id = request.path_params["notification_id"]
+    notif = get_plugin_notification(notification_id, include_artifact_path=True)
+    if notif is None:
+        return JSONResponse({"error": "Thông báo không tồn tại"}, status_code=404)
+    if not user_can_access_plugin(notif["plugin_id"], role=role, user_id=uid):
+        return JSONResponse({"error": "Bạn không có quyền tải tệp của plugin này"}, status_code=403)
+    filename = notif.get("artifact_filename")
+    file_path = notif.get("artifact_file_path")
+    if not filename or not file_path:
+        return JSONResponse({"error": "Thông báo này không có tệp đính kèm"}, status_code=404)
+    safe_name = str(filename).replace('"', "").replace("\r", "").replace("\n", "")
+    return FileResponse(
+        path=file_path,
+        filename=safe_name,
+        media_type=notif.get("artifact_content_type") or "application/octet-stream",
+    )
+
+
+async def approve_plugin_notification_telegram_route(request: Request) -> JSONResponse:
+    """Approve a pending plugin notification artifact and publish it to MTI_DESTINATION_CHAT."""
+    denied = _require_admin(request)
+    if denied:
+        return denied
+
+    notification_id = request.path_params["notification_id"]
+    notif = get_plugin_notification(notification_id, include_artifact_path=True)
+    if notif is None:
+        return JSONResponse({"error": "Thông báo không tồn tại"}, status_code=404)
+    if notif.get("review_status") != "pending":
+        return JSONResponse(
+            {"error": f"Thông báo đã được xử lý trước đó ({notif.get('review_status')})"},
+            status_code=409,
+        )
+
+    filename = notif.get("artifact_filename")
+    file_path = notif.get("artifact_file_path")
+    if not filename or not file_path or not Path(file_path).is_file():
+        return JSONResponse({"error": "Không tìm thấy tệp đính kèm để gửi Telegram"}, status_code=400)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    caption = str(body.get("caption") if body.get("caption") is not None else notif.get("title") or filename).strip()
+    if len(caption) > 1024:
+        caption = caption[:1021] + "..."
+
+    try:
+        content = Path(file_path).read_bytes()
+    except Exception as exc:
+        return JSONResponse({"error": f"Không đọc được tệp đính kèm: {exc}"}, status_code=500)
+
+    try:
+        inspect_and_validate_artifact(str(filename), content, max_bytes=20 * 1024 * 1024)
+    except FileValidationError as exc:
+        logger.warning(
+            "Blocked Telegram delivery for notification_id=%s plugin=%s filename=%s detected=%s (%s): %s",
+            notification_id,
+            notif.get("plugin_id"),
+            exc.filename or filename,
+            exc.detected_label,
+            exc.detected_mime,
+            exc,
+        )
+        return JSONResponse({"error": str(exc), "code": "file_spoofing_blocked"}, status_code=400)
+
+    try:
+        msg_id = await _send_notification_document_to_telegram(
+            filename=str(filename),
+            content=content,
+            caption=caption,
+        )
+    except Exception as exc:
+        return JSONResponse({"error": f"Không thể gửi Telegram: {exc}"}, status_code=502)
+
+    updated = update_plugin_notification_review(
+        notification_id,
+        review_status="approved",
+        reviewed_by=_username(request) or "admin",
+        review_note=caption,
+        telegram_message_id=msg_id,
+    )
+    uid = _user_id(request)
+    if uid is not None:
+        mark_plugin_notification_read(notification_id, user_id=uid)
+    return JSONResponse({"notification": updated, "telegram_message_id": msg_id})
+
+
+async def reject_plugin_notification_route(request: Request) -> JSONResponse:
+    """Dismiss/reject a pending plugin notification without sending to Telegram."""
+    denied = _require_admin(request)
+    if denied:
+        return denied
+
+    notification_id = request.path_params["notification_id"]
+    notif = get_plugin_notification(notification_id)
+    if notif is None:
+        return JSONResponse({"error": "Thông báo không tồn tại"}, status_code=404)
+    if notif.get("review_status") != "pending":
+        return JSONResponse(
+            {"error": f"Thông báo đã được xử lý trước đó ({notif.get('review_status')})"},
+            status_code=409,
+        )
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    note = str(body.get("note") or "") if isinstance(body, dict) else ""
+
+    updated = update_plugin_notification_review(
+        notification_id,
+        review_status="rejected",
+        reviewed_by=_username(request) or "admin",
+        review_note=note,
+    )
+    uid = _user_id(request)
+    if uid is not None:
+        mark_plugin_notification_read(notification_id, user_id=uid)
+    return JSONResponse({"notification": updated})

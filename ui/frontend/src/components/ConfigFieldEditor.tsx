@@ -2,13 +2,10 @@ import React, { useState, useMemo } from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  Layers,
   Sliders,
-  Settings,
   Cpu,
   CheckCircle2,
   XCircle,
-  FolderTree,
 } from 'lucide-react';
 import { ConfigFormSchema, ConfigParameter } from '../types';
 

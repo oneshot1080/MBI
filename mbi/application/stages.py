@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import NoReturn, Protocol, TypeVar, cast
+from typing import NoReturn, cast
 
 from jsonschema import Draft202012Validator
 
@@ -27,20 +27,10 @@ from mbi.domain.models import (
 )
 from mbi.errors import ValidationError
 
-Input = TypeVar("Input", contravariant=True)
-Output = TypeVar("Output", covariant=True)
 JsonObject = Mapping[str, object]
 
 GATEKEEPER_FILTERED_BY = "stage1_gatekeeper"
 GATEKEEPER_EVIDENCE_MARKER = "Filtered by Stage-1 gatekeeper"
-
-
-class AnalysisStage(Protocol[Input, Output]):
-    """One deterministic transformation in the configured analysis chain."""
-
-    stage_id: str
-
-    async def run(self, value: Input, artifacts: "ArtifactNamespaces") -> Output: ...
 
 
 @dataclass(frozen=True, slots=True)

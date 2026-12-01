@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import base64
 import gzip
+import io
 import os
 import sqlite3
 import time
 from pathlib import Path
+
+import docx
 
 from api.app import _prune_stale_files
 from api.plugin_store import (
@@ -49,7 +52,11 @@ def test_plugin_run_stores_artifact_on_disk_and_strips_base64_from_sqlite(monkey
         req_hash="h1",
     )
     run_id = created["run_id"]
-    raw_payload = b"PK\x03\x04dummy-docx-binary" * 50
+    buf = io.BytesIO()
+    doc = docx.Document()
+    doc.add_paragraph("Dummy docx payload for storage test")
+    doc.save(buf)
+    raw_payload = buf.getvalue()
     b64_payload = base64.b64encode(raw_payload).decode("ascii")
 
     already_terminal, done = complete_run(

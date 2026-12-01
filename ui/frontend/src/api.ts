@@ -5,7 +5,6 @@ import {
   UserApiKey,
   ConfigFileInfo,
   DocItem,
-  IncidentCard,
   IncidentPage,
   IncidentQuery,
   JobRecord,
@@ -17,7 +16,6 @@ import {
   ProfileDeletePreflight,
   ProfilePromptsData,
   ProfileMutationResult,
-  ProfileRuntimeStatus,
   ProfileStatusData,
   RuleEntry,
   RuleMutationResult,
@@ -29,6 +27,8 @@ import {
   OpsDuplicateScanResult,
   OpsDryRunPreview,
   PluginInviteCode,
+  PluginNotification,
+  PluginNotificationsResponse,
   PluginOperatorUser,
   PluginRecord,
   PluginRun,
@@ -709,6 +709,16 @@ export const api = {
       local_path?: string;
       local_command?: string;
       auto_start?: boolean;
+      notify_policy?: Partial<{
+        allow_notifications: boolean;
+        allow_attachments: boolean;
+        allow_pending_review: boolean;
+        allowed_extensions: string[];
+        max_per_minute: number;
+        max_per_day: number;
+        max_pending: number;
+        max_storage_mb: number;
+      }>;
     }
   ): Promise<{ plugin: PluginRecord }> {
     return fetchJson(`${API_BASE}/plugins/${encodeURIComponent(pluginId)}`, {
@@ -792,5 +802,66 @@ export const api = {
 
   downloadPluginArtifactUrl(runId: string): string {
     return `${API_BASE}/plugins/runs/${encodeURIComponent(runId)}/download`;
+  },
+
+  async listPluginNotifications(params?: {
+    unreadOnly?: boolean;
+    reviewStatus?: string;
+    pluginId?: string;
+    limit?: number;
+  }): Promise<PluginNotificationsResponse> {
+    const sp = new URLSearchParams();
+    if (params?.unreadOnly) sp.set('unread_only', 'true');
+    if (params?.reviewStatus) sp.set('review_status', params.reviewStatus);
+    if (params?.pluginId) sp.set('plugin_id', params.pluginId);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return fetchJson<PluginNotificationsResponse>(
+      `${API_BASE}/plugins/notifications${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async markPluginNotificationRead(notificationId: string): Promise<{ status: string; notification_id: string }> {
+    return fetchJson(`${API_BASE}/plugins/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async markAllPluginNotificationsRead(): Promise<{ status: string; marked: number }> {
+    return fetchJson(`${API_BASE}/plugins/notifications/read-all`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  downloadPluginNotificationArtifactUrl(notificationId: string): string {
+    return `${API_BASE}/plugins/notifications/${encodeURIComponent(notificationId)}/download`;
+  },
+
+  async approvePluginNotificationTelegram(
+    notificationId: string,
+    caption?: string
+  ): Promise<{ notification: PluginNotification; telegram_message_id: number }> {
+    return fetchJson(
+      `${API_BASE}/plugins/notifications/${encodeURIComponent(notificationId)}/approve-telegram`,
+      {
+        method: 'POST',
+        body: JSON.stringify(caption !== undefined ? { caption } : {}),
+      }
+    );
+  },
+
+  async rejectPluginNotification(
+    notificationId: string,
+    note?: string
+  ): Promise<{ notification: PluginNotification }> {
+    return fetchJson(
+      `${API_BASE}/plugins/notifications/${encodeURIComponent(notificationId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify(note ? { note } : {}),
+      }
+    );
   },
 };

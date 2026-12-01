@@ -103,12 +103,6 @@ DEFAULT_PROFILES = [
 ]
 
 
-def get_profiles_storage_path(base_dir: Path | None = None) -> Path:
-    """Resolve the storage JSON file for channel profiles."""
-    dir_path = base_dir or _CONFIG_DIR
-    return dir_path / "channel_profiles.json"
-
-
 def read_env_var_from_system_files(key: str) -> str | None:
     """Return None as system /etc/mbi environment files are not used in local/Docker runtime."""
     return None
@@ -146,24 +140,6 @@ def resolve_profile_config_path(profile: Any, config_root: Path | None = None) -
     root = config_root or _CONFIG_DIR
     p_id = profile.id if hasattr(profile, "id") else str(profile)
     return root / "profiles" / p_id / "runtime.toml"
-
-
-def resolve_profile_ruleset_path(profile: Any, config_root: Path | None = None) -> Path:
-    root = config_root or _CONFIG_DIR
-    p_id = profile.id if hasattr(profile, "id") else str(profile)
-    return root / "profiles" / p_id / "rules.toml"
-
-
-def resolve_profile_extract_prompt_path(profile: Any, project_root: Path | None = None) -> Path:
-    root = project_root or _PROJECT_ROOT
-    p_id = profile.id if hasattr(profile, "id") else str(profile)
-    return root / "config" / "profiles" / p_id / "prompts" / "extract.md"
-
-
-def resolve_profile_synthesize_prompt_path(profile: Any, project_root: Path | None = None) -> Path:
-    root = project_root or _PROJECT_ROOT
-    p_id = profile.id if hasattr(profile, "id") else str(profile)
-    return root / "config" / "profiles" / p_id / "prompts" / "synthesize.md"
 
 
 def load_profiles(storage_path: Path | None = None) -> list[ChannelProfile]:

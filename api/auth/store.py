@@ -153,20 +153,6 @@ def get_user_by_username(username: str, db_path: Path | None = None) -> dict[str
         conn.close()
 
 
-def get_user_by_id(user_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
-    """Retrieve user record by ID."""
-    conn = _get_connection(db_path)
-    try:
-        cursor = conn.execute(
-            "SELECT id, username, role, is_active, created_at, updated_at FROM users WHERE id = ?;",
-            (user_id,),
-        )
-        row = cursor.fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
 def authenticate_user(username: str, password: str, db_path: Path | None = None) -> dict[str, Any] | None:
     """Authenticate user with username and password, returns user dict or None."""
     user = get_user_by_username(username, db_path)

@@ -736,6 +736,23 @@ export interface PluginInviteCode {
   note: string;
 }
 
+export interface PluginNotifyPolicy {
+  allow_notifications: boolean;
+  allow_attachments: boolean;
+  allow_pending_review: boolean;
+  allowed_extensions: string[];
+  max_per_minute: number;
+  max_per_day: number;
+  max_pending: number;
+  max_storage_mb: number;
+}
+
+export interface PluginNotifyUsage {
+  pending_count: number;
+  last_24h_count: number;
+  storage_bytes: number;
+}
+
 export interface PluginRecord {
   plugin_id: string;
   registration_id: string;
@@ -755,8 +772,38 @@ export interface PluginRecord {
   local_path?: string;
   local_command?: string;
   auto_start?: boolean;
+  notify_policy?: PluginNotifyPolicy;
+  notify_usage?: PluginNotifyUsage;
   managed_running?: boolean;
   managed_pid?: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PluginNotification {
+  notification_id: string;
+  plugin_id: string;
+  plugin_name: string;
+  event_type: string;
+  dedupe_key: string | null;
+  severity: 'info' | 'warning' | 'high' | 'critical';
+  title: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  artifact_filename: string | null;
+  artifact_content_type: string;
+  has_artifact: boolean;
+  review_status: 'none' | 'pending' | 'approved' | 'rejected';
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  telegram_message_id: number | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface PluginNotificationsResponse {
+  notifications: PluginNotification[];
+  unread_count: number;
+  pending_review_count: number;
 }

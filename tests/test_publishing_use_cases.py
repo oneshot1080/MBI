@@ -1,4 +1,4 @@
-"""Unit tests for the new Publishing Use Cases: Morning Digest, Event Delta, and Emergency Alert."""
+"""Unit tests for the Publishing Use Cases: Morning Digest, Evening Digest, and Realtime Alert."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import pytest
 
 from mbi.adapters.state.evening_digest import PublishEveningDigestUseCase
 from mbi.adapters.state.morning_digest import PublishMorningDigestUseCase
-from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
-from mbi.application.publishing.event_delta import PublishEventDeltaAlertUseCase
 
 
 class MockTelegramNotifier:
@@ -223,103 +221,6 @@ async def test_evening_digest_compilation_and_sorting(test_db: Path) -> None:
     assert len(mock_notifier.sent_htmls) >= 1
     assert len(mock_notifier.sent_docs) == 1
     assert "BÁO CÁO TỔNG KẾT AN NINH MẠNG CUỐI NGÀY" in mock_notifier.sent_htmls[0]
-
-
-@pytest.mark.asyncio
-async def test_event_delta_detection_and_publish() -> None:
-    """Verify that event delta detects vendor patches, new attack vectors, and scope expansion."""
-    use_case = PublishEventDeltaAlertUseCase()
-
-    prev_facts = [
-        {"type": "vulnerability", "value": "CVE-2026-1111 allows remote code execution"},
-    ]
-
-    # Case 1: Vendor Patch Release
-    new_facts_patch = [
-        {"type": "vulnerability", "value": "CVE-2026-1111 allows remote code execution"},
-        {"type": "patch", "value": "Oracle released security advisory and patch for WebLogic Server"},
-    ]
-    deltas = use_case.detect_deltas(
-        incident_id="inc-071714",
-        title="Oracle WebLogic RCE",
-        priority="high",
-        previous_facts=prev_facts,
-        new_facts=new_facts_patch,
-    )
-    assert len(deltas) == 1
-    assert deltas[0].update_type == "patch"
-    assert "CẬP NHẬT BẢN VÁ" in deltas[0].headline
-
-    # Case 2: New in-the-wild attack vector
-    new_facts_vector = [
-        {"type": "vulnerability", "value": "CVE-2026-1111 allows remote code execution"},
-        {"type": "exploitation_status", "value": "Active exploitation in the wild reported by researchers"},
-    ]
-    deltas_vector = use_case.detect_deltas(
-        incident_id="inc-071714",
-        title="Oracle WebLogic RCE",
-        priority="high",
-        previous_facts=prev_facts,
-        new_facts=new_facts_vector,
-    )
-    assert len(deltas_vector) == 1
-    assert deltas_vector[0].update_type == "attack_vector"
-    assert "VECTOR KHAI THÁC MỚI" in deltas_vector[0].headline
-
-    # Verify execution
-    mock_notifier = MockTelegramNotifier()
-    published = await use_case.execute(deltas[0], mock_notifier)
-    assert published is True
-    assert len(mock_notifier.sent_htmls) == 1
-    assert "CẬP NHẬT TIẾN TRÌNH SỰ CỐ" in mock_notifier.sent_htmls[0]
-
-
-@pytest.mark.asyncio
-async def test_emergency_alert_evaluation_and_publish() -> None:
-    """Verify that emergency alerts fire on Critical severity OR Vietnam state/infrastructure targets."""
-    use_case = PublishEmergencyAlertUseCase()
-
-    # Case 1: Critical Severity Vulnerability
-    alert_crit = use_case.evaluate(
-        incident_id="inc-071691",
-        title="Canonical LXD TLS Impersonation",
-        priority="critical",
-        facts=[{"type": "cvss", "value": "CVSS 10.0 maximum severity allowing full hypervisor takeover"}],
-    )
-    assert alert_crit is not None
-    assert alert_crit.reason == "critical_vulnerability"
-    assert "LỖ HỔNG BẢO MẬT MỨC ĐỘ NGUY CẤP" in alert_crit.reason_display
-
-    # Case 2: Vietnam Government / Banking Target
-    alert_vn = use_case.evaluate(
-        incident_id="inc-071780",
-        title="APT Phishing Campaign",
-        priority="high",
-        facts=[
-            {"type": "target", "value": "Cổng thông tin điện tử cơ quan nhà nước .gov.vn tại Việt Nam"},
-            {"type": "malware", "value": "Cobalt Strike beacon"},
-        ],
-    )
-    assert alert_vn is not None
-    assert alert_vn.reason == "vietnam_target"
-    assert "MỤC TIÊU VIỆT NAM" in alert_vn.reason_display
-
-    # Case 3: Normal low/medium non-Vietnam incident -> No alert
-    alert_none = use_case.evaluate(
-        incident_id="inc-071790",
-        title="Minor CSS bug in WebAgency WordPress theme",
-        priority="low",
-        facts=[{"type": "vulnerability", "value": "Minor visual glitch"}],
-    )
-    assert alert_none is None
-
-    # Verify execution
-    mock_notifier = MockTelegramNotifier()
-    published = await use_case.execute(alert_vn, mock_notifier)
-    assert published is True
-    assert len(mock_notifier.sent_htmls) == 1
-    assert "[FLASH ALERT]" in mock_notifier.sent_htmls[0]
-    assert "VIỆT NAM" in mock_notifier.sent_htmls[0]
 
 
 @pytest.mark.asyncio
@@ -1245,8 +1146,7 @@ async def test_refine_update_with_llm_emits_delta_bullets_suppresses_duplicates_
     assert fallback == base_alert
 
 
-def test_core_rules_v2_category_routing_and_emergency_tags() -> None:
-    from mbi.application.publishing.emergency_alert import PublishEmergencyAlertUseCase
+def test_core_rules_v2_category_routing() -> None:
     from mbi.application.publishing.realtime_alert import PublishRealtimeIncidentAlertUseCase
 
     realtime_uc = PublishRealtimeIncidentAlertUseCase()
@@ -1278,21 +1178,3 @@ def test_core_rules_v2_category_routing_and_emergency_tags() -> None:
     assert bulletin_alert.category == "vulnerability"
     assert malware_alert.category == "campaign"
     assert intrusion_alert.category == "campaign"
-
-    emergency_uc = PublishEmergencyAlertUseCase()
-    vn_alert = emergency_uc.evaluate(
-        incident_id="inc-vn",
-        title="Sự cố xâm nhập nhắm vào ngân hàng",
-        priority="high",
-        facts=[{"type": "impact", "value": "Rò rỉ dữ liệu khách hàng"}],
-        tags=("vietnam", "banking"),
-    )
-    kev_alert = emergency_uc.evaluate(
-        incident_id="inc-kev",
-        title="FortiOS auth bypass",
-        priority="high",
-        facts=[],
-        tags=("kev",),
-    )
-    assert vn_alert is not None and vn_alert.reason == "vietnam_target"
-    assert kev_alert is not None and kev_alert.reason == "critical_vulnerability"

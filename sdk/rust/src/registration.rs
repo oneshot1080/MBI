@@ -88,6 +88,105 @@ pub fn claim_body(claim_secret: &str) -> Value {
     json!({ "claim_secret": claim_secret })
 }
 
+/// Path of the plugin notification ingest endpoint.
+pub const NOTIFICATIONS_PATH: &str = "/api/plugins/notifications";
+
+/// `POST {mbi_url}/api/plugins/notifications`
+#[derive(Debug, Clone)]
+pub struct NotificationRequest {
+    pub event_type: String,
+    pub dedupe_key: String,
+    pub severity: String,
+    pub title: String,
+    pub message: String,
+    pub metadata: Value,
+    pub artifact_filename: Option<String>,
+    pub artifact_content_b64: Option<String>,
+    pub artifact_content_type: Option<String>,
+    pub review_status: String,
+}
+
+impl NotificationRequest {
+    pub fn new(event_type: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            event_type: event_type.into(),
+            dedupe_key: String::new(),
+            severity: "info".to_string(),
+            title: title.into(),
+            message: String::new(),
+            metadata: json!({}),
+            artifact_filename: None,
+            artifact_content_b64: None,
+            artifact_content_type: None,
+            review_status: "none".to_string(),
+        }
+    }
+
+    pub fn dedupe_key(mut self, key: impl Into<String>) -> Self {
+        self.dedupe_key = key.into();
+        self
+    }
+
+    pub fn severity(mut self, severity: impl Into<String>) -> Self {
+        self.severity = severity.into();
+        self
+    }
+
+    pub fn message(mut self, message: impl Into<String>) -> Self {
+        self.message = message.into();
+        self
+    }
+
+    pub fn metadata(mut self, metadata: Value) -> Self {
+        self.metadata = metadata;
+        self
+    }
+
+    pub fn review_status(mut self, status: impl Into<String>) -> Self {
+        self.review_status = status.into();
+        self
+    }
+
+    pub fn artifact_bytes(
+        mut self,
+        filename: impl Into<String>,
+        bytes: &[u8],
+        content_type: impl Into<String>,
+    ) -> Self {
+        use base64::Engine as _;
+        self.artifact_filename = Some(filename.into());
+        self.artifact_content_b64 = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+        self.artifact_content_type = Some(content_type.into());
+        self
+    }
+
+    pub fn headers(&self, mbi_api_key: &str) -> Vec<(String, String)> {
+        vec![
+            ("Content-Type".to_string(), "application/json".to_string()),
+            ("X-API-Key".to_string(), mbi_api_key.to_string()),
+        ]
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut body = Map::new();
+        body.insert("event_type".to_string(), json!(self.event_type));
+        body.insert("dedupe_key".to_string(), json!(self.dedupe_key));
+        body.insert("severity".to_string(), json!(self.severity));
+        body.insert("title".to_string(), json!(self.title));
+        body.insert("message".to_string(), json!(self.message));
+        body.insert("metadata".to_string(), self.metadata.clone());
+        body.insert("review_status".to_string(), json!(self.review_status));
+        if let (Some(fname), Some(b64)) = (&self.artifact_filename, &self.artifact_content_b64) {
+            body.insert("artifact_filename".to_string(), json!(fname));
+            body.insert("artifact_content_b64".to_string(), json!(b64));
+            if let Some(ct) = &self.artifact_content_type {
+                body.insert("artifact_content_type".to_string(), json!(ct));
+            }
+        }
+        Value::Object(body)
+    }
+}
+
 /// Credentials returned by a successful claim; store them like a password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
@@ -207,5 +306,35 @@ mod tests {
         assert!(!rendered.contains("api-1"));
         assert!(!rendered.contains("inv-1"));
         assert!(rendered.contains("plugin:demo"));
+    }
+
+    #[test]
+    fn notification_request_serializes_artifact_and_headers() {
+        let req = NotificationRequest::new("vti.new_report", "Báo cáo mới")
+            .dedupe_key("VTI_2026_0768")
+            .severity("high")
+            .message("Nội dung tóm tắt")
+            .metadata(json!({"code_report": "VTI_2026_0768"}))
+            .review_status("pending")
+            .artifact_bytes(
+                "VTI_2026_0768_MTI.docx",
+                b"PK\x03\x04",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            );
+        assert_eq!(NOTIFICATIONS_PATH, "/api/plugins/notifications");
+        assert_eq!(
+            req.headers("mbi-key"),
+            vec![
+                ("Content-Type".to_string(), "application/json".to_string()),
+                ("X-API-Key".to_string(), "mbi-key".to_string()),
+            ]
+        );
+        let body = req.to_json();
+        assert_eq!(body["event_type"], json!("vti.new_report"));
+        assert_eq!(body["dedupe_key"], json!("VTI_2026_0768"));
+        assert_eq!(body["severity"], json!("high"));
+        assert_eq!(body["review_status"], json!("pending"));
+        assert_eq!(body["artifact_filename"], json!("VTI_2026_0768_MTI.docx"));
+        assert_eq!(body["artifact_content_b64"], json!("UEsDBA=="));
     }
 }

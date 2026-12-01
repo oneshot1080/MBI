@@ -67,6 +67,10 @@ _DEFAULT_POLICIES = [
     # Operator: Plugin usage (strictly scoped to admin-assigned plugins in route handlers)
     ("operator", "/api/plugins", "GET"),
     ("operator", "/api/plugins/invites", "GET"),
+    ("operator", "/api/plugins/notifications", "GET"),
+    ("operator", "/api/plugins/notifications/read-all", "POST"),
+    ("operator", "/api/plugins/notifications/:notification_id/read", "POST"),
+    ("operator", "/api/plugins/notifications/:notification_id/download", "GET"),
     ("operator", "/api/plugins/:plugin_id/actions/:action_id/run", "POST"),
     ("operator", "/api/plugins/:plugin_id/runs", "GET"),
     ("operator", "/api/plugins/runs/:run_id", "GET"),
@@ -76,6 +80,7 @@ _DEFAULT_POLICIES = [
     ("plugin", "/api/auth/me", "GET"),
     ("plugin", "/api/plugins/self", "(GET)|(PUT)"),
     ("plugin", "/api/plugins/self/manifest", "(GET)|(PUT)"),
+    ("plugin", "/api/plugins/notifications", "POST"),
     ("plugin", "/api/plugins/sdk/version", "GET"),
     ("plugin", "/api/plugins/sdk/bundle", "GET"),
     ("plugin", "/api/plugins/runs/:run_id/callback", "POST"),

@@ -36,9 +36,10 @@ Quy tắc biên tập:
 4. Phần chi tiết lỗ hổng (detail_paragraphs) phải là các đoạn văn liền mạch giải thích nguyên nhân gốc rễ (root cause), endpoint, luồng thực thi (execution flow).
 5. Phần kịch bản tấn công (attack_scenarios) liệt kê các bước theo trình tự rõ ràng.
 6. Điều kiện khai thác (conditions_list) nêu rõ phiên bản, cấu hình hoặc quyền hạn cần thiết.
-7. `affected_versions` và `fixed_versions` phải nhóm theo sản phẩm. Không suy đoán phiên bản vá lỗi khi nguồn không nêu.
-8. `summary` bắt buộc đúng khuôn: "Khai thác lỗ hổng thành công, tin tặc [không cần xác thực] có thể [hậu quả kỹ thuật] trên hệ thống nạn nhân." Chỉ dùng "không cần xác thực" khi nguồn xác nhận.
-9. Không viết khuyến nghị bên ngoài phần khuyến nghị, phần phân tích chỉ tập trung phân tích kĩ thuật và hành vi.
+7. `affected_versions` và `fixed_versions` phải nhóm theo sản phẩm. Trong `affected_versions`, viết tiếng Việt tự nhiên (`"Trước X.Y.Z"`, `"X.Y.Z trở xuống"`, `"Từ X đến Y"`), không dùng toán tử `<`/`<=` và không thêm nhánh `(13.x)`. Không suy đoán phiên bản vá lỗi khi nguồn không nêu.
+8. `recommendations_list`: Nếu đã có `fixed_versions` và nguồn không nêu biện pháp giảm thiểu kỹ thuật cụ thể, để mảng rỗng `[]` (không viết câu chung chung).
+9. `summary` bắt buộc đúng khuôn: "Khai thác lỗ hổng thành công, tin tặc [không cần xác thực] có thể [hậu quả kỹ thuật] trên hệ thống nạn nhân." Chỉ dùng "không cần xác thực" khi nguồn xác nhận.
+10. Không viết khuyến nghị bên ngoài phần khuyến nghị, phần phân tích chỉ tập trung phân tích kĩ thuật và hành vi.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
 {
@@ -430,17 +431,53 @@ def _standard_vulnerability_summary(value: str) -> str:
     return f"{_SUMMARY_PREFIX}, tin tặc{condition} có thể {text} trên hệ thống nạn nhân."
 
 
-def _parse_version_groups(value: object) -> list[VersionGroup]:
+_REAL_CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+
+
+def _normalize_affected_version(value: str) -> str:
+    """Normalize affected version strings into natural Vietnamese without branch suffixes."""
+    cleaned = re.sub(r"\s*\([^)]*\.x\)\s*$", "", value.strip(), flags=re.IGNORECASE).strip()
+    lte_match = re.match(r"^<=\s*(.+)$", cleaned)
+    if lte_match:
+        return f"{lte_match.group(1).strip()} trở xuống"
+    lt_match = re.match(r"^<\s*(.+)$", cleaned)
+    if lt_match:
+        return f"Trước {lt_match.group(1).strip()}"
+    return cleaned
+
+
+def _append_canonical_nvd_urls(ref_urls: list[str], cve_items: list[CveItem]) -> list[str]:
+    """Append canonical lowercase NVD URLs for real CVE IDs when missing."""
+    out = [u.strip() for u in ref_urls if u.strip()]
+    seen_lower = {u.rstrip("/").casefold() for u in out}
+    for item in cve_items:
+        cve_id = item.cve_id.strip()
+        if not _REAL_CVE_RE.match(cve_id):
+            continue
+        nvd_suffix = f"nvd.nist.gov/vuln/detail/{cve_id.lower()}"
+        if any(nvd_suffix in existing for existing in seen_lower):
+            continue
+        nvd_url = f"https://nvd.nist.gov/vuln/detail/{cve_id.lower()}"
+        out.append(nvd_url)
+        seen_lower.add(nvd_url)
+    return out
+
+
+def _parse_version_groups(value: object, *, normalize_affected: bool = False) -> list[VersionGroup]:
     if not isinstance(value, list):
         return []
-    return [
-        VersionGroup(
-            product=str(group.get("product", "")).strip(),
-            versions=[str(version).strip() for version in group.get("versions", []) if str(version).strip()],
-        )
-        for group in value
-        if isinstance(group, dict) and str(group.get("product", "")).strip()
-    ]
+    groups: list[VersionGroup] = []
+    for group in value:
+        if not isinstance(group, dict):
+            continue
+        product = str(group.get("product", "")).strip()
+        if not product:
+            continue
+        versions = [str(version).strip() for version in group.get("versions", []) if str(version).strip()]
+        if normalize_affected:
+            versions = [_normalize_affected_version(v) for v in versions]
+        groups.append(VersionGroup(product=product, versions=versions))
+    return groups
 
 
 def _valid_draft_payload(payload: dict[str, Any] | None, schema: dict[str, Any]) -> bool:
@@ -615,7 +652,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             "Quản trị viên hệ thống thực hiện cập nhật phiên bản vá lỗi mới nhất từ nhà sản xuất.",
             "Áp dụng các biện pháp kiểm soát truy cập và rà soát các kết nối bất thường tới hệ thống.",
         ]
-        refs = [article.url] if article.url else []
+        refs = _append_canonical_nvd_urls([article.url] if article.url else [], cve_items)
 
         return VulnerabilityReportData(
             report_id=f"{report_prefix}-{date_str}",
@@ -849,8 +886,11 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             if isinstance(c, dict)
         ]
 
-        ref_urls = [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()]
-        if article.url and article.url not in ref_urls:
+        ref_urls = _append_canonical_nvd_urls(
+            [str(u) for u in parsed_json.get("reference_urls", []) if str(u).strip()],
+            cve_items,
+        )
+        if article.url and article.url.rstrip("/").casefold() not in {u.rstrip("/").casefold() for u in ref_urls}:
             ref_urls.insert(0, article.url)
 
         return VulnerabilityReportData(
@@ -866,9 +906,15 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             conditions_list=[
                 str(x) for x in parsed_json.get("conditions_list", []) if str(x).strip()
             ],
-            affected_versions=_parse_version_groups(parsed_json.get("affected_versions")),
+            affected_versions=_parse_version_groups(
+                parsed_json.get("affected_versions"), normalize_affected=True
+            ),
             fixed_versions=_parse_version_groups(parsed_json.get("fixed_versions")),
-            versions_list=[str(x) for x in parsed_json.get("versions_list", []) if str(x).strip()],
+            versions_list=[
+                _normalize_affected_version(str(x))
+                for x in parsed_json.get("versions_list", [])
+                if str(x).strip()
+            ],
             recommendations_list=[
                 str(x) for x in parsed_json.get("recommendations_list", []) if str(x).strip()
             ],

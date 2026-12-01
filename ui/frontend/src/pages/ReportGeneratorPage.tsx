@@ -6,10 +6,7 @@ import {
   Download,
   CheckCircle2,
   AlertCircle,
-  Plus,
-  Trash2,
   Image as ImageIcon,
-  Layers,
   Loader2,
 } from 'lucide-react';
 import { ScrapedArticle } from '../types';
@@ -76,8 +73,22 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
             </section>)}
             {!!data.conditions_list?.length && <><h2 className="mb-1 text-[14pt] font-bold">Điều kiện khai thác</h2><ul className="mb-3 list-disc pl-6">{data.conditions_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul></>}
             {!!versionGroups.length && <VersionGroups title="Phiên bản bị ảnh hưởng" groups={versionGroups} />}
-            {!!data.fixed_versions?.length && <VersionGroups title="Phiên bản vá lỗi" groups={data.fixed_versions} />}
-            {!!data.recommendations_list?.length && <><h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2><ul className="mb-3 list-disc pl-6">{data.recommendations_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul></>}
+            {!!(data.fixed_versions?.length || data.recommendations_list?.length) && <>
+              <h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2>
+              {!!data.fixed_versions?.length && data.fixed_versions.map((group: any, gIdx: number) => (
+                <div key={`${group.product}-${gIdx}`} className="mb-1">
+                  <ul className="list-disc pl-6">
+                    <li>
+                      Quản trị viên hệ thống thực hiện cập nhật {group.product} lên phiên bản vá lỗi:
+                      <ul className="list-[circle] pl-6">
+                        {(group.versions || []).map((ver: string, vIdx: number) => <li key={vIdx}>{ver}</li>)}
+                      </ul>
+                    </li>
+                  </ul>
+                </div>
+              ))}
+              {!!data.recommendations_list?.length && <ul className="mb-3 list-disc pl-6">{data.recommendations_list.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul>}
+            </>}
           </> : <>
             <h2 className="mb-1 text-[14pt] font-bold">Thông tin về mã độc / chiến dịch tấn công:</h2>
             <p className="mb-2"><strong>Khu vực mục tiêu:</strong> {data.region || 'Toàn cầu'}</p>
@@ -150,7 +161,7 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
             <h2 className="mb-1 text-[14pt] font-bold">Khuyến cáo thực hiện</h2>
             <p className="mb-3 text-justify">{data.recommendations}</p>
           </>}
-          {!!data.reference_urls?.length && <><h2 className="mb-1 text-[14pt] font-bold">Tham khảo tại</h2><ul className="list-disc pl-6 text-blue-700">{data.reference_urls.map((url: string) => <li key={url}>{url}</li>)}</ul></>}
+          {!!data.reference_urls?.length && <><h2 className="mb-1 text-[14pt] font-bold">Tham khảo tại</h2><ul className="list-disc pl-6 text-blue-700">{data.reference_urls.map((url: string) => <li key={url}><a href={url} target="_blank" rel="noreferrer" className="underline">{url}</a></li>)}</ul></>}
         </article>
       </div>
     </section>

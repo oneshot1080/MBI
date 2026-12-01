@@ -39,6 +39,9 @@ pub use context::ActionContext;
 pub use field::Field;
 pub use manifest::{ActionSpec, LocalRuntime, Manifest, PROTOCOL_VERSION, SDK_VERSION};
 pub use plugin::{ActionHandler, AsyncDispatcher, Plugin, PluginBuilder, Request, Response};
-pub use registration::{claim_body, claim_path, Credentials, RegistrationRequest};
+pub use registration::{
+    claim_body, claim_path, Credentials, NotificationRequest, RegistrationRequest,
+    NOTIFICATIONS_PATH,
+};
 pub use result::{Column, PluginResult};
 pub use row_action::RowAction;

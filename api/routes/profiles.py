@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -50,14 +49,6 @@ def _profile_state_fields(profile: Any) -> dict[str, str]:
         "runtime_state": runtime_state,
         "deployment_state": deployment_state,
     }
-
-
-def _read_toml(path: Path) -> dict[str, Any]:
-    try:
-        value = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _profile_bundle_summary(profile_id: str) -> dict[str, Any]:

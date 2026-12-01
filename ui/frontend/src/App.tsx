@@ -43,6 +43,7 @@ import {
   IncidentQuery,
   JobRecord,
   OperationSpec,
+  PluginNotification,
   Profile,
   RulesData,
   ScheduledOperation,
@@ -99,6 +100,8 @@ const DashboardApp: React.FC = () => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [activeJobIdModal, setActiveJobIdModal] = useState<string | null>(null);
   const [isJobModalOpen, setIsJobModalOpen] = useState(false);
+  const [pluginNotifications, setPluginNotifications] = useState<PluginNotification[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
 
   // Unsaved-changes guard shared across editors
   const [dirtyReason, setDirtyReason] = useState<string | null>(null);
@@ -224,16 +227,57 @@ const DashboardApp: React.FC = () => {
     }
   }, [activeProfile]);
 
+  // Load plugin notifications (for admin and assigned operators)
+  const loadPluginNotifications = useCallback(async () => {
+    if (user?.role !== 'admin' && user?.role !== 'operator') {
+      setPluginNotifications([]);
+      setUnreadNotificationsCount(0);
+      return;
+    }
+    try {
+      const res = await api.listPluginNotifications({ limit: 50 });
+      setPluginNotifications(res.notifications || []);
+      setUnreadNotificationsCount(Number(res.unread_count || 0));
+    } catch {
+      // non-fatal for background poll
+    }
+  }, [user?.role]);
+
+  const handleMarkNotificationRead = useCallback(async (notificationId: string) => {
+    setPluginNotifications((prev) =>
+      prev.map((n) => (n.notification_id === notificationId ? { ...n, is_read: true } : n))
+    );
+    setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+    try {
+      await api.markPluginNotificationRead(notificationId);
+      await loadPluginNotifications();
+    } catch {
+      // ignore transient error
+    }
+  }, [loadPluginNotifications]);
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    setPluginNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    setUnreadNotificationsCount(0);
+    try {
+      await api.markAllPluginNotificationsRead();
+      await loadPluginNotifications();
+    } catch {
+      // ignore transient error
+    }
+  }, [loadPluginNotifications]);
+
   const refreshActiveView = useCallback(() => {
     void loadProfiles();
     void loadProfileCoreData();
+    void loadPluginNotifications();
     if (activeTab === 'operations' || isJobModalOpen) {
       void loadOperationsData();
     }
     if (activeTab === 'rules') {
       void loadRulesData();
     }
-  }, [activeTab, isJobModalOpen, loadProfiles, loadProfileCoreData, loadOperationsData, loadRulesData]);
+  }, [activeTab, isJobModalOpen, loadProfiles, loadProfileCoreData, loadPluginNotifications, loadOperationsData, loadRulesData]);
 
   useEffect(() => {
     void loadProfiles();
@@ -242,6 +286,20 @@ const DashboardApp: React.FC = () => {
   useEffect(() => {
     void loadProfileCoreData();
   }, [loadProfileCoreData]);
+
+  useEffect(() => {
+    if (user?.role !== 'admin' && user?.role !== 'operator') return;
+    void loadPluginNotifications();
+    const timer = window.setInterval(() => {
+      void loadPluginNotifications();
+    }, 30000);
+    const onFocus = () => void loadPluginNotifications();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [user?.role, loadPluginNotifications]);
 
   useEffect(() => {
     if (activeTab === 'operations' || isJobModalOpen) {
@@ -303,8 +361,15 @@ const DashboardApp: React.FC = () => {
         profiles={profiles}
         activeProfile={activeProfile}
         onSelectProfile={handleSelectProfile}
-        runningJobsCount={runningJobsCount}
-        onOpenJobs={() => setIsJobModalOpen(true)}
+        notifications={pluginNotifications}
+        unreadNotificationsCount={unreadNotificationsCount}
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        onOpenNotificationTarget={(notif) => {
+          if (notif.review_status === 'pending' && activeTab !== 'plugins') {
+            handleSelectTab('plugins');
+          }
+        }}
         onRefresh={refreshActiveView}
         onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
         isRefreshing={isRefreshing}
@@ -438,7 +503,10 @@ const DashboardApp: React.FC = () => {
             )}
 
             {activeTab === 'plugins' && (user?.role === 'admin' || user?.role === 'operator') && (
-              <PluginsPage activeProfile={activeProfile} />
+              <PluginsPage
+                activeProfile={activeProfile}
+                onNotificationsChanged={loadPluginNotifications}
+              />
             )}
 
             {activeTab === 'docs' && <DocsPage />}

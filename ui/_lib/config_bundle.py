@@ -851,23 +851,6 @@ def _find_config_root(base: Path) -> Path:
     return base
 
 
-def bundle_file_path(config_path: Path, name: str) -> Path:
-    """Resolve one bundle member relative to the entrypoint config or config root."""
-    target = (config_path.parent / name).resolve()
-    if target.exists():
-        return target
-    config_root = _find_config_root(config_path.parent)
-    cand = (config_root / name).resolve()
-    if cand.exists():
-        return cand
-    return target
-
-
-def read_bundle_file(config_path: Path, name: str) -> str:
-    """Read one TOML bundle member as text."""
-    return declared_member(config_path, name).read_text(encoding="utf-8")
-
-
 def declared_members(config_path: Path) -> tuple[str, ...]:
     """Return the fixed UI member names declared by the production entrypoint."""
     try:
@@ -917,21 +900,3 @@ def is_safe_config_text(content: str, environ: Mapping[str, str]) -> bool:
         for name in _CONFIG_ENVIRONMENT_NAMES
         if (value := environ.get(name)) is not None
     )
-
-
-
-
-def summarize_config(config_path: Path, environ: Mapping[str, str]) -> dict[str, str]:
-    """Load the typed production config and return display-safe summary.
-
-    .. deprecated::
-        Legacy helper for single-profile config bundles. Use profile-based runtime loaders instead.
-    """
-    from mbi.configuration.loader import load_production_config
-
-    config = load_production_config(config_path, environ)
-    return {
-        "mode": str(config.service.mode),
-        "state_directory": str(config.runtime.state_directory),
-        "incident_mode": str(config.incidents.mode),
-    }

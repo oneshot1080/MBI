@@ -62,42 +62,6 @@ def _plain_json(value: object) -> object:
     raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
 
-def _account_map(
-    account: JsonObject, expected_ids: set[int], disposition_key: str, allowed: tuple[str, ...]
-) -> JsonObject:
-    properties: dict[str, object] = {}
-    for message_id in sorted(expected_ids):
-        value = deepcopy(dict(account))
-        item_properties = cast(dict[str, object], value["properties"])
-        item_properties["message_id"] = {"type": "integer", "const": message_id}
-        item_properties[disposition_key] = {"type": "string", "enum": list(allowed)}
-        if "identity_by_rule" in item_properties:
-            item_properties["identity_by_rule"] = {
-                "type": "array",
-                "description": "Danh sách các trường định danh theo từng quy tắc",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["rule_id", "key", "value"],
-                    "properties": {
-                        "rule_id": {"type": "string"},
-                        "key": {"type": "string"},
-                        "value": {"type": "string"},
-                    },
-                },
-            }
-        raw_required = value.get("required")
-        required = [str(item) for item in raw_required] if isinstance(raw_required, (list, tuple)) else []
-        value["required"] = sorted(set(required).union(item_properties.keys()))
-        properties[str(message_id)] = value
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": [str(item) for item in sorted(expected_ids)],
-        "properties": properties,
-    }
-
-
 def _integer(value: JsonObject, key: str) -> int:
     candidate = value.get(key)
     if isinstance(candidate, bool) or not isinstance(candidate, int):
@@ -170,13 +134,6 @@ class ApiAnalysisBackend:
         """Return the underlying OpenAIClientWrapper instance."""
         return self._client_wrapper
 
-    @property
-    def active_model(self) -> ModelConfig:
-        enabled_models = [m for m in self._config.models if m.enabled]
-        if not enabled_models:
-            raise ConfigError("No enabled models configured for API analyzer")
-        return enabled_models[self._active_model_index % len(enabled_models)]
-
     def telemetry(self) -> dict[str, int]:
         return dict(self._telemetry)
 
@@ -189,9 +146,6 @@ class ApiAnalysisBackend:
             self._session = aiohttp.ClientSession(timeout=timeout_setting)
             self._owns_session = True
         return self._session
-
-    def _get_client(self) -> AsyncOpenAI:
-        return self._client_wrapper.raw_client
 
     async def close(self) -> None:
         await self._client_wrapper.close()

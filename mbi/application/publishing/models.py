@@ -1,4 +1,4 @@
-"""Domain models for publishing use cases: Morning Digest, Event Delta, Emergency Alert."""
+"""Domain models for publishing use cases: Morning Digest, Evening Digest, Realtime Alert."""
 
 from __future__ import annotations
 
@@ -50,18 +50,6 @@ class EveningDigestReport:
 
 
 @dataclass(frozen=True, slots=True)
-class IncidentDelta:
-    incident_id: str
-    title: str
-    priority: str
-    update_type: str  # "patch", "attack_vector", "scope", "general"
-    headline: str
-    details: tuple[str, ...]
-    source_link: str | None = None
-    observed_at: str = ""
-
-
-@dataclass(frozen=True, slots=True)
 class RealtimeIncidentAlert:
     incident_id: str
     is_new: bool
@@ -77,24 +65,9 @@ class RealtimeIncidentAlert:
     observed_at: str = ""
 
 
-@dataclass(frozen=True, slots=True)
-class EmergencyAlert:
-    incident_id: str
-    title: str
-    priority: str
-    reason: str  # "critical_vulnerability" or "vietnam_target"
-    reason_display: str
-    targets: str
-    indicators: str
-    action_required: str
-    source_link: str | None = None
-    observed_at: str = ""
-
-
 __all__ = [
     "DigestIncidentItem",
+    "EveningDigestReport",
     "MorningDigestReport",
-    "IncidentDelta",
-    "EmergencyAlert",
     "RealtimeIncidentAlert",
 ]

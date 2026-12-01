@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Check,
   CheckCircle2,
   Clock,
@@ -14,6 +15,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  Send,
   Settings2,
   ShieldAlert,
   Square,
@@ -32,6 +34,8 @@ import {
   PluginActionSpec,
   PluginFieldSchema,
   PluginInviteCode,
+  PluginNotification,
+  PluginNotifyPolicy,
   PluginOperatorUser,
   PluginRecord,
   PluginRowActionSpec,
@@ -41,6 +45,7 @@ import {
 
 interface PluginsPageProps {
   activeProfile: string;
+  onNotificationsChanged?: () => void;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -127,7 +132,10 @@ function renderFieldInput(
   );
 }
 
-export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
+export const PluginsPage: React.FC<PluginsPageProps> = ({
+  activeProfile,
+  onNotificationsChanged,
+}) => {
   const { user } = useAuth();
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
@@ -135,6 +143,10 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [invites, setInvites] = useState<PluginInviteCode[]>([]);
   const [showInvites, setShowInvites] = useState(false);
+  const [reviewItems, setReviewItems] = useState<PluginNotification[]>([]);
+  const [captionDrafts, setCaptionDrafts] = useState<Record<string, string>>({});
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [showReviewHistory, setShowReviewHistory] = useState(false);
   const [operators, setOperators] = useState<PluginOperatorUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
@@ -157,6 +169,16 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
   const [localPathDraft, setLocalPathDraft] = useState('');
   const [localCommandDraft, setLocalCommandDraft] = useState('');
   const [autoStartDraft, setAutoStartDraft] = useState(true);
+  const [notifyPolicyDraft, setNotifyPolicyDraft] = useState<PluginNotifyPolicy>({
+    allow_notifications: true,
+    allow_attachments: false,
+    allow_pending_review: false,
+    allowed_extensions: ['.docx', '.xlsx', '.pdf', '.csv', '.txt'],
+    max_per_minute: 15,
+    max_per_day: 100,
+    max_pending: 20,
+    max_storage_mb: 200,
+  });
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isTogglingProcess, setIsTogglingProcess] = useState(false);
   const [assignDraft, setAssignDraft] = useState<number[]>([]);
@@ -176,12 +198,30 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
   const loadPlugins = useCallback(async () => {
     try {
       setLoading(true);
-      const [data, invData] = await Promise.all([
+      const [data, invData, notifData] = await Promise.all([
         api.getPlugins(),
         api.getPluginInvites().catch(() => ({ invites: [] as PluginInviteCode[] })),
+        api.listPluginNotifications({ limit: 50 }).catch(() => ({
+          notifications: [] as PluginNotification[],
+          unread_count: 0,
+          pending_review_count: 0,
+        })),
       ]);
       setPlugins(data.plugins || []);
       setInvites(invData.invites || []);
+      const relevantReviews = (notifData.notifications || []).filter(
+        (n) => n.review_status && n.review_status !== 'none'
+      );
+      setReviewItems(relevantReviews);
+      setCaptionDrafts((prev) => {
+        const next = { ...prev };
+        for (const n of relevantReviews) {
+          if (next[n.notification_id] === undefined) {
+            next[n.notification_id] = n.title;
+          }
+        }
+        return next;
+      });
       if (data.operators) setOperators(data.operators);
       setSelectedPluginId((prev) => {
         const approved = (data.plugins || []).filter((p) => p.status === 'approved');
@@ -194,6 +234,37 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
       setLoading(false);
     }
   }, [toast]);
+
+  const handleApproveTelegram = async (item: PluginNotification) => {
+    try {
+      setReviewingId(item.notification_id);
+      const caption = (captionDrafts[item.notification_id] ?? item.title).trim();
+      const res = await api.approvePluginNotificationTelegram(item.notification_id, caption);
+      toast.success(
+        `Đã gửi báo cáo "${item.artifact_filename || item.title}" lên Telegram (ID ${res.telegram_message_id}).`
+      );
+      await loadPlugins();
+      onNotificationsChanged?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Không thể duyệt gửi Telegram.');
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const handleRejectReview = async (item: PluginNotification) => {
+    try {
+      setReviewingId(item.notification_id);
+      await api.rejectPluginNotification(item.notification_id);
+      toast.success(`Đã bỏ qua báo cáo "${item.title}".`);
+      await loadPlugins();
+      onNotificationsChanged?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Không thể cập nhật trạng thái duyệt.');
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   const handleCreateInvites = async () => {
     try {
@@ -232,6 +303,14 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
 
   const pendingPlugins = useMemo(() => plugins.filter((p) => p.status === 'pending'), [plugins]);
   const approvedPlugins = useMemo(() => plugins.filter((p) => p.status === 'approved'), [plugins]);
+  const pendingReviewItems = useMemo(
+    () => reviewItems.filter((n) => n.review_status === 'pending'),
+    [reviewItems]
+  );
+  const resolvedReviewItems = useMemo(
+    () => reviewItems.filter((n) => n.review_status === 'approved' || n.review_status === 'rejected'),
+    [reviewItems]
+  );
   const selectedPlugin = useMemo(
     () => approvedPlugins.find((p) => p.plugin_id === selectedPluginId) || null,
     [approvedPlugins, selectedPluginId]
@@ -252,6 +331,9 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
     setLocalPathDraft(selectedPlugin.local_path || '');
     setLocalCommandDraft(selectedPlugin.local_command || '');
     setAutoStartDraft(selectedPlugin.auto_start !== false);
+    if (selectedPlugin.notify_policy) {
+      setNotifyPolicyDraft({ ...selectedPlugin.notify_policy });
+    }
     setAssignDraft([...(selectedPlugin.assigned_user_ids || [])]);
     setShowAdminPanel('none');
     api
@@ -353,6 +435,15 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
         local_path: localPathDraft.trim(),
         local_command: localCommandDraft.trim(),
         auto_start: autoStartDraft,
+        notify_policy: {
+          allow_notifications: notifyPolicyDraft.allow_notifications,
+          allow_attachments: notifyPolicyDraft.allow_attachments,
+          allow_pending_review: notifyPolicyDraft.allow_pending_review,
+          max_per_minute: notifyPolicyDraft.max_per_minute,
+          max_per_day: notifyPolicyDraft.max_per_day,
+          max_pending: notifyPolicyDraft.max_pending,
+          max_storage_mb: notifyPolicyDraft.max_storage_mb,
+        },
       });
       toast.success('Đã lưu cấu hình plugin.');
       await loadPlugins();
@@ -704,6 +795,181 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
           </button>
         </div>
       </div>
+
+      {/* Plugin Telegram Approval Queue (Cách A) */}
+      {(pendingReviewItems.length > 0 || resolvedReviewItems.length > 0) && (
+        <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Bell className="w-4 h-4 text-amber-400" />
+                <span>Chờ duyệt gửi Telegram</span>
+                {pendingReviewItems.length > 0 && (
+                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40 tabular-nums">
+                    {pendingReviewItems.length} chờ duyệt
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Báo cáo do plugin tự động tạo sẵn — tải xem trước tệp .docx và duyệt gửi lên kênh Telegram mặc định (MTI_DESTINATION_CHAT).
+              </p>
+            </div>
+            {resolvedReviewItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowReviewHistory((v) => !v)}
+                className="text-xs font-medium text-sky-400 hover:text-sky-300 transition"
+              >
+                {showReviewHistory ? 'Ẩn lịch sử đã duyệt' : `Xem lịch sử đã duyệt (${resolvedReviewItems.length})`}
+              </button>
+            )}
+          </div>
+
+          {pendingReviewItems.length === 0 ? (
+            <div className="text-xs text-slate-400 py-2">
+              Hiện không có báo cáo nào đang chờ duyệt.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {pendingReviewItems.map((item) => {
+                const isBusy = reviewingId === item.notification_id;
+                return (
+                  <div
+                    key={item.notification_id}
+                    className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">
+                            {item.plugin_name || item.plugin_id}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                              item.severity === 'critical'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                : item.severity === 'high'
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                            }`}
+                          >
+                            {item.severity}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(item.created_at).toLocaleString('vi-VN')}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-white">{item.title}</p>
+                        {item.message && <p className="text-xs text-slate-300">{item.message}</p>}
+                        {item.artifact_filename && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                            <span className="font-mono">Tệp: {item.artifact_filename}</span>
+                            {(item.metadata?.file_verification as { engine?: string; label?: string } | undefined)
+                              ?.engine === 'magika' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium text-[11px]">
+                                Magika ✓{' '}
+                                {(item.metadata?.file_verification as { label?: string } | undefined)?.label ||
+                                  'verified'}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {item.has_artifact && (
+                        <a
+                          href={api.downloadPluginNotificationArtifactUrl(item.notification_id)}
+                          download={item.artifact_filename || undefined}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700 transition shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Tải tệp xem trước</span>
+                        </a>
+                      )}
+                    </div>
+
+                    {isAdmin && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                        <input
+                          type="text"
+                          value={captionDrafts[item.notification_id] ?? item.title}
+                          onChange={(e) =>
+                            setCaptionDrafts((prev) => ({
+                              ...prev,
+                              [item.notification_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Caption gửi kèm Telegram..."
+                          className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy || !item.has_artifact}
+                          onClick={() => handleApproveTelegram(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition"
+                        >
+                          {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                          <span>Duyệt &amp; Gửi Telegram</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRejectReview(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-200 disabled:opacity-50 text-slate-300 text-xs font-semibold border border-slate-700 transition"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Bỏ qua</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {showReviewHistory && resolvedReviewItems.length > 0 && (
+            <div className="pt-2 border-t border-slate-800 space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                Đã xử lý gần đây
+              </p>
+              {resolvedReviewItems.slice(0, 10).map((item) => (
+                <div
+                  key={item.notification_id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/50 border border-slate-800/80 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border ${
+                        item.review_status === 'approved'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      }`}
+                    >
+                      {item.review_status === 'approved' ? 'Đã gửi Telegram' : 'Đã bỏ qua'}
+                    </span>
+                    <span className="text-slate-200 truncate">{item.title}</span>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-slate-400 shrink-0">
+                    <span>{item.reviewed_by}</span>
+                    {item.telegram_message_id && <span>TG #{item.telegram_message_id}</span>}
+                    {item.has_artifact && (
+                      <a
+                        href={api.downloadPluginNotificationArtifactUrl(item.notification_id)}
+                        download={item.artifact_filename || undefined}
+                        className="text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Tải</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Invite Codes Panel (Admin manages & assigns; Operator views own assigned codes) */}
       {showInvites && (
@@ -1173,6 +1439,123 @@ export const PluginsPage: React.FC<PluginsPageProps> = ({ activeProfile }) => {
                           ))}
                         </div>
                       )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-slate-200">
+                          Chính sách thông báo &amp; Giới hạn (Bảo mật):
+                        </div>
+                        {selectedPlugin.notify_usage && (
+                          <div className="text-[11px] text-slate-400 font-mono">
+                            Chờ duyệt: {selectedPlugin.notify_usage.pending_count}/{notifyPolicyDraft.max_pending} · 24h:{' '}
+                            {selectedPlugin.notify_usage.last_24h_count}/{notifyPolicyDraft.max_per_day} · Đĩa:{' '}
+                            {(selectedPlugin.notify_usage.storage_bytes / (1024 * 1024)).toFixed(1)}/
+                            {notifyPolicyDraft.max_storage_mb} MB
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-4">
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyPolicyDraft.allow_notifications}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({ ...prev, allow_notifications: e.target.checked }))
+                            }
+                            className="rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                          />
+                          <span>Cho phép gửi thông báo</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyPolicyDraft.allow_attachments}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({ ...prev, allow_attachments: e.target.checked }))
+                            }
+                            className="rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                          />
+                          <span>Cho phép đính kèm tệp</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyPolicyDraft.allow_pending_review}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({ ...prev, allow_pending_review: e.target.checked }))
+                            }
+                            className="rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                          />
+                          <span>Cho phép tạo mục chờ duyệt Telegram</span>
+                        </label>
+                      </div>
+                      <div className="grid sm:grid-cols-4 gap-3">
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-300">Tối đa / phút</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={600}
+                            value={notifyPolicyDraft.max_per_minute}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({
+                                ...prev,
+                                max_per_minute: Math.max(1, Number(e.target.value) || 1),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-300">Tối đa / ngày</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000}
+                            value={notifyPolicyDraft.max_per_day}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({
+                                ...prev,
+                                max_per_day: Math.max(1, Number(e.target.value) || 1),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-300">Tối đa chờ duyệt</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={500}
+                            value={notifyPolicyDraft.max_pending}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({
+                                ...prev,
+                                max_pending: Math.max(0, Number(e.target.value) || 0),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-300">Quota đĩa (MB)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={2048}
+                            value={notifyPolicyDraft.max_storage_mb}
+                            onChange={(e) =>
+                              setNotifyPolicyDraft((prev) => ({
+                                ...prev,
+                                max_storage_mb: Math.max(1, Number(e.target.value) || 1),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                      </div>
                     </div>
                     <div className="flex justify-end gap-2">
                       <button

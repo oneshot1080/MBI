@@ -18,6 +18,8 @@ from ui._lib.report_generator.ai_adapters import (
     BaseDraftingAdapter,
     DraftingAdapterRegistry,
     LocalRuleDraftingAdapter,
+    _append_canonical_nvd_urls,
+    _normalize_affected_version,
     resolve_drafting_adapter,
 )
 from ui._lib.report_generator.contracts import (
@@ -511,6 +513,191 @@ def test_vulnerability_template_keeps_reference_list_format() -> None:
     assert all("•" not in p.text for p in dynamic_lists)
 
 
+_PPR_SCHEMA_ORDER = (
+    "pStyle",
+    "keepNext",
+    "keepLines",
+    "pageBreakBefore",
+    "framePr",
+    "widowControl",
+    "numPr",
+    "suppressLineNumbers",
+    "pBdr",
+    "shd",
+    "tabs",
+    "suppressAutoHyphens",
+    "kinsoku",
+    "wordWrap",
+    "overflowPunct",
+    "topLinePunct",
+    "autoSpaceDE",
+    "autoSpaceDN",
+    "bidi",
+    "adjustRightInd",
+    "snapToGrid",
+    "spacing",
+    "ind",
+    "contextualSpacing",
+    "mirrorIndents",
+    "suppressOverlap",
+    "jc",
+    "textDirection",
+    "textAlignment",
+    "textboxTightWrap",
+    "outlineLvl",
+    "divId",
+    "cnfStyle",
+    "rPr",
+    "sectPr",
+    "pPrChange",
+)
+_PPR_TAG_RANK = {qn(f"w:{tag}"): idx for idx, tag in enumerate(_PPR_SCHEMA_ORDER)}
+
+
+def _assert_ppr_schema_order(document: docx.document.Document) -> None:
+    for paragraph in document.paragraphs:
+        p_pr = paragraph._p.pPr
+        if p_pr is None:
+            continue
+        ranks = [_PPR_TAG_RANK.get(child.tag, len(_PPR_SCHEMA_ORDER)) for child in p_pr]
+        assert ranks == sorted(ranks), (
+            f"Out-of-order <w:pPr> in {paragraph.text!r}: {[child.tag for child in p_pr]}"
+        )
+
+
+def test_vulnerability_template_xml_structure_consistency() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    doc = docx.Document(str(template_path))
+
+    _assert_ppr_schema_order(doc)
+    for paragraph in doc.paragraphs:
+        if paragraph.text.strip().startswith("{%p"):
+            p_pr = paragraph._p.pPr
+            assert p_pr is None or (p_pr.find(qn("w:numPr")) is None and p_pr.find(qn("w:pStyle")) is None)
+
+    cvss = next(p for p in doc.paragraphs if p.text == "Điểm CVSS: {{ cve.cvss }}")
+    assert all(run.bold and str(run.font.color.rgb) == "FF0000" for run in cvss.runs if run.text.strip())
+
+    summary = next(p for p in doc.paragraphs if p.style.style_id == "NormalWeb")
+    summary_sp = summary._p.pPr.find(qn("w:spacing"))
+    assert summary_sp is not None
+    assert summary_sp.get(qn("w:before")) == "0"
+    assert summary_sp.get(qn("w:after")) == "0"
+    assert summary_sp.get(qn("w:beforeAutospacing")) == "0"
+    assert summary_sp.get(qn("w:afterAutospacing")) == "0"
+
+    detail_hdr = next(p for p in doc.paragraphs if p.text == "Chi tiết lỗ hổng:")
+    detail_sp = detail_hdr._p.pPr.find(qn("w:spacing"))
+    assert detail_sp is not None
+    assert detail_sp.get(qn("w:after")) == "0"
+
+    lp_style_sp = doc.styles["List Paragraph"]._element.find(".//w:pPr/w:spacing", doc.styles._element.nsmap)
+    assert lp_style_sp is not None
+    assert lp_style_sp.get(qn("w:after")) == "0"
+
+
+def test_rendered_vulnerability_report_matches_template_xml_structure() -> None:
+    template_path = _TEMPLATES_DIR / "flaw_template.docx"
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        full_out = Path(tmp_dir) / "full.docx"
+        render_vulnerability_report(
+            VulnerabilityReportData(
+                report_id="MTI-3011202601",
+                date_str="ngày 30 tháng 11 năm 2026",
+                title="lỗ hổng thực thi mã từ xa trên Sản phẩm X",
+                severity=Severity.CRITICAL,
+                products="Sản phẩm X",
+                summary="Khai thác lỗ hổng cho phép thực thi mã từ xa.",
+                qualifier_sentence="Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc.",
+                cve_list=[
+                    CveItem(
+                        cve_id="CVE-2026-99999",
+                        name="thực thi mã từ xa",
+                        product="Sản phẩm X",
+                        cvss="9.8",
+                        detail_paragraphs=["Chi tiết 1."],
+                        attack_scenarios=["Kịch bản 1."],
+                    )
+                ],
+                conditions_list=["Điều kiện 1."],
+                affected_versions=[VersionGroup("Sản phẩm X", ["<= 1.0"])],
+                fixed_versions=[VersionGroup("Sản phẩm X", ["1.1"])],
+                recommendations_list=["Cập nhật lên 1.1."],
+                reference_urls=["https://example.com/advisory"],
+            ),
+            template_path,
+            full_out,
+        )
+        full_doc = docx.Document(str(full_out))
+        _assert_ppr_schema_order(full_doc)
+
+        full_map = {p.text: p for p in full_doc.paragraphs}
+        summary_p = full_map["TT.ATTT cảnh báo lỗ hổng mức Nghiêm trọng trên Sản phẩm X. Khai thác lỗ hổng cho phép thực thi mã từ xa."]
+        assert summary_p.style.style_id == "NormalWeb"
+        summary_sp = summary_p._p.pPr.find(qn("w:spacing"))
+        assert summary_sp is not None
+        assert summary_sp.get(qn("w:before")) == "0"
+        assert summary_sp.get(qn("w:after")) == "0"
+        assert summary_sp.get(qn("w:beforeAutospacing")) == "0"
+        assert summary_sp.get(qn("w:afterAutospacing")) == "0"
+        detail_sp = full_map["Chi tiết lỗ hổng:"]._p.pPr.find(qn("w:spacing"))
+        assert detail_sp is not None
+        assert detail_sp.get(qn("w:after")) == "0"
+
+        assert "Phiên bản vá lỗi" not in full_map
+        merged_lead = "Quản trị viên hệ thống thực hiện cập nhật Sản phẩm X lên phiên bản vá lỗi:"
+        assert _numbering(full_map[merged_lead]) == ("1", "0")
+        assert _numbering(full_map["1.1"]) == ("1", "1")
+
+        ref_p = next(
+            p for p in full_doc.paragraphs
+            if any(el.text == "https://example.com/advisory" for el in p._p.findall(f".//{qn('w:t')}"))
+        )
+        assert _numbering(ref_p) == ("1", "1")
+        hyperlink_el = ref_p._p.find(qn("w:hyperlink"))
+        assert hyperlink_el is not None
+        rid = hyperlink_el.get(qn("r:id"))
+        assert rid is not None
+        assert ref_p.part.rels[rid].target_ref == "https://example.com/advisory"
+        rstyle = hyperlink_el.find(f".//{qn('w:rStyle')}")
+        assert rstyle is not None and rstyle.get(qn("w:val")) == "Hyperlink"
+
+        qual_p = full_map["Lỗ hổng đang được khai thác ngoài thực tế bởi tin tặc."]
+        assert qual_p._p.pPr.ind.get(qn("w:firstLine")) == "567"
+        assert all(str(run.font.color.rgb) == "FF0000" for run in qual_p.runs if run.text.strip())
+
+        minimal_out = Path(tmp_dir) / "minimal.docx"
+        render_vulnerability_report(
+            VulnerabilityReportData(
+                report_id="MTI-3011202602",
+                date_str="ngày 30 tháng 11 năm 2026",
+                title="lỗ hổng thực thi mã từ xa trên Sản phẩm X",
+                severity=Severity.HIGH,
+                products="Sản phẩm X",
+                summary="Mô tả tóm tắt.",
+                qualifier_sentence="",
+                cve_list=[
+                    CveItem(
+                        cve_id="CVE-2026-99998",
+                        name="thực thi mã từ xa",
+                        product="Sản phẩm X",
+                        cvss="7.5",
+                        detail_paragraphs=["Chi tiết 1."],
+                        attack_scenarios=[],
+                    )
+                ],
+            ),
+            template_path,
+            minimal_out,
+        )
+        minimal_doc = docx.Document(str(minimal_out))
+        _assert_ppr_schema_order(minimal_doc)
+        minimal_texts = [p.text for p in minimal_doc.paragraphs]
+        assert "Điều kiện khai thác" not in minimal_texts
+        assert "Khuyến cáo thực hiện" not in minimal_texts
+        assert "Tham khảo tại:" not in minimal_texts
+
+
 def test_render_malware_report() -> None:
     template_path = _TEMPLATES_DIR / "malware_template.docx"
     assert template_path.is_file(), f"Template missing: {template_path}"
@@ -622,6 +809,25 @@ async def test_api_adapter_drafts_vulnerability() -> None:
     assert result.cve_list[0].cve_id == "CVE-2026-33017"
     assert result.cve_list[0].cvss == "9.8"
     assert "thực thi mã" in result.summary
+    assert "https://nvd.nist.gov/vuln/detail/cve-2026-33017" in result.reference_urls
+
+
+def test_normalize_affected_version_and_nvd_url_enrichment() -> None:
+    assert _normalize_affected_version("< 13.29.0 (13.x)") == "Trước 13.29.0"
+    assert _normalize_affected_version("<= 1.8.2 (1.x)") == "1.8.2 trở xuống"
+    assert _normalize_affected_version("Từ 2.4.0 đến 2.4.2") == "Từ 2.4.0 đến 2.4.2"
+
+    cves = [
+        CveItem(cve_id="CVE-2026-114509", name="vượt qua xác thực", product="Laravel", cvss="9.2"),
+        CveItem(cve_id="CVE-2026-XXXX", name="placeholder", product="Laravel", cvss="5.0"),
+    ]
+    enriched = _append_canonical_nvd_urls(["https://github.com/hakaioffsec/CVE-2026-114509-PoC"], cves)
+    assert enriched == [
+        "https://github.com/hakaioffsec/CVE-2026-114509-PoC",
+        "https://nvd.nist.gov/vuln/detail/cve-2026-114509",
+    ]
+    no_dup = _append_canonical_nvd_urls(["https://nvd.nist.gov/vuln/detail/CVE-2026-114509"], cves)
+    assert no_dup == ["https://nvd.nist.gov/vuln/detail/CVE-2026-114509"]
 
 
 @pytest.mark.asyncio

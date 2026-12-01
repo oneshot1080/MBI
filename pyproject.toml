@@ -20,6 +20,8 @@ dependencies = [
     "tzdata>=2025.2,<2027",
     "uvicorn>=0.27,<1",
     "casbin>=1.43.0",
+    "limits>=4.0,<6",
+    "magika>=1.0,<2",
     "openai>=1.50.0",
 ]
 
