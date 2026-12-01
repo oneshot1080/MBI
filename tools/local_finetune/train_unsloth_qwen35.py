@@ -21,6 +21,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--lr", type=float, default=1.5e-4)
     p.add_argument("--max_seq_length", type=int, default=2560)
+    p.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Chỉ dùng N dòng đầu để smoke-test đường train+export trước khi chạy full.",
+    )
     return p.parse_args()
 
 
@@ -54,7 +60,9 @@ def _export_gguf(model, tokenizer, work_dir: Path, out_dir: Path, out_name: str)
             shutil.copy2(max(q4_cands, key=lambda p: p.stat().st_size), final_gguf)
             return final_gguf
     except Exception as exc:
-        print(f"[GGUF] save_pretrained_gguf failed ({exc}); using llama.cpp fallback...", flush=True)
+        print(
+            f"[GGUF] save_pretrained_gguf failed ({exc}); using llama.cpp fallback...", flush=True
+        )
 
     merged_dir = Path(f"/content/merged16_{out_name}")
     shutil.rmtree(merged_dir, ignore_errors=True)
@@ -62,16 +70,39 @@ def _export_gguf(model, tokenizer, work_dir: Path, out_dir: Path, out_name: str)
 
     llama_dir = Path("/content/llama.cpp")
     if not llama_dir.exists():
-        subprocess.run(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp", str(llama_dir)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--depth",
+                "1",
+                "https://github.com/ggml-org/llama.cpp",
+                str(llama_dir),
+            ],
+            check=True,
+        )
     quant_bin = llama_dir / "build/bin/llama-quantize"
     if not quant_bin.exists():
-        subprocess.run(["cmake", "-B", str(llama_dir / "build"), str(llama_dir), "-DGGML_CUDA=OFF"], check=True)
-        subprocess.run(["cmake", "--build", str(llama_dir / "build"), "--target", "llama-quantize", "-j", "8"], check=True)
+        subprocess.run(
+            ["cmake", "-B", str(llama_dir / "build"), str(llama_dir), "-DGGML_CUDA=OFF"], check=True
+        )
+        subprocess.run(
+            ["cmake", "--build", str(llama_dir / "build"), "--target", "llama-quantize", "-j", "8"],
+            check=True,
+        )
 
     f16_gguf = work_dir / f"{out_name}-f16.gguf"
     work_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        [sys.executable, str(llama_dir / "convert_hf_to_gguf.py"), str(merged_dir), "--outfile", str(f16_gguf), "--outtype", "f16"],
+        [
+            sys.executable,
+            str(llama_dir / "convert_hf_to_gguf.py"),
+            str(merged_dir),
+            "--outfile",
+            str(f16_gguf),
+            "--outtype",
+            "f16",
+        ],
         check=True,
     )
     subprocess.run([str(quant_bin), str(f16_gguf), str(final_gguf), "Q4_K_M"], check=True)
@@ -84,11 +115,18 @@ def main() -> None:
     args = parse_args()
     import torch
     from datasets import Dataset
+    from trl import SFTConfig, SFTTrainer
     from unsloth import FastLanguageModel
     from unsloth.chat_templates import train_on_responses_only
-    from trl import SFTConfig, SFTTrainer
 
-    rows = [json.loads(line) for line in Path(args.train_file).read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [
+        json.loads(line)
+        for line in Path(args.train_file).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if args.limit is not None:
+        rows = rows[: args.limit]
+    print(f"[DATA] {len(rows)} rows from {args.train_file}", flush=True)
     try:
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=args.model_id,
@@ -107,9 +145,18 @@ def main() -> None:
         )
 
     candidates = [
-        "q_proj", "k_proj", "v_proj", "o_proj",
-        "gate_proj", "up_proj", "down_proj",
-        "in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj",
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+        "in_proj_qkv",
+        "in_proj_z",
+        "in_proj_b",
+        "in_proj_a",
+        "out_proj",
     ]
     present = {name.rsplit(".", 1)[-1] for name, _ in model.named_modules()}
     target_modules = [m for m in candidates if m in present]
@@ -127,9 +174,13 @@ def main() -> None:
 
     def _render(row: dict) -> dict:
         try:
-            txt = tokenizer.apply_chat_template(row["messages"], tokenize=False, add_generation_prompt=False, enable_thinking=False)
+            txt = tokenizer.apply_chat_template(
+                row["messages"], tokenize=False, add_generation_prompt=False, enable_thinking=False
+            )
         except TypeError:
-            txt = tokenizer.apply_chat_template(row["messages"], tokenize=False, add_generation_prompt=False)
+            txt = tokenizer.apply_chat_template(
+                row["messages"], tokenize=False, add_generation_prompt=False
+            )
         return {"text": txt}
 
     ds = Dataset.from_list([_render(r) for r in rows])
@@ -170,9 +221,13 @@ def main() -> None:
     if "max_seq_length" in trainer_sig:
         trainer_kwargs["max_seq_length"] = args.max_seq_length
 
-    trainer = train_on_responses_only(SFTTrainer(**trainer_kwargs), instruction_part=inst_part, response_part=resp_part)
+    trainer = train_on_responses_only(
+        SFTTrainer(**trainer_kwargs), instruction_part=inst_part, response_part=resp_part
+    )
     trainer.train()
-    out_gguf = _export_gguf(model, tokenizer, Path(f"/content/work_{args.out_name}"), Path(args.out_dir), args.out_name)
+    out_gguf = _export_gguf(
+        model, tokenizer, Path(f"/content/work_{args.out_name}"), Path(args.out_dir), args.out_name
+    )
     print(f"Exported GGUF -> {out_gguf}", flush=True)
 
 

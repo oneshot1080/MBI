@@ -84,3 +84,36 @@ Nghĩa là: JSON luôn hợp lệ và tốc độ dư sức, nhưng **chuyển k
 `excluded` 196/301 trong khi gold chỉ 102, riêng `cyber-intrusion` gold bị đoán thành `E` **96/140**.
 Đây là lý do phải fine-tune riêng cho `x-mti-news` thay vì dùng lại model của `mti`.
 Chi tiết: `data/x-mti-news/work/gold_labeling/eval_baseline_mti_model.json`.
+
+## Preflight bắt buộc trước khi train trên Colab
+
+Ba bước, tất cả đều **fail-fast** để không đốt cả lượt train rồi mới phát hiện lỗi:
+
+```bash
+# 1) Ở máy local — kiểm tra hợp đồng dữ liệu (offline, không cần GPU)
+python tools/local_finetune/check_ft_dataset.py \
+  --file data/x-mti-news/finetune/train.jsonl \
+  --test-file data/x-mti-news/finetune/test.jsonl \
+  --system-prompt data/x-mti-news/finetune/system_prompt.txt --max-seq-length 2560
+
+# 2) Trên Colab — cài môi trường ghim + upload + preflight (đo token thật, chat template, smoke)
+colab new -s mbi-x-ft --gpu T4
+colab install -s mbi-x-ft -r tools/local_finetune/requirements-finetune.txt
+colab upload -s mbi-x-ft data/x-mti-news/finetune/train_upload.jsonl /content/train.jsonl
+colab exec -s mbi-x-ft --timeout 3600 -f tools/local_finetune/preflight_colab.py -- \
+  --sha256 <sha256 trong data/x-mti-news/work/gold_labeling/upload_manifest.json> --smoke
+
+# 3) Chỉ khi preflight OK mới chạy full (không có --limit)
+colab exec -s mbi-x-ft --timeout 0 -- python tools/local_finetune/train_unsloth_qwen35.py \
+  --model_id unsloth/Qwen3.5-2B --out_name qwen35-2b-xmti-v1-ft \
+  --train_file /content/train.jsonl --max_seq_length 2560 --epochs 4 --lr 1.5e-4
+```
+
+`check_ft_dataset.py` bắt: sai shape message, system prompt khác nhau giữa các dòng (mất
+train/serve parity), JSON assistant không qua được `sparse_codec`, dòng `E` có `s`/`r`, dòng `M`
+thiếu `s`, rule/tag lạ, **CVE trong `c` không có trong nguồn**, `message_id` trùng, rò rỉ
+cụm/`tweet_id` giữa train–test, và số dòng vượt ngân sách token.
+
+`preflight_colab.py` bắt: thiếu gói/GPU, sha256 lệch với file local, chat template không đặt câu
+trả lời sau marker `<|im_start|>assistant`, độ dài token thật vượt `--max-seq-length`, và — với
+`--smoke` — chạy thử 50 dòng hết đường **train → merge → export Q4_K_M**.
