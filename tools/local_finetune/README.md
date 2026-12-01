@@ -117,3 +117,38 @@ cụm/`tweet_id` giữa train–test, và số dòng vượt ngân sách token.
 `preflight_colab.py` bắt: thiếu gói/GPU, sha256 lệch với file local, chat template không đặt câu
 trả lời sau marker `<|im_start|>assistant`, độ dài token thật vượt `--max-seq-length`, và — với
 `--smoke` — chạy thử 50 dòng hết đường **train → merge → export Q4_K_M**.
+
+### Đo token thật ở local bằng `uv` (không cần torch/GPU)
+
+`transformers` + `tokenizers` + `jinja2` là đủ để tải tokenizer và render chat template;
+`torch` chỉ cần khi train. Dùng `uv` với một venv riêng để không đụng `.venv` của runtime:
+
+```bash
+# venv riêng chỉ để đo token (không có torch, ~vài chục MB)
+uv venv .venv-tokenizer --python 3.14
+uv pip install --python .venv-tokenizer/bin/python transformers tokenizers jinja2 jsonschema
+
+PYTHONPATH=$PWD .venv-tokenizer/bin/python tools/local_finetune/check_ft_dataset.py \
+  --file data/x-mti-news/finetune/train.jsonl \
+  --test-file data/x-mti-news/finetune/test.jsonl \
+  --system-prompt data/x-mti-news/finetune/system_prompt.txt \
+  --tokenizer unsloth/Qwen3.5-2B --max-seq-length 2560
+```
+
+Hoặc cài thẳng vào `.venv` hiện có (lưu ý `uv sync` sau này có thể gỡ ra vì không nằm trong
+`pyproject.toml`):
+
+```bash
+uv pip install --python .venv/bin/python transformers tokenizers jinja2
+```
+
+**Kết quả đo thật (Qwen3.5 tokenizer, `unsloth/Qwen3.5-2B`, 2026-12-01):**
+
+| Split | Rows | Token p50 | p95 | max | Vượt 2.560 |
+|---|---|---|---|---|---|
+| train | 2.699 | 1.331 | 1.381 | 1.544 | 0 |
+| test | 301 | 1.328 | 1.379 | 1.437 | 0 |
+
+`--max_seq_length 2560` thừa ~40% headroom; 2.048 cũng đủ nhưng giữ 2.560 cho an toàn.
+Template render đúng dạng `assistant\n thinking\n\n</think>\n\n{json}`, khớp marker mà
+`train_unsloth_qwen35._detect_response_markers` dò.
