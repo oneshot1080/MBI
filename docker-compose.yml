@@ -21,6 +21,7 @@ services:
       - MBI_REALTIME_PROFILES=${MBI_REALTIME_PROFILES:-mti}
       - MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS=${MBI_UNCERTAIN_REVIEW_INTERVAL_SECONDS:-1800}
       - MTI_SOURCE_SESSION=/app/data/mti/telegram.session
+      - X_MTI_NEWS_SOURCE_SESSION=${X_MTI_NEWS_SOURCE_SESSION:-/app/data/x-mti-news/telegram.session}
       # LLM API Configuration & Authentication
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.mistral.ai/v1}
