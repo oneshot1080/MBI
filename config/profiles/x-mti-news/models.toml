@@ -1,0 +1,117 @@
+# ==============================================================================
+# @title: Danh mục Model của kênh X-MTI-News (Priority Strategy)
+# @description: Model pool RIÊNG của `x-mti-news`, tách khỏi `mti` để mỗi kênh bật/tắt
+#               local model và gatekeeper độc lập, không giẫm chân nhau.
+# ==============================================================================
+#
+# Bản này tách pool riêng từ `config/profiles/mti/models.toml` để bật local model v3
+# (`enabled = true`) cho stage `extract` của `x-mti-news`, trong khi `mti` vẫn chạy cloud
+# (`enabled = false` cho local) nên không xung đột cổng `local-llm:18080`.
+#   1. File GGUF đang nạp trong `mbi-local-llm`: `models/qwen35-2b-xmti-v3-ft-q4_k_m.gguf`;
+#   2. Kiểm chứng định kỳ trên `data/x-mti-news/finetune/test.jsonl` bằng `eval_local_ft.py`;
+#   3. Khi local-llm lỗi hoặc timeout, pool tự fallback sang các model Mistral bên dưới.
+#
+# Khác biệt so với `mti/models.toml`: chỉ khối `[[models]] id = "qwen35-2b-xmti-v3-ft"`.
+#
+# Trạng thái gate của v3 (gold v3, 301 mẫu test khoá cứng, đo 2026-12-02 trên Arc A370M):
+#   ĐẠT : schema_valid 1,0000 · rule_acc 0,9481 · cve_recall 1,0000 (25/25) · cve_precision 1,0000
+#         · vuln_source_cve_recall 1,0000 · entity_grounded 0,9935 · summary_ok 0,9870 · 37,7 tin/phút · p50 3,3 s
+#   CHƯA: disp_f1 0,8647 (ngưỡng 0,90; accuracy 0,9136, recall lớp M đạt 228/231 = 98,7%)
+#   ⇒ ĐÃ BẬT `enabled = true` cho stage `extract` (ưu tiên bắt 100% CVE & giữ recall lớp M;
+#     có Mistral fallback). Khởi động container bằng:
+#     `LOCAL_LLM_MODEL_FILE=qwen35-2b-xmti-v3-ft-q4_k_m.gguf LOCAL_LLM_ALIAS=qwen35-2b-xmti-v3-ft \
+#      docker compose --profile local-llm up -d`
+#     và xác nhận Train–Serve parity với `python tools/local_finetune/smoke_local_serve.py --model qwen35-2b-xmti-v3-ft`.
+#   LƯU Ý HẠ TẦNG: một container `local-llm` chỉ nạp MỘT file GGUF. Nếu cần chạy `mti` và
+#   `x-mti-news` cùng lúc trên GPU 4 GB thì phải dựng service `local-llm` thứ hai (cùng image,
+#   khác `LOCAL_LLM_MODEL_FILE`/port) và trỏ `base_url` của khối này sang service đó; đừng đổi
+#   default trong `docker-compose.yml` vì kênh `mti` đang chạy production với model của nó.
+#   So sánh đầy đủ: data/x-mti-news/work/gold_labeling/BENCHMARK_X_MTI_NEWS.md
+# Gatekeeper đã train classifier A1 riêng trên 2.699 mẫu train Gold v3 của `x-mti-news`
+# (`tools/local_finetune/train_gatekeeper.py --profile x-mti-news --input-jsonl data/x-mti-news/finetune/train.jsonl`).
+
+# [OPTIONAL - Local Fine-Tuned Stage `extract` của kênh X]: chỉ dùng cho `x-mti-news`.
+# Tách riêng khỏi khối local của `mti` để hai kênh có thể chạy hai GGUF khác nhau.
+[[models]]
+id = "qwen35-2b-xmti-v3-ft"
+name = "Qwen3.5-2B X-MTI-News v3 Fine-Tuned (Local Vulkan)"
+base_url = "http://local-llm:18080/v1"
+endpoint = "chat/completions"
+temperature = 0.0
+max_tokens = 512
+enabled = true
+prompt_profile = "mbi_finetuned_sparse"
+use_json_grammar = false
+max_messages_per_request = 1
+max_concurrency = 2
+stages = ["extract"]
+
+[provider]
+name = "api"
+mode = "api"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 300.0
+max_retries_per_model = 2
+cooldown_seconds = 300.0
+
+[strategy]
+mode = "priority"
+sticky = true
+
+[dynamic]
+enabled = false
+top_n = 4
+
+# [STAGE-1 GATEKEEPER - CPU ONNX A1]: lọc tin `excluded` rõ ràng trước khi gọi LLM
+# (~20 ms/tin, 0 VRAM, fail-open nếu thiếu file/deps). Đo trên 301 mẫu test Gold v3:
+#   - x_mti_news_a1_classifier: recall 0,9957 (230/231, 0/25 CVE rơi oan) · catch 0,2714 (19/70 excluded)
+#   - (bản mti cũ trên kênh X: recall 0,9177, rơi oan 19/231 · catch 0,1143)
+# Rà lại độ lệch dữ liệu: python tools/local_finetune/check_gatekeeper_drift.py --profile x-mti-news
+[gatekeeper]
+enabled = true
+onnx_model_path = "models/gatekeeper/e5_small_int8.onnx"
+tokenizer_path = "models/gatekeeper/e5_tokenizer.json"
+classifier_path = "models/gatekeeper/x_mti_news_a1_classifier.json"
+use_hard_pass = true
+num_threads = 4
+
+# ==============================================================================
+# DANH MỤC MÔ HÌNH THEO THỨ TỰ ƯU TIÊN (PRIORITY POOL: PRIMARY -> FALLBACKS)
+# ==============================================================================
+
+# [PRIMARY - Ưu tiên số 1] Siêu nhanh, DeepSeek Flash trực tiếp trên Mistral platform
+[[models]]
+id = "deepseek-v4-1-flash-1017"
+name = "DeepSeek V4.1 Flash (Mistral)"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 1 - Dự phòng cấp 1] Zhipu GLM 5.3 Flash trực tiếp trên Mistral
+[[models]]
+id = "zai-glm-5-3-flash"
+name = "GLM 5.3 Flash (Mistral)"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 2 - Dự phòng cấp 2] Mistral Small Native
+[[models]]
+id = "mistral-small-latest"
+name = "Mistral Small"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true
+
+# [FALLBACK 3 - Dự phòng cấp 3] Codestral Native chuyên dữ liệu cấu trúc JSON
+[[models]]
+id = "codestral-latest"
+name = "Codestral"
+endpoint = "chat/completions"
+temperature = 0.1
+max_tokens = 8192
+enabled = true

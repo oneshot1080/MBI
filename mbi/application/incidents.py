@@ -1635,8 +1635,9 @@ class IncidentResolver:
         specific_keys = sorted({v for v in raw_values if not _is_broad_identity_key(v)})
         keys = specific_keys if specific_keys else sorted(set(raw_values))
         facts = tuple(sorted(features.facts, key=_fact_key))
+        prefix = getattr(self._policy, "incident_id_prefix", "inc") or "inc"
         return Incident(
-            incident_id=f"inc-{features.message_id:06d}",
+            incident_id=f"{prefix}-{features.message_id:06d}",
             first_seen_at=observed_at,
             last_seen_at=observed_at,
             identity_keys=tuple(keys),

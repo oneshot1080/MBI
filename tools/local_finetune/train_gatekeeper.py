@@ -27,8 +27,11 @@ def _load_from_jsonl(path: Path) -> tuple[list[str], list[int]]:
         meta = row["meta"]
         user_txt = row["messages"][1]["content"]
         raw = user_txt.split("\n", 1)[1] if user_txt.startswith("Message ID:") and "\n" in user_txt else user_txt
+        disp = meta.get("disposition") or meta.get("gt_disposition")
+        if not disp:
+            raise KeyError("Row meta missing 'disposition' / 'gt_disposition'")
         texts.append(raw)
-        labels.append(1 if meta["disposition"] == "matched" else 0)
+        labels.append(1 if str(disp) == "matched" else 0)
     return texts, labels
 
 
@@ -87,6 +90,11 @@ def main() -> None:
     p.add_argument("--profile", default="mti", help="Profile under config/profiles & data/<profile>")
     p.add_argument("--input-jsonl", default="", help="Optional training JSONL path instead of state.sqlite")
     p.add_argument("--out-dir", default=str(MBI_ROOT / "models" / "gatekeeper"))
+    p.add_argument(
+        "--out-name",
+        default="",
+        help="Optional output JSON filename inside --out-dir (default: <profile>_a1_classifier.json).",
+    )
     p.add_argument("--min-recall", type=float, default=0.99, help="Target OOF positive recall for threshold selection")
     p.add_argument("--threads", type=int, default=4)
     args = p.parse_args()
@@ -165,7 +173,8 @@ def main() -> None:
         "coef": [round(float(v), 8) for v in clf.coef_[0].tolist()],
         "intercept": round(float(clf.intercept_[0]), 8),
     }
-    cls_path = out_dir / "mti_a1_classifier.json"
+    filename = args.out_name or f"{args.profile.replace('-', '_')}_a1_classifier.json"
+    cls_path = out_dir / filename
     cls_path.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
     load_linear_artifact(cls_path)
     print(

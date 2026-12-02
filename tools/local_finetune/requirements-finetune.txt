@@ -1,0 +1,34 @@
+# Môi trường fine-tune LoRA trên Colab (Unsloth + TRL) cho model 2B–3B.
+#
+# Cài:  colab install -s <session> -r tools/local_finetune/requirements-finetune.txt
+#       (hoặc local: uv pip install --python .venv-tokenizer/bin/python -r <file này>)
+#
+# LƯU Ý QUAN TRỌNG — GHIM CHÍNH XÁC:
+# Các dòng dưới đây chỉ chặn cận dưới (>=). Sau lần chạy THÀNH CÔNG đầu tiên, phải
+# chốt phiên bản thật để lần sau tái lập được:
+#     (bootstrap tự ghi /content/finetune_env.lock.txt sau mỗi lần chạy)
+#     colab download -s <session> /content/finetune_env.lock.txt
+# rồi thay các `>=` bằng đúng số phiên bản trong lock và commit lại file này.
+# Không ghim thì mỗi tháng một kết quả khác nhau và không so sánh được eval.
+
+# Unsloth đi kèm FastLanguageModel + export GGUF (save_pretrained_gguf).
+unsloth>=2026.1
+unsloth_zoo>=2026.1
+# Trainer SFT hiện đại (SFTConfig/SFTTrainer) — script dò signature nên chịu được
+# khác biệt nhỏ giữa các bản.
+trl>=0.20
+# Tokenizer + chat template của Qwen3.5; phải đủ mới để hiểu template có
+# `enable_thinking` (script bắt TypeError và fallback khi thiếu).
+# `transformers` + `tokenizers` + `jinja2` là đủ để ĐO TOKEN mà không cần torch.
+transformers>=4.57
+tokenizers>=0.21
+# apply_chat_template render template bằng jinja2; thiếu gói này sẽ ImportError.
+jinja2>=3.1
+# Huấn luyện trên T4/L4; bản CUDA khớp với runtime Colab.
+torch>=2.7
+# Tăng tốc attention + tiết kiệm VRAM cho QLoRA.
+xformers>=0.0.31
+# Dataset loader mà Unsloth/TRL dùng.
+datasets>=4.0
+# Quantize + xuất GGUF ở cuối pipeline train.
+gguf>=0.14

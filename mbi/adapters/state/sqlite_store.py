@@ -14,9 +14,15 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
 
 from mbi.adapters.state.sqlite_schema import (
+    ATOMIC_ITEMS_STATEMENTS,
     PRAGMAS,
     SCHEMA_STATEMENTS,
     SCHEMA_VERSION,
+)
+from mbi.application.x_preprocess import (
+    ClusterSeed,
+    PreprocessDecision,
+    extract_signal_entities,
 )
 from mbi.application.incident_ports import (
     STATUS_DEFAULT_LIMIT,
@@ -1197,6 +1203,178 @@ class SQLiteIncidentRepository:
         except sqlite3.Error as error:
             raise _raise_state_error("observation decision write", error) from error
 
+    def save_atomic_item(
+        self, decision: PreprocessDecision, *, teacher_model_id: str = ""
+    ) -> None:
+        """Persist one preprocessed atomic item and its routing/cluster metadata."""
+        item = decision.item
+        sql = """
+            INSERT INTO atomic_items(
+                item_key, source_uid, source_profile, synthetic_obs_id,
+                parent_msg_id, item_index, published_at, telegram_url, x_url,
+                x_handle, tweet_id, raw_text, clean_text, dedup_text,
+                content_sha256, parent_tags_json, extracted_cves_json,
+                extracted_advisories_json, split_mode, source_tier, action,
+                action_reason, dedup_cluster_id, cluster_rep_item_key,
+                similarity_score, preprocess_version, teacher_model_id,
+                label_tier, ingested_at
+            )
+            VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+            ON CONFLICT(item_key) DO UPDATE SET
+                source_uid = excluded.source_uid,
+                synthetic_obs_id = excluded.synthetic_obs_id,
+                telegram_url = COALESCE(excluded.telegram_url, atomic_items.telegram_url),
+                x_url = COALESCE(excluded.x_url, atomic_items.x_url),
+                raw_text = excluded.raw_text,
+                clean_text = excluded.clean_text,
+                dedup_text = excluded.dedup_text,
+                content_sha256 = excluded.content_sha256,
+                parent_tags_json = excluded.parent_tags_json,
+                extracted_cves_json = excluded.extracted_cves_json,
+                extracted_advisories_json = excluded.extracted_advisories_json,
+                split_mode = excluded.split_mode,
+                source_tier = excluded.source_tier,
+                action = excluded.action,
+                action_reason = excluded.action_reason,
+                dedup_cluster_id = excluded.dedup_cluster_id,
+                cluster_rep_item_key = excluded.cluster_rep_item_key,
+                similarity_score = excluded.similarity_score,
+                preprocess_version = excluded.preprocess_version,
+                teacher_model_id = CASE
+                    WHEN excluded.teacher_model_id != '' THEN excluded.teacher_model_id
+                    ELSE atomic_items.teacher_model_id
+                END,
+                label_tier = excluded.label_tier,
+                ingested_at = excluded.ingested_at
+        """
+        params = (
+            item.item_key,
+            item.source_uid,
+            item.source_profile,
+            item.synthetic_obs_id,
+            item.parent_msg_id,
+            item.item_index,
+            _timestamp(item.published_at),
+            item.telegram_url,
+            item.x_url,
+            item.x_handle,
+            item.tweet_id,
+            item.raw_text,
+            item.clean_text,
+            item.dedup_text,
+            item.content_sha256,
+            _json_encode(list(item.parent_tags), "atomic item parent tags"),
+            _json_encode(list(item.extracted_cves), "atomic item cves"),
+            _json_encode(list(item.extracted_advisories), "atomic item advisories"),
+            item.split_mode,
+            item.source_tier,
+            decision.action,
+            decision.reason,
+            decision.dedup_cluster_id,
+            decision.cluster_rep_item_key,
+            float(decision.similarity_score),
+            item.preprocess_version,
+            teacher_model_id,
+            decision.label_tier,
+            _utc_now(),
+        )
+        try:
+            with self._session() as connection:
+                try:
+                    connection.execute(sql, params)
+                except sqlite3.OperationalError as error:
+                    if "no such table" not in str(error).lower():
+                        raise
+                    for statement in ATOMIC_ITEMS_STATEMENTS:
+                        connection.execute(statement)
+                    connection.execute(sql, params)
+        except sqlite3.Error as error:
+            raise _raise_state_error("atomic item write", error) from error
+
+    def load_recent_cluster_seeds(
+        self, *, hours: int = 48, limit: int = 2000
+    ) -> tuple[ClusterSeed, ...]:
+        """Load cluster representatives and merged signals from the recent dedup window."""
+        cutoff = _timestamp(datetime.now(UTC) - timedelta(hours=max(1, hours)))
+        sql = """
+            SELECT
+                item_key,
+                dedup_cluster_id,
+                dedup_text,
+                clean_text,
+                tweet_id,
+                content_sha256,
+                extracted_cves_json,
+                cluster_rep_item_key
+            FROM atomic_items
+            WHERE published_at >= ?
+            ORDER BY published_at ASC, synthetic_obs_id ASC
+            LIMIT ?
+        """
+        try:
+            with self._session() as connection:
+                try:
+                    rows = connection.execute(sql, (cutoff, max(1, limit))).fetchall()
+                except sqlite3.OperationalError as error:
+                    if "no such table" in str(error).lower():
+                        return ()
+                    raise
+        except sqlite3.Error as error:
+            raise _raise_state_error("atomic cluster seed read", error) from error
+
+        clusters: dict[str, dict[str, Any]] = {}
+        for (
+            item_key,
+            cluster_id,
+            dedup_text,
+            clean_text,
+            tweet_id,
+            content_sha256,
+            cves_json,
+            rep_key,
+        ) in rows:
+            try:
+                parsed_cves = [str(c).upper() for c in json.loads(cves_json or "[]")]
+            except (TypeError, json.JSONDecodeError):
+                parsed_cves = []
+            signals = extract_signal_entities(str(clean_text or ""))
+            entry = clusters.get(cluster_id)
+            if entry is None:
+                entry = {
+                    "item_key": str(item_key),
+                    "dedup_cluster_id": str(cluster_id),
+                    "dedup_text": str(dedup_text or ""),
+                    "tweet_id": str(tweet_id or ""),
+                    "content_sha256": str(content_sha256 or ""),
+                    "cves": set(parsed_cves),
+                    "signals": set(signals),
+                }
+                clusters[cluster_id] = entry
+            else:
+                if str(item_key) == str(rep_key):
+                    entry["item_key"] = str(item_key)
+                    entry["dedup_text"] = str(dedup_text or "")
+                    entry["tweet_id"] = str(tweet_id or "")
+                    entry["content_sha256"] = str(content_sha256 or "")
+                entry["cves"].update(parsed_cves)
+                entry["signals"].update(signals)
+
+        return tuple(
+            ClusterSeed(
+                item_key=entry["item_key"],
+                dedup_cluster_id=entry["dedup_cluster_id"],
+                dedup_text=entry["dedup_text"],
+                tweet_id=entry["tweet_id"],
+                content_sha256=entry["content_sha256"],
+                extracted_cves=tuple(sorted(entry["cves"])),
+                signal_tokens=frozenset(entry["signals"]),
+            )
+            for entry in clusters.values()
+        )
+
 
 class SQLiteDeliveryOutboxRepository:
     def __init__(self, session: ConnectionSession) -> None:
@@ -1465,6 +1643,8 @@ class SQLiteOperationalStore:
                     else:
                         self._verify_schema_version(connection)
                     connection.execute(_RAW_MESSAGES_CREATE_SQL)
+                    for statement in ATOMIC_ITEMS_STATEMENTS:
+                        connection.execute(statement)
                     from mbi.adapters.state.alert_tracker import ensure_sent_messages_table
                     ensure_sent_messages_table(connection)
                     self._backfill_rule_state()

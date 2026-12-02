@@ -627,12 +627,54 @@ def _components(raw: Mapping[str, Any]) -> ComponentConfig:
     return ComponentConfig(**values)
 
 
+_PREPROCESSORS = frozenset({"none", "x_mti_news"})
+_INCIDENT_ID_PREFIX_RE = re.compile(r"^[a-z][a-z0-9_-]{1,15}$")
+
+
 def _pipeline(raw: Mapping[str, Any]) -> PipelineConfig:
-    _unknown("pipeline", raw, {"messages_per_batch", "max_characters", "emit_batch_report"})
+    _unknown(
+        "pipeline",
+        raw,
+        {
+            "messages_per_batch",
+            "max_characters",
+            "emit_batch_report",
+            "preprocessor",
+            "dedup_window_hours",
+            "dedup_similarity_threshold",
+            "negative_sample_rate",
+        },
+    )
+    preprocessor = _string(raw, "preprocessor", "pipeline.preprocessor") if "preprocessor" in raw else "none"
+    if preprocessor not in _PREPROCESSORS:
+        raise ConfigValueError(
+            f"pipeline.preprocessor must be one of {sorted(_PREPROCESSORS)}"
+        )
+    dedup_window_hours = (
+        _positive_int(raw, "dedup_window_hours", "pipeline.dedup_window_hours")
+        if "dedup_window_hours" in raw
+        else 48
+    )
+    dedup_similarity_threshold = (
+        _positive_float(raw, "dedup_similarity_threshold", "pipeline.dedup_similarity_threshold")
+        if "dedup_similarity_threshold" in raw
+        else 0.62
+    )
+    if dedup_similarity_threshold > 1.0:
+        raise ConfigValueError("pipeline.dedup_similarity_threshold must be between 0 and 1")
+    negative_sample_rate = (
+        _threshold(raw, "negative_sample_rate", "pipeline.negative_sample_rate")
+        if "negative_sample_rate" in raw
+        else 0.12
+    )
     return PipelineConfig(
         _positive_int(raw, "messages_per_batch", "pipeline.messages_per_batch"),
         _positive_int(raw, "max_characters", "pipeline.max_characters"),
         _bool(raw, "emit_batch_report", "pipeline.emit_batch_report") if "emit_batch_report" in raw else True,
+        preprocessor=preprocessor,
+        dedup_window_hours=dedup_window_hours,
+        dedup_similarity_threshold=dedup_similarity_threshold,
+        negative_sample_rate=negative_sample_rate,
     )
 
 
@@ -851,8 +893,18 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
             "duplicate_threshold",
             "entity_aliases",
             "summary",
+            "incident_id_prefix",
         },
     )
+    incident_id_prefix = (
+        _string(raw, "incident_id_prefix", "incidents.incident_id_prefix")
+        if "incident_id_prefix" in raw
+        else "inc"
+    )
+    if not _INCIDENT_ID_PREFIX_RE.fullmatch(incident_id_prefix):
+        raise ConfigValueError(
+            "incidents.incident_id_prefix must match ^[a-z][a-z0-9_-]{1,15}$"
+        )
     mode = _string(raw, "mode", "incidents.mode")
     if mode not in {"shadow", "enforce"}:
         raise ConfigValueError("incidents.mode must be shadow or enforce")
@@ -891,6 +943,7 @@ def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:
         duplicate_threshold=_threshold(raw, "duplicate_threshold", "incidents.duplicate_threshold"),
         entity_aliases=entity_aliases,
         summary=IncidentSummaryConfig(enabled, _time(summary_raw, "daily_at", "incidents.summary.daily_at"), destination),
+        incident_id_prefix=incident_id_prefix,
     )
 
 

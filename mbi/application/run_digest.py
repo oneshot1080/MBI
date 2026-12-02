@@ -37,6 +37,13 @@ from mbi.application.publishing.ports import (
     ThreatIntelEnricherProtocol,
 )
 from mbi.application.stages import MessageChunk, canonical_message_json, chunk_messages
+from mbi.application.x_preprocess import (
+    ClusterSeed,
+    PreprocessDecision,
+    extract_catalog_terms,
+    preprocess_batch,
+    to_synthetic_message,
+)
 from mbi.domain.incidents import (
     DeliveryOutboxItem,
     Incident,
@@ -155,6 +162,11 @@ class RunDigestRequest:
     policy_loader: Callable[[int], AnalysisPolicy] | None = None
     fetch_limit: int | None = None
     analysis_max_parallel_chunks: int = 0
+    profile_id: str = ""
+    preprocessor: str = "none"
+    dedup_window_hours: int = 48
+    dedup_similarity_threshold: float = 0.62
+    negative_sample_rate: float = 0.12
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +208,7 @@ class RunDigest:
                     and not request.dry_run
                 ):
                     await OutboxDispatcher(dependencies.outbox, dependencies.publisher).drain()
-                messages = (
+                raw_messages = (
                     _ordered(request.messages)
                     if request.messages is not None
                     else _ordered(
@@ -205,7 +217,7 @@ class RunDigest:
                         )
                     )
                 )
-                if not messages:
+                if not raw_messages:
                     finished = replace(
                         manifest,
                         status="no_new_messages",
@@ -218,29 +230,77 @@ class RunDigest:
                         checkpoint=checkpoint.last_processed_message_id,
                     )
 
-                run_id = _run_id(messages, request.policy)
-                manifest = _manifest(run_id, started_at, request.policy, messages)
+                checkpoint_message_id = raw_messages[-1].id
+                preprocess_decisions: tuple[PreprocessDecision, ...] = ()
+                analysis_messages = raw_messages
+                pre_filter_dups = 0
+                if request.preprocessor == "x_mti_news":
+                    preprocess_decisions = self._preprocess_x_messages(
+                        raw_messages, request, dependencies
+                    )
+                    pre_filter_dups = sum(
+                        1 for d in preprocess_decisions if d.action == "dedup_skip"
+                    )
+                    analysis_messages = tuple(
+                        to_synthetic_message(d)
+                        for d in preprocess_decisions
+                        if d.action == "send_to_llm"
+                    )
+
+                run_id = _run_id(raw_messages, request.policy)
+                manifest = _manifest(run_id, started_at, request.policy, raw_messages)
                 dependencies.manifests.write_manifest(manifest)
-                telemetry_before = _telemetry_snapshot(dependencies.analyzer)
-                analysis_started = time.monotonic()
-                try:
-                    analysis, chunk_count, observations, policies_by_message = await self._analyze(
-                        messages, run_id, request, dependencies
+                if analysis_messages:
+                    telemetry_before = _telemetry_snapshot(dependencies.analyzer)
+                    analysis_started = time.monotonic()
+                    try:
+                        analysis, chunk_count, observations, policies_by_message = (
+                            await self._analyze(
+                                analysis_messages, run_id, request, dependencies
+                            )
+                        )
+                    finally:
+                        manifest = replace(
+                            manifest,
+                            telemetry=_telemetry_delta(
+                                telemetry_before,
+                                _telemetry_snapshot(dependencies.analyzer),
+                                int((time.monotonic() - analysis_started) * 1000),
+                            ),
+                        )
+                    plans, orphan_decisions = self._resolve_incident_plans(
+                        observations,
+                        analysis_messages,
+                        started_at,
+                        dependencies,
+                        policies_by_message,
                     )
-                finally:
-                    manifest = replace(
-                        manifest,
-                        telemetry=_telemetry_delta(
-                            telemetry_before,
-                            _telemetry_snapshot(dependencies.analyzer),
-                            int((time.monotonic() - analysis_started) * 1000),
-                        ),
+                    plans = _attach_finding_summaries(plans, analysis)
+                    incident_counts = _incident_counts(
+                        analysis_messages, observations, plans, orphan_decisions
                     )
-                plans, orphan_decisions = self._resolve_incident_plans(
-                    observations, messages, started_at, dependencies, policies_by_message
-                )
-                plans = _attach_finding_summaries(plans, analysis)
-                incident_counts = _incident_counts(messages, observations, plans, orphan_decisions)
+                    if pre_filter_dups:
+                        incident_counts = replace(
+                            incident_counts,
+                            pre_filter_exact_duplicates=(
+                                incident_counts.pre_filter_exact_duplicates + pre_filter_dups
+                            ),
+                        )
+                else:
+                    analysis = AnalysisResult(
+                        (),
+                        "all items filtered or deduplicated by preprocessor",
+                        processed_message_ids=(),
+                    )
+                    chunk_count = 0
+                    plans = ()
+                    orphan_decisions = ()
+                    policies_by_message = {}
+                    incident_counts = IncidentCounts(
+                        input_messages=len(raw_messages),
+                        pre_filter_exact_duplicates=pre_filter_dups,
+                    )
+
                 manifest = replace(
                     manifest,
                     status="analyzed",
@@ -255,15 +315,17 @@ class RunDigest:
                         )
                         dependencies.manifests.write_manifest(finished)
                         return RunOutcome(
-                            "dry_run", run_id, checkpoint=messages[-1].id,
+                            "dry_run", run_id, checkpoint=checkpoint_message_id,
                             incident_counts=incident_counts,
                         )
                     if dependencies.operational_store is not None:
                         return await self._execute_unified(
-                            manifest, run_id, None, None, messages, plans, incident_counts,
+                            manifest, run_id, None, None, analysis_messages, plans, incident_counts,
                             started_at, request.policy, policies_by_message, dependencies,
+                            checkpoint_message_id=checkpoint_message_id,
+                            preprocess_decisions=preprocess_decisions,
                         )
-                    committed = dependencies.checkpoints.commit(Checkpoint(messages[-1].id))
+                    committed = dependencies.checkpoints.commit(Checkpoint(checkpoint_message_id))
                     finished = replace(
                         manifest, status="committed", completed_at=_aware(dependencies.clock())
                     )
@@ -274,7 +336,7 @@ class RunDigest:
                     analysis,
                     ReportContext(
                         processed_ids=analysis.processed_message_ids
-                        or tuple(item.id for item in messages),
+                        or tuple(item.id for item in analysis_messages),
                         excluded_ids=analysis.excluded_message_ids,
                         local_time=started_at,
                         timezone=request.timezone,
@@ -282,7 +344,7 @@ class RunDigest:
                         pipeline_version=request.pipeline_version,
                         run_id=run_id,
                         priority_ranks=request.policy.priorities,
-                        read_ids=tuple(item.id for item in messages),
+                        read_ids=tuple(item.id for item in analysis_messages),
                         incident_decisions=tuple(plan.decision for plan in plans)
                         + tuple(decision for _, decision in orphan_decisions),
                         incident_counts=incident_counts,
@@ -307,7 +369,7 @@ class RunDigest:
                     )
                     dependencies.manifests.write_manifest(finished)
                     return RunOutcome(
-                        "dry_run", run_id, report_path, messages[-1].id, incident_counts
+                        "dry_run", run_id, report_path, checkpoint_message_id, incident_counts
                     )
 
                 if dependencies.operational_store is not None:
@@ -316,13 +378,15 @@ class RunDigest:
                         run_id,
                         report,
                         report_path,
-                        messages,
+                        analysis_messages,
                         plans,
                         incident_counts,
                         started_at,
                         request.policy,
                         policies_by_message,
                         dependencies,
+                        checkpoint_message_id=checkpoint_message_id,
+                        preprocess_decisions=preprocess_decisions,
                     )
                 if dependencies.outbox is None:
                     receipt = await dependencies.publisher.publish(report, report_path)
@@ -341,7 +405,7 @@ class RunDigest:
                 dependencies.manifests.write_manifest(delivered)
                 manifest = delivered
                 # This is deliberately after the durable delivery manifest: delivery precedes checkpoint.
-                committed = dependencies.checkpoints.commit(Checkpoint(messages[-1].id))
+                committed = dependencies.checkpoints.commit(Checkpoint(checkpoint_message_id))
                 finished = replace(
                     delivered, status="committed", completed_at=_aware(dependencies.clock())
                 )
@@ -742,6 +806,30 @@ class RunDigest:
                         owner.observation.features.identity_by_rule.get(rule_decision.rule_id, {}),
                     )
 
+    def _preprocess_x_messages(
+        self,
+        raw_messages: tuple[Message, ...],
+        request: RunDigestRequest,
+        dependencies: RunDigestDependencies,
+    ) -> tuple[PreprocessDecision, ...]:
+        """Run deterministic X - MTI News splitting, dedup, and noise filtering."""
+        history_seeds: tuple[ClusterSeed, ...] = ()
+        if dependencies.operational_store is not None:
+            load_seeds = getattr(
+                dependencies.operational_store.incidents, "load_recent_cluster_seeds", None
+            )
+            if callable(load_seeds):
+                history_seeds = tuple(load_seeds(hours=request.dedup_window_hours))
+        catalog_terms = extract_catalog_terms(request.policy.catalogs)
+        return preprocess_batch(
+            raw_messages,
+            profile_id=request.profile_id or "x-mti-news",
+            history_seeds=history_seeds,
+            similarity_threshold=request.dedup_similarity_threshold,
+            negative_sample_rate=request.negative_sample_rate,
+            catalog_terms=catalog_terms,
+        )
+
     async def _execute_unified(
         self,
         manifest: RunManifest,
@@ -755,6 +843,9 @@ class RunDigest:
         policy: AnalysisPolicy,
         policies_by_message: Mapping[int, AnalysisPolicy],
         dependencies: RunDigestDependencies,
+        *,
+        checkpoint_message_id: int | None = None,
+        preprocess_decisions: tuple[PreprocessDecision, ...] = (),
     ) -> RunOutcome:
         """Commit checkpoint, run, incident and outbox state in ONE transaction.
 
@@ -765,6 +856,10 @@ class RunDigest:
         store = dependencies.operational_store
         if store is None:
             raise RuntimeError("operational_store is not configured")
+        effective_checkpoint_id = (
+            checkpoint_message_id if checkpoint_message_id is not None else messages[-1].id
+        )
+        teacher_model = _teacher_model_id(dependencies.analyzer)
         with store.transaction() as unit_of_work:
             snapshots: dict[str, AnalysisPolicy] = {policy.rules_hash: policy}
             snapshots.update({item.rules_hash: item for item in policies_by_message.values()})
@@ -777,9 +872,16 @@ class RunDigest:
             if save_raw is not None:
                 for message in messages:
                     save_raw(message)
+            save_atomic = getattr(unit_of_work.incidents, "save_atomic_item", None)
+            if save_atomic is not None:
+                for decision in preprocess_decisions:
+                    save_atomic(
+                        decision,
+                        teacher_model_id=teacher_model if decision.action == "send_to_llm" else "",
+                    )
             for plan in plans:
                 self._stage_plan(unit_of_work, plan)
-            unit_of_work.checkpoints.put(Checkpoint(messages[-1].id))
+            unit_of_work.checkpoints.put(Checkpoint(effective_checkpoint_id))
             unit_of_work.runs.put(
                 replace(
                     manifest,
@@ -793,12 +895,12 @@ class RunDigest:
                 if report is not None and report_path is not None else None
             )
             unit_of_work.commit()
-        if dependencies.publisher is not None:
+        if dependencies.publisher is not None and plans:
             await self._dispatch_incident_alerts(plans, dependencies)
         if item is None:
             finished = replace(manifest, status="committed", completed_at=_aware(dependencies.clock()))
             dependencies.manifests.write_manifest(finished)
-            return RunOutcome("committed", run_id, checkpoint=messages[-1].id,
+            return RunOutcome("committed", run_id, checkpoint=effective_checkpoint_id,
                               incident_counts=incident_counts)
         await OutboxDispatcher(store.outbox, dependencies.publisher).drain()
         current = store.outbox.get(item.delivery_id)
@@ -820,7 +922,7 @@ class RunDigest:
         dependencies.manifests.write_manifest(delivered)
         finished = replace(delivered, status="committed", completed_at=_aware(dependencies.clock()))
         dependencies.manifests.write_manifest(finished)
-        return RunOutcome("delivered", run_id, report_path, messages[-1].id, incident_counts)
+        return RunOutcome("delivered", run_id, report_path, effective_checkpoint_id, incident_counts)
 
 
     async def _dispatch_incident_alerts(  # noqa: C901
@@ -1360,6 +1462,25 @@ def _alert_feature_payload(feat: object) -> dict[str, Any]:
         "tags": list(getattr(feat, "tags", ()) or ()),
         "summary": str(getattr(feat, "summary", "") or "").strip(),
     }
+
+
+def _teacher_model_id(analyzer: object) -> str:
+    direct = getattr(analyzer, "model", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    cfg = getattr(analyzer, "config", None)
+    if cfg is not None:
+        models = getattr(cfg, "models", None)
+        if isinstance(models, Sequence) and models:
+            active_idx = getattr(analyzer, "_active_model_index", 0)
+            idx = active_idx % len(models) if isinstance(active_idx, int) else 0
+            selected = getattr(models[idx], "model", None)
+            if isinstance(selected, str) and selected.strip():
+                return selected.strip()
+        cfg_model = getattr(cfg, "model", None)
+        if isinstance(cfg_model, str) and cfg_model.strip():
+            return cfg_model.strip()
+    return ""
 
 
 def _error_category(error: Exception) -> str:

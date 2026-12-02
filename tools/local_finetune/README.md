@@ -41,3 +41,142 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
    ```bash
    bash tools/local_finetune/run_local_server.sh models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf
    ```
+
+## Đánh giá model local trước khi bật `enabled = true`
+
+`eval_local_ft.py` chấm một `llama-server` (hoặc file responses đã lưu) trên `test.jsonl` và
+**tự fail (exit 1)** nếu model không đạt ngưỡng, để quyết định "2B đã đủ chưa" bằng số liệu:
+
+```bash
+# 1) Bật llama-server với GGUF vừa train
+bash tools/local_finetune/run_local_server.sh models/qwen35-2b-xmti-v1-ft-q4_k_m.gguf
+
+# 2) Chấm trên tập test (301 mẫu, 293 cụm tách biệt hoàn toàn với train)
+python tools/local_finetune/eval_local_ft.py \
+  --base-url http://127.0.0.1:18080/v1 \
+  --out data/x-mti-news/work/gold_labeling/eval_local_ft_report.json
+```
+
+- Metric + ngưỡng mặc định: `schema_valid_rate ≥ 0,99`, `disp_f1 ≥ 0,90`, `rule_acc ≥ 0,85`,
+  `cve_recall ≥ 0,95`, `cve_precision ≥ 0,95`, `vuln_source_cve_recall ≥ 0,95`,
+  `summary_ok_rate ≥ 0,90`, `msgs_per_min ≥ 30` (đổi bằng `--min-<metric>`; `--no-gate` để chỉ báo cáo).
+- `--responses-file` để chấm lại output đã lưu mà không cần server (bỏ qua gate throughput).
+- `--save-responses PATH` ghi lại output thô của model (JSONL `{message_id, response}`) để lần sau
+  chấm lại bằng `--responses-file` khi nhãn gold thay đổi, không cần chạy lại GPU.
+- Chuẩn tự kiểm: nhãn gold của chính bộ test phải đạt **1,0 ở mọi gate** — nếu không, lỗi nằm ở
+  thước đo chứ không phải ở model. Baseline đã lưu: `eval_gold_baseline.json`.
+- Còn `entity_grounded_rate` chỉ để tham khảo (nhãn vendor/product được chuẩn hoá nên khớp
+  chuỗi tuyệt đối sẽ báo sai).
+
+### Xuất dataset và so sánh nhiều model trên cùng tập test
+
+```bash
+# Xuất lại train/test từ gold đã review (khoá cứng message_id của test.jsonl đang có,
+# nên model mới luôn được chấm trên đúng 301 mẫu như các phiên bản trước)
+python tools/local_finetune/export_x_gold.py
+
+# Bảng so sánh nhiều run (report .json của eval, hoặc .jsonl responses đã lưu)
+python tools/local_finetune/benchmark_x_mti.py \
+  --run mti_baseline=data/x-mti-news/work/gold_labeling/eval_baseline_mti_regold.json \
+  --run xmti_v1=data/x-mti-news/work/gold_labeling/eval_xmti_v1_regold.json \
+  --run xmti_v2=data/x-mti-news/work/gold_labeling/eval_xmti_v2.json
+```
+
+`export_x_gold.py` kiểm định 100% nhãn qua `expand_sparse_extraction` rồi mới ghi file, và assert
+không lọt `dedup_cluster_id`/`tweet_id` giữa train và test. `benchmark_x_mti.py` in bảng markdown
+kèm Δ so với run baseline (✅ cải thiện, ⚠️ kém đi) và ghi `benchmark_<ts>.json` + `BENCHMARK_<ts>.md`.
+
+### Baseline đo được (2026-12-01, Arc A370M, container `local-llm`)
+
+GGUF `qwen35-2b-mbi-v2-ft` (train trên kênh `mti`) chấm trên `x-mti-news/test.jsonl` (301 mẫu):
+
+| Metric | Đo được | Ngưỡng |
+|---|---|---|
+| `schema_valid_rate` | 1,00 | ≥ 0,99 |
+| `disp_f1` | 0,595 | ≥ 0,90 |
+| `rule_acc` | 0,392 | ≥ 0,85 |
+| `cve_recall` | 0,762 | ≥ 0,95 |
+| `cve_precision` | 0,593 (7 CVE bịa) | ≥ 0,95 |
+| `summary_ok_rate` | 0,457 | ≥ 0,90 |
+| `msgs_per_min` | 52,0 (p50 1,32 s) | ≥ 30 |
+
+Nghĩa là: JSON luôn hợp lệ và tốc độ dư sức, nhưng **chuyển kênh thì lệch nặng** — model dự đoán
+`excluded` 196/301 trong khi gold chỉ 102, riêng `cyber-intrusion` gold bị đoán thành `E` **96/140**.
+Đây là lý do phải fine-tune riêng cho `x-mti-news` thay vì dùng lại model của `mti`.
+Chi tiết: `data/x-mti-news/work/gold_labeling/eval_baseline_mti_model.json`.
+
+## Preflight bắt buộc trước khi train trên Colab
+
+Ba bước, tất cả đều **fail-fast** để không đốt cả lượt train rồi mới phát hiện lỗi:
+
+Đường **một lệnh** (khuyến nghị) — script tự tạo session, cài env, upload tools+dữ liệu, chạy
+preflight + smoke, rồi (với `train`) chạy full train và tải GGUF + lock file về:
+
+```bash
+# kiểm tra hợp đồng dữ liệu offline trước (không cần GPU)
+python tools/local_finetune/check_ft_dataset.py \
+  --file data/x-mti-news/finetune/train.jsonl \
+  --test-file data/x-mti-news/finetune/test.jsonl \
+  --system-prompt data/x-mti-news/finetune/system_prompt.txt --max-seq-length 2560
+
+bash tools/local_finetune/run_colab_x_mti.sh preflight        # GPU T4, có smoke 50 dòng
+bash tools/local_finetune/run_colab_x_mti.sh train --gpu L4   # chạy thật + tải GGUF
+```
+
+Nếu muốn làm thủ công từng bước, nhớ: `colab exec` **không nhận code qua tham số**, chỉ chạy
+được file (`-f`), và tham số truyền qua `--env KEY=VALUE` (lặp lại cho nhiều biến):
+
+```bash
+colab new -s mbi-x-ft --gpu T4
+colab install -s mbi-x-ft -r tools/local_finetune/requirements-finetune.txt
+colab upload -s mbi-x-ft data/x-mti-news/finetune/train_upload.jsonl /content/train.jsonl
+tar czf /tmp/mbi_ft_tools.tar.gz tools/local_finetune/{check_ft_dataset,preflight_colab,train_unsloth_qwen35,_colab_bootstrap}.py
+colab upload -s mbi-x-ft /tmp/mbi_ft_tools.tar.gz /content/mbi_ft_tools.tar.gz
+colab exec -s mbi-x-ft --timeout 5400 -f tools/local_finetune/_colab_bootstrap.py \
+  --env MBI_MODE=preflight \
+  --env MBI_SHA256=495fe82e7dffc7f1f2df433f25081c37dbf4b1bc9141a49ef0cf980803bed6d7
+```
+
+`check_ft_dataset.py` bắt: sai shape message, system prompt khác nhau giữa các dòng (mất
+train/serve parity), JSON assistant không qua được `sparse_codec`, dòng `E` có `s`/`r`, dòng `M`
+thiếu `s`, rule/tag lạ, **CVE trong `c` không có trong nguồn**, `message_id` trùng, rò rỉ
+cụm/`tweet_id` giữa train–test, và số dòng vượt ngân sách token.
+
+`preflight_colab.py` bắt: thiếu gói/GPU, sha256 lệch với file local, chat template không đặt câu
+trả lời sau marker `<|im_start|>assistant`, độ dài token thật vượt `--max-seq-length`, và — với
+`--smoke` — chạy thử 50 dòng hết đường **train → merge → export Q4_K_M**.
+
+### Đo token thật ở local bằng `uv` (không cần torch/GPU)
+
+`transformers` + `tokenizers` + `jinja2` là đủ để tải tokenizer và render chat template;
+`torch` chỉ cần khi train. Dùng `uv` với một venv riêng để không đụng `.venv` của runtime:
+
+```bash
+# venv riêng chỉ để đo token (không có torch, ~vài chục MB)
+uv venv .venv-tokenizer --python 3.14
+uv pip install --python .venv-tokenizer/bin/python transformers tokenizers jinja2 jsonschema
+
+PYTHONPATH=$PWD .venv-tokenizer/bin/python tools/local_finetune/check_ft_dataset.py \
+  --file data/x-mti-news/finetune/train.jsonl \
+  --test-file data/x-mti-news/finetune/test.jsonl \
+  --system-prompt data/x-mti-news/finetune/system_prompt.txt \
+  --tokenizer unsloth/Qwen3.5-2B --max-seq-length 2560
+```
+
+Hoặc cài thẳng vào `.venv` hiện có (lưu ý `uv sync` sau này có thể gỡ ra vì không nằm trong
+`pyproject.toml`):
+
+```bash
+uv pip install --python .venv/bin/python transformers tokenizers jinja2
+```
+
+**Kết quả đo thật (Qwen3.5 tokenizer, `unsloth/Qwen3.5-2B`, 2026-12-01):**
+
+| Split | Rows | Token p50 | p95 | max | Vượt 2.560 |
+|---|---|---|---|---|---|
+| train | 2.699 | 1.331 | 1.381 | 1.544 | 0 |
+| test | 301 | 1.328 | 1.379 | 1.437 | 0 |
+
+`--max_seq_length 2560` thừa ~40% headroom; 2.048 cũng đủ nhưng giữ 2.560 cho an toàn.
+Template render đúng dạng `assistant\n thinking\n\n</think>\n\n{json}`, khớp marker mà
+`train_unsloth_qwen35._detect_response_markers` dò.
