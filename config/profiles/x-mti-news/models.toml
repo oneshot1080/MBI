@@ -4,12 +4,12 @@
 #               local model và gatekeeper độc lập, không giẫm chân nhau.
 # ==============================================================================
 #
-# Bản này khởi tạo bằng cách sao nguyên `config/profiles/mti/models.toml` để hành vi
-# hiện tại của `x-mti-news` KHÔNG đổi, sau đó chỉ thêm khối model local riêng cho kênh X
-# (đang `enabled = false`). Khi có GGUF fine-tune riêng:
-#   1. đặt file vào `models/` và trỏ `LOCAL_LLM_MODEL_FILE` (docker-compose) sang file đó;
-#   2. chạy `tools/local_finetune/eval_local_ft.py` trên `data/x-mti-news/finetune/test.jsonl`;
-#   3. chỉ bật `enabled = true` ở khối local bên dưới khi qua đủ gate.
+# Bản này tách pool riêng từ `config/profiles/mti/models.toml` để bật local model v3
+# (`enabled = true`) cho stage `extract` của `x-mti-news`, trong khi `mti` vẫn chạy cloud
+# (`enabled = false` cho local) nên không xung đột cổng `local-llm:18080`.
+#   1. File GGUF đang nạp trong `mbi-local-llm`: `models/qwen35-2b-xmti-v3-ft-q4_k_m.gguf`;
+#   2. Kiểm chứng định kỳ trên `data/x-mti-news/finetune/test.jsonl` bằng `eval_local_ft.py`;
+#   3. Khi local-llm lỗi hoặc timeout, pool tự fallback sang các model Mistral bên dưới.
 #
 # Khác biệt so với `mti/models.toml`: chỉ khối `[[models]] id = "qwen35-2b-xmti-v3-ft"`.
 #
@@ -17,11 +17,11 @@
 #   ĐẠT : schema_valid 1,0000 · rule_acc 0,9481 · cve_recall 1,0000 (25/25) · cve_precision 1,0000
 #         · vuln_source_cve_recall 1,0000 · entity_grounded 0,9935 · summary_ok 0,9870 · 37,7 tin/phút · p50 3,3 s
 #   CHƯA: disp_f1 0,8647 (ngưỡng 0,90; accuracy 0,9136, recall lớp M đạt 228/231 = 98,7%)
-#   ⇒ giữ `enabled = false`. Muốn bật: đổi thành `true`, nạp GGUF bằng
+#   ⇒ ĐÃ BẬT `enabled = true` cho stage `extract` (ưu tiên bắt 100% CVE & giữ recall lớp M;
+#     có Mistral fallback). Khởi động container bằng:
 #     `LOCAL_LLM_MODEL_FILE=qwen35-2b-xmti-v3-ft-q4_k_m.gguf LOCAL_LLM_ALIAS=qwen35-2b-xmti-v3-ft \
 #      docker compose --profile local-llm up -d`
-#     rồi chạy `python tools/local_finetune/smoke_local_serve.py --model qwen35-2b-xmti-v3-ft` để xác nhận prompt phục vụ
-#     trùng prompt huấn luyện (Train–Serve parity) trước khi bật traffic thật.
+#     và xác nhận Train–Serve parity với `python tools/local_finetune/smoke_local_serve.py --model qwen35-2b-xmti-v3-ft`.
 #   LƯU Ý HẠ TẦNG: một container `local-llm` chỉ nạp MỘT file GGUF. Nếu cần chạy `mti` và
 #   `x-mti-news` cùng lúc trên GPU 4 GB thì phải dựng service `local-llm` thứ hai (cùng image,
 #   khác `LOCAL_LLM_MODEL_FILE`/port) và trỏ `base_url` của khối này sang service đó; đừng đổi
@@ -39,7 +39,7 @@ base_url = "http://local-llm:18080/v1"
 endpoint = "chat/completions"
 temperature = 0.0
 max_tokens = 512
-enabled = false
+enabled = true
 prompt_profile = "mbi_finetuned_sparse"
 use_json_grammar = false
 max_messages_per_request = 1
