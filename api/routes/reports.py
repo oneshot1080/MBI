@@ -94,6 +94,7 @@ async def scrape_content(request: Request) -> JSONResponse:
                 "error": article.error or "Không trích xuất được nội dung bài viết",
                 "url": article.url,
                 "title": article.title,
+                "fetched_via": article.fetched_via,
             },
             status_code=422,
         )
@@ -116,6 +117,7 @@ async def scrape_content(request: Request) -> JSONResponse:
             "raw_text": article.raw_text,
             "paragraphs": article.paragraphs,
             "images": images_data,
+            "fetched_via": article.fetched_via,
         }
     )
 

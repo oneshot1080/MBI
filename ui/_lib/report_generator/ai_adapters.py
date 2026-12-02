@@ -333,11 +333,11 @@ def _assign_images_to_paragraphs(  # noqa: C901
         return {}
 
     n_paras = len(analysis_paragraphs)
-    max_images = min(len(valid_images), max(1, min(4, (n_paras + 1) // 2)))
-    min_gap = 2 if n_paras >= 6 else 1
+    max_images = min(len(valid_images), min(10, n_paras))
+    min_gap = 1
 
     ai_hints: dict[tuple[int, str], int] = {}
-    if isinstance(raw_assignments, dict) and len(raw_assignments) <= 5:
+    if isinstance(raw_assignments, dict):
         for k, v in raw_assignments.items():
             try:
                 p_idx = int(str(k).strip())
@@ -357,7 +357,7 @@ def _assign_images_to_paragraphs(  # noqa: C901
                         chosen_path = str(img.local_path)
                         break
             if chosen_path:
-                ai_hints[(p_idx, chosen_path)] = 6
+                ai_hints[(p_idx, chosen_path)] = 20
 
     para_tokens = [_extract_tech_tokens(p) for p in analysis_paragraphs]
     candidate_pairs: list[tuple[float, int, int, str]] = []
@@ -942,13 +942,13 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
                 profile_id=profile_id,
             )
 
-        safe_text = article.raw_text[:20000] if len(article.raw_text) > 20000 else article.raw_text
+        safe_text = article.raw_text[:45000] if len(article.raw_text) > 45000 else article.raw_text
         malware_prompt = load_prompt_file("malware_report.md", _MALWARE_SYSTEM_PROMPT, profile_id=profile_id)
         prompt_input = f"{malware_prompt}\n\nNỘI DUNG NGUỒN CẦN PHÂN TÍCH:\nTiêu đề: {article.title}\nURL: {article.url}\n\n{safe_text}"
         if article.images:
             img_lines = "\n".join(
                 f"- [Ảnh {idx}]: {img.alt_text or 'Ảnh minh họa kỹ thuật'} (URL: {img.url})"
-                for idx, img in enumerate(article.images[:10])
+                for idx, img in enumerate(article.images[:25])
             )
             prompt_input += f"\n\nDANH SÁCH ẢNH MINH HỌA TRONG BÀI VIẾT:\n{img_lines}"
         raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
@@ -1201,14 +1201,26 @@ class ApiDraftingAdapter(BaseAiDraftingAdapter):
         if self._model:
             candidate_models = [self._model]
         else:
-            candidate_models = [m.id for m in cfg.models if m.enabled][:3]
+            eligible_models = [
+                m
+                for m in cfg.models
+                if m.enabled
+                and getattr(m, "prompt_profile", "") != "mbi_finetuned_sparse"
+                and (
+                    not getattr(m, "stages", None)
+                    or "report" in m.stages
+                    or "synthesize" in m.stages
+                )
+            ]
+            pool = eligible_models or [m for m in cfg.models if m.enabled]
+            candidate_models = [m.id for m in pool][:3]
         if not candidate_models:
             candidate_models = [os.environ.get("OPENAI_MODEL") or "deepseek/deepseek-v4.1-flash"]
 
         for model_id in candidate_models:
             model_info = model_map.get(model_id)
             temperature = model_info.temperature if model_info else 0.1
-            max_tokens = model_info.max_tokens if model_info else 4096
+            max_tokens = model_info.max_tokens if model_info else 8192
             effort = model_info.reasoning_effort if model_info else None
 
             try:

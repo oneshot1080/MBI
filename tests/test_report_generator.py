@@ -19,6 +19,7 @@ from ui._lib.report_generator.ai_adapters import (
     DraftingAdapterRegistry,
     LocalRuleDraftingAdapter,
     _append_canonical_nvd_urls,
+    _assign_images_to_paragraphs,
     _normalize_affected_version,
     resolve_drafting_adapter,
 )
@@ -1155,3 +1156,293 @@ async def test_malware_auto_image_assignment_and_no_bullet_rendering(tmp_path: P
     full_text = "\n".join(p.text for p in rendered.paragraphs)
     assert "MD5:" not in full_text
 
+
+
+# --- Nguồn dự phòng đọc-trang (r.jina.ai) cho bước extract URL -----------------
+
+_READER_MARKDOWN = (
+    "An Android fraud toolkit designed to impersonate 182 banks across 56 countries "
+    "and 38 crypto platforms has been uncovered, revealing a commercial malware "
+    "ecosystem with remote phone takeover and AI-assisted financial fraud.\n\n"
+    "## What the RAT can do\n\n"
+    "The builder renames, repacks and signs each customer build, so package names "
+    "differ from one buyer to the next while the Flying Eagle class names survive.\n"
+)
+
+
+def _reader_payload(title: str, url: str, body: str) -> str:
+    return f"```\nTitle: {title}\n\nURL Source: {url}\n\nPublished Time: 2026-11-26T15:01:16Z\n\nMarkdown Content:\n{body}```"
+
+
+class _FakeResponse:
+    def __init__(self, text: str, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.text = text
+        self.content = text.encode("utf-8")
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise web_scraper.requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield self.content
+
+    def close(self) -> None:
+        return None
+
+
+def test_scrape_article_falls_back_to_reader_when_site_blocks_bots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://www.cloudsek.com/blog/example"
+    challenge = (
+        "<html><head><title>Just a moment...</title></head><body>"
+        "<h1>Performing security verification</h1></body></html>"
+    )
+    calls: list[str] = []
+
+    def fake_get(target: str, **_kwargs: object) -> _FakeResponse:
+        calls.append(target)
+        if target == url:
+            return _FakeResponse(challenge, status_code=403)
+        assert target.startswith("https://r.jina.ai/https://www.cloudsek.com/blog/example")
+        return _FakeResponse(_reader_payload("Godfather Tech", url, _READER_MARKDOWN))
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", fake_get)
+    monkeypatch.delenv(web_scraper.READER_FALLBACK_ENV, raising=False)
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is None
+    assert article.fetched_via == "reader"
+    assert article.title == "Godfather Tech"
+    assert "182 banks" in article.raw_text
+    assert article.url == url
+    assert len(calls) == 2, calls
+
+
+def test_scrape_article_falls_back_when_extraction_is_empty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/empty"
+    html = "<html><body><nav>Navigation only</nav></body></html>"
+    responses = iter([_FakeResponse(html), _FakeResponse(_reader_payload("", url, _READER_MARKDOWN))])
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", lambda *_a, **_k: next(responses))
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is None
+    assert article.fetched_via == "reader"
+    # không có header Title: -> lấy heading đầu tiên của markdown
+    assert article.title == "What the RAT can do" or article.title.startswith("An Android fraud toolkit")
+
+
+def test_scrape_article_reader_fallback_can_be_disabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/blocked"
+    monkeypatch.setenv(web_scraper.READER_FALLBACK_ENV, "0")
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(
+        web_scraper.requests, "get", lambda *_a, **_k: _FakeResponse("Forbidden", status_code=403)
+    )
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is not None
+    assert article.raw_text == ""
+    assert article.fetched_via == "direct"
+
+
+def test_scrape_article_reader_failure_keeps_both_reasons(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/blocked"
+
+    def fake_get(target: str, **_kwargs: object) -> _FakeResponse:
+        if target == url:
+            return _FakeResponse("Forbidden", status_code=403)
+        return _FakeResponse(
+            _reader_payload("Error", url, "Warning: Target URL returned error 403: Forbidden")
+        )
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", fake_get)
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is not None
+    assert "nguồn dự phòng" in article.error
+    assert article.raw_text == ""
+
+
+def test_reader_fallback_still_rejects_private_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(web_scraper.READER_FALLBACK_ENV, raising=False)
+    with patch("ui._lib.report_generator.web_scraper.requests.get") as get:
+        article = scrape_article("http://127.0.0.1:8501/?tab=reports")
+
+    get.assert_not_called()
+    assert article.error is not None
+
+
+def test_parse_reader_payload_handles_header_and_fences() -> None:
+    payload = (
+        "```\nTitle: Báo cáo thử\n\nURL Source: https://example.com/post\n\n"
+        "Published Time: 2026-11-26T15:01:16Z\n\nMarkdown Content:\n# Tiêu đề\n\nNội dung bài.\n```"
+    )
+
+    title, url, body = web_scraper.parse_reader_payload(payload, "https://fallback.example")
+
+    assert title == "Báo cáo thử"
+    assert url == "https://example.com/post"
+    assert body.startswith("# Tiêu đề")
+    assert "```" not in body
+
+
+def test_reader_endpoint_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(web_scraper.READER_BASE_ENV, "https://reader.internal/{url}")
+    assert (
+        web_scraper._reader_endpoint("https://example.com/a") == "https://reader.internal/https://example.com/a"
+    )
+
+    monkeypatch.delenv(web_scraper.READER_BASE_ENV)
+    assert web_scraper._reader_endpoint("https://example.com/a") == "https://r.jina.ai/https://example.com/a"
+
+
+def test_assign_images_supports_up_to_10_without_forcing_unmatched(tmp_path: Path) -> None:
+    from PIL import Image as PillowImage
+
+    images: list[ExtractedImage] = []
+    for idx in range(12):
+        img_path = tmp_path / f"tech_{idx}.png"
+        PillowImage.new("RGB", (400, 240), color=(15 * idx, 70, 130)).save(img_path, format="PNG")
+        alt = f"Overlay screen flow {idx}" if idx < 8 else f"Decorative spacer {idx}"
+        images.append(
+            ExtractedImage(
+                url=f"https://example.com/tech_{idx}.png",
+                local_path=str(img_path),
+                alt_text=alt,
+                width=400,
+                height=240,
+            )
+        )
+
+    paragraphs = [f"Đoạn phân tích kỹ thuật số {i} về cơ chế vận hành mã độc." for i in range(12)]
+    raw_hints = {str(i): i for i in range(8)}
+
+    assigned = _assign_images_to_paragraphs(images, paragraphs, raw_assignments=raw_hints)
+    assert len(assigned) == 8
+    for i in range(8):
+        assert assigned[i] == str(tmp_path / f"tech_{i}.png")
+
+
+@pytest.mark.asyncio
+async def test_draft_malware_keeps_45k_text_and_25_images(tmp_path: Path) -> None:
+    from PIL import Image as PillowImage
+
+    images: list[ExtractedImage] = []
+    for idx in range(15):
+        img_path = tmp_path / f"cap_{idx}.png"
+        PillowImage.new("RGB", (300, 200), color=(10 + idx, 50, 100)).save(img_path, format="PNG")
+        images.append(
+            ExtractedImage(
+                url=f"https://example.com/cap_{idx}.png",
+                local_path=str(img_path),
+                alt_text=f"Overlay OTP flow {idx}",
+                width=300,
+                height=200,
+            )
+        )
+
+    long_text = ("A" * 26000) + "\n\nLATE_OVERLAY_OTP_SECTION_MARKER\n\n" + ("B" * 2000)
+    article = ScrapedArticle(
+        url="https://example.com/godfather",
+        title="Godfather Tech Analysis",
+        raw_text=long_text,
+        paragraphs=[long_text],
+        images=images,
+    )
+
+    captured_prompts: list[str] = []
+
+    async def fake_execute(prompt_input: str, *, profile_id: str = "mti") -> dict[str, Any]:
+        captured_prompts.append(prompt_input)
+        return {
+            "name": "chiến dịch phát tán mã độc Godfather Tech",
+            "summary": "Sau khi xâm nhập vào hệ thống nạn nhân, mã độc giả mạo giao diện đánh cắp OTP.",
+            "region": "Toàn cầu",
+            "analysis_paragraphs": [f"Đoạn {i} mô tả kỹ thuật overlay và đánh cắp OTP." for i in range(12)],
+            "image_assignments": {str(i): i for i in range(10)},
+            "recommendations": "",
+        }
+
+    adapter = ApiDraftingAdapter()
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", side_effect=fake_execute),
+    ):
+        drafted = await adapter.draft_malware(
+            article,
+            severity=Severity.CRITICAL,
+            date_str="0212202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert len(captured_prompts) == 1
+    assert "LATE_OVERLAY_OTP_SECTION_MARKER" in captured_prompts[0]
+    assert "[Ảnh 14]: Overlay OTP flow 14" in captured_prompts[0]
+    assert len(drafted.image_assignments) == 10
+
+
+@pytest.mark.asyncio
+async def test_api_run_api_skips_sparse_extract_model_for_report_drafting() -> None:
+    from types import SimpleNamespace
+
+    sparse_model = SimpleNamespace(
+        id="qwen35-2b-xmti-v3-ft",
+        enabled=True,
+        temperature=0.0,
+        max_tokens=512,
+        reasoning_effort=None,
+        prompt_profile="mbi_finetuned_sparse",
+        stages=("extract",),
+    )
+    report_model = SimpleNamespace(
+        id="mistral/mistral-medium-latest",
+        enabled=True,
+        temperature=0.1,
+        max_tokens=8192,
+        reasoning_effort=None,
+        prompt_profile="",
+        stages=(),
+    )
+    fake_cfg = SimpleNamespace(
+        base_url="https://api.example.com/v1",
+        api_key="test-key",
+        models=[sparse_model, report_model],
+    )
+
+    called_models: list[tuple[str, int]] = []
+
+    class FakeWrapper:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def chat_completion(self, *, model: str, max_tokens: int, **_kwargs: object) -> tuple[str, dict]:
+            called_models.append((model, max_tokens))
+            return '{"name": "test"}', {}
+
+    adapter = ApiDraftingAdapter()
+    with (
+        patch("mbi.adapters.analysis.openai_client.load_openai_config", return_value=fake_cfg),
+        patch("mbi.adapters.analysis.openai_client._resolve_base_url", return_value=fake_cfg.base_url),
+        patch("mbi.adapters.analysis.openai_client.OpenAIClientWrapper", FakeWrapper),
+    ):
+        result = await adapter._run_api("draft prompt", profile_id="x-mti-news")
+
+    assert result == {"name": "test"}
+    assert called_models == [("mistral/mistral-medium-latest", 8192)]
