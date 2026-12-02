@@ -614,6 +614,27 @@ async def test_reports_endpoints(client: AsgiClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_scrape_endpoint_reports_reader_fallback_provenance(client: AsgiClient) -> None:
+    article = ScrapedArticle(
+        url="https://www.cloudsek.com/blog/example",
+        title="Bài lấy qua nguồn dự phòng",
+        raw_text="Nội dung Markdown đủ dài để dùng cho báo cáo kỹ thuật.",
+        paragraphs=["Nội dung Markdown đủ dài để dùng cho báo cáo kỹ thuật."],
+        fetched_via="reader",
+    )
+    with patch("api.routes.reports.scrape_article", return_value=article):
+        response = await client.post(
+            "/api/reports/scrape",
+            json={"url": "https://www.cloudsek.com/blog/example"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["fetched_via"] == "reader"
+    assert payload["raw_text"] == article.raw_text
+
+
+@pytest.mark.asyncio
 async def test_scrape_endpoint_rejects_successful_empty_extraction(client: AsgiClient) -> None:
     empty_article = ScrapedArticle(
         url="https://example.com/empty",

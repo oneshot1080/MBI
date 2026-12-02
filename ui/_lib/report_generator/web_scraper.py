@@ -37,6 +37,37 @@ _MAX_REDIRECTS = 5
 _MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
 _LOGGER = logging.getLogger(__name__)
 
+# --- Nguồn dự phòng đọc-trang (reader fallback) ------------------------------
+# Nhiều site threat-intel nằm sau Cloudflare/DataDome: request thường nhận 403/429
+# hoặc chỉ là trang "kiểm tra bot". Khi đó thử lại qua một dịch vụ đọc-trang đã
+# render sẵn (mặc định https://r.jina.ai/<url>), trả về Markdown.
+READER_FALLBACK_ENV = "MBI_REPORT_READER_FALLBACK"
+READER_BASE_ENV = "MBI_REPORT_READER_BASE"
+READER_TIMEOUT_ENV = "MBI_REPORT_READER_TIMEOUT"
+DEFAULT_READER_BASE = "https://r.jina.ai/"
+DEFAULT_READER_TIMEOUT = 60.0
+_READER_HEADERS = {
+    "User-Agent": _HEADERS["User-Agent"],
+    "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.1",
+}
+# Dưới ngưỡng này thì coi như không lấy được bài (trang lỗi/challenge/tóm tắt rỗng).
+_MIN_ARTICLE_CHARS = 400
+_BOT_CHALLENGE_MARKERS = (
+    "performing security verification",
+    "just a moment",
+    "checking your browser",
+    "cf-browser-verification",
+    "enable javascript and cookies to continue",
+    "attention required",
+    "verify you are human",
+)
+# Marker cho biết chính dịch vụ đọc-trang báo lỗi khi lấy URL gốc.
+_READER_ERROR_MARKERS = (
+    "warning: target url returned error",
+    "abusealleviationerror",
+    "anonymous access to domain",
+)
+
 
 class ArticleScrapeError(ValueError):
     """Raised when a URL cannot be safely fetched or meaningfully extracted."""
@@ -61,6 +92,95 @@ def _validate_public_url(target_url: str) -> None:
 
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
         raise ArticleScrapeError("URL trỏ tới địa chỉ mạng nội bộ hoặc không được phép")
+
+
+def reader_fallback_enabled() -> bool:
+    """Allow tests/ops to disable the reader fallback with an env switch."""
+    raw = os.environ.get(READER_FALLBACK_ENV, "1").strip().lower()
+    return raw not in {"0", "false", "no", "off", "disabled"}
+
+
+def _reader_endpoint(target_url: str) -> str:
+    base = os.environ.get(READER_BASE_ENV, "").strip() or DEFAULT_READER_BASE
+    if "{url}" in base:
+        return base.replace("{url}", target_url)
+    return f"{base.rstrip('/')}/{target_url}"
+
+
+def _reader_timeout() -> float:
+    raw = os.environ.get(READER_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return DEFAULT_READER_TIMEOUT
+    try:
+        return max(5.0, float(raw))
+    except ValueError:
+        return DEFAULT_READER_TIMEOUT
+
+
+def looks_like_bot_challenge(text: str) -> bool:
+    """True when the body is a bot-check interstitial rather than the article."""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _BOT_CHALLENGE_MARKERS)
+
+
+def parse_reader_payload(payload: str, fallback_url: str) -> tuple[str, str, str]:
+    """Split a reader response into (title, source_url, markdown body).
+
+    Reader services return an optional header block (``Title:``, ``URL Source:``,
+    ``Published Time:``) followed by ``Markdown Content:`` and then the article,
+    sometimes wrapped in a ``` fence.
+    """
+    text = payload.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+
+    title = ""
+    source_url = fallback_url
+    body = text
+    marker = "Markdown Content:"
+    if marker in text:
+        header, _, rest = text.partition(marker)
+        body = rest
+        for line in header.splitlines():
+            key, sep, value = line.partition(":")
+            if not sep:
+                continue
+            lowered = key.strip().lower()
+            if lowered == "title":
+                title = value.strip()
+            elif lowered == "url source" and value.strip():
+                source_url = value.strip()
+    return title, source_url, body.strip()
+
+
+def _fetch_via_reader(target_url: str) -> tuple[str, str, str]:
+    """Fetch an article through the reader fallback; return (title, url, markdown)."""
+    # Vẫn chặn URL nội bộ: không để dịch vụ bên ngoài truy cập hộ vào mạng của ta.
+    _validate_public_url(target_url)
+    endpoint = _reader_endpoint(target_url)
+    _LOGGER.info("Tải lại qua nguồn dự phòng đọc-trang: %s", endpoint)
+    response = requests.get(endpoint, headers=_READER_HEADERS, timeout=_reader_timeout())
+    try:
+        response.raise_for_status()
+        payload = response.text
+    finally:
+        response.close()
+
+    title, source_url, body = parse_reader_payload(payload, target_url)
+    if looks_like_bot_challenge(body):
+        raise ArticleScrapeError("Nguồn dự phòng chỉ trả về trang kiểm tra bot")
+    lowered = body.lower()
+    for marker in _READER_ERROR_MARKERS:
+        if marker in lowered:
+            raise ArticleScrapeError("Nguồn dự phòng báo lỗi khi tải URL gốc")
+    if len(body) < _MIN_ARTICLE_CHARS:
+        raise ArticleScrapeError("Nguồn dự phòng không trả về đủ nội dung bài viết")
+    return title, source_url, body
 
 
 def _fetch_html(target_url: str) -> tuple[str, str]:
@@ -335,39 +455,15 @@ def _fallback_markdown(soup: BeautifulSoup) -> str:
     return ""
 
 
-def scrape_article(
-    url_or_text: str,
-    *,
-    is_url: bool = True,
-    cache_dir: Path | None = None,
-) -> ScrapedArticle:
-    """Extract readable technical content and images from a URL or raw text."""
-    if not is_url:
-        cleaned_text = url_or_text.strip()
-        paras = [p.strip() for p in cleaned_text.split("\n\n") if p.strip()]
-        title = paras[0][:100] if paras else "Văn bản phân tích kỹ thuật"
-        return ScrapedArticle(
-            url="",
-            title=title,
-            raw_text=cleaned_text,
-            paragraphs=paras,
-            images=[],
-        )
+def _html_is_bot_challenge(html: str) -> bool:
+    """True when the fetched HTML is a bot-check interstitial, not the article."""
+    if len(html) > 250_000:  # trang challenge luôn rất nhỏ; trang thật thì không
+        return False
+    return looks_like_bot_challenge(html[:20_000])
 
-    target_url = url_or_text.strip()
-    try:
-        final_url, html = _fetch_html(target_url)
-    except Exception as err:
-        _LOGGER.warning("Article fetch failed for %s: %s", target_url, err)
-        return ScrapedArticle(
-            url=target_url,
-            title="Lỗi tải URL",
-            raw_text="",
-            paragraphs=[],
-            images=[],
-            error=str(err),
-        )
 
+def _article_from_html(final_url: str, html: str, cache_dir: Path) -> ScrapedArticle:
+    """Extract a readable article from fetched HTML (the primary path)."""
     soup = BeautifulSoup(html, "html.parser")
     title = _extract_title(soup)
 
@@ -396,11 +492,8 @@ def scrape_article(
         )
 
     paragraphs = [block.strip() for block in re.split(r"\n\s*\n", raw_text) if block.strip()]
-
-    effective_cache_dir = cache_dir or (Path(tempfile.gettempdir()) / "mti-report-images")
-    effective_cache_dir.mkdir(parents=True, exist_ok=True)
-    images = _cache_markdown_images(raw_text, final_url, effective_cache_dir)
-    images = _cache_dom_images(soup, final_url, effective_cache_dir, images)
+    images = _cache_markdown_images(raw_text, final_url, cache_dir)
+    images = _cache_dom_images(soup, final_url, cache_dir, images)
 
     return ScrapedArticle(
         url=final_url,
@@ -408,4 +501,105 @@ def scrape_article(
         raw_text=raw_text,
         paragraphs=paragraphs,
         images=images,
+    )
+
+
+def _readable_title(title: str, markdown: str) -> str:
+    if title.strip():
+        return title.strip()
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            if heading:
+                return heading
+        elif len(stripped) > 15:
+            return stripped[:120]
+    return "Bài viết kỹ thuật"
+
+
+def scrape_article(
+    url_or_text: str,
+    *,
+    is_url: bool = True,
+    cache_dir: Path | None = None,
+) -> ScrapedArticle:
+    """Extract readable technical content and images from a URL or raw text.
+
+    Thứ tự thử khi `is_url=True`:
+      1. tải HTML gốc + `trafilatura` (đường chuẩn);
+      2. nếu trang chặn bot (403/429/challenge) hoặc không trích xuất được nội dung,
+         thử lại qua nguồn dự phòng đọc-trang (`MBI_REPORT_READER_BASE`, mặc định
+         `https://r.jina.ai/<url>`), nhận Markdown. Tắt bằng
+         `MBI_REPORT_READER_FALLBACK=0`.
+    """
+    if not is_url:
+        cleaned_text = url_or_text.strip()
+        paras = [p.strip() for p in cleaned_text.split("\n\n") if p.strip()]
+        title = paras[0][:100] if paras else "Văn bản phân tích kỹ thuật"
+        return ScrapedArticle(
+            url="",
+            title=title,
+            raw_text=cleaned_text,
+            paragraphs=paras,
+            images=[],
+        )
+
+    target_url = url_or_text.strip()
+    effective_cache_dir = cache_dir or (Path(tempfile.gettempdir()) / "mti-report-images")
+    effective_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    final_url = target_url
+    direct_error: str | None = None
+    html = ""
+    try:
+        final_url, html = _fetch_html(target_url)
+    except Exception as err:
+        direct_error = str(err)
+    if html and _html_is_bot_challenge(html):
+        direct_error = "Trang gốc trả về lớp kiểm tra bot (Cloudflare/DataDome)"
+        html = ""
+    if html:
+        primary = _article_from_html(final_url, html, effective_cache_dir)
+        if primary.error is None:
+            return primary
+        direct_error = primary.error
+
+    if not reader_fallback_enabled():
+        _LOGGER.warning("Article fetch failed for %s: %s", target_url, direct_error)
+        return ScrapedArticle(
+            url=target_url,
+            title="Lỗi tải URL",
+            raw_text="",
+            paragraphs=[],
+            images=[],
+            error=direct_error or "Không tải được URL",
+        )
+
+    try:
+        reader_title, reader_url, markdown = _fetch_via_reader(target_url)
+    except Exception as err:
+        _LOGGER.warning(
+            "Article fetch failed for %s (primary: %s; reader: %s)", target_url, direct_error, err
+        )
+        combined = f"{direct_error or 'Không tải được URL gốc'}; nguồn dự phòng: {err}"
+        return ScrapedArticle(
+            url=target_url,
+            title="Lỗi tải URL",
+            raw_text="",
+            paragraphs=[],
+            images=[],
+            error=combined,
+        )
+
+    images = _cache_markdown_images(markdown, reader_url, effective_cache_dir)
+    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", markdown) if block.strip()]
+    _LOGGER.info("Đã lấy %s qua nguồn dự phòng đọc-trang (%d ký tự)", target_url, len(markdown))
+    return ScrapedArticle(
+        url=reader_url,
+        title=_readable_title(reader_title, markdown),
+        raw_text=markdown,
+        paragraphs=paragraphs,
+        images=images,
+        fetched_via="reader",
     )

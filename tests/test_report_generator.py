@@ -1155,3 +1155,157 @@ async def test_malware_auto_image_assignment_and_no_bullet_rendering(tmp_path: P
     full_text = "\n".join(p.text for p in rendered.paragraphs)
     assert "MD5:" not in full_text
 
+
+
+# --- Nguồn dự phòng đọc-trang (r.jina.ai) cho bước extract URL -----------------
+
+_READER_MARKDOWN = (
+    "An Android fraud toolkit designed to impersonate 182 banks across 56 countries "
+    "and 38 crypto platforms has been uncovered, revealing a commercial malware "
+    "ecosystem with remote phone takeover and AI-assisted financial fraud.\n\n"
+    "## What the RAT can do\n\n"
+    "The builder renames, repacks and signs each customer build, so package names "
+    "differ from one buyer to the next while the Flying Eagle class names survive.\n"
+)
+
+
+def _reader_payload(title: str, url: str, body: str) -> str:
+    return f"```\nTitle: {title}\n\nURL Source: {url}\n\nPublished Time: 2026-11-26T15:01:16Z\n\nMarkdown Content:\n{body}```"
+
+
+class _FakeResponse:
+    def __init__(self, text: str, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.text = text
+        self.content = text.encode("utf-8")
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise web_scraper.requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 65536):
+        yield self.content
+
+    def close(self) -> None:
+        return None
+
+
+def test_scrape_article_falls_back_to_reader_when_site_blocks_bots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://www.cloudsek.com/blog/example"
+    challenge = (
+        "<html><head><title>Just a moment...</title></head><body>"
+        "<h1>Performing security verification</h1></body></html>"
+    )
+    calls: list[str] = []
+
+    def fake_get(target: str, **_kwargs: object) -> _FakeResponse:
+        calls.append(target)
+        if target == url:
+            return _FakeResponse(challenge, status_code=403)
+        assert target.startswith("https://r.jina.ai/https://www.cloudsek.com/blog/example")
+        return _FakeResponse(_reader_payload("Godfather Tech", url, _READER_MARKDOWN))
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", fake_get)
+    monkeypatch.delenv(web_scraper.READER_FALLBACK_ENV, raising=False)
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is None
+    assert article.fetched_via == "reader"
+    assert article.title == "Godfather Tech"
+    assert "182 banks" in article.raw_text
+    assert article.url == url
+    assert len(calls) == 2, calls
+
+
+def test_scrape_article_falls_back_when_extraction_is_empty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/empty"
+    html = "<html><body><nav>Navigation only</nav></body></html>"
+    responses = iter([_FakeResponse(html), _FakeResponse(_reader_payload("", url, _READER_MARKDOWN))])
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", lambda *_a, **_k: next(responses))
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is None
+    assert article.fetched_via == "reader"
+    # không có header Title: -> lấy heading đầu tiên của markdown
+    assert article.title == "What the RAT can do" or article.title.startswith("An Android fraud toolkit")
+
+
+def test_scrape_article_reader_fallback_can_be_disabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/blocked"
+    monkeypatch.setenv(web_scraper.READER_FALLBACK_ENV, "0")
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(
+        web_scraper.requests, "get", lambda *_a, **_k: _FakeResponse("Forbidden", status_code=403)
+    )
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is not None
+    assert article.raw_text == ""
+    assert article.fetched_via == "direct"
+
+
+def test_scrape_article_reader_failure_keeps_both_reasons(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "https://example.com/blocked"
+
+    def fake_get(target: str, **_kwargs: object) -> _FakeResponse:
+        if target == url:
+            return _FakeResponse("Forbidden", status_code=403)
+        return _FakeResponse(
+            _reader_payload("Error", url, "Warning: Target URL returned error 403: Forbidden")
+        )
+
+    monkeypatch.setattr(web_scraper, "_validate_public_url", lambda _url: None)
+    monkeypatch.setattr(web_scraper.requests, "get", fake_get)
+
+    article = scrape_article(url, cache_dir=tmp_path)
+
+    assert article.error is not None
+    assert "nguồn dự phòng" in article.error
+    assert article.raw_text == ""
+
+
+def test_reader_fallback_still_rejects_private_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(web_scraper.READER_FALLBACK_ENV, raising=False)
+    with patch("ui._lib.report_generator.web_scraper.requests.get") as get:
+        article = scrape_article("http://127.0.0.1:8501/?tab=reports")
+
+    get.assert_not_called()
+    assert article.error is not None
+
+
+def test_parse_reader_payload_handles_header_and_fences() -> None:
+    payload = (
+        "```\nTitle: Báo cáo thử\n\nURL Source: https://example.com/post\n\n"
+        "Published Time: 2026-11-26T15:01:16Z\n\nMarkdown Content:\n# Tiêu đề\n\nNội dung bài.\n```"
+    )
+
+    title, url, body = web_scraper.parse_reader_payload(payload, "https://fallback.example")
+
+    assert title == "Báo cáo thử"
+    assert url == "https://example.com/post"
+    assert body.startswith("# Tiêu đề")
+    assert "```" not in body
+
+
+def test_reader_endpoint_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(web_scraper.READER_BASE_ENV, "https://reader.internal/{url}")
+    assert (
+        web_scraper._reader_endpoint("https://example.com/a") == "https://reader.internal/https://example.com/a"
+    )
+
+    monkeypatch.delenv(web_scraper.READER_BASE_ENV)
+    assert web_scraper._reader_endpoint("https://example.com/a") == "https://r.jina.ai/https://example.com/a"
