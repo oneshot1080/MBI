@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from mbi.adapters.analysis.openai_client import load_gatekeeper_config, load_openai_config
+from mbi.adapters.analysis.openai_client import (
+    OpenAIClientWrapper,
+    load_gatekeeper_config,
+    load_openai_config,
+)
 from mbi.adapters.analysis.sparse_codec import expand_sparse_extraction
 from mbi.application.stages import validate_extraction
 from mbi.errors import AnalysisError
@@ -142,3 +146,12 @@ def test_sparse_extraction_rescues_tag_in_rules_and_rejects_only_unknown_rules()
             expected_ids={11},
             allowed_rule_ids=allowed,
         )
+
+
+def test_per_model_base_url_is_not_overridden_by_openai_base_url_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    wrapper = OpenAIClientWrapper(api_key="local", base_url="http://local-llm:18080/v1")
+
+    assert str(wrapper.raw_client.base_url).rstrip("/") == "http://local-llm:18080/v1"
