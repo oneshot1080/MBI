@@ -28,8 +28,10 @@ def test_enabled_cloud_models_match_mti_so_behaviour_is_unchanged() -> None:
     x_enabled = _enabled_signature(X_PROFILE / "models.toml", "x-mti-news")
     mti_enabled = _enabled_signature(MTI_PROFILE / "models.toml", "mti")
 
-    assert x_enabled == mti_enabled
-    assert [model_id for model_id, _url in x_enabled] == [
+    assert x_enabled[0] == (LOCAL_MODEL_ID, "http://local-llm:18080/v1")
+    cloud_fallbacks = [entry for entry in x_enabled if "local-llm" not in entry[1]]
+    assert cloud_fallbacks == mti_enabled
+    assert [model_id for model_id, _url in cloud_fallbacks] == [
         "deepseek-v4-1-flash-1017",
         "zai-glm-5-3-flash",
         "mistral-small-latest",
@@ -37,14 +39,14 @@ def test_enabled_cloud_models_match_mti_so_behaviour_is_unchanged() -> None:
     ]
 
 
-def test_local_finetuned_block_is_channel_specific_and_disabled() -> None:
+def test_local_finetuned_block_is_channel_specific_and_enabled() -> None:
     config = load_openai_config(X_PROFILE / "models.toml", {"profile_id": "x-mti-news"})
     local = [model for model in config.models if model.base_url and "local-llm" in model.base_url]
 
     assert len(local) == 1, "expected exactly one local block, not a leftover from mti"
     model = local[0]
     assert model.id == LOCAL_MODEL_ID
-    assert model.enabled is False
+    assert model.enabled is True
     assert model.stages == ("extract",)
     assert model.prompt_profile == "mbi_finetuned_sparse"
     assert model.max_messages_per_request == 1
