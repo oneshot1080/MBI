@@ -39,6 +39,9 @@ class ScrapedArticle:
     paragraphs: list[str] = field(default_factory=list)
     images: list[ExtractedImage] = field(default_factory=list)
     error: str | None = None
+    # "direct" = tải HTML gốc; "reader" = phải dùng nguồn dự phòng đọc-trang (r.jina.ai)
+    # vì trang gốc chặn bot hoặc không trích xuất được nội dung.
+    fetched_via: str = "direct"
 
 
 @dataclass(slots=True)

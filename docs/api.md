@@ -298,6 +298,23 @@ Các API quản trị được tích hợp từ công cụ `scripts/agent_ops.py
 - **Body:** `{"url": "https://threat-intel-example.org/report"}`
 - **Mô tả:** Trích xuất bài viết gốc sạch, loại bỏ quảng cáo và mã HTML thừa qua thư viện `trafilatura`.
 
+**Nguồn dự phòng đọc-trang (khi site gốc chặn bot).** Nhiều site threat-intel nằm sau Cloudflare/DataDome:
+request thường nhận `403/429` hoặc chỉ là trang "kiểm tra bot" (`Just a moment...`,
+`Performing security verification`). Khi đó endpoint tự thử lại qua một dịch vụ đọc-trang đã render sẵn và
+trả về Markdown:
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `MBI_REPORT_READER_FALLBACK` | `1` | `0/false/off` để tắt hoàn toàn fallback |
+| `MBI_REPORT_READER_BASE` | `https://r.jina.ai/` | Base URL của reader; dùng `{url}` làm placeholder nếu dịch vụ khác định dạng |
+| `MBI_REPORT_READER_TIMEOUT` | `60` | Timeout (giây) cho request tới reader |
+
+- Response có thêm trường `fetched_via`: `direct` (tải HTML gốc) hoặc `reader` (đã dùng fallback).
+- Fallback **vẫn chặn URL nội bộ** trước khi gọi reader (không để dịch vụ ngoài truy cập hộ vào LAN).
+- Nội dung trả về bị từ chối nếu là trang challenge, có marker lỗi của reader
+  (`Warning: Target URL returned error`, `AbuseAlleviationError`), hoặc ngắn dưới 400 ký tự.
+- Ảnh trong Markdown của reader vẫn được tải về cache và nhúng vào báo cáo như đường thường.
+
 ### 6.2 Soạn thảo báo cáo & Tra soát IOC
 - **Endpoint:** `POST /api/reports/draft`
 - **Body:**

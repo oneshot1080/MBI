@@ -496,6 +496,8 @@ export interface ScrapedArticle {
   title: string;
   raw_text: string;
   error?: string;
+  /** 'reader' khi trang gốc chặn bot và phải lấy qua nguồn dự phòng đọc-trang. */
+  fetched_via?: 'direct' | 'reader';
   paragraphs: string[];
   images: {
     url: string;
