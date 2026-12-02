@@ -350,6 +350,12 @@ class ApiAnalysisBackend:
         std_cache: dict[str, tuple[str, str]],
     ) -> tuple[bool, JsonObject | str]:
         if stage == "extract" and model.prompt_profile == SPARSE_PROMPT_PROFILE:
+            raw_rules = policy.get("rules") if isinstance(policy, Mapping) else None
+            allowed_rule_ids: set[str] | None = (
+                {str(r["id"]) for r in raw_rules if isinstance(r, Mapping) and r.get("id")}
+                if isinstance(raw_rules, (list, tuple)) and raw_rules
+                else None
+            )
             sparse_sys = std_cache.get("sparse_sys")
             if sparse_sys is None:
                 sys_str = load_and_render_local_ft_prompt(self._prompts, policy)
@@ -383,7 +389,12 @@ class ApiAnalysisBackend:
                         )
                     if not ok or not isinstance(sub_res, Mapping):
                         return False, str(sub_res)
-                    return True, expand_sparse_extraction(sub_res, expected_ids=sub_ids)
+                    try:
+                        return True, expand_sparse_extraction(
+                            sub_res, expected_ids=sub_ids, allowed_rule_ids=allowed_rule_ids
+                        )
+                    except AnalysisError as exc:
+                        return False, str(exc)
 
                 results = await asyncio.gather(*(_run_batch(sm, si) for sm, si in batches))
                 merged_accounts: list[Any] = []
@@ -404,7 +415,12 @@ class ApiAnalysisBackend:
             )
             if not ok or not isinstance(res, Mapping):
                 return False, str(res)
-            return True, expand_sparse_extraction(res, expected_ids=expected_ids)
+            try:
+                return True, expand_sparse_extraction(
+                    res, expected_ids=expected_ids, allowed_rule_ids=allowed_rule_ids
+                )
+            except AnalysisError as exc:
+                return False, str(exc)
 
         if "std" not in std_cache:
             std_cache["std"] = (
