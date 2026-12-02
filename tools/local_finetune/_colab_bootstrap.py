@@ -166,19 +166,41 @@ def main() -> int:
         "--max_seq_length",
         max_seq,
     ]
+    for env_key, flag in (
+        ("BATCH_SIZE", "--batch_size"),
+        ("GRAD_ACCUM", "--grad_accum"),
+        ("VAL_RATIO", "--val_ratio"),
+        ("SAVE_STEPS", "--save_steps"),
+        ("LORA_R", "--lora_r"),
+        ("LORA_ALPHA", "--lora_alpha"),
+        ("INIT_LORA", "--init_lora"),
+    ):
+        val = _env(env_key)
+        if val:
+            train_cmd += [flag, val]
     train_timeout = int(_env("TRAIN_TIMEOUT", "0")) or None  # 0/empty = no limit
     result["train"] = _run(train_cmd, timeout=train_timeout)
     exported = sorted(out_dir.glob("*.gguf"))
+    exported_lora = sorted(out_dir.glob("*-lora.tar.gz"))
     result["exported"] = [
         {"path": str(p), "mb": round(p.stat().st_size / 1e6, 1)} for p in exported
+    ]
+    result["lora_exported"] = [
+        {"path": str(p), "mb": round(p.stat().st_size / 1e6, 1)} for p in exported_lora
     ]
     _freeze(root / "finetune_env.lock.txt")
     ok = result["train"]["returncode"] == 0 and bool(exported)
     print(json.dumps({"ok": ok, **result}, ensure_ascii=False, indent=2))
     if ok:
+        lora_hint = (
+            f"  colab download -s <session> {exported_lora[-1]} ./models/{exported_lora[-1].name}\n"
+            if exported_lora
+            else ""
+        )
         print(
             "\nTải về ở máy local:\n"
             f"  colab download -s <session> {exported[-1]} ./models/{exported[-1].name}\n"
+            f"{lora_hint}"
             "  colab download -s <session> /content/finetune_env.lock.txt ./\n",
             file=sys.stderr,
         )

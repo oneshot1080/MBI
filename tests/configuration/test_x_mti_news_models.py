@@ -9,7 +9,7 @@ from mbi.adapters.analysis.openai_client import load_gatekeeper_config, load_ope
 REPO_ROOT = Path(__file__).resolve().parents[2]
 X_PROFILE = REPO_ROOT / "config/profiles/x-mti-news"
 MTI_PROFILE = REPO_ROOT / "config/profiles/mti"
-LOCAL_MODEL_ID = "qwen35-2b-xmti-v2-ft"
+LOCAL_MODEL_ID = "qwen35-2b-xmti-v3-ft"
 
 
 def _enabled_signature(models_path: Path, profile_id: str) -> list[tuple[str, str]]:
