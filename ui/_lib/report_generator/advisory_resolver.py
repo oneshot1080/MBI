@@ -72,14 +72,26 @@ _NON_ADVISORY_HOSTS = (
     "instagram.com",
     "pinterest.com",
     "mastodon.social",
+    "bsky.app",
+    "infosec.exchange",
+    "buymeacoffee.com",
+    "paypal.com",
+    "patreon.com",
+    "ko-fi.com",
+    "substack.com",
+    "medium.com",
 )
+_SOCIAL_SHARE_MARKERS = ("/intent/", "/share?", "/sharer", "utm_medium=social_share")
 _ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".css", ".js")
 _VENDOR_HOST_HINTS = (
     "support.hpe.com",
     "networkingsupport.hpe.com",
+    "hpe.com",
+    "ibm.com",
     "msrc.microsoft.com",
     "fortiguard.com",
     "sec.cloudapps.cisco.com",
+    "cisco.com",
     "my.f5.com",
     "oracle.com",
     "vmware.com",
@@ -90,14 +102,39 @@ _VENDOR_HOST_HINTS = (
     "support.sap.com",
     "helpx.adobe.com",
     "support.apple.com",
-    "github.com",
+    "dell.com",
+    "redhat.com",
+    "ubuntu.com",
+    "debian.org",
+    "suse.com",
+    "atlassian.com",
+    "gitlab.com",
+    "checkpoint.com",
+    "sonicwall.com",
+    "citrix.com",
+    "zyxel.com",
+    "qnap.com",
+    "synology.com",
+    "progress.com",
+    "solarwinds.com",
     "nvd.nist.gov",
     "cve.org",
     "cveawg.mitre.org",
     "cert.org",
     "cisa.gov",
 )
-_ADVISORY_PATH_HINTS = ("advisori", "security", "psirt", "bulletin", "cve", "vuln", "docId=")
+_ADVISORY_PATH_HINTS = (
+    "advisori",
+    "security",
+    "psirt",
+    "bulletin",
+    "cve",
+    "vuln",
+    "docId=",
+    "/support/",
+    "/pages/node/",
+    "/kb/",
+)
 _GENERIC_REF_HOSTS = ("nvd.nist.gov", "cve.org", "cveawg.mitre.org", "cisa.gov", "cve.mitre.org")
 
 CATEGORY_ORDER = (
@@ -178,6 +215,17 @@ def _unique_preserve(items: list[str]) -> list[str]:
     return list(dict.fromkeys(item for item in items if item))
 
 
+def _normalize_advisory_ids(items: list[str]) -> list[str]:
+    seen: dict[str, str] = {}
+    for raw in items:
+        val = re.sub(r"(en_us|ja_jp|fr_fr)$", "", raw.strip(), flags=re.I)
+        if not val:
+            continue
+        canon = val if val.lower().startswith("cisco-sa-") else val.upper()
+        seen.setdefault(canon.lower(), canon)
+    return list(seen.values())
+
+
 def _normalize_url(url: str) -> str:
     parsed = urlparse(url.strip())
     path = parsed.path.rstrip("/")
@@ -193,8 +241,13 @@ def _score_outbound_url(candidate_url: str, seed_host: str) -> int:
     if host == seed_host or any(host == d or host.endswith(f".{d}") for d in _NON_ADVISORY_HOSTS):
         return -100
     lowered = candidate_url.lower()
+    if any(marker in lowered for marker in _SOCIAL_SHARE_MARKERS):
+        return -100
     if lowered.split("?", 1)[0].endswith(_ASSET_EXTENSIONS):
         return -100
+    if host == "github.com":
+        path_low = parsed.path.lower()
+        return 30 if ("/advisories" in path_low or "/security/" in path_low) else -100
 
     score = 0
     if any(host == vh or host.endswith(f".{vh}") for vh in _VENDOR_HOST_HINTS):
@@ -313,7 +366,10 @@ def extract_seed_clues(
         cves.extend(m.upper() for m in _CVE_RE.findall(seed_url))
         advisories.extend(_ADVISORY_ID_RE.findall(seed_url))
         seed_host = (urlparse(seed_url).hostname or "").lower()
-        scored_links.append((max(1, _score_outbound_url(seed_url, "")), seed_url))
+        if any(seed_host == vh or seed_host.endswith(f".{vh}") for vh in _VENDOR_HOST_HINTS):
+            seed_score = _score_outbound_url(seed_url, "")
+            if seed_score > 0:
+                scored_links.append((seed_score, seed_url))
 
         try:
             final_url, title, text, links, err = _fetch_text_and_links(seed_url)
@@ -347,7 +403,7 @@ def extract_seed_clues(
     return SeedClues(
         seed_urls=clean_urls,
         cve_ids=_unique_preserve(cves),
-        advisory_ids=_unique_preserve(advisories),
+        advisory_ids=_normalize_advisory_ids(advisories),
         outbound_vendor_urls=outbound,
         expected_cve_count=expected_count,
         title_hint=titles[0] if titles else "",
@@ -640,7 +696,11 @@ def _extract_nvd_cvss(metrics_obj: Mapping[str, Any]) -> tuple[str, float, str]:
     return "CVSSv3.1", 0.0, "MEDIUM"
 
 
-def hydrate_cve(cve_id: str) -> HydratedCve | None:
+def hydrate_cve(
+    cve_id: str,
+    *,
+    nvd_state: dict[str, bool] | None = None,
+) -> HydratedCve | None:
     """Tải chi tiết CVE từ CVE.org API v5.1 (chính), fallback sang NVD API 2.0 nếu thiếu."""
     normalized = cve_id.strip().upper()
     parsed: HydratedCve | None = None
@@ -659,6 +719,9 @@ def hydrate_cve(cve_id: str) -> HydratedCve | None:
     if parsed is not None and parsed.cvss_score > 0 and parsed.description_en:
         return parsed
 
+    if nvd_state is not None and nvd_state.get("rate_limited"):
+        return parsed
+
     try:
         nvd_resp = requests.get(
             NVD_CVE_API_BASE,
@@ -666,6 +729,10 @@ def hydrate_cve(cve_id: str) -> HydratedCve | None:
             headers=_nvd_headers(),
             timeout=_REQUEST_TIMEOUT,
         )
+        if nvd_resp.status_code in {403, 429}:
+            if nvd_state is not None:
+                nvd_state["rate_limited"] = True
+            return parsed
         if nvd_resp.status_code == 200:
             vulns = nvd_resp.json().get("vulnerabilities") or []
             if vulns and isinstance(vulns[0], Mapping) and isinstance(vulns[0].get("cve"), Mapping):
@@ -789,12 +856,17 @@ def _load_cisa_kev_set() -> set[str]:
     return set()
 
 
-def _hydrate_many(cve_ids: list[str]) -> list[HydratedCve]:
+def _hydrate_many(
+    cve_ids: list[str],
+    *,
+    nvd_state: dict[str, bool] | None = None,
+) -> list[HydratedCve]:
     ordered_ids = _unique_preserve([cid.strip().upper() for cid in cve_ids if cid.strip()])
     if not ordered_ids:
         return []
+    state = nvd_state if nvd_state is not None else {"rate_limited": False}
     with ThreadPoolExecutor(max_workers=min(8, len(ordered_ids))) as pool:
-        results = list(pool.map(hydrate_cve, ordered_ids))
+        results = list(pool.map(lambda cid: hydrate_cve(cid, nvd_state=state), ordered_ids))
     return [item for item in results if item is not None]
 
 
@@ -839,6 +911,113 @@ def _format_vi_publish_date(date_iso: str) -> str:
     return f"ngày {today:%d/%m/%Y}"
 
 
+def _infer_vendor_from_advisory(adv_url: str, adv_title: str, clues: SeedClues) -> str:
+    host = (urlparse(adv_url).hostname or "").lower()
+    hint_text = f"{adv_title} {clues.title_hint}".upper()
+    host_vendor_map = (
+        ("ibm.com", "IBM"),
+        ("hpe.com", "Hewlett Packard Enterprise (HPE)"),
+        ("microsoft.com", "Microsoft"),
+        ("fortiguard.com", "Fortinet"),
+        ("cisco.com", "Cisco"),
+        ("f5.com", "F5"),
+        ("oracle.com", "Oracle"),
+        ("broadcom.com", "Broadcom"),
+        ("vmware.com", "VMware"),
+        ("paloaltonetworks.com", "Palo Alto Networks"),
+        ("juniper.net", "Juniper Networks"),
+        ("ivanti.com", "Ivanti"),
+        ("adobe.com", "Adobe"),
+        ("apple.com", "Apple"),
+        ("dell.com", "Dell"),
+        ("redhat.com", "Red Hat"),
+    )
+    for suffix, label in host_vendor_map:
+        if suffix in host:
+            return label
+    words = re.findall(r"[A-Za-z][A-Za-z0-9&.-]+", hint_text)
+    return words[0] if words else "Vendor"
+
+
+def _extract_advisory_cve_snippet(adv_text: str, cve_id: str) -> str:
+    match = re.search(rf"\b{re.escape(cve_id)}\b", adv_text, re.I)
+    if not match:
+        return ""
+    start = match.end()
+    next_cve = _CVE_RE.search(adv_text[start:])
+    end = start + next_cve.start() if next_cve else min(len(adv_text), start + 1400)
+    return adv_text[start:min(end, start + 1400)].strip()
+
+
+def _parse_single_cve_from_advisory_snippet(
+    cve_id: str,
+    snippet: str,
+    adv_url: str,
+    vendor: str,
+    default_product: str,
+) -> HydratedCve:
+    desc_match = re.search(
+        r"DESCRIPTION:\s*(.+?)(?=\n(?:CWE:|CVSS\b|Affected\b|Remediation\b|Reference|$))",
+        snippet,
+        re.S | re.I,
+    )
+    desc_en = re.sub(r"\s+", " ", desc_match.group(1)).strip() if desc_match else ""
+    if not desc_en:
+        lines = [ln.strip() for ln in snippet.splitlines() if len(ln.strip()) > 30]
+        desc_en = lines[0][:500] if lines else f"Vulnerability {cve_id} affecting {default_product or vendor}."
+
+    cwe_match = re.search(r"\bCWE-\d+\b", snippet, re.I)
+    cwe_id = cwe_match.group(0).upper() if cwe_match else ""
+
+    ver_match = re.search(r"CVSS:(4\.0|3\.1|3\.0)", snippet, re.I)
+    cvss_ver = f"CVSSv{ver_match.group(1)}" if ver_match else "CVSSv3.1"
+
+    score_match = re.search(
+        r"CVSS(?:\s+Base)?\s*[Ss]core\s*:?\s*([0-9]+(?:\.[0-9]+)?)",
+        snippet,
+        re.I,
+    ) or re.search(r"CVSS[^0-9]{0,25}([0-9]\.[0-9]|10\.0)\b", snippet, re.I)
+    cvss_score = float(score_match.group(1)) if score_match else 0.0
+    sev_en = _severity_from_score(cvss_score) if cvss_score > 0 else "MEDIUM"
+
+    products = [default_product] if default_product else []
+    return HydratedCve(
+        cve_id=cve_id,
+        title_en=desc_en.split(".")[0][:140],
+        description_en=desc_en,
+        cvss_version=cvss_ver,
+        cvss_score=cvss_score,
+        severity_en=sev_en,
+        severity_vi=_SEVERITY_LABELS.get(sev_en, "Trung bình"),
+        cwe_id=cwe_id,
+        category_vi=_classify_category_vi("", desc_en, cwe_id),
+        vendor=vendor,
+        products=products,
+        references=_unique_preserve([adv_url, f"{CVE_ORG_URL_BASE}{cve_id}"]),
+        cve_url=f"{CVE_ORG_URL_BASE}{cve_id}",
+        source_provenance="vendor_advisory",
+    )
+
+
+def _parse_cves_from_advisory_texts(
+    missing_ids: list[str],
+    fetched_advisory_docs: list[tuple[str, str, str]],
+    clues: SeedClues,
+) -> list[HydratedCve]:
+    """Khi CVE chưa lên CVE.org/NVD, trích xuất trực tiếp CVSS/CWE/Mô tả từ Security Bulletin hãng."""
+    parsed: list[HydratedCve] = []
+    for cid in missing_ids:
+        for adv_url, adv_title, adv_text in fetched_advisory_docs:
+            snippet = _extract_advisory_cve_snippet(adv_text, cid)
+            if not snippet:
+                continue
+            vendor = _infer_vendor_from_advisory(adv_url, adv_title, clues)
+            prod = re.sub(r"^Security Bulletin:\s*Vulnerabilities in\s*", "", adv_title, flags=re.I).strip()
+            parsed.append(_parse_single_cve_from_advisory_snippet(cid, snippet, adv_url, vendor, prod))
+            break
+    return parsed
+
+
 def _scrape_unseen_advisories(
     unseen_advisories: list[str],
     clues: SeedClues,
@@ -846,11 +1025,13 @@ def _scrape_unseen_advisories(
     advisory_context_parts: list[str],
     warnings: list[str],
     steps: list[str],
-) -> list[str]:
+    nvd_state: dict[str, bool],
+) -> tuple[list[str], list[tuple[str, str, str]]]:
     fetched_advisory_urls: list[str] = []
+    fetched_docs: list[tuple[str, str, str]] = []
     for adv_url in unseen_advisories:
         try:
-            final_url, _adv_title, adv_text, _adv_links, err = _fetch_text_and_links(adv_url)
+            final_url, adv_title, adv_text, _adv_links, err = _fetch_text_and_links(adv_url)
         except Exception as exc:
             warnings.append(f"Không thể truy cập trang advisory chính thức {adv_url}: {exc}")
             continue
@@ -858,21 +1039,37 @@ def _scrape_unseen_advisories(
             warnings.append(f"Trang advisory {adv_url} bị chặn hoặc không đọc được ({err}); đã dùng CVE API thay thế.")
             continue
         fetched_advisory_urls.append(final_url)
+        fetched_docs.append((final_url, adv_title, adv_text))
         advisory_context_parts.append(f"=== OFFICIAL ADVISORY: {final_url} ===\n{adv_text[:20000]}")
         for cid in _CVE_RE.findall(adv_text):
             upper_cid = cid.upper()
             if upper_cid not in hydrated_map:
                 clues.cve_ids.append(upper_cid)
         clues.cve_ids = _unique_preserve(clues.cve_ids)
-        clues.advisory_ids = _unique_preserve([*clues.advisory_ids, *_ADVISORY_ID_RE.findall(adv_text)])
+        clues.advisory_ids = _normalize_advisory_ids([*clues.advisory_ids, *_ADVISORY_ID_RE.findall(adv_text)])
 
     missing_ids = [cid for cid in clues.cve_ids if cid not in hydrated_map]
     if missing_ids:
-        more_records = _hydrate_many(missing_ids)
+        more_records = _hydrate_many(missing_ids, nvd_state=nvd_state)
         for rec in more_records:
             hydrated_map[rec.cve_id] = rec
-        steps.append(f"Tầng 2B (Advisory gốc): mở rộng thêm {len(more_records)} CVE anh em")
-    return fetched_advisory_urls
+        if more_records:
+            steps.append(f"Tầng 2B (Advisory gốc -> CVE API): đồng bộ thêm {len(more_records)} CVE")
+
+    still_missing = [cid for cid in clues.cve_ids if cid not in hydrated_map]
+    if still_missing and fetched_docs:
+        parsed_from_docs = _parse_cves_from_advisory_texts(still_missing, fetched_docs, clues)
+        for rec in parsed_from_docs:
+            hydrated_map[rec.cve_id] = rec
+        if parsed_from_docs:
+            steps.append(
+                f"Tầng 2B (Security Bulletin hãng): trích xuất trực tiếp {len(parsed_from_docs)} CVE chưa công bố trên CVE.org"
+            )
+            warnings.append(
+                f"{len(parsed_from_docs)} CVE chưa có bản ghi công khai trên CVE.org/NVD nên dữ liệu được trích trực tiếp từ "
+                "Security Bulletin chính thức của nhà phát hành."
+            )
+    return fetched_advisory_urls, fetched_docs
 
 
 def _apply_nvd_sibling_fallback(
@@ -880,7 +1077,10 @@ def _apply_nvd_sibling_fallback(
     advisory_candidates: list[str],
     hydrated_map: dict[str, HydratedCve],
     steps: list[str],
+    nvd_state: dict[str, bool],
 ) -> None:
+    if nvd_state.get("rate_limited"):
+        return
     sib_ids, nvd_fallbacks = _discover_cves_from_nvd_siblings(
         seed_records,
         advisory_candidates,
@@ -889,7 +1089,7 @@ def _apply_nvd_sibling_fallback(
     if not sib_ids:
         return
     nvd_map = {rec.cve_id: rec for rec in nvd_fallbacks}
-    for rec in _hydrate_many(sib_ids):
+    for rec in _hydrate_many(sib_ids, nvd_state=nvd_state):
         hydrated_map[rec.cve_id] = rec
     for cid in sib_ids:
         if cid not in hydrated_map and cid in nvd_map:
@@ -907,13 +1107,14 @@ def resolve_advisory_bundle(
     """Thực thi Tầng 1 + Tầng 2 để truy ngược advisory gốc và gom trọn bộ CVE."""
     clues = extract_seed_clues(urls, extra_cves=extra_cves, raw_text=raw_text)
     warnings: list[str] = []
+    nvd_state: dict[str, bool] = {"rate_limited": False}
     steps = [
         f"Tầng 1 (Seed): thu thập {len(clues.cve_ids)} CVE, "
         f"{len(clues.outbound_vendor_urls)} liên kết ứng viên"
         + (f", kỳ vọng {clues.expected_cve_count} CVE" if clues.expected_cve_count else "")
     ]
 
-    seed_records = _hydrate_many(clues.cve_ids)
+    seed_records = _hydrate_many(clues.cve_ids, nvd_state=nvd_state)
     hydrated_map: dict[str, HydratedCve] = {c.cve_id: c for c in seed_records}
     if seed_records:
         steps.append(f"Tầng 2A (CVE API): đã đồng bộ {len(seed_records)}/{len(clues.cve_ids)} CVE hạt giống")
@@ -926,20 +1127,21 @@ def resolve_advisory_bundle(
     unseen_advisories = [u for u in advisory_candidates if _normalize_url(u) not in seen_seed_norm][:3]
 
     advisory_context_parts = [clues.seed_text[:12000]] if clues.seed_text else []
-    fetched_advisory_urls = _scrape_unseen_advisories(
+    fetched_advisory_urls, _fetched_docs = _scrape_unseen_advisories(
         unseen_advisories,
         clues,
         hydrated_map,
         advisory_context_parts,
         warnings,
         steps,
+        nvd_state,
     )
 
     if seed_records and (
         not fetched_advisory_urls
         or (clues.expected_cve_count is not None and len(hydrated_map) < clues.expected_cve_count)
     ):
-        _apply_nvd_sibling_fallback(seed_records, advisory_candidates, hydrated_map, steps)
+        _apply_nvd_sibling_fallback(seed_records, advisory_candidates, hydrated_map, steps, nvd_state)
 
     if not hydrated_map:
         raise AdvisoryResolveError(
@@ -962,7 +1164,7 @@ def resolve_advisory_bundle(
     vendor, advisory_name = _infer_vendor_and_advisory_name(clues, cves)
     pub_dates = [c.date_published for c in cves if c.date_published]
     publish_iso = max(pub_dates) if pub_dates else date.today().isoformat()
-    official_urls = _unique_preserve([*fetched_advisory_urls, *ref_vendor_urls, *clues.seed_urls])
+    official_urls = _unique_preserve([*fetched_advisory_urls, *ref_vendor_urls]) or list(clues.seed_urls)
 
     return ResolvedAdvisoryBundle(
         seed_urls=clues.seed_urls,

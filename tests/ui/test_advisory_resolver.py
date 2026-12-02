@@ -300,3 +300,84 @@ def test_build_vendor_patch_spec_builds_categories_callouts_and_table_links(
     assert spec["table_rows"][0][3] == "Nghiêm trọng (10.0)"
     assert spec["table_rows"][1][3] == "Cao (8.8)"
     assert json.dumps(spec, ensure_ascii=False)
+
+
+def test_score_outbound_url_accepts_ibm_support_and_rejects_social_and_github_profiles() -> None:
+    seed_host = "securityonline.info"
+    assert advisory_resolver._score_outbound_url("https://www.ibm.com/support/pages/node/7298611", seed_host) > 0
+    assert advisory_resolver._score_outbound_url("https://github.com/org/repo/security/advisories/GHSA-1234-5678-90ab", seed_host) > 0
+    assert advisory_resolver._score_outbound_url("https://bsky.app/intent/compose?text=foo", seed_host) < 0
+    assert advisory_resolver._score_outbound_url("https://infosec.exchange/share?text=foo", seed_host) < 0
+    assert advisory_resolver._score_outbound_url("https://github.com/FreelancePentester/", seed_host) < 0
+
+
+def test_resolve_bundle_falls_back_to_official_advisory_text_when_cve_org_404(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_url = "https://securityonline.info/ibm-aix-vios-vulnerabilities-cve-2026-121835/"
+    ibm_url = "https://www.ibm.com/support/pages/node/7298611"
+
+    seed_html = (
+        "<html><body><article>"
+        "<h1>IBM AIX VIOS Fixes 2 Flaws, Including RCE CVE-2026-121835</h1>"
+        "<p>IBM shipped updates fixing CVE-2026-121835 and CVE-2026-127176.</p>"
+        f"<p>See <a href='{ibm_url}'>IBM Security Bulletin</a>.</p>"
+        "</article></body></html>"
+    )
+    ibm_html = (
+        "<html><body><main>"
+        "<h1>Security Bulletin: Vulnerabilities in IBM AIX and PowerVM VIOS</h1>"
+        "<p>CVEID: CVE-2026-121835</p>"
+        "<p>DESCRIPTION: AIX could allow a remote attacker to execute arbitrary commands due to OS command injection.</p>"
+        "<p>CWE: CWE-77: Improper Neutralization</p>"
+        "<p>CVSS Base score: 9.8</p>"
+        "<p>CVSS Vector: (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)</p>"
+        "<p>CVEID: CVE-2026-127176</p>"
+        "<p>DESCRIPTION: PowerVM VIOS could allow a local user to escalate privileges via uncontrolled search path.</p>"
+        "<p>CWE: CWE-427: Uncontrolled Search Path Element</p>"
+        "<p>CVSS Base score: 7.8</p>"
+        "<p>CVSS Vector: (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H)</p>"
+        "</main></body></html>"
+    )
+
+    monkeypatch.setattr(advisory_resolver, "_validate_public_url", lambda _u: None)
+    monkeypatch.setattr(
+        advisory_resolver,
+        "_fetch_html",
+        lambda url: (url, seed_html if "securityonline.info" in url else ibm_html),
+    )
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: Any) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> Any:
+            return self._payload
+
+    nvd_calls = 0
+
+    def fake_get(url: str, **_kwargs: Any) -> _FakeResp:
+        nonlocal nvd_calls
+        if "known_exploited_vulnerabilities" in url:
+            return _FakeResp(200, {"vulnerabilities": []})
+        if "services.nvd.nist.gov" in url:
+            nvd_calls += 1
+            return _FakeResp(429, {})
+        return _FakeResp(404, {})
+
+    monkeypatch.setattr(advisory_resolver.requests, "get", fake_get)
+    advisory_resolver._KEV_CACHE = None
+
+    bundle = resolve_advisory_bundle([seed_url])
+
+    assert [c.cve_id for c in bundle.cves] == ["CVE-2026-121835", "CVE-2026-127176"]
+    assert bundle.cves[0].cvss_score == 9.8
+    assert bundle.cves[0].cwe_id == "CWE-77"
+    assert bundle.cves[0].source_provenance == "vendor_advisory"
+    assert bundle.cves[1].cvss_score == 7.8
+    assert bundle.cves[1].cwe_id == "CWE-427"
+    assert bundle.vendor == "IBM"
+    assert ibm_url in bundle.advisory_urls
+    # NVD circuit-breaker dừng ngay sau lần 429 đầu tiên
+    assert nvd_calls <= 2
