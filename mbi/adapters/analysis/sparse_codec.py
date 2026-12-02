@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from mbi.application.stages import JsonObject
@@ -85,9 +86,33 @@ def _build_identity_by_rule(  # noqa: C901
     return ident_map
 
 
+def _sanitize_sparse_rules(
+    rules: list[str], tags: list[str], allowed_rule_ids: AbstractSet[str] | None
+) -> list[str]:
+    """Keep enabled rules; rescue leaked tag tokens into tags or reject if no valid rule remains."""
+    if allowed_rule_ids is None or not rules:
+        return rules
+    valid_rules = [rule for rule in rules if rule in allowed_rule_ids]
+    unknown_rules = [rule for rule in rules if rule not in allowed_rule_ids]
+    if not unknown_rules:
+        return rules
+    if not valid_rules:
+        raise AnalysisError(
+            f"Invalid sparse extraction rule id(s): {', '.join(unknown_rules)}",
+            retryable=False,
+        )
+    for extra in unknown_rules:
+        low = extra.casefold()
+        if low and low not in tags:
+            tags.append(low)
+    return valid_rules
+
+
 def expand_sparse_extraction(
     parsed: Mapping[str, Any],
     expected_ids: set[int] | None = None,
+    *,
+    allowed_rule_ids: AbstractSet[str] | None = None,
 ) -> JsonObject:
     """Expand sparse fine-tuned output (`{"a": [...]}`) into MBI extraction v1 schema.
 
@@ -135,6 +160,8 @@ def expand_sparse_extraction(
         release_cycle = str(obj.get("rc") or obj.get("release_cycle") or "").strip() or None
         advisory_id = str(obj.get("adv") or obj.get("advisory_id") or "").strip() or None
 
+        if disposition == "matched":
+            rules = _sanitize_sparse_rules(rules, tags, allowed_rule_ids)
         if disposition == "matched" and not rules:
             disposition = "excluded"
         if disposition != "matched":

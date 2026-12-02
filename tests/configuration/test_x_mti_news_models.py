@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mbi.adapters.analysis.openai_client import load_gatekeeper_config, load_openai_config
 from mbi.adapters.analysis.sparse_codec import expand_sparse_extraction
 from mbi.application.stages import validate_extraction
+from mbi.errors import AnalysisError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 X_PROFILE = REPO_ROOT / "config/profiles/x-mti-news"
@@ -102,3 +105,40 @@ def test_sparse_extraction_validates_against_x_profile_schema() -> None:
 
     assert len(chunk.observations) == 1
     assert chunk.observations[0].tags == ("rce",)
+
+
+def test_sparse_extraction_rescues_tag_in_rules_and_rejects_only_unknown_rules() -> None:
+    allowed = {"malware", "vulnerability", "cyber-intrusion", "vendor-bulletin"}
+    rescued = expand_sparse_extraction(
+        {
+            "a": [
+                {
+                    "id": 10,
+                    "d": "M",
+                    "r": ["malware", "android"],
+                    "s": "Malware Android campaign.",
+                }
+            ]
+        },
+        expected_ids={10},
+        allowed_rule_ids=allowed,
+    )
+    acc = rescued["accounts"][0]
+    assert acc["matched_rule_ids"] == ["malware"]
+    assert "android" in acc["observation"]["tags"]
+
+    with pytest.raises(AnalysisError, match="android"):
+        expand_sparse_extraction(
+            {
+                "a": [
+                    {
+                        "id": 11,
+                        "d": "M",
+                        "r": ["android"],
+                        "s": "Bad rule prediction.",
+                    }
+                ]
+            },
+            expected_ids={11},
+            allowed_rule_ids=allowed,
+        )
