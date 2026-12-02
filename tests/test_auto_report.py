@@ -729,3 +729,67 @@ async def test_auto_report_android_malware_merges_alert_context_and_renders_pack
     paras = [p.text.strip() for p in docx.Document(str(out_files[0])).paragraphs if p.text.strip()]
     assert "Package name:" in paras
     assert "com.bank.faketrojan" in paras
+
+
+@pytest.mark.asyncio
+async def test_auto_report_uses_mti_underscore_daily_sequential_code_and_matching_filename(
+    tmp_path: Path,
+) -> None:
+    import docx
+
+    tracker = SQLiteAlertTracker(tmp_path / "state.sqlite")
+    sent_files: list[str] = []
+
+    async def fake_send(filename: str, _content: bytes, _caption: str, _reply_to: int | None) -> int:
+        sent_files.append(filename)
+        return 800 + len(sent_files)
+
+    service = AutoReportService(
+        config=AutoReportConfig(enabled=True),
+        profile_id="mti",
+        timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
+        report_dir=tmp_path / "reports",
+        tracker=tracker,
+        publisher_builder=_stub_publisher,  # type: ignore[arg-type]
+        document_sender=fake_send,
+        modules_loader=lambda: _fake_modules(article_text="Detailed vulnerability advisory " * 20),
+    )
+
+    ev1 = AutoReportEvent(
+        incident_id="inc-seq-1",
+        rule_id="vulnerability",
+        category="vulnerability",
+        title="RCE in Foo",
+        summary="Flaw 1",
+        severity="high",
+        alert_message_id=11,
+        source_urls=("https://vendor.example.com/1",),
+        cve_ids=("CVE-2026-1001",),
+    )
+    ev2 = AutoReportEvent(
+        incident_id="inc-seq-2",
+        rule_id="vulnerability",
+        category="vulnerability",
+        title="RCE in Bar",
+        summary="Flaw 2",
+        severity="high",
+        alert_message_id=12,
+        source_urls=("https://vendor.example.com/2",),
+        cve_ids=("CVE-2026-1002",),
+    )
+    service.schedule(ev1)
+    service.schedule(ev2)
+    await service.drain(timeout_seconds=10.0)
+
+    assert len(sent_files) == 2
+    today_code_1 = f"MTI_{datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')):%d%m%Y}01"
+    today_code_2 = f"MTI_{datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')):%d%m%Y}02"
+    assert sent_files[0].startswith(f"[{today_code_1}] Cảnh báo về ")
+    assert sent_files[1].startswith(f"[{today_code_2}] Cảnh báo về ")
+
+    out_docs = sorted((tmp_path / "reports" / "auto").glob("*.docx"))
+    assert len(out_docs) == 2
+    p0_first = docx.Document(str(tmp_path / "reports" / "auto" / sent_files[0])).paragraphs[0].text
+    p0_second = docx.Document(str(tmp_path / "reports" / "auto" / sent_files[1])).paragraphs[0].text
+    assert p0_first.startswith(f"[{today_code_1}] ")
+    assert p0_second.startswith(f"[{today_code_2}] ")

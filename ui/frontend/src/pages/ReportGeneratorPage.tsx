@@ -851,11 +851,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1011202601"
+                    placeholder="MTI_1011202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -882,11 +882,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1011202601"
+                    placeholder="MTI_1011202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -928,11 +928,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1111202601"
+                    placeholder="MTI_1111202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -1025,7 +1025,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                     </label>
                     <input
                       type="text"
-                      placeholder="MTI-0212202601"
+                      placeholder="MTI_0212202601"
                       value={reportCode}
                       onChange={(e) => setReportCode(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"

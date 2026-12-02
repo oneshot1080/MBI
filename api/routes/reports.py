@@ -446,7 +446,7 @@ async def _draft_patch_tuesday_report(body: dict[str, Any], *, profile_id: str) 
 
     deep_dive_ids = _text_list(body.get("deep_dive_ids"))
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         rows = await asyncio.to_thread(fetch_sug_vulnerabilities, month_id)
@@ -485,7 +485,7 @@ async def _draft_fortinet_patch_report(body: dict[str, Any], *, profile_id: str)
         )
 
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         advisories = await asyncio.to_thread(fetch_psirt_advisories, publish_date)
@@ -513,7 +513,7 @@ async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) 
     release_version = _text_value(body.get("release_version")) or None
     publish_date = _text_value(body.get("publish_date")) or None
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         ver, pub_iso, records = await asyncio.to_thread(
@@ -584,7 +584,7 @@ async def _draft_vendor_patch_report(body: dict[str, Any], *, profile_id: str) -
         )
 
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
     try:
         max_detailed = max(1, min(20, int(body.get("max_detailed") or 5)))
     except (ValueError, TypeError):
@@ -689,7 +689,7 @@ async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
     now = datetime.now()
     date_str = _text_value(body.get("date_str")) or f"ngày {now.day:02d} tháng {now.month:02d} năm {now.year}"
     report_prefix = profile_id.upper()
-    report_id = _text_value(body.get("report_id")) or f"{report_prefix}-{now:%d%m%Y}01"
+    report_id = _text_value(body.get("report_id")) or f"{report_prefix}_{now:%d%m%Y}01"
     report_date_code = f"{now:%d%m%Y}01"
     qualifier_sentence = _text_value(body.get("qualifier_sentence"))
     if qualifier_sentence not in QUALIFIER_SENTENCES:

@@ -673,6 +673,21 @@ class SQLiteAlertTracker:
         finally:
             conn.close()
 
+    def count_auto_reports_for_date(self, date_prefix: str) -> int:
+        """Count sent auto-reports whose created_at starts with YYYY-MM-DD."""
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with conn:
+                ensure_auto_report_table(conn)
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM auto_report_deliveries "
+                    "WHERE status = 'sent' AND created_at LIKE ?",
+                    (f"{date_prefix}%",),
+                ).fetchone()
+                return int(row[0]) if row and row[0] is not None else 0
+        finally:
+            conn.close()
+
 
 def record_published_alert(
     db_path: Path | str,

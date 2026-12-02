@@ -262,10 +262,9 @@ def _infer_qualifier_sentence(event: AutoReportEvent, sentence_mod: Any) -> str:
     )
 
 
-def _build_report_code(profile_id: str, incident_id: str, now: datetime) -> str:
+def _build_report_code(profile_id: str, now: datetime, seq: int = 1) -> str:
     prefix = re.sub(r"[^A-Z0-9]", "", profile_id.upper()) or "MTI"
-    suffix = re.sub(r"[^A-Za-z0-9]", "", incident_id)[-4:].upper() or "AUTO"
-    return f"{prefix}-{now:%d%m%Y}-{suffix}"
+    return f"{prefix}_{now:%d%m%Y}{max(1, seq):02d}"
 
 
 def _build_caption(report_type: ReportKind, title: str, report_code: str, incident_id: str) -> str:
@@ -429,7 +428,8 @@ class AutoReportService(AutoReportDispatcherProtocol):
         mods = self._modules_loader()
         adapter = self._resolve_adapter(mods)
         now = datetime.now(self._timezone)
-        report_code = _build_report_code(self._profile_id, event.incident_id, now)
+        seq = self._tracker.count_auto_reports_for_date(now.strftime("%Y-%m-%d")) + 1
+        report_code = _build_report_code(self._profile_id, now, seq)
         if route == "vendor_patch":
             return await self._build_vendor_patch(mods, adapter, event, report_code)
         if route == "malware":
@@ -553,7 +553,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         article = await self._scrape_for_vulnerability(mods, event, clues)
         severity = _infer_severity(event, mods.contracts)
         qualifier = _infer_qualifier_sentence(event, mods.sentence_builder)
-        prefix = report_code.split("-", 1)[0]
+        prefix = report_code.split("_", 1)[0]
         draft = await adapter.draft_vulnerability(
             article,
             severity=severity,
@@ -565,7 +565,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         draft.report_id = report_code
         title_clean = str(getattr(draft, "title", "") or event.title or "Lỗ hổng bảo mật")
         safe_title = str(mods.docx_renderer.sanitize_filename(title_clean))
-        filename = f"[CB-{report_code}] {safe_title}.docx"
+        filename = f"[{report_code}] Cảnh báo về {safe_title}.docx"
         output_path = self._report_dir / filename
         template_path = self._templates_dir / "flaw_template.docx"
         await asyncio.to_thread(mods.docx_renderer.render_vulnerability_report, draft, template_path, output_path)
@@ -617,7 +617,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
     ) -> _GeneratedDocument:
         article = await self._scrape_for_malware(mods, event)
         severity = _infer_severity(event, mods.contracts)
-        prefix = report_code.split("-", 1)[0]
+        prefix = report_code.split("_", 1)[0]
         draft = await adapter.draft_malware(
             article,
             severity=severity,
@@ -628,7 +628,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         draft.report_id = report_code
         name_clean = str(getattr(draft, "name", "") or event.title or "Chiến dịch mã độc")
         safe_title = str(mods.docx_renderer.sanitize_filename(name_clean))
-        filename = f"[CB-{report_code}] {safe_title}.docx"
+        filename = f"[{report_code}] Cảnh báo về {safe_title}.docx"
         output_path = self._report_dir / filename
         template_path = self._templates_dir / "malware_template.docx"
         await asyncio.to_thread(mods.docx_renderer.render_malware_report, draft, template_path, output_path)

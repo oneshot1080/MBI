@@ -737,7 +737,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
         refs = _append_canonical_nvd_urls([article.url] if article.url else [], cve_items)
 
         return VulnerabilityReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             title=f"lỗ hổng trên {article.title[:60]}",
             severity=severity,
@@ -771,7 +771,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             ]
 
         return MalwareReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             name=f"chiến dịch phát tán mã độc {article.title[:50]}",
             severity=severity,
@@ -1015,7 +1015,7 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             ref_urls.insert(0, article.url)
 
         return VulnerabilityReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
             severity=severity,
@@ -1105,7 +1105,7 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         )
 
         return MalwareReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             name=str(parsed_json.get("name", article.title[:50])),
             severity=severity,

@@ -806,7 +806,7 @@ async def test_api_adapter_drafts_vulnerability() -> None:
             profile_id="mti",
         )
 
-    assert result.report_id == "MTI-0211202601"
+    assert result.report_id == "MTI_0211202601"
     assert result.title == "lỗ hổng thực thi mã từ xa trên Widget"
     assert len(result.cve_list) == 1
     assert result.cve_list[0].cve_id == "CVE-2026-33017"
