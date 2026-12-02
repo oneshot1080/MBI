@@ -539,7 +539,11 @@ class OpenAIClientWrapper:
         """Return the underlying AsyncOpenAI instance, initializing lazily if not provided."""
         if self._client is None:
             resolved_key = self._api_key or _resolve_api_key() or "EMPTY"
-            resolved_url = _clean_base_url(_resolve_base_url(self._base_url, api_key=resolved_key))
+            resolved_url = (
+                _clean_base_url(self._base_url)
+                if self._base_url and self._base_url.strip()
+                else _clean_base_url(_resolve_base_url(None, api_key=resolved_key))
+            )
             default_headers = {
                 "HTTP-Referer": "https://mti.local",
                 "X-Title": "MTI Platform",
