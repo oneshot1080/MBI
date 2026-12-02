@@ -19,6 +19,7 @@ from ui._lib.report_generator.ai_adapters import (
     DraftingAdapterRegistry,
     LocalRuleDraftingAdapter,
     _append_canonical_nvd_urls,
+    _assign_images_to_paragraphs,
     _normalize_affected_version,
     resolve_drafting_adapter,
 )
@@ -1309,3 +1310,139 @@ def test_reader_endpoint_is_configurable(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.delenv(web_scraper.READER_BASE_ENV)
     assert web_scraper._reader_endpoint("https://example.com/a") == "https://r.jina.ai/https://example.com/a"
+
+
+def test_assign_images_supports_up_to_10_without_forcing_unmatched(tmp_path: Path) -> None:
+    from PIL import Image as PillowImage
+
+    images: list[ExtractedImage] = []
+    for idx in range(12):
+        img_path = tmp_path / f"tech_{idx}.png"
+        PillowImage.new("RGB", (400, 240), color=(15 * idx, 70, 130)).save(img_path, format="PNG")
+        alt = f"Overlay screen flow {idx}" if idx < 8 else f"Decorative spacer {idx}"
+        images.append(
+            ExtractedImage(
+                url=f"https://example.com/tech_{idx}.png",
+                local_path=str(img_path),
+                alt_text=alt,
+                width=400,
+                height=240,
+            )
+        )
+
+    paragraphs = [f"Đoạn phân tích kỹ thuật số {i} về cơ chế vận hành mã độc." for i in range(12)]
+    raw_hints = {str(i): i for i in range(8)}
+
+    assigned = _assign_images_to_paragraphs(images, paragraphs, raw_assignments=raw_hints)
+    assert len(assigned) == 8
+    for i in range(8):
+        assert assigned[i] == str(tmp_path / f"tech_{i}.png")
+
+
+@pytest.mark.asyncio
+async def test_draft_malware_keeps_45k_text_and_25_images(tmp_path: Path) -> None:
+    from PIL import Image as PillowImage
+
+    images: list[ExtractedImage] = []
+    for idx in range(15):
+        img_path = tmp_path / f"cap_{idx}.png"
+        PillowImage.new("RGB", (300, 200), color=(10 + idx, 50, 100)).save(img_path, format="PNG")
+        images.append(
+            ExtractedImage(
+                url=f"https://example.com/cap_{idx}.png",
+                local_path=str(img_path),
+                alt_text=f"Overlay OTP flow {idx}",
+                width=300,
+                height=200,
+            )
+        )
+
+    long_text = ("A" * 26000) + "\n\nLATE_OVERLAY_OTP_SECTION_MARKER\n\n" + ("B" * 2000)
+    article = ScrapedArticle(
+        url="https://example.com/godfather",
+        title="Godfather Tech Analysis",
+        raw_text=long_text,
+        paragraphs=[long_text],
+        images=images,
+    )
+
+    captured_prompts: list[str] = []
+
+    async def fake_execute(prompt_input: str, *, profile_id: str = "mti") -> dict[str, Any]:
+        captured_prompts.append(prompt_input)
+        return {
+            "name": "chiến dịch phát tán mã độc Godfather Tech",
+            "summary": "Sau khi xâm nhập vào hệ thống nạn nhân, mã độc giả mạo giao diện đánh cắp OTP.",
+            "region": "Toàn cầu",
+            "analysis_paragraphs": [f"Đoạn {i} mô tả kỹ thuật overlay và đánh cắp OTP." for i in range(12)],
+            "image_assignments": {str(i): i for i in range(10)},
+            "recommendations": "",
+        }
+
+    adapter = ApiDraftingAdapter()
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", side_effect=fake_execute),
+    ):
+        drafted = await adapter.draft_malware(
+            article,
+            severity=Severity.CRITICAL,
+            date_str="0212202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert len(captured_prompts) == 1
+    assert "LATE_OVERLAY_OTP_SECTION_MARKER" in captured_prompts[0]
+    assert "[Ảnh 14]: Overlay OTP flow 14" in captured_prompts[0]
+    assert len(drafted.image_assignments) == 10
+
+
+@pytest.mark.asyncio
+async def test_api_run_api_skips_sparse_extract_model_for_report_drafting() -> None:
+    from types import SimpleNamespace
+
+    sparse_model = SimpleNamespace(
+        id="qwen35-2b-xmti-v3-ft",
+        enabled=True,
+        temperature=0.0,
+        max_tokens=512,
+        reasoning_effort=None,
+        prompt_profile="mbi_finetuned_sparse",
+        stages=("extract",),
+    )
+    report_model = SimpleNamespace(
+        id="mistral/mistral-medium-latest",
+        enabled=True,
+        temperature=0.1,
+        max_tokens=8192,
+        reasoning_effort=None,
+        prompt_profile="",
+        stages=(),
+    )
+    fake_cfg = SimpleNamespace(
+        base_url="https://api.example.com/v1",
+        api_key="test-key",
+        models=[sparse_model, report_model],
+    )
+
+    called_models: list[tuple[str, int]] = []
+
+    class FakeWrapper:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def chat_completion(self, *, model: str, max_tokens: int, **_kwargs: object) -> tuple[str, dict]:
+            called_models.append((model, max_tokens))
+            return '{"name": "test"}', {}
+
+    adapter = ApiDraftingAdapter()
+    with (
+        patch("mbi.adapters.analysis.openai_client.load_openai_config", return_value=fake_cfg),
+        patch("mbi.adapters.analysis.openai_client._resolve_base_url", return_value=fake_cfg.base_url),
+        patch("mbi.adapters.analysis.openai_client.OpenAIClientWrapper", FakeWrapper),
+    ):
+        result = await adapter._run_api("draft prompt", profile_id="x-mti-news")
+
+    assert result == {"name": "test"}
+    assert called_models == [("mistral/mistral-medium-latest", 8192)]
