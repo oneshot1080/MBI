@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from mbi.adapters.analysis.openai_client import load_gatekeeper_config, load_openai_config
+from mbi.adapters.analysis.sparse_codec import expand_sparse_extraction
+from mbi.application.stages import validate_extraction
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 X_PROFILE = REPO_ROOT / "config/profiles/x-mti-news"
@@ -73,3 +75,30 @@ def test_settings_models_file_is_honored_without_explicit_models_path() -> None:
     assert config.models[0].id == LOCAL_MODEL_ID
     assert config.models[0].enabled is True
     assert Path(config.gatekeeper.classifier_path).name == "x_mti_news_a1_classifier.json"
+
+
+def test_sparse_extraction_validates_against_x_profile_schema() -> None:
+    expanded = expand_sparse_extraction(
+        {
+            "a": [
+                {
+                    "id": 1,
+                    "d": "M",
+                    "r": ["vulnerability"],
+                    "s": "Test CVE-2026-1234",
+                    "c": ["CVE-2026-1234"],
+                    "g": ["rce"],
+                }
+            ]
+        },
+        expected_ids={1},
+    )
+    chunk = validate_extraction(
+        expanded,
+        expected_ids={1},
+        enabled_rule_ids={"vulnerability"},
+        schema_dir=X_PROFILE / "schemas",
+    )
+
+    assert len(chunk.observations) == 1
+    assert chunk.observations[0].tags == ("rce",)

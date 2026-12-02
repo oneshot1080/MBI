@@ -76,6 +76,7 @@
               },
               "impact": {"type": "array", "items": {"type": "string"}},
               "exploitation": {"type": "array", "items": {"type": "string"}},
+              "tags": {"type": "array", "items": {"type": "string"}},
               "source_role": {
                 "type": "string",
                 "enum": [
