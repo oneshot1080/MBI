@@ -7,7 +7,7 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -488,6 +488,68 @@ def _extract_cvss_from_metrics(metrics: list[Any]) -> tuple[str, float, str]:
     return best_ver, best_score, best_sev or "MEDIUM"
 
 
+_PLACEHOLDER_VERSIONS = frozenset({
+    "",
+    "*",
+    "0",
+    "none",
+    "n/a",
+    "na",
+    "nil",
+    "null",
+    "unknown",
+    "unspecified",
+    "-",
+})
+_PLACEHOLDER_MITIGATIONS = frozenset({
+    "",
+    "none",
+    "n/a",
+    "na",
+    "nil",
+    "null",
+    "no",
+    "-",
+    "không có",
+    "chưa có",
+})
+
+
+def _is_real_version(value: str) -> bool:
+    return value.strip().lower() not in _PLACEHOLDER_VERSIONS
+
+
+def _is_real_mitigation(value: str) -> bool:
+    return value.strip().lower() not in _PLACEHOLDER_MITIGATIONS
+
+
+def _append_cna_version_entry(
+    entry: Mapping[str, Any],
+    aff_vers: list[str],
+    fix_vers: list[str],
+) -> None:
+    ver = str(entry.get("version") or "").strip()
+    less_than = str(entry.get("lessThan") or "").strip()
+    less_eq = str(entry.get("lessThanOrEqual") or "").strip()
+    status = str(entry.get("status") or "").strip().lower()
+
+    if status == "affected":
+        if _is_real_version(less_than):
+            if _is_real_version(ver):
+                aff_vers.append(f"Từ {ver} đến trước {less_than}")
+            else:
+                aff_vers.append(f"Trước {less_than}")
+            fix_vers.append(f"{less_than} trở lên")
+        elif less_than == "*" and _is_real_version(ver):
+            aff_vers.append(f"Từ {ver} trở lên (theo dõi bài viết kỹ thuật từ nhà phát hành)")
+        elif _is_real_version(ver) and _is_real_version(less_eq):
+            aff_vers.append(f"Từ {ver} đến {less_eq}")
+        elif _is_real_version(ver):
+            aff_vers.append(ver)
+    elif status == "unaffected" and _is_real_version(ver):
+        fix_vers.append(f"{ver} trở lên")
+
+
 def _extract_versions_from_cna(affected_list: list[Any]) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     vendor = ""
     affected_groups: list[dict[str, Any]] = []
@@ -503,26 +565,8 @@ def _extract_versions_from_cna(affected_list: list[Any]) -> tuple[str, list[dict
         aff_vers: list[str] = []
         fix_vers: list[str] = []
         for entry in aff.get("versions") or []:
-            if not isinstance(entry, Mapping):
-                continue
-            ver = str(entry.get("version") or "").strip()
-            less_than = str(entry.get("lessThan") or "").strip()
-            less_eq = str(entry.get("lessThanOrEqual") or "").strip()
-            status = str(entry.get("status") or "").strip().lower()
-
-            if status == "affected":
-                if ver and less_than and ver != "0":
-                    aff_vers.append(f"Từ {ver} đến trước {less_than}")
-                elif less_than:
-                    aff_vers.append(f"Trước {less_than}")
-                elif ver and less_eq:
-                    aff_vers.append(f"Từ {ver} đến {less_eq}")
-                elif ver:
-                    aff_vers.append(ver)
-                if less_than:
-                    fix_vers.append(f"{less_than} trở lên")
-            elif status == "unaffected" and ver and ver != "0":
-                fix_vers.append(f"{ver} trở lên")
+            if isinstance(entry, Mapping):
+                _append_cna_version_entry(entry, aff_vers, fix_vers)
 
         if aff_vers:
             affected_groups.append({"product": product, "versions": _unique_preserve(aff_vers)})
@@ -574,7 +618,7 @@ def _parse_mitre_cve(payload: Mapping[str, Any], cve_id: str) -> HydratedCve | N
     mitigations = [
         str(item["value"]).strip()
         for item in [*(cna.get("solutions") or []), *(cna.get("workarounds") or [])]
-        if isinstance(item, Mapping) and item.get("value")
+        if isinstance(item, Mapping) and item.get("value") and _is_real_mitigation(str(item["value"]))
     ]
 
     refs: list[str] = []
@@ -1218,6 +1262,23 @@ def _format_callouts(cves: list[HydratedCve]) -> list[str]:
     return [f"Có {len(kev_cves):02d} lỗ hổng được công bố đang được khai thác tích cực ngoài thực tế là: {label}."]
 
 
+def _filter_fixed_products(groups: Sequence[Any]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for grp in groups:
+        if not isinstance(grp, Mapping):
+            continue
+        product = str(grp.get("product") or "").strip()
+        versions = []
+        for raw_ver in grp.get("versions") or []:
+            ver_text = str(raw_ver).strip()
+            base = ver_text.removesuffix(" trở lên").strip()
+            if _is_real_version(ver_text) and _is_real_version(base):
+                versions.append(ver_text)
+        if product and versions:
+            cleaned.append({"product": product, "versions": _unique_preserve(versions)})
+    return cleaned
+
+
 def _merge_detailed_cve(
     rec: HydratedCve,
     draft_item: Mapping[str, Any] | None,
@@ -1230,7 +1291,22 @@ def _merge_detailed_cve(
         {"product": prod_str, "versions": ["Các phiên bản bị ảnh hưởng theo thông báo từ nhà phát hành"]}
     ]
     rec_draft = draft_item.get("recommendations") if isinstance(draft_item.get("recommendations"), Mapping) else {}
-    fixed_products = rec_draft.get("fixed_products") or rec.fixed_products
+    fixed_products = _filter_fixed_products(rec_draft.get("fixed_products") or rec.fixed_products or [])
+    extra_actions = [
+        str(x).strip()
+        for x in (rec_draft.get("extra_actions") or [])
+        if str(x).strip() and _is_real_mitigation(str(x))
+    ]
+    mitigations = [
+        str(m).strip()
+        for m in (rec_draft.get("mitigations") or rec.mitigations_en[:2])
+        if _is_real_mitigation(str(m))
+    ]
+    default_lead = (
+        "Quản trị viên hệ thống thực hiện cập nhật lên các phiên bản khắc phục sau:"
+        if (fixed_products or extra_actions)
+        else "Quản trị viên hệ thống theo dõi và áp dụng bản vá hoặc hotfix mới nhất theo hướng dẫn từ nhà phát hành."
+    )
 
     refs = _unique_preserve([*rec.references, *general_advisory_urls])[:4]
     cvss_display = f"{rec.cvss_score:.1f}" if rec.cvss_score > 0 else "N/A"
@@ -1258,12 +1334,10 @@ def _merge_detailed_cve(
         ],
         "affected_products": affected_products,
         "recommendations": {
-            "lead_line": str(
-                rec_draft.get("lead_line") or "Quản trị viên hệ thống thực hiện cập nhật lên các phiên bản khắc phục sau:"
-            ),
+            "lead_line": str(rec_draft.get("lead_line") or default_lead),
             "fixed_products": fixed_products,
-            "extra_actions": list(rec_draft.get("extra_actions") or []),
-            "mitigations": list(rec_draft.get("mitigations") or rec.mitigations_en[:2]),
+            "extra_actions": extra_actions,
+            "mitigations": mitigations,
         },
         "references": refs,
     }
@@ -1310,6 +1384,8 @@ def build_vendor_patch_spec(
     month_slash = f"{bundle.publish_date_iso[5:7]}/{bundle.publish_date_iso[:4]}"
     month_under = f"{bundle.publish_date_iso[5:7]}_{bundle.publish_date_iso[:4]}"
     adv_name = str(drafted.get("advisory_name") or bundle.advisory_name).strip()
+    if adv_name and adv_name[0].islower():
+        adv_name = adv_name[0].upper() + adv_name[1:]
     adv_suffix = f" ({bundle.advisory_ids[0]})" if bundle.advisory_ids else ""
 
     return {

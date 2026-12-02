@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
+from urllib.parse import urlparse
 
 from jsonschema import ValidationError, validate
 
@@ -378,9 +379,18 @@ def _resolve_malware_iocs_and_packages(
     vt_packages = [str(p).strip() for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
     merged_packages = list(dict.fromkeys([*text_packages, *clean_llm_packages, *vt_packages]))
     pkg_lower = {p.lower() for p in merged_packages}
+    src_host = (urlparse(article.url).hostname or "").lower().removeprefix("www.")
+    filtered_domains: list[str] = []
+    for d in iocs.get("domains", []):
+        clean_d = refang(d).lower().removeprefix("www.")
+        if clean_d in pkg_lower:
+            continue
+        if src_host and (clean_d == src_host or clean_d.endswith(f".{src_host}")):
+            continue
+        filtered_domains.append(d)
     filtered_iocs = {
         **iocs,
-        "domains": [d for d in iocs.get("domains", []) if refang(d).lower() not in pkg_lower],
+        "domains": filtered_domains,
     }
     effective_android = bool(
         is_android_hint or merged_packages or vt_meta.get("is_android_detected")

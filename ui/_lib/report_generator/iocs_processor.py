@@ -112,7 +112,7 @@ _IGNORED_DOMAINS = {
     "nist.gov", "cve.org", "cisa.gov", "mitre.org", "w3.org", "iana.org",
     # Tech & Cloud providers
     "apple.com", "cloudflare.com", "amazon.com", "aws.amazon.com", "azure.com",
-    # Security vendors & media
+    # Security vendors, encyclopedia, CDN & media
     "virustotal.com", "medium.com", "bleepingcomputer.com", "thehackernews.com",
     "mandiant.com", "sentinelone.com", "crowdstrike.com", "kaspersky.com",
     "securelist.com", "trendmicro.com", "unit42.paloaltonetworks.com",
@@ -120,6 +120,12 @@ _IGNORED_DOMAINS = {
     "recordedfuture.com", "redcanary.com", "cybereason.com", "symantec.com",
     "broadcom.com", "fireeye.com", "threatpost.com", "zdnet.com", "reuters.com",
     "checkpoint.com", "research.checkpoint.com", "welivesecurity.com", "wsj.com",
+    "wikipedia.org", "sophos.com", "metasploit.com", "lookout.com",
+    "website-files.com", "contentstack.io", "securityonline.info",
+    "cybersecuritynews.com", "securityaffairs.com", "hackread.com",
+    "databreaches.net", "fortra.com", "proofpoint.com", "eset.com",
+    "bitdefender.com", "malwarebytes.com", "rapid7.com", "wiz.io",
+    "watchtowr.com", "huntress.com", "zscaler.com", "cisco.com", "cloudsek.com",
 }
 
 _COMMON_RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112"}

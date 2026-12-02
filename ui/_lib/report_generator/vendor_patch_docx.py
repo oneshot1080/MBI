@@ -448,6 +448,15 @@ def _append_detailed_cve(
     out_elements.append(copy.deepcopy(proto["blank"]))
 
 
+def _ensure_tr_pr_flag(tr: ET.Element, tag: str) -> None:
+    tr_pr = tr.find(f"{W}trPr")
+    if tr_pr is None:
+        tr_pr = ET.Element(f"{W}trPr")
+        tr.insert(0, tr_pr)
+    if tr_pr.find(tag) is None:
+        tr_pr.append(ET.Element(tag))
+
+
 def _append_summary_table(
     out_elements: list[ET.Element],
     proto: dict[str, ET.Element],
@@ -461,6 +470,9 @@ def _append_summary_table(
     header_row = rows[0]
     data_row_proto = rows[1]
 
+    _ensure_tr_pr_flag(header_row, f"{W}tblHeader")
+    _ensure_tr_pr_flag(header_row, f"{W}cantSplit")
+
     headers = spec.get("table_headers", ["Sản phẩm", "CVE ID", "Lỗ hổng", "Mức độ"])
     for tc, h_text in zip(header_row.findall(f"{W}tc"), headers):
         _set_cell_text(tc, h_text)
@@ -469,6 +481,7 @@ def _append_summary_table(
     tbl.remove(data_row_proto)
     for row_vals in spec.get("table_rows", []):
         tr = copy.deepcopy(data_row_proto)
+        _ensure_tr_pr_flag(tr, f"{W}cantSplit")
         for col_idx, (tc, val) in enumerate(zip(tr.findall(f"{W}tc"), row_vals)):
             _set_cell_text(tc, val, add_hyperlink_rel=add_hyperlink_rel, is_severity_col=(col_idx == sev_col_idx))
         tbl.append(tr)

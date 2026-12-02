@@ -1636,3 +1636,114 @@ def test_api_vt_lookup_endpoint_returns_enriched_hashes_and_packages() -> None:
     assert payload["package_names_list"] == ["com.example.androidbot"]
     assert payload["is_android_malware"] is True
     assert "d41d8cd98f00b204e9800998ecf8427e" in payload["md5_list"]
+
+
+def test_advisory_resolver_drops_wildcard_versions_and_none_mitigations() -> None:
+    from ui._lib.report_generator.advisory_resolver import (
+        HydratedCve,
+        ResolvedAdvisoryBundle,
+        _extract_versions_from_cna,
+        build_vendor_patch_spec,
+    )
+
+    vendor, aff_groups, fix_groups = _extract_versions_from_cna([
+        {
+            "vendor": "F5",
+            "product": "BIG-IP",
+            "versions": [
+                {"version": "21.1.0", "lessThan": "*", "status": "affected"},
+                {"version": "17.5.0", "lessThan": "17.5.1.9", "status": "affected"},
+            ],
+        }
+    ])
+    assert vendor == "F5"
+    assert any("17.5.1.9" in v for v in aff_groups[0]["versions"])
+    assert not any("đến trước *" in v for v in aff_groups[0]["versions"])
+    assert fix_groups[0]["versions"] == ["17.5.1.9 trở lên"]
+
+    bundle = ResolvedAdvisoryBundle(
+        vendor="F5",
+        advisory_name="bản vá bảo mật BIG-IP",
+        publish_date_iso="2026-11-18",
+        publish_date_vi="18/11/2026",
+        cves=[
+            HydratedCve(
+                cve_id="CVE-2026-123637",
+                title_en="BIG-IP APM flaw",
+                cvss_version="CVSSv4.0",
+                cvss_score=9.3,
+                severity_en="CRITICAL",
+                severity_vi="Nghiêm trọng",
+                vendor="F5",
+                products=["BIG-IP"],
+                affected_products=aff_groups,
+                fixed_products=[{"product": "BIG-IP", "versions": ["* trở lên"]}],
+                mitigations_en=["None", "N/A"],
+            )
+        ],
+        selected_detailed_ids=["CVE-2026-123637"],
+    )
+    spec = build_vendor_patch_spec(bundle, report_code="MTI-TEST", drafted={"advisory_name": "bản vá bảo mật BIG-IP"})
+    assert spec["advisory_name"].startswith("B")
+    rec = spec["detailed_cves"][0]["recommendations"]
+    assert rec["fixed_products"] == []
+    assert rec["mitigations"] == []
+
+
+def test_vendor_patch_docx_sets_table_cant_split_and_header_repeat(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from ui._lib.report_generator.vendor_patch_docx import render_vendor_patch_report
+
+    out = tmp_path / "f5_patch.docx"
+    spec = {
+        "title": "[MTI-TEST] Thông tin về các bản vá lỗi bảo mật F5 tháng 11/2026",
+        "advisory_name": "Bản vá bảo mật BIG-IP",
+        "vendor": "F5",
+        "publish_date": "18/11/2026",
+        "total_cves": 1,
+        "summary_categories": ["1 lỗ hổng Remote Code Execution"],
+        "summary_callouts": [],
+        "detailed_cves": [
+            {
+                "cve_id": "CVE-2026-123637",
+                "title": "Lỗ hổng thực thi mã từ xa trên BIG-IP APM",
+                "cvss_version": "CVSSv4.0",
+                "cvss_score": "9.3",
+                "impact": "Tin tặc có thể thực thi mã từ xa.",
+                "description_paragraphs": ["Chi tiết lỗi."],
+                "conditions": ["Hệ thống dùng BIG-IP bị ảnh hưởng."],
+                "affected_products": [{"product": "BIG-IP", "versions": ["Từ 21.1.0 đến trước 21.1.0.2"]}],
+                "recommendations": {
+                    "lead_line": "Cập nhật phiên bản vá:",
+                    "fixed_products": [{"product": "BIG-IP", "versions": ["21.1.0.2 trở lên"]}],
+                    "extra_actions": [],
+                    "mitigations": [],
+                },
+                "references": ["https://my.f5.com/manage/s/article/K000163937"],
+            }
+        ],
+        "table_heading": "Danh sách tổng hợp 1 lỗ hổng của F5:",
+        "table_rows": [["BIG-IP", {"text": "CVE-2026-123637", "url": "https://cve.org"}, "RCE", "Nghiêm trọng (9.3)"]],
+    }
+    render_vendor_patch_report(spec, _TEMPLATES_DIR / "mti_patch_template.docx", out)
+    with zipfile.ZipFile(out, "r") as zf:
+        root = ET.fromstring(zf.read("word/document.xml"))
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    rows = root.findall(".//w:tbl/w:tr", ns)
+    assert len(rows) == 2
+    assert rows[0].find("./w:trPr/w:tblHeader", ns) is not None
+    assert rows[0].find("./w:trPr/w:cantSplit", ns) is not None
+    assert rows[1].find("./w:trPr/w:cantSplit", ns) is not None
+
+
+def test_extract_iocs_ignores_reference_vendor_and_cdn_domains() -> None:
+    text = (
+        "Reference: https://www.lookout.com/threat-intelligence/article/gravityrat-spyware\n"
+        "See https://en.wikipedia.org/wiki/Meterpreter and images.contentstack.io/banner.png\n"
+        "Also CDN https://cdn.prod.website-files.com/abc.png\n"
+        "Actual C2: web[.]dropdeckx[.]com and dc.cathaypacifice.com"
+    )
+    iocs = extract_iocs(text)
+    assert iocs["domains"] == ["dc[.]cathaypacifice[.]com", "web[.]dropdeckx[.]com"]
