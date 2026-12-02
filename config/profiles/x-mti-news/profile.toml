@@ -8,7 +8,7 @@ id = "x-mti-news"
 name = "X-MTI-News — External Threat News"
 domain = "Threat Intelligence"
 description = "Kênh tổng hợp tin tức an ninh mạng mở rộng."
-enabled = false
+enabled = true
 config_version = 1
 
 [providers.telegram]
