@@ -85,7 +85,7 @@ async def _call(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:18080/v1")
-    parser.add_argument("--model", default="qwen35-2b-xmti-v2-ft")
+    parser.add_argument("--model", default="qwen35-2b-xmti-v3-ft")
     parser.add_argument("--samples", type=int, default=3)
     args = parser.parse_args(argv)
 
