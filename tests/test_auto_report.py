@@ -34,6 +34,7 @@ from mbi.domain.incidents import (
     ObservationFact,
     ObservationFeatures,
 )
+from mbi.domain.models import Message
 from ui._lib.report_generator import (
     advisory_resolver,
     ai_adapters,
@@ -793,3 +794,202 @@ async def test_auto_report_uses_mti_underscore_daily_sequential_code_and_matchin
     p0_second = docx.Document(str(tmp_path / "reports" / "auto" / sent_files[1])).paragraphs[0].text
     assert p0_first.startswith(f"[{today_code_1}] ")
     assert p0_second.startswith(f"[{today_code_2}] ")
+
+
+@pytest.mark.asyncio
+async def test_dispatch_incident_alerts_extracts_external_url_from_telegram_message_text(
+    tmp_path: Path,
+) -> None:
+    scheduled: list[AutoReportEvent] = []
+    sent_alerts: list[str] = []
+
+    class _RecordingAutoReport:
+        def schedule(self, event: AutoReportEvent) -> None:
+            scheduled.append(event)
+
+        async def drain(self, timeout_seconds: float | None = None) -> None:
+            return None
+
+    class _FakeNotifier:
+        destination_chat = "-100123"
+
+        async def send_html(
+            self, text: str, disable_preview: bool = True, reply_to_message_id: int | None = None
+        ) -> int:
+            sent_alerts.append(text)
+            return 761
+
+    tracker = SQLiteAlertTracker(tmp_path / "state.sqlite")
+    now = datetime(2026, 12, 2, 14, 6, tzinfo=UTC)
+    target_url = "https://blog.checkpoint.com/security/a-fake-adobe-update-can-give-attackers-a-genuine-remote-connection/"
+    tg_url = "https://t.me/c/1640733377/73316"
+    raw_msg = Message(
+        id=73316,
+        timestamp=now,
+        text=(
+            "Chiến dịch lừa nạn nhân bằng trang giả Adobe Reader.\n\n"
+            f"Nguồn (https://t.me/c/1640733377/999) và bài phân tích: ({target_url})."
+        ),
+        url=tg_url,
+        media_type="webpage",
+        reply_to_id=None,
+        forwarded_from=None,
+    )
+    obs = Observation(
+        message_id=73316,
+        canonical_url=tg_url,
+        content_hash="d789ac",
+        canonical_summary="Fake Adobe Reader update installs ScreenConnect",
+        features=ObservationFeatures(
+            message_id=73316,
+            identifiers=(),
+            actors=(),
+            malware=(),
+            victims=(),
+            vendors_products=("Adobe; Adobe Reader", "ConnectWise; ScreenConnect"),
+            event_time=now,
+            facts=(),
+            impact=(),
+            exploitation=(),
+            source_role="researcher",
+            confidence=0.8,
+            priority="high",
+            matched_rule_ids=("malware",),
+        ),
+    )
+    inc = Incident(
+        incident_id="inc-073316",
+        first_seen_at=now,
+        last_seen_at=now,
+        identity_keys=("Adobe; Adobe Reader",),
+        current_facts=(
+            ObservationFact(type="affected_product", value="Adobe Reader", claim_status="confirmed", evidence=()),
+        ),
+    )
+    plan = IncidentMutationPlan(
+        observation=obs,
+        decision=IncidentDecision(
+            kind="new_incident",
+            incident_id=inc.incident_id,
+            candidate_ids=(),
+            reason_codes=("no_candidate",),
+            identity_confidence=0.8,
+            material_facts=(),
+        ),
+        incident=inc,
+        revision=None,
+    )
+    deps = RunDigestDependencies(
+        source=SimpleNamespace(),  # type: ignore[arg-type]
+        checkpoints=SimpleNamespace(),  # type: ignore[arg-type]
+        manifests=SimpleNamespace(),  # type: ignore[arg-type]
+        lock_factory=lambda p: _DummyLock(p),
+        analyzer=SimpleNamespace(),  # type: ignore[arg-type]
+        renderer=SimpleNamespace(),  # type: ignore[arg-type]
+        reports=SimpleNamespace(),  # type: ignore[arg-type]
+        publisher=_FakeNotifier(),  # type: ignore[arg-type]
+        clock=lambda: now,
+        operational_store=SimpleNamespace(alerts=tracker),  # type: ignore[arg-type]
+        auto_report=_RecordingAutoReport(),
+    )
+
+    await RunDigest()._dispatch_incident_alerts((plan,), deps, messages=(raw_msg,))
+
+    assert len(sent_alerts) == 1
+    assert tg_url in sent_alerts[0]  # Telegram alert still links to channel post
+    assert len(scheduled) == 1
+    ev = scheduled[0]
+    assert ev.rule_id == "malware"
+    assert ev.source_urls == (target_url,)
+    assert all("t.me" not in u for u in ev.source_urls)
+
+
+@pytest.mark.asyncio
+async def test_auto_report_filters_telegram_urls_in_malware_and_vuln_flows(tmp_path: Path) -> None:
+    tracker = SQLiteAlertTracker(tmp_path / "state.sqlite")
+    scraped_urls: list[str] = []
+    sent: list[tuple[str, int | None]] = []
+
+    mods = _fake_modules(article_text="Detailed malware analysis of FakeAdobeScreenConnect campaign. " * 40)
+
+    def _scrape_record(url: str, **_kwargs: object) -> contracts.ScrapedArticle:
+        scraped_urls.append(url)
+        return contracts.ScrapedArticle(
+            url=url,
+            title="Fake Adobe Update Analysis",
+            raw_text="Detailed malware analysis of FakeAdobeScreenConnect campaign. " * 40,
+        )
+
+    mods.web_scraper.scrape_article = _scrape_record
+    mods.advisory_resolver.extract_seed_clues = lambda urls, **_kw: SimpleNamespace(
+        cve_ids=(),
+        expected_cve_count=0,
+        outbound_vendor_urls=tuple(urls),
+        seed_text="",
+    )
+
+    async def fake_send(filename: str, _content: bytes, _caption: str, reply_to: int | None) -> int:
+        sent.append((filename, reply_to))
+        return 900 + len(sent)
+
+    service = AutoReportService(
+        config=AutoReportConfig(enabled=True),
+        profile_id="mti",
+        timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
+        report_dir=tmp_path / "reports",
+        tracker=tracker,
+        publisher_builder=_stub_publisher,  # type: ignore[arg-type]
+        document_sender=fake_send,
+        modules_loader=lambda: mods,
+    )
+
+    checkpoint_url = "https://blog.checkpoint.com/security/test-malware/"
+    service.schedule(
+        AutoReportEvent(
+            incident_id="inc-tg-malware-ok",
+            rule_id="malware",
+            category="malware",
+            title="Fake Adobe Update",
+            summary="Fake Adobe Update",
+            severity="high",
+            alert_message_id=761,
+            source_urls=("https://t.me/c/1640733377/73316", checkpoint_url),
+        )
+    )
+    service.schedule(
+        AutoReportEvent(
+            incident_id="inc-tg-vuln-ok",
+            rule_id="vulnerability",
+            category="vulnerability",
+            title="Vuln With TG Link First",
+            summary="Vuln With TG Link First",
+            severity="high",
+            alert_message_id=762,
+            source_urls=("https://telegram.me/channel/123", "https://vendor.example.com/advisory"),
+            cve_ids=("CVE-2026-8888",),
+        )
+    )
+    service.schedule(
+        AutoReportEvent(
+            incident_id="inc-tg-malware-only",
+            rule_id="malware",
+            category="malware",
+            title="Only Telegram Permalink",
+            summary="Only Telegram Permalink",
+            severity="high",
+            alert_message_id=763,
+            source_urls=("https://t.me/c/1640733377/73399",),
+        )
+    )
+    await service.drain(timeout_seconds=10.0)
+
+    assert len(sent) == 2
+    assert scraped_urls == [checkpoint_url, "https://vendor.example.com/advisory"]
+    assert all("t.me" not in u and "telegram.me" not in u for u in scraped_urls)
+
+    conn = sqlite3.connect(str(tracker.db_path))
+    row_only_tg = conn.execute(
+        "SELECT status, error FROM auto_report_deliveries WHERE incident_id = 'inc-tg-malware-only'"
+    ).fetchone()
+    conn.close()
+    assert row_only_tg == ("skipped", "Malware incident has no external source URL")

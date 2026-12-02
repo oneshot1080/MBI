@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from mbi.application.incident_ports import (
@@ -899,7 +900,7 @@ class RunDigest:
             )
             unit_of_work.commit()
         if dependencies.publisher is not None and plans:
-            await self._dispatch_incident_alerts(plans, dependencies)
+            await self._dispatch_incident_alerts(plans, dependencies, messages=messages)
         if item is None:
             finished = replace(manifest, status="committed", completed_at=_aware(dependencies.clock()))
             dependencies.manifests.write_manifest(finished)
@@ -932,6 +933,7 @@ class RunDigest:
         self,
         plans: tuple[IncidentMutationPlan, ...],
         dependencies: RunDigestDependencies,
+        messages: Sequence[Message] = (),
     ) -> None:
         """Dispatches real-time Flash Alerts (Critical/Vietnam) and Event Delta alerts.
 
@@ -949,6 +951,7 @@ class RunDigest:
 
         realtime_uc = PublishRealtimeIncidentAlertUseCase()
         tracker = getattr(dependencies.operational_store, "alerts", None)
+        messages_by_id = {m.id: m for m in messages}
 
         for plan in plans:
             try:
@@ -1014,6 +1017,7 @@ class RunDigest:
                             alert.category,
                         )
                         if published and dependencies.auto_report is not None:
+                            raw_msg = messages_by_id.get(sub.observation.message_id)
                             _maybe_schedule_auto_report(
                                 dependencies.auto_report,
                                 sub,
@@ -1022,6 +1026,8 @@ class RunDigest:
                                 matched_rules,
                                 facts_dict,
                                 tracker,
+                                raw_text=raw_msg.text if raw_msg is not None else "",
+                                raw_url=raw_msg.url if raw_msg is not None else None,
                             )
 
                     # 2. Existing Incident Updated -> Broadcast concise delta update ("Cập nhật: [<Nhãn>] <delta>")
@@ -1496,6 +1502,50 @@ def _teacher_model_id(analyzer: object) -> str:
     return ""
 
 
+_EXTERNAL_URL_RE = re.compile(r"https?://[^\s<>'\"()\[\]]+")
+_TELEGRAM_HOSTS: tuple[str, ...] = ("t.me", "telegram.me", "telegram.org")
+
+
+def _is_telegram_url(url: str) -> bool:
+    host = (urlparse(url.strip()).hostname or "").lower()
+    return bool(host) and any(host == item or host.endswith(f".{item}") for item in _TELEGRAM_HOSTS)
+
+
+def _extract_external_urls(text: str) -> list[str]:
+    found: list[str] = []
+    for match in _EXTERNAL_URL_RE.findall(text or ""):
+        cleaned = match.rstrip(".,;:!?)]}>\"'")
+        if cleaned.startswith(("http://", "https://")) and not _is_telegram_url(cleaned):
+            found.append(cleaned)
+    return list(dict.fromkeys(found))
+
+
+def _collect_auto_report_urls(
+    alert: object,
+    sub: IncidentMutationPlan,
+    facts_dict: Sequence[Mapping[str, Any]],
+    raw_text: str = "",
+    raw_url: str | None = None,
+) -> tuple[str, ...]:
+    urls: list[str] = []
+    urls.extend(_extract_external_urls(raw_text))
+    for fact in facts_dict:
+        if "url" in str(fact.get("type", "")).lower():
+            val = str(fact.get("value", "")).strip()
+            if val.startswith(("http://", "https://")) and not _is_telegram_url(val):
+                urls.append(val)
+    for candidate in (
+        raw_url,
+        getattr(alert, "source_link", None),
+        getattr(sub.observation, "canonical_url", None),
+    ):
+        if isinstance(candidate, str):
+            val = candidate.strip()
+            if val.startswith(("http://", "https://")) and not _is_telegram_url(val):
+                urls.append(val)
+    return tuple(dict.fromkeys(urls))
+
+
 def _maybe_schedule_auto_report(
     dispatcher: AutoReportDispatcherProtocol,
     sub: IncidentMutationPlan,
@@ -1504,6 +1554,9 @@ def _maybe_schedule_auto_report(
     matched_rules: Sequence[str],
     facts_dict: Sequence[Mapping[str, Any]],
     tracker: object,
+    *,
+    raw_text: str = "",
+    raw_url: str | None = None,
 ) -> None:
     """Build an AutoReportEvent and dispatch non-blocking background report generation."""
     try:
@@ -1517,18 +1570,13 @@ def _maybe_schedule_auto_report(
         rule_id = "vendor-bulletin" if "vendor-bulletin" in norm_rules else (
             norm_rules[0] if norm_rules else str(getattr(alert, "category", "") or "")
         )
-        urls: list[str] = []
-        for candidate in (
-            getattr(alert, "source_link", None),
-            getattr(sub.observation, "canonical_url", None),
-        ):
-            if isinstance(candidate, str) and candidate.strip():
-                urls.append(candidate.strip())
-        for fact in facts_dict:
-            if "url" in str(fact.get("type", "")).lower():
-                val = str(fact.get("value", "")).strip()
-                if val.startswith(("http://", "https://")):
-                    urls.append(val)
+        source_urls = _collect_auto_report_urls(
+            alert,
+            sub,
+            facts_dict,
+            raw_text=raw_text,
+            raw_url=raw_url,
+        )
         cves = [
             c.strip()
             for c in str(getattr(alert, "vuln_cve", "") or "").split(",")
@@ -1549,7 +1597,7 @@ def _maybe_schedule_auto_report(
             summary=str(getattr(alert, "summary", "") or ""),
             severity=str(getattr(feat, "priority", None) or getattr(alert, "cvss", "") or ""),
             alert_message_id=alert_message_id,
-            source_urls=tuple(dict.fromkeys(urls)),
+            source_urls=source_urls,
             cve_ids=tuple(dict.fromkeys(cves)),
             affected_products=products,
             facts=facts_pairs,
