@@ -37,7 +37,7 @@ Cấu hình các profile đang hoạt động trong hệ thống:
 | --- | --- | --- | --- | --- |
 | `mti` — MTI Threat Intelligence | `true` | `api` | `realtime` | `data/mti/state.sqlite` |
 | `sni` — Service Intelligence | `false` | `api` | `realtime` | `data/sni/state.sqlite` |
-| `x-mti-news` — MTI X Channel | `false` | `api` | `realtime` | `data/x-mti-news/state.sqlite` |
+| `x-mti-news` — MTI X Channel | `true` | `api` | `realtime` | `data/x-mti-news/state.sqlite` |
 
 When starting the admin server (`python start.py`), the Web Console listens at `http://127.0.0.1:8501`. The `SessionRealtimeManager` automatically initializes realtime processing workers for enabled profiles (`enabled = true`, default `mti`). Disabled profiles are automatically skipped.
 
