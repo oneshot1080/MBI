@@ -11,6 +11,7 @@ Quy tắc bắt buộc về văn phong & chính tả TT.ATTT:
 3. Quy tắc dấu câu NGHIÊM NGẶT:
    - TUYỆT ĐỐI KHÔNG sử dụng dấu chấm phẩy (`;`), dấu gạch ngang dài em-dash (`—`) hoặc en-dash (`–`) ở bất kỳ trường văn bản nào. Hãy tách thành các câu riêng kết thúc bằng dấu chấm (`.`), hoặc dùng dấu phẩy (`,`), ngoặc đơn `()`, hoặc dấu gạch nối ngắn (`-`).
 4. Quy tắc trình bày từng lỗ hổng chi tiết (`detailed_cves`):
+   - CHỈ biên tập `detailed_cves` cho ĐÚNG các mã CVE có trong `detailed_evidence`, tuyệt đối không tự viết thêm chi tiết cho các CVE chỉ nằm trong `all_cves_for_table_titles`.
    - `title`: "Lỗ hổng <loại lỗ hổng ngắn gọn bằng tiếng Việt> trên <Sản phẩm> (<thành phần nếu cần>)" theo kiểu impact-first tự nhiên.
    - `impact`: Một câu ngắn bắt đầu bằng "Tin tặc ..." nêu hậu quả kỹ thuật cốt lõi (sau này nối sau "Khai thác lỗ hổng thành công: ").
    - `description_paragraphs`: 1–2 đoạn gồm 2–3 câu tiếng Việt tự nhiên, súc tích, mô tả nguyên nhân kỹ thuật, vector tấn công và phạm vi ảnh hưởng.

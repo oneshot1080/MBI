@@ -132,3 +132,32 @@ async def test_draft_vendor_patch_validation_and_422(client: AsgiClient, monkeyp
         {"type": "vendor_patch", "urls": ["https://securityonline.info/empty"]},
     )
     assert resp_422.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_draft_vendor_patch_forwards_deep_dive_ids_and_max_detailed(
+    client: AsgiClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.routes.reports as reports_module
+
+    captured: dict[str, object] = {}
+
+    def fake_resolve(*_args: object, **kwargs: object) -> ResolvedAdvisoryBundle:
+        captured.update(kwargs)
+        return _sample_bundle()
+
+    monkeypatch.setattr(reports_module, "resolve_advisory_bundle", fake_resolve)
+    monkeypatch.setattr(reports_module, "get_available_drafting_adapter", lambda **kw: _StubVendorAdapter())
+
+    resp = await client.post(
+        "/api/reports/draft",
+        {
+            "type": "vendor_patch",
+            "urls": ["https://securityonline.info/hpe-cop-2-5-8-13-central-on-premises-flaws/"],
+            "deep_dive_ids": ["CVE-2026-137285", "CVE-2026-137286"],
+            "max_detailed": 2,
+        },
+    )
+    assert resp.status_code == 200
+    assert captured["deep_dive_ids"] == ["CVE-2026-137285", "CVE-2026-137286"]
+    assert captured["max_detailed"] == 2

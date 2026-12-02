@@ -572,8 +572,9 @@ async def _draft_vendor_patch_report(body: dict[str, Any], *, profile_id: str) -
         urls.insert(0, single_url)
 
     extra_cves = _parse_delimited_items(body.get("extra_cves"), split_commas=True)
+    deep_dive_ids = _parse_delimited_items(body.get("deep_dive_ids"), split_commas=True)
     raw_text = _text_value(body.get("text"))
-    if not urls and not extra_cves and not raw_text:
+    if not urls and not extra_cves and not deep_dive_ids and not raw_text:
         return JSONResponse(
             {"error": "vendor_patch cần ít nhất một URL bài viết/advisory hoặc mã CVE."},
             status_code=400,
@@ -582,15 +583,16 @@ async def _draft_vendor_patch_report(body: dict[str, Any], *, profile_id: str) -
     now = datetime.now()
     report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
     try:
-        max_detailed = max(1, min(10, int(body.get("max_detailed") or 8)))
+        max_detailed = max(1, min(20, int(body.get("max_detailed") or 5)))
     except (ValueError, TypeError):
-        max_detailed = 8
+        max_detailed = 5
 
     try:
         bundle = await asyncio.to_thread(
             resolve_advisory_bundle,
             urls,
             extra_cves=extra_cves,
+            deep_dive_ids=deep_dive_ids or None,
             raw_text=raw_text,
             max_detailed=max_detailed,
         )

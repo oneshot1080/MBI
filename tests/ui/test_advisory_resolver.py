@@ -381,3 +381,22 @@ def test_resolve_bundle_falls_back_to_official_advisory_text_when_cve_org_404(
     assert ibm_url in bundle.advisory_urls
     # NVD circuit-breaker dừng ngay sau lần 429 đầu tiên
     assert nvd_calls <= 2
+
+
+def test_select_detailed_cves_respects_deep_dive_ids_and_max_detailed_two() -> None:
+    from ui._lib.report_generator.advisory_resolver import HydratedCve, _select_detailed_cves
+
+    cves = [
+        HydratedCve(cve_id="CVE-2026-1001", cvss_score=10.0),
+        HydratedCve(cve_id="CVE-2026-1002", cvss_score=9.8),
+        HydratedCve(cve_id="CVE-2026-1003", cvss_score=8.8),
+        HydratedCve(cve_id="CVE-2026-1004", cvss_score=7.5),
+    ]
+
+    # Khi người dùng chỉ định đúng 2 CVE chi tiết -> chỉ viết đúng 2 CVE đó (dù là CVE điểm thấp hơn)
+    assert _select_detailed_cves(cves, max_detailed=5, deep_dive_ids=["cve-2026-1004", "CVE-2026-1002"]) == [
+        "CVE-2026-1004",
+        "CVE-2026-1002",
+    ]
+    # Khi max_detailed=2 và <=5 CVE -> không tự nâng lên toàn bộ 4 CVE nữa mà lấy đúng top 2
+    assert _select_detailed_cves(cves, max_detailed=2) == ["CVE-2026-1001", "CVE-2026-1002"]

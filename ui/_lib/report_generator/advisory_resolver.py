@@ -870,15 +870,26 @@ def _hydrate_many(
     return [item for item in results if item is not None]
 
 
-def _select_detailed_cves(cves: list[HydratedCve], max_detailed: int) -> list[str]:
-    if len(cves) <= 5:
-        return [c.cve_id for c in cves]
+def _select_detailed_cves(
+    cves: list[HydratedCve],
+    max_detailed: int,
+    deep_dive_ids: list[str] | None = None,
+) -> list[str]:
+    present_ids = {c.cve_id for c in cves}
+    if deep_dive_ids:
+        requested = _unique_preserve(
+            [m.upper() for item in deep_dive_ids for m in _CVE_RE.findall(str(item))]
+        )
+        matched = [cid for cid in requested if cid in present_ids]
+        if matched:
+            return matched
+
     ranked = sorted(
         cves,
         key=lambda c: (1 if c.is_kev else 0, c.cvss_score, c.cve_id),
         reverse=True,
     )
-    cap = max(3, min(max_detailed, len(ranked)))
+    cap = max(1, min(max_detailed, len(ranked)))
     return [c.cve_id for c in ranked[:cap]]
 
 
@@ -1101,11 +1112,13 @@ def resolve_advisory_bundle(
     urls: list[str],
     *,
     extra_cves: list[str] | None = None,
+    deep_dive_ids: list[str] | None = None,
     raw_text: str = "",
-    max_detailed: int = 8,
+    max_detailed: int = 5,
 ) -> ResolvedAdvisoryBundle:
     """Thực thi Tầng 1 + Tầng 2 để truy ngược advisory gốc và gom trọn bộ CVE."""
-    clues = extract_seed_clues(urls, extra_cves=extra_cves, raw_text=raw_text)
+    merged_extra = _unique_preserve([*(extra_cves or []), *(deep_dive_ids or [])])
+    clues = extract_seed_clues(urls, extra_cves=merged_extra, raw_text=raw_text)
     warnings: list[str] = []
     nvd_state: dict[str, bool] = {"rate_limited": False}
     steps = [
@@ -1166,6 +1179,10 @@ def resolve_advisory_bundle(
     publish_iso = max(pub_dates) if pub_dates else date.today().isoformat()
     official_urls = _unique_preserve([*fetched_advisory_urls, *ref_vendor_urls]) or list(clues.seed_urls)
 
+    selected_ids = _select_detailed_cves(cves, max_detailed=max_detailed, deep_dive_ids=deep_dive_ids)
+    if deep_dive_ids and not any(cid in {m.upper() for d in deep_dive_ids for m in _CVE_RE.findall(str(d))} for cid in selected_ids):
+        warnings.append("Không khớp mã CVE phân tích chi tiết đã chỉ định; hệ thống tự chọn các CVE nghiêm trọng nhất.")
+
     return ResolvedAdvisoryBundle(
         seed_urls=clues.seed_urls,
         vendor=vendor,
@@ -1176,7 +1193,7 @@ def resolve_advisory_bundle(
         publish_date_vi=_format_vi_publish_date(publish_iso),
         expected_cve_count=clues.expected_cve_count,
         cves=cves,
-        selected_detailed_ids=_select_detailed_cves(cves, max_detailed=max_detailed),
+        selected_detailed_ids=selected_ids,
         warnings=_unique_preserve(warnings),
         resolution_steps=steps,
         advisory_context="\n\n".join(advisory_context_parts)[:30000],

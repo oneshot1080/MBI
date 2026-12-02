@@ -433,7 +433,8 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [releaseVersion, setReleaseVersion] = useState('');
   const [reportCode, setReportCode] = useState('');
   const [vendorPatchUrls, setVendorPatchUrls] = useState('');
-  const [extraCvesInput, setExtraCvesInput] = useState('');
+  const [vendorDeepDiveInput, setVendorDeepDiveInput] = useState('');
+  const [vendorMaxDetailed, setVendorMaxDetailed] = useState(5);
   const isCycleType =
     reportType === 'patch_tuesday' ||
     reportType === 'fortinet_patch' ||
@@ -528,7 +529,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         toast.warning('Nhập ngày công bố đợt PSIRT (dạng YYYY-MM-DD, ví dụ 2026-11-10).');
         return;
       }
-      if (reportType === 'vendor_patch' && !vendorPatchUrls.trim() && !extraCvesInput.trim()) {
+      if (reportType === 'vendor_patch' && !vendorPatchUrls.trim() && !vendorDeepDiveInput.trim()) {
         toast.warning('Nhập ít nhất một URL bài viết/advisory hoặc mã CVE.');
         return;
       }
@@ -541,7 +542,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           .filter(Boolean);
         const vendorUrlList = rawVendorLines.filter((line) => /^https?:\/\//i.test(line));
         const inlineCveText = rawVendorLines.filter((line) => !/^https?:\/\//i.test(line)).join('\n');
-        const extraCveList = extraCvesInput
+        const vendorDeepDiveList = vendorDeepDiveInput
           .split(/[\n,]+/)
           .map((c) => c.trim())
           .filter(Boolean);
@@ -559,7 +560,8 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               : reportType === 'vendor_patch'
                 ? {
                     urls: vendorUrlList,
-                    ...(extraCveList.length ? { extra_cves: extraCveList } : {}),
+                    ...(vendorDeepDiveList.length ? { deep_dive_ids: vendorDeepDiveList } : {}),
+                    max_detailed: Math.max(1, Math.min(20, Number(vendorMaxDetailed) || 5)),
                     ...(inlineCveText ? { text: inlineCveText } : {}),
                   }
                 : {
@@ -904,17 +906,17 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
                   />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      CVE bổ sung (tuỳ chọn, phân cách bằng dấu phẩy hoặc xuống dòng)
+                      CVE cần phân tích chi tiết (tuỳ chọn, để trống = tự chọn)
                     </label>
                     <input
                       type="text"
-                      placeholder="CVE-2026-137285, CVE-2026-137298"
-                      value={extraCvesInput}
+                      placeholder="CVE-2026-121835, CVE-2026-119106"
+                      value={vendorDeepDiveInput}
                       onChange={(e) => {
-                        setExtraCvesInput(e.target.value);
+                        setVendorDeepDiveInput(e.target.value);
                         setDraftData(null);
                       }}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -922,7 +924,24 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                      Số CVE chi tiết (khi để trống)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={15}
+                      value={vendorMaxDetailed}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(15, Number(e.target.value) || 5));
+                        setVendorMaxDetailed(val);
+                        setDraftData(null);
+                      }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Mã báo cáo (để trống tự sinh)
                     </label>
                     <input
                       type="text"
@@ -986,7 +1005,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               isDrafting ||
               (reportType === 'patch_tuesday' ? !monthId.trim() : false) ||
               (reportType === 'fortinet_patch' ? !publishDate.trim() : false) ||
-              (reportType === 'vendor_patch' ? !(vendorPatchUrls.trim() || extraCvesInput.trim()) : false) ||
+              (reportType === 'vendor_patch' ? !(vendorPatchUrls.trim() || vendorDeepDiveInput.trim()) : false) ||
               (!isCycleType && !scrapedArticles.length)
             }
             className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2 disabled:opacity-50"
