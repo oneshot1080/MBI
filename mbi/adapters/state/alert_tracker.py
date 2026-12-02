@@ -74,6 +74,28 @@ def ensure_sent_messages_table(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+def ensure_auto_report_table(connection: sqlite3.Connection) -> None:
+    """Ensure the idempotent auto_report_deliveries table exists in state store."""
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS auto_report_deliveries ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "incident_id TEXT NOT NULL, "
+        "report_type TEXT NOT NULL, "
+        "status TEXT NOT NULL, "
+        "file_path TEXT, "
+        "telegram_message_id INTEGER, "
+        "reply_to_message_id INTEGER, "
+        "error TEXT, "
+        "created_at TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, "
+        "UNIQUE(incident_id, report_type))"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_auto_report_incident_status "
+        "ON auto_report_deliveries(incident_id, status)"
+    )
+
+
 def _alert_type_to_kind(alert_type: str) -> str:
     norm = (alert_type or "new").strip().lower()
     if norm in ("new", "realtime_new"):
@@ -582,6 +604,75 @@ class SQLiteAlertTracker:
             logger.debug("[alert_tracker] Failed to read published texts for %s: %s", incident_id, exc)
             return []
 
+    def claim_auto_report(
+        self,
+        incident_id: str,
+        report_type: str,
+        *,
+        reply_to_message_id: int | None = None,
+        now_iso: str = "",
+    ) -> bool:
+        """Atomically claim an incident for auto-report generation if not pending or sent."""
+        stamp = now_iso or datetime.now(timezone.utc).isoformat()
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with conn:
+                ensure_auto_report_table(conn)
+                existing = conn.execute(
+                    "SELECT status FROM auto_report_deliveries "
+                    "WHERE incident_id = ? AND status IN ('pending', 'sent')",
+                    (incident_id,),
+                ).fetchone()
+                if existing is not None:
+                    return False
+                conn.execute(
+                    "INSERT INTO auto_report_deliveries "
+                    "(incident_id, report_type, status, reply_to_message_id, created_at, updated_at) "
+                    "VALUES (?, ?, 'pending', ?, ?, ?) "
+                    "ON CONFLICT(incident_id, report_type) DO UPDATE SET "
+                    "status = 'pending', reply_to_message_id = excluded.reply_to_message_id, "
+                    "error = NULL, updated_at = excluded.updated_at "
+                    "WHERE auto_report_deliveries.status IN ('failed', 'skipped')",
+                    (incident_id, report_type, reply_to_message_id, stamp, stamp),
+                )
+                return conn.total_changes > 0
+        finally:
+            conn.close()
+
+    def mark_auto_report(
+        self,
+        incident_id: str,
+        *,
+        status: str,
+        report_type: str | None = None,
+        file_path: str | None = None,
+        telegram_message_id: int | None = None,
+        error: str | None = None,
+        now_iso: str = "",
+    ) -> None:
+        """Update auto_report_deliveries status and metadata for an incident."""
+        stamp = now_iso or datetime.now(timezone.utc).isoformat()
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with conn:
+                ensure_auto_report_table(conn)
+                if report_type is not None:
+                    conn.execute(
+                        "UPDATE auto_report_deliveries SET report_type = ?, status = ?, "
+                        "file_path = COALESCE(?, file_path), "
+                        "telegram_message_id = COALESCE(?, telegram_message_id), "
+                        "error = ?, updated_at = ? WHERE incident_id = ?",
+                        (report_type, status, file_path, telegram_message_id, error, stamp, incident_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE auto_report_deliveries SET status = ?, error = ?, updated_at = ? "
+                        "WHERE incident_id = ?",
+                        (status, error, stamp, incident_id),
+                    )
+        finally:
+            conn.close()
+
 
 def record_published_alert(
     db_path: Path | str,
@@ -616,6 +707,7 @@ __all__ = [
     "TELEGRAM_SENT_MESSAGES_STATEMENTS",
     "backfill_sent_messages_from_alert_tracker",
     "ensure_alert_tracker_table",
+    "ensure_auto_report_table",
     "ensure_sent_messages_table",
     "get_initial_alert_message_id",
     "get_sent_telegram_message",
