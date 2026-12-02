@@ -33,6 +33,8 @@ from mbi.application.ports import (
     RunManifestStore,
 )
 from mbi.application.publishing.ports import (
+    AutoReportDispatcherProtocol,
+    AutoReportEvent,
     TelegramNotifierProtocol,
     ThreatIntelEnricherProtocol,
 )
@@ -186,6 +188,7 @@ class RunDigestDependencies:
     operational_store: OperationalStore | None = None
     incident_resolver: IncidentResolver | None = None
     enricher: ThreatIntelEnricherProtocol | None = None
+    auto_report: AutoReportDispatcherProtocol | None = None
 
 
 class RunDigest:
@@ -1004,12 +1007,22 @@ class RunDigest:
                                 incident.incident_id,
                             )
                             continue
-                        await realtime_uc.execute(alert, notifier, tracker=tracker)
+                        published = await realtime_uc.execute(alert, notifier, tracker=tracker)
                         logger.info(
                             "[alerts] Published Realtime Alert for new incident %s (%s)",
                             incident.incident_id,
                             alert.category,
                         )
+                        if published and dependencies.auto_report is not None:
+                            _maybe_schedule_auto_report(
+                                dependencies.auto_report,
+                                sub,
+                                incident,
+                                alert,
+                                matched_rules,
+                                facts_dict,
+                                tracker,
+                            )
 
                     # 2. Existing Incident Updated -> Broadcast concise delta update ("Cập nhật: [<Nhãn>] <delta>")
                     elif sub.decision.kind == "material_update":
@@ -1481,6 +1494,70 @@ def _teacher_model_id(analyzer: object) -> str:
         if isinstance(cfg_model, str) and cfg_model.strip():
             return cfg_model.strip()
     return ""
+
+
+def _maybe_schedule_auto_report(
+    dispatcher: AutoReportDispatcherProtocol,
+    sub: IncidentMutationPlan,
+    incident: Incident,
+    alert: object,
+    matched_rules: Sequence[str],
+    facts_dict: Sequence[Mapping[str, Any]],
+    tracker: object,
+) -> None:
+    """Build an AutoReportEvent and dispatch non-blocking background report generation."""
+    try:
+        raw_msg_id = (
+            tracker.get_initial_alert_message_id(incident.incident_id)
+            if tracker is not None and hasattr(tracker, "get_initial_alert_message_id")
+            else 0
+        )
+        alert_message_id = int(raw_msg_id) if isinstance(raw_msg_id, int) and raw_msg_id > 0 else 0
+        norm_rules = [str(r).strip().lower() for r in matched_rules if str(r).strip()]
+        rule_id = "vendor-bulletin" if "vendor-bulletin" in norm_rules else (
+            norm_rules[0] if norm_rules else str(getattr(alert, "category", "") or "")
+        )
+        urls: list[str] = []
+        for candidate in (
+            getattr(alert, "source_link", None),
+            getattr(sub.observation, "canonical_url", None),
+        ):
+            if isinstance(candidate, str) and candidate.strip():
+                urls.append(candidate.strip())
+        for fact in facts_dict:
+            if "url" in str(fact.get("type", "")).lower():
+                val = str(fact.get("value", "")).strip()
+                if val.startswith(("http://", "https://")):
+                    urls.append(val)
+        cves = [
+            c.strip()
+            for c in str(getattr(alert, "vuln_cve", "") or "").split(",")
+            if c.strip() and c.strip() != "Chưa rõ"
+        ]
+        feat = getattr(sub.observation, "features", None)
+        products = tuple(str(x) for x in (getattr(feat, "vendors_products", ()) or ()))
+        facts_pairs = tuple(
+            (str(f.get("type", "")), str(f.get("value", "")))
+            for f in facts_dict
+            if str(f.get("value", "")).strip()
+        )
+        event = AutoReportEvent(
+            incident_id=incident.incident_id,
+            rule_id=rule_id,
+            category=str(getattr(alert, "category", "") or ""),
+            title=str(getattr(sub.observation, "canonical_summary", "") or getattr(alert, "summary", "") or ""),
+            summary=str(getattr(alert, "summary", "") or ""),
+            severity=str(getattr(feat, "priority", None) or getattr(alert, "cvss", "") or ""),
+            alert_message_id=alert_message_id,
+            source_urls=tuple(dict.fromkeys(urls)),
+            cve_ids=tuple(dict.fromkeys(cves)),
+            affected_products=products,
+            facts=facts_pairs,
+            occurred_at=incident.first_seen_at.isoformat(),
+        )
+        dispatcher.schedule(event)
+    except Exception:
+        logger.exception("[alerts] Failed scheduling auto-report for %s", incident.incident_id)
 
 
 def _error_category(error: Exception) -> str:

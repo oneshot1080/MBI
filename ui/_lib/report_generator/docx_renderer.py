@@ -21,7 +21,10 @@ from ui._lib.report_generator.contracts import (
     VersionGroup,
     VulnerabilityReportData,
 )
+from ui._lib.report_generator.iocs_processor import is_android_malware_text
 from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
+
+ANDROID_PACKAGE_FALLBACK = "Chưa ghi nhận (cần bổ sung từ mẫu APK / VirusTotal)"
 
 
 def _normalize_image_for_docx(path: str) -> str:
@@ -224,8 +227,15 @@ def _convert_reference_urls_to_hyperlinks(document: Any, reference_urls: list[st
         paragraph._p.append(hyperlink)
 
 
-def _format_malware_document(document: object, data: MalwareReportData) -> None:  # noqa: C901
+def _format_malware_document(  # noqa: C901
+    document: object,
+    data: MalwareReportData,
+    *,
+    keep_package_header: bool = False,
+) -> None:
     empty_ioc_headers: set[str] = set()
+    if not keep_package_header:
+        empty_ioc_headers.add("Package name:")
     if not data.md5_list:
         empty_ioc_headers.update({"MD5:", "Mã băm MD5:"})
     if not data.sha1_list:
@@ -385,6 +395,16 @@ def render_malware_report(
     else:
         full_summary = summary_clean
 
+    android_hint_text = " ".join([data.name, data.summary, *data.analysis_paragraphs])
+    pkg_list = list(dict.fromkeys(str(p).strip() for p in data.package_names_list if str(p).strip()))
+    effective_is_android = (
+        bool(data.is_android_malware)
+        or bool(pkg_list)
+        or is_android_malware_text(android_hint_text)
+    )
+    if effective_is_android and not pkg_list:
+        pkg_list = [ANDROID_PACKAGE_FALLBACK]
+
     context = canonicalize_security_terms({
         "report_id": data.report_id,
         "date_str": data.date_str,
@@ -393,6 +413,7 @@ def render_malware_report(
         "severity": data.severity.value,
         "region": data.region,
         "analysis_list": analysis_items,
+        "package_names_list": pkg_list,
         "md5_list": data.md5_list,
         "sha1_list": data.sha1_list,
         "sha256_list": data.sha256_list,
@@ -404,6 +425,10 @@ def render_malware_report(
     doc.render(context, autoescape=True)
     doc.save(str(output_path))
     rendered_document = Document(str(output_path))
-    _format_malware_document(rendered_document, data)
+    _format_malware_document(
+        rendered_document,
+        data,
+        keep_package_header=bool(pkg_list),
+    )
     rendered_document.save(str(output_path))
     return output_path

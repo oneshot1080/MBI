@@ -81,16 +81,39 @@ class TelegramReportPublisher:
     ) -> int:
         return await self._send_message(text, reply_to_message_id=reply_to_message_id)
 
-    async def send_raw_document(self, filename: str, content: bytes, caption: str = "") -> int:
+    async def send_raw_document(
+        self,
+        filename: str,
+        content: bytes,
+        caption: str = "",
+        *,
+        reply_to_message_id: int | None = None,
+        parse_mode: str | None = None,
+    ) -> int:
         import io
+
+        mime_type = _infer_document_mime_type(filename)
+        trimmed_caption = caption[:1024] if caption else ""
 
         def payload() -> tuple[aiohttp.FormData, BinaryIO]:
             bio = io.BytesIO(content)
             form = aiohttp.FormData()
             form.add_field("chat_id", str(self._config.destination_chat))
-            if caption:
-                form.add_field("caption", caption)
-            form.add_field("document", bio, filename=filename, content_type="text/markdown")
+            if trimmed_caption:
+                form.add_field("caption", trimmed_caption)
+                if parse_mode:
+                    form.add_field("parse_mode", parse_mode)
+            if reply_to_message_id is not None:
+                form.add_field("reply_to_message_id", str(reply_to_message_id))
+                form.add_field("allow_sending_without_reply", "true")
+                form.add_field(
+                    "reply_parameters",
+                    json.dumps({
+                        "message_id": reply_to_message_id,
+                        "allow_sending_without_reply": True,
+                    }),
+                )
+            form.add_field("document", bio, filename=filename, content_type=mime_type)
             return form, bio
 
         return await self._request("sendDocument", payload)
@@ -200,6 +223,17 @@ class TelegramReportPublisher:
         return value.replace(self._config.bot_token, "[REDACTED]")[:_SAFE_DESCRIPTION_LIMIT]
 
 
+def _infer_document_mime_type(filename: str) -> str:
+    lowered = filename.lower()
+    if lowered.endswith(".docx"):
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if lowered.endswith(".pdf"):
+        return "application/pdf"
+    if lowered.endswith(".md") or lowered.endswith(".markdown"):
+        return "text/markdown"
+    return "application/octet-stream"
+
+
 def _message_id(body: Mapping[str, object]) -> int | None:
     result = body.get("result")
     if not isinstance(result, dict):
@@ -244,8 +278,21 @@ class TelegramNotifierAdapter:
             text, disable_preview=disable_preview, reply_to_message_id=reply_to_message_id
         )
 
-    async def send_document(self, filename: str, content: bytes, caption: str = "") -> int:
-        return await self._publisher.send_raw_document(filename, content, caption=caption)
+    async def send_document(
+        self,
+        filename: str,
+        content: bytes,
+        caption: str = "",
+        reply_to_message_id: int | None = None,
+        parse_mode: str | None = None,
+    ) -> int:
+        return await self._publisher.send_raw_document(
+            filename,
+            content,
+            caption=caption,
+            reply_to_message_id=reply_to_message_id,
+            parse_mode=parse_mode,
+        )
 
 
 def create_telegram_notifier(

@@ -11,6 +11,11 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 
+from ui._lib.report_generator.advisory_resolver import (
+    AdvisoryResolveError,
+    build_vendor_patch_spec,
+    resolve_advisory_bundle,
+)
 from ui._lib.report_generator.ai_adapters import (
     get_available_drafting_adapter,
 )
@@ -37,6 +42,7 @@ from ui._lib.report_generator.fortinet_patch import (
     build_report_data as build_fortinet_report_data,
 )
 from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+from ui._lib.report_generator.iocs_processor import lookup_iocs_virustotal
 from ui._lib.report_generator.mongodb_patch import (
     MongoDbPatchError,
     MongoDbPatchReportData,
@@ -55,6 +61,7 @@ from ui._lib.report_generator.patch_tuesday import (
 )
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
+from ui._lib.report_generator.vendor_patch_docx import render_vendor_patch_report
 from ui._lib.report_generator.web_scraper import scrape_article
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -385,6 +392,8 @@ def _render_malware_report_file(
         sha256_list=data_dict.get("sha256_list", []),
         domains_list=data_dict.get("domains_list", []),
         ips_list=data_dict.get("ips_list", []),
+        package_names_list=data_dict.get("package_names_list", []),
+        is_android_malware=bool(data_dict.get("is_android_malware", False)),
         recommendations=data_dict.get("recommendations", ""),
         image_assignments=assignments,
     )
@@ -397,12 +406,28 @@ def _render_malware_report_file(
     return out_file, filename, None
 
 
+def _render_vendor_patch_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "mti_patch_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Vendor Patch template not found"}, status_code=500)
+
+    raw_name = _text_value(data_dict.get("output_filename")) or _text_value(data_dict.get("title")) or "vendor_patch_report"
+    stem = sanitize_filename(raw_name.removesuffix(".docx")) or "vendor_patch_report"
+    out_file = temp_dir / f"{stem}.docx"
+    render_vendor_patch_report(data_dict, template_path, out_file)
+    return out_file, out_file.stem, None
+
+
 RENDER_DISPATCH: dict[str, Any] = {
     "vulnerability": _render_vulnerability_report_file,
     "malware": _render_malware_report_file,
     "patch_tuesday": _render_patch_tuesday_report_file,
     "fortinet_patch": _render_fortinet_patch_report_file,
     "mongodb_patch": _render_mongodb_patch_report_file,
+    "vendor_patch": _render_vendor_patch_report_file,
 }
 
 
@@ -421,7 +446,7 @@ async def _draft_patch_tuesday_report(body: dict[str, Any], *, profile_id: str) 
 
     deep_dive_ids = _text_list(body.get("deep_dive_ids"))
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         rows = await asyncio.to_thread(fetch_sug_vulnerabilities, month_id)
@@ -460,7 +485,7 @@ async def _draft_fortinet_patch_report(body: dict[str, Any], *, profile_id: str)
         )
 
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         advisories = await asyncio.to_thread(fetch_psirt_advisories, publish_date)
@@ -488,7 +513,7 @@ async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) 
     release_version = _text_value(body.get("release_version")) or None
     publish_date = _text_value(body.get("publish_date")) or None
     now = datetime.now()
-    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
 
     try:
         ver, pub_iso, records = await asyncio.to_thread(
@@ -527,6 +552,66 @@ async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) 
     return JSONResponse({"type": "mongodb_patch", "report": payload})
 
 
+def _parse_delimited_items(value: Any, *, split_commas: bool = False) -> list[str]:
+    if isinstance(value, list):
+        raw_parts = [str(item) for item in value]
+    elif isinstance(value, str):
+        pattern = r"[\n,]+" if split_commas else r"\n+"
+        import re as _re
+
+        raw_parts = _re.split(pattern, value)
+    else:
+        raw_parts = []
+    return list(dict.fromkeys(part.strip() for part in raw_parts if part.strip()))
+
+
+async def _draft_vendor_patch_report(body: dict[str, Any], *, profile_id: str) -> JSONResponse:
+    """Draft báo cáo bản vá đa hãng chuẩn Patch Tuesday (1-Click Seed -> Nguồn chính thống -> DOCX spec)."""
+    from datetime import datetime
+
+    urls = _parse_delimited_items(body.get("urls"))
+    single_url = _text_value(body.get("url"))
+    if single_url and single_url not in urls:
+        urls.insert(0, single_url)
+
+    extra_cves = _parse_delimited_items(body.get("extra_cves"), split_commas=True)
+    deep_dive_ids = _parse_delimited_items(body.get("deep_dive_ids"), split_commas=True)
+    raw_text = _text_value(body.get("text"))
+    if not urls and not extra_cves and not deep_dive_ids and not raw_text:
+        return JSONResponse(
+            {"error": "vendor_patch cần ít nhất một URL bài viết/advisory hoặc mã CVE."},
+            status_code=400,
+        )
+
+    now = datetime.now()
+    report_code = _text_value(body.get("report_code")) or f"MTI_{now:%d%m%Y}01"
+    try:
+        max_detailed = max(1, min(20, int(body.get("max_detailed") or 5)))
+    except (ValueError, TypeError):
+        max_detailed = 5
+
+    try:
+        bundle = await asyncio.to_thread(
+            resolve_advisory_bundle,
+            urls,
+            extra_cves=extra_cves,
+            deep_dive_ids=deep_dive_ids or None,
+            raw_text=raw_text,
+            max_detailed=max_detailed,
+        )
+    except AdvisoryResolveError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+    adapter = get_available_drafting_adapter(profile_id=profile_id)
+    try:
+        drafted = await adapter.draft_vendor_patch(bundle, profile_id=profile_id)
+    except Exception as exc:
+        return JSONResponse({"error": f"Drafting failed: {exc}"}, status_code=500)
+
+    spec = build_vendor_patch_spec(bundle, report_code=report_code, drafted=drafted)
+    return JSONResponse({"type": "vendor_patch", "report": spec})
+
+
 async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
     """Use configured LLM adapter to draft structured report data."""
     try:
@@ -551,6 +636,9 @@ async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
 
     if report_type == "mongodb_patch":
         return await _draft_mongodb_patch_report(body, profile_id=profile_id)
+
+    if report_type == "vendor_patch":
+        return await _draft_vendor_patch_report(body, profile_id=profile_id)
 
     supplied_images: list[ExtractedImage] = []
     if isinstance(body.get("images"), list):
@@ -601,7 +689,7 @@ async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
     now = datetime.now()
     date_str = _text_value(body.get("date_str")) or f"ngày {now.day:02d} tháng {now.month:02d} năm {now.year}"
     report_prefix = profile_id.upper()
-    report_id = _text_value(body.get("report_id")) or f"{report_prefix}-{now:%d%m%Y}01"
+    report_id = _text_value(body.get("report_id")) or f"{report_prefix}_{now:%d%m%Y}01"
     report_date_code = f"{now:%d%m%Y}01"
     qualifier_sentence = _text_value(body.get("qualifier_sentence"))
     if qualifier_sentence not in QUALIFIER_SENTENCES:
@@ -675,6 +763,47 @@ async def render_report(request: Request) -> Any:
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=f"{filename}.docx",
     )
+
+async def vt_lookup_iocs(request: Request) -> JSONResponse:
+    """Resolve complete hashes, C2 verdicts, and Android package names via VirusTotal."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    raw_indicators = _parse_delimited_items(body.get("indicators"), split_commas=True)
+    md5_list = _text_list(body.get("md5_list"))
+    sha1_list = _text_list(body.get("sha1_list"))
+    sha256_list = _text_list(body.get("sha256_list"))
+    domains_list = _text_list(body.get("domains_list"))
+    ips_list = _text_list(body.get("ips_list"))
+    package_names_list = _text_list(body.get("package_names_list"))
+    is_android = bool(body.get("is_android", False))
+    try:
+        limit = max(1, min(int(body.get("limit") or 15), 50))
+    except (TypeError, ValueError):
+        limit = 15
+
+    if not any((raw_indicators, md5_list, sha1_list, sha256_list, domains_list, ips_list)):
+        return JSONResponse(
+            {"error": "Cần ít nhất một hash (MD5/SHA1/SHA256), IP hoặc domain để tra cứu VirusTotal."},
+            status_code=400,
+        )
+
+    result = await asyncio.to_thread(
+        lookup_iocs_virustotal,
+        raw_indicators=raw_indicators,
+        md5_list=md5_list,
+        sha1_list=sha1_list,
+        sha256_list=sha256_list,
+        domains_list=domains_list,
+        ips_list=ips_list,
+        package_names_list=package_names_list,
+        is_android=is_android,
+        limit=limit,
+    )
+    return JSONResponse(result)
+
 
 async def list_profile_reports(request: Request) -> JSONResponse:
     """List generated reports for a specific profile."""

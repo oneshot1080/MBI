@@ -13,6 +13,8 @@ from types import MappingProxyType
 import aiohttp
 
 from mbi.adapters.enrichment.cve_enricher import CachedThreatIntelEnricher
+from mbi.adapters.publishing.auto_report import AutoReportService
+from mbi.adapters.state.alert_tracker import SQLiteAlertTracker
 from mbi.adapters.state.checkpoint import FilesystemRunLock
 from mbi.application.incident_ports import OperationalStore
 from mbi.application.incidents import IncidentResolver
@@ -97,7 +99,11 @@ class Application:
     async def run(self, *, dry_run: bool = False, report_dir: Path | None = None) -> RunOutcome:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             request, dependencies = self._run_configuration(http, dry_run, report_dir)
-            return await RunDigest().execute(request, dependencies)
+            try:
+                return await RunDigest().execute(request, dependencies)
+            finally:
+                if dependencies.auto_report is not None:
+                    await dependencies.auto_report.drain(timeout_seconds=180.0)
 
     async def realtime(
         self,
@@ -112,16 +118,20 @@ class Application:
                 policy = _analysis_policy(self.config, self.profile)
                 dispatch.on_idle_wake = lambda: self._analyzer.warm(policy)
                 asyncio.create_task(self._analyzer.warm(policy))
-            await RealtimeRuntime(
-                self._source,
-                RunDigest(),
-                request,
-                dependencies,
-                dispatch,
-                catch_up_page_messages=self.config.resilience.catch_up_page_messages,
-                max_catch_up_messages=self.config.resilience.max_catch_up_messages,
-                status_callback=status_callback,
-            ).run()
+            try:
+                await RealtimeRuntime(
+                    self._source,
+                    RunDigest(),
+                    request,
+                    dependencies,
+                    dispatch,
+                    catch_up_page_messages=self.config.resilience.catch_up_page_messages,
+                    max_catch_up_messages=self.config.resilience.max_catch_up_messages,
+                    status_callback=status_callback,
+                ).run()
+            finally:
+                if dependencies.auto_report is not None:
+                    await dependencies.auto_report.drain(timeout_seconds=30.0)
 
     async def probe(self) -> None:
         name = self._profile.name
@@ -274,8 +284,29 @@ class Application:
                 http=http,
                 cache_dir=self._state_dir / "intel-cache",
             ),
+            auto_report=self._build_auto_report_service(operational_store, directory, dry_run),
         )
         return request, dependencies
+
+    def _build_auto_report_service(
+        self,
+        operational_store: OperationalStore | None,
+        report_dir: Path,
+        dry_run: bool,
+    ) -> AutoReportService | None:
+        if dry_run or not self.config.auto_report.enabled or operational_store is None:
+            return None
+        tracker = getattr(operational_store, "alerts", None)
+        if not isinstance(tracker, SQLiteAlertTracker):
+            return None
+        return AutoReportService(
+            config=self.config.auto_report,
+            profile_id=self.profile_id,
+            timezone=self.config.service.timezone,
+            report_dir=report_dir,
+            tracker=tracker,
+            publisher_builder=self._publisher_builder,
+        )
 
 
 class ApplicationFactory:
