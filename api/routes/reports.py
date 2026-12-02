@@ -11,6 +11,11 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 
+from ui._lib.report_generator.advisory_resolver import (
+    AdvisoryResolveError,
+    build_vendor_patch_spec,
+    resolve_advisory_bundle,
+)
 from ui._lib.report_generator.ai_adapters import (
     get_available_drafting_adapter,
 )
@@ -55,6 +60,7 @@ from ui._lib.report_generator.patch_tuesday import (
 )
 from ui._lib.report_generator.patch_tuesday_docx import render_patch_tuesday_report
 from ui._lib.report_generator.sentence_builder import QUALIFIER_SENTENCES
+from ui._lib.report_generator.vendor_patch_docx import render_vendor_patch_report
 from ui._lib.report_generator.web_scraper import scrape_article
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -397,12 +403,28 @@ def _render_malware_report_file(
     return out_file, filename, None
 
 
+def _render_vendor_patch_report_file(
+    data_dict: dict[str, Any],
+    temp_dir: Path,
+) -> tuple[Path | None, str | None, JSONResponse | None]:
+    template_path = _TEMPLATES_DIR / "mti_patch_template.docx"
+    if not template_path.exists():
+        return None, None, JSONResponse({"error": "Vendor Patch template not found"}, status_code=500)
+
+    raw_name = _text_value(data_dict.get("output_filename")) or _text_value(data_dict.get("title")) or "vendor_patch_report"
+    stem = sanitize_filename(raw_name.removesuffix(".docx")) or "vendor_patch_report"
+    out_file = temp_dir / f"{stem}.docx"
+    render_vendor_patch_report(data_dict, template_path, out_file)
+    return out_file, out_file.stem, None
+
+
 RENDER_DISPATCH: dict[str, Any] = {
     "vulnerability": _render_vulnerability_report_file,
     "malware": _render_malware_report_file,
     "patch_tuesday": _render_patch_tuesday_report_file,
     "fortinet_patch": _render_fortinet_patch_report_file,
     "mongodb_patch": _render_mongodb_patch_report_file,
+    "vendor_patch": _render_vendor_patch_report_file,
 }
 
 
@@ -527,6 +549,64 @@ async def _draft_mongodb_patch_report(body: dict[str, Any], *, profile_id: str) 
     return JSONResponse({"type": "mongodb_patch", "report": payload})
 
 
+def _parse_delimited_items(value: Any, *, split_commas: bool = False) -> list[str]:
+    if isinstance(value, list):
+        raw_parts = [str(item) for item in value]
+    elif isinstance(value, str):
+        pattern = r"[\n,]+" if split_commas else r"\n+"
+        import re as _re
+
+        raw_parts = _re.split(pattern, value)
+    else:
+        raw_parts = []
+    return list(dict.fromkeys(part.strip() for part in raw_parts if part.strip()))
+
+
+async def _draft_vendor_patch_report(body: dict[str, Any], *, profile_id: str) -> JSONResponse:
+    """Draft báo cáo bản vá đa hãng chuẩn Patch Tuesday (1-Click Seed -> Nguồn chính thống -> DOCX spec)."""
+    from datetime import datetime
+
+    urls = _parse_delimited_items(body.get("urls"))
+    single_url = _text_value(body.get("url"))
+    if single_url and single_url not in urls:
+        urls.insert(0, single_url)
+
+    extra_cves = _parse_delimited_items(body.get("extra_cves"), split_commas=True)
+    raw_text = _text_value(body.get("text"))
+    if not urls and not extra_cves and not raw_text:
+        return JSONResponse(
+            {"error": "vendor_patch cần ít nhất một URL bài viết/advisory hoặc mã CVE."},
+            status_code=400,
+        )
+
+    now = datetime.now()
+    report_code = _text_value(body.get("report_code")) or f"MTI-{now:%d%m%Y}01"
+    try:
+        max_detailed = max(1, min(10, int(body.get("max_detailed") or 8)))
+    except (ValueError, TypeError):
+        max_detailed = 8
+
+    try:
+        bundle = await asyncio.to_thread(
+            resolve_advisory_bundle,
+            urls,
+            extra_cves=extra_cves,
+            raw_text=raw_text,
+            max_detailed=max_detailed,
+        )
+    except AdvisoryResolveError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+    adapter = get_available_drafting_adapter(profile_id=profile_id)
+    try:
+        drafted = await adapter.draft_vendor_patch(bundle, profile_id=profile_id)
+    except Exception as exc:
+        return JSONResponse({"error": f"Drafting failed: {exc}"}, status_code=500)
+
+    spec = build_vendor_patch_spec(bundle, report_code=report_code, drafted=drafted)
+    return JSONResponse({"type": "vendor_patch", "report": spec})
+
+
 async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
     """Use configured LLM adapter to draft structured report data."""
     try:
@@ -551,6 +631,9 @@ async def draft_report(request: Request) -> JSONResponse:  # noqa: C901
 
     if report_type == "mongodb_patch":
         return await _draft_mongodb_patch_report(body, profile_id=profile_id)
+
+    if report_type == "vendor_patch":
+        return await _draft_vendor_patch_report(body, profile_id=profile_id)
 
     supplied_images: list[ExtractedImage] = []
     if isinstance(body.get("images"), list):

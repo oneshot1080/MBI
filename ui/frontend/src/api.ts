@@ -382,13 +382,17 @@ export const api = {
 
   async draftCycleReport(
     body: {
-      type: 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch';
+      type: 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch' | 'vendor_patch';
       profile_id?: string;
       month_id?: string;
       deep_dive_ids?: string[];
       publish_date?: string;
       release_version?: string;
       report_code?: string;
+      urls?: string[];
+      extra_cves?: string[];
+      text?: string;
+      max_detailed?: number;
     }
   ): Promise<{ type: string; report: any }> {
     return fetchJson<{ type: string; report: any }>(`${API_BASE}/reports/draft`, {
@@ -398,7 +402,7 @@ export const api = {
   },
 
   async renderReport(
-    type: 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch',
+    type: 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch' | 'vendor_patch',
     data: any
   ): Promise<Blob> {
     const res = await fetch(`${API_BASE}/reports/render`, {

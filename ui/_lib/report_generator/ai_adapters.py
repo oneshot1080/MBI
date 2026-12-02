@@ -183,6 +183,36 @@ _MONGODB_PATCH_DRAFT_SCHEMA = {
     },
 }
 
+_VENDOR_PATCH_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
+Biên tập báo cáo bản vá lỗ hổng bảo mật đa hãng theo chuẩn Patch Tuesday từ dữ liệu bằng chứng CVE/Advisory.
+TUYỆT ĐỐI không dùng dấu ';', '—', '–'. Chỉ dùng từ "tin tặc" và "leo thang đặc quyền".
+Trả về JSON {"advisory_name": "...", "detailed_cves": [...], "table_titles": {...}}."""
+
+_VENDOR_PATCH_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": ["detailed_cves"],
+    "properties": {
+        "advisory_name": {"type": "string"},
+        "detailed_cves": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["cve_id", "title", "impact", "description_paragraphs"],
+                "properties": {
+                    "cve_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "impact": {"type": "string"},
+                    "description_paragraphs": {"type": "array", "items": {"type": "string"}},
+                    "conditions": {"type": "array", "items": {"type": "string"}},
+                    "affected_products": {"type": "array", "items": {"type": "object"}},
+                    "recommendations": {"type": "object"},
+                },
+            },
+        },
+        "table_titles": {"type": "object"},
+    },
+}
+
 _DEEP_DIVE_ITEM_SCHEMA = {
     "type": "object",
     "required": [
@@ -556,6 +586,16 @@ class BaseDraftingAdapter(abc.ABC):
         """Draft the summary impact and table descriptions of a MongoDB quick alert report."""
         ...
 
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft a multi-vendor Patch-Tuesday-style report from resolved advisory bundle."""
+        _ = (bundle, profile_id)
+        return {"advisory_name": "", "detailed_cves": [], "table_titles": {}}
+
 
 @runtime_checkable
 class ReportDraftingPort(Protocol):
@@ -816,6 +856,51 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
         return {
             "summary_impact": "thực thi mã từ xa, leo thang đặc quyền hoặc gây từ chối dịch vụ",
             "items": items,
+        }
+
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Deterministic fallback for multi-vendor Patch Tuesday style report."""
+        _ = profile_id
+        selected = set(getattr(bundle, "selected_detailed_ids", []) or [])
+        cve_list = list(getattr(bundle, "cves", []) or [])
+        detailed_cves: list[dict[str, Any]] = []
+        table_titles: dict[str, str] = {}
+
+        for rec in cve_list:
+            prod_str = ", ".join(rec.products) if rec.products else rec.vendor or "sản phẩm bị ảnh hưởng"
+            cat_vi = rec.category_vi or "bảo mật"
+            short_title = f"Lỗ hổng {cat_vi} trên {prod_str}"
+            table_titles[rec.cve_id] = short_title
+            if rec.cve_id not in selected:
+                continue
+            detailed_cves.append(
+                {
+                    "cve_id": rec.cve_id,
+                    "title": short_title,
+                    "impact": f"Tin tặc có thể khai thác lỗ hổng {cat_vi.lower()} trên {prod_str}.",
+                    "description_paragraphs": [rec.description_en] if rec.description_en else [short_title],
+                    "conditions": [f"Hệ thống sử dụng các sản phẩm {prod_str} trong phiên bản bị ảnh hưởng."],
+                    "affected_products": rec.affected_products or [
+                        {"product": prod_str, "versions": ["Các phiên bản bị ảnh hưởng theo thông báo từ nhà phát hành"]}
+                    ],
+                    "recommendations": {
+                        "lead_line": "Quản trị viên hệ thống thực hiện cập nhật lên các phiên bản khắc phục sau:",
+                        "fixed_products": rec.fixed_products,
+                        "extra_actions": [],
+                        "mitigations": rec.mitigations_en[:2],
+                    },
+                }
+            )
+
+        return {
+            "advisory_name": getattr(bundle, "advisory_name", "Security Advisories"),
+            "detailed_cves": detailed_cves,
+            "table_titles": table_titles,
         }
 
 
@@ -1088,6 +1173,76 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             "summary_impact": str(parsed_json.get("summary_impact") or "").strip(),
             "items": items,
         }
+
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft Patch-Tuesday-style multi-vendor write-ups and Vietnamese table titles."""
+        cves = list(getattr(bundle, "cves", []) or [])
+        if not cves:
+            return {"advisory_name": "", "detailed_cves": [], "table_titles": {}}
+        if not self.is_available():
+            _LOGGER.warning("%s is unavailable; using local vendor patch fallback", self.adapter_name)
+            return await self._fallback.draft_vendor_patch(bundle, profile_id=profile_id)
+
+        selected_ids = set(getattr(bundle, "selected_detailed_ids", []) or [])
+        prompt_text = load_prompt_file(
+            "vendor_patch_report.md",
+            _VENDOR_PATCH_SYSTEM_PROMPT,
+            profile_id=profile_id,
+        )
+        detailed_evidence = [
+            {
+                "cve_id": c.cve_id,
+                "title_en": c.title_en,
+                "description_en": c.description_en,
+                "cvss_version": c.cvss_version,
+                "cvss_score": c.cvss_score,
+                "severity_vi": c.severity_vi,
+                "cwe_id": c.cwe_id,
+                "category_vi": c.category_vi,
+                "vendor": c.vendor,
+                "products": c.products,
+                "affected_products": c.affected_products,
+                "fixed_products": c.fixed_products,
+                "mitigations_en": c.mitigations_en,
+                "is_kev": c.is_kev,
+            }
+            for c in cves
+            if c.cve_id in selected_ids
+        ]
+        summary_evidence = [
+            {
+                "cve_id": c.cve_id,
+                "title_en": c.title_en,
+                "description_en": (c.description_en or "")[:260],
+                "category_vi": c.category_vi,
+                "products": c.products,
+            }
+            for c in cves
+        ]
+        advisory_ctx = str(getattr(bundle, "advisory_context", "") or "")[:15000]
+        payload = {
+            "vendor": getattr(bundle, "vendor", ""),
+            "advisory_name": getattr(bundle, "advisory_name", ""),
+            "advisory_ids": getattr(bundle, "advisory_ids", []),
+            "detailed_evidence": detailed_evidence,
+            "all_cves_for_table_titles": summary_evidence,
+            "reference_context_excerpt": advisory_ctx,
+        }
+        prompt_input = f"{prompt_text}\n\nDỮ LIỆU BẰNG CHỨNG ĐÃ ĐỐI SOÁT:\n{json.dumps(payload, ensure_ascii=False)}"
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("%s returned no result; falling back to local vendor patch", self.adapter_name)
+            return await self._fallback.draft_vendor_patch(bundle, profile_id=profile_id)
+
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _VENDOR_PATCH_DRAFT_SCHEMA):
+            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu vendor patch không đúng schema")
+        return parsed_json
 
     async def _draft_deep_dives(
         self,
