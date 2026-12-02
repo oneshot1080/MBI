@@ -22,7 +22,10 @@ from ui._lib.report_generator.contracts import (
 )
 from ui._lib.report_generator.iocs_processor import (
     enrich_iocs_with_virustotal,
+    extract_android_packages,
     extract_iocs,
+    is_android_malware_text,
+    refang,
 )
 from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
 
@@ -84,7 +87,9 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
     "Đoạn văn phân tích 2...",
     "Đoạn văn phân tích 3..."
   ],
-  "recommendations": "Khuyến cáo đặc thù cho chiến dịch hoặc mã độc này."
+  "recommendations": "Khuyến cáo đặc thù cho chiến dịch hoặc mã độc này.",
+  "is_android_malware": false,
+  "package_names": ["com.example.app (nếu là mã độc Android, ngược lại để [])"]
 }
 """
 
@@ -347,6 +352,40 @@ def _extract_tech_tokens(text: str) -> set[str]:
         for tok in re.findall(r"[a-zA-Z0-9_.\-]{3,}", text)
         if not tok.isdigit() and tok.lower() not in _STOP_TECH_TOKENS
     }
+
+
+def _resolve_malware_iocs_and_packages(
+    article: ScrapedArticle,
+    *,
+    llm_packages: list[str] | None = None,
+    llm_is_android: bool = False,
+) -> tuple[dict[str, list[str]], list[str], bool, dict[str, Any]]:
+    """Extract IOCs, resolve hashes and Android package names via VirusTotal."""
+    raw_iocs = extract_iocs(article.raw_text)
+    text_packages = extract_android_packages(article.raw_text)
+    clean_llm_packages = [str(p).strip() for p in (llm_packages or []) if str(p).strip()]
+    is_android_hint = (
+        bool(llm_is_android)
+        or bool(clean_llm_packages)
+        or bool(text_packages)
+        or is_android_malware_text(f"{article.title}\n{article.raw_text}")
+    )
+    iocs, vt_meta = enrich_iocs_with_virustotal(
+        raw_iocs,
+        is_android=is_android_hint,
+        lookup_communicating_files=True,
+    )
+    vt_packages = [str(p).strip() for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
+    merged_packages = list(dict.fromkeys([*text_packages, *clean_llm_packages, *vt_packages]))
+    pkg_lower = {p.lower() for p in merged_packages}
+    filtered_iocs = {
+        **iocs,
+        "domains": [d for d in iocs.get("domains", []) if refang(d).lower() not in pkg_lower],
+    }
+    effective_android = bool(
+        is_android_hint or merged_packages or vt_meta.get("is_android_detected")
+    )
+    return filtered_iocs, merged_packages, effective_android, vt_meta
 
 
 def _assign_images_to_paragraphs(  # noqa: C901
@@ -719,9 +758,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
         report_prefix: str = "MBI",
         profile_id: str = "mti",
     ) -> MalwareReportData:
-        text = article.raw_text
-        raw_iocs = extract_iocs(text)
-        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
+        iocs, android_pkgs, is_android, vt_meta = _resolve_malware_iocs_and_packages(article)
         paras = [p for p in article.paragraphs if len(p) > 60][:6]
         if not paras:
             paras = [
@@ -730,10 +767,11 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
                 "Hạ tầng máy chủ điều khiển (C2) được sử dụng để tiếp nhận thông tin đánh cắp và chỉ đạo các hành vi tiếp theo.",
             ]
 
-        android_pkgs = vt_meta.get("android_packages", [])
-        if android_pkgs:
+        vt_pkgs = [str(p) for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
+        if vt_pkgs:
+            preview = ", ".join(vt_pkgs[:5]) + (f" (cùng {len(vt_pkgs) - 5} gói khác)" if len(vt_pkgs) > 5 else "")
             paras.append(
-                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {preview}."
             )
 
         return MalwareReportData(
@@ -751,6 +789,8 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             sha256_list=iocs["sha256"],
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
+            package_names_list=android_pkgs,
+            is_android_malware=is_android,
             recommendations="Cách ly các máy trạm có dấu hiệu nhiễm mã độc và cập nhật chữ ký nhận diện cho hệ thống giám sát.",
             image_assignments=_assign_images_to_paragraphs(article.images, paras),
         )
@@ -1051,18 +1091,23 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError(f"{self.adapter_name} trả về dữ liệu báo cáo mã độc không đúng schema")
 
-        raw_iocs = extract_iocs(article.raw_text)
-        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
+        llm_packages = parsed_json.get("package_names")
+        iocs, android_pkgs, is_android, vt_meta = _resolve_malware_iocs_and_packages(
+            article,
+            llm_packages=llm_packages if isinstance(llm_packages, list) else None,
+            llm_is_android=bool(parsed_json.get("is_android_malware", False)),
+        )
         analysis_paragraphs = [
             str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
         ]
         if not analysis_paragraphs:
             analysis_paragraphs = [article.raw_text[:300]]
 
-        android_pkgs = vt_meta.get("android_packages", [])
-        if android_pkgs:
+        vt_pkgs = [str(p) for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
+        if vt_pkgs:
+            preview = ", ".join(vt_pkgs[:5]) + (f" (cùng {len(vt_pkgs) - 5} gói khác)" if len(vt_pkgs) > 5 else "")
             analysis_paragraphs.append(
-                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
+                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {preview}."
             )
 
         image_assignments = _assign_images_to_paragraphs(
@@ -1084,6 +1129,8 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             sha256_list=iocs["sha256"],
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
+            package_names_list=android_pkgs,
+            is_android_malware=is_android,
             recommendations=str(parsed_json.get("recommendations") or ""),
             image_assignments=image_assignments,
         )

@@ -662,3 +662,70 @@ async def test_auto_report_malware_hops_aggregator_and_sends_reply(tmp_path: Pat
     ).fetchone()
     conn.close()
     assert row == ("malware", "sent", 811, 321)
+
+
+@pytest.mark.asyncio
+async def test_auto_report_android_malware_merges_alert_context_and_renders_package_name(
+    tmp_path: Path,
+) -> None:
+    import docx
+
+    tracker = SQLiteAlertTracker(tmp_path / "state.sqlite")
+    sent_docs: list[bytes] = []
+    mods = _fake_modules(
+        article_text="Detailed Android banking malware analysis abusing Accessibility Service. " * 30
+    )
+
+    async def draft_android_malware(article, **_kwargs):
+        assert "45.131.66.106" in article.raw_text
+        assert "com.bank.faketrojan" in article.raw_text
+        return contracts.MalwareReportData(
+            report_id="MTI-TEST",
+            date_str="02/12/2026",
+            name="mã độc ngân hàng Android FakeTrojan",
+            severity=contracts.Severity.HIGH,
+            summary="Mã độc Android đánh cắp mã OTP ngân hàng.",
+            analysis_paragraphs=["Khai thác quyền Accessibility Service."],
+            package_names_list=["com.bank.faketrojan"],
+            is_android_malware=True,
+        )
+
+    mods.ai_adapters.get_available_drafting_adapter = lambda **_kwargs: SimpleNamespace(
+        draft_malware=draft_android_malware
+    )
+
+    async def fake_send(_filename: str, content: bytes, _caption: str, _reply_to: int | None) -> int:
+        sent_docs.append(content)
+        return 822
+
+    service = AutoReportService(
+        config=AutoReportConfig(enabled=True, malware_min_chars=200),
+        profile_id="mti",
+        timezone=ZoneInfo("Asia/Ho_Chi_Minh"),
+        report_dir=tmp_path / "reports",
+        tracker=tracker,
+        publisher_builder=_stub_publisher,  # type: ignore[arg-type]
+        document_sender=fake_send,
+        modules_loader=lambda: mods,
+    )
+    service.schedule(
+        AutoReportEvent(
+            incident_id="inc-android-1",
+            rule_id="malware",
+            category="campaign",
+            title="Android FakeTrojan",
+            summary="Banking trojan targeting Android",
+            severity="high",
+            alert_message_id=415,
+            source_urls=("https://vendor.example.com/android-faketrojan",),
+            facts=(("c2_ip", "45.131.66.106"), ("package_name", "com.bank.faketrojan")),
+        )
+    )
+    await service.drain(timeout_seconds=10.0)
+
+    assert len(sent_docs) == 1
+    out_files = list((tmp_path / "reports" / "auto").glob("*.docx"))
+    assert len(out_files) == 1
+    paras = [p.text.strip() for p in docx.Document(str(out_files[0])).paragraphs if p.text.strip()]
+    assert "Package name:" in paras
+    assert "com.bank.faketrojan" in paras

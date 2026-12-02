@@ -42,6 +42,7 @@ from ui._lib.report_generator.fortinet_patch import (
     build_report_data as build_fortinet_report_data,
 )
 from ui._lib.report_generator.fortinet_patch_docx import render_fortinet_patch_report
+from ui._lib.report_generator.iocs_processor import lookup_iocs_virustotal
 from ui._lib.report_generator.mongodb_patch import (
     MongoDbPatchError,
     MongoDbPatchReportData,
@@ -391,6 +392,8 @@ def _render_malware_report_file(
         sha256_list=data_dict.get("sha256_list", []),
         domains_list=data_dict.get("domains_list", []),
         ips_list=data_dict.get("ips_list", []),
+        package_names_list=data_dict.get("package_names_list", []),
+        is_android_malware=bool(data_dict.get("is_android_malware", False)),
         recommendations=data_dict.get("recommendations", ""),
         image_assignments=assignments,
     )
@@ -760,6 +763,47 @@ async def render_report(request: Request) -> Any:
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=f"{filename}.docx",
     )
+
+async def vt_lookup_iocs(request: Request) -> JSONResponse:
+    """Resolve complete hashes, C2 verdicts, and Android package names via VirusTotal."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    raw_indicators = _parse_delimited_items(body.get("indicators"), split_commas=True)
+    md5_list = _text_list(body.get("md5_list"))
+    sha1_list = _text_list(body.get("sha1_list"))
+    sha256_list = _text_list(body.get("sha256_list"))
+    domains_list = _text_list(body.get("domains_list"))
+    ips_list = _text_list(body.get("ips_list"))
+    package_names_list = _text_list(body.get("package_names_list"))
+    is_android = bool(body.get("is_android", False))
+    try:
+        limit = max(1, min(int(body.get("limit") or 15), 50))
+    except (TypeError, ValueError):
+        limit = 15
+
+    if not any((raw_indicators, md5_list, sha1_list, sha256_list, domains_list, ips_list)):
+        return JSONResponse(
+            {"error": "Cần ít nhất một hash (MD5/SHA1/SHA256), IP hoặc domain để tra cứu VirusTotal."},
+            status_code=400,
+        )
+
+    result = await asyncio.to_thread(
+        lookup_iocs_virustotal,
+        raw_indicators=raw_indicators,
+        md5_list=md5_list,
+        sha1_list=sha1_list,
+        sha256_list=sha256_list,
+        domains_list=domains_list,
+        ips_list=ips_list,
+        package_names_list=package_names_list,
+        is_android=is_android,
+        limit=limit,
+    )
+    return JSONResponse(result)
+
 
 async def list_profile_reports(request: Request) -> JSONResponse:
     """List generated reports for a specific profile."""

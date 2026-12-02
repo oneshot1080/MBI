@@ -416,6 +416,33 @@ export const api = {
     return res.blob();
   },
 
+  async vtLookupIocs(body: {
+    indicators?: string[];
+    md5_list?: string[];
+    sha1_list?: string[];
+    sha256_list?: string[];
+    domains_list?: string[];
+    ips_list?: string[];
+    package_names_list?: string[];
+    is_android?: boolean;
+    limit?: number;
+  }): Promise<{
+    md5_list: string[];
+    sha1_list: string[];
+    sha256_list: string[];
+    domains_list: string[];
+    ips_list: string[];
+    package_names_list: string[];
+    clean_package_names: string[];
+    is_android_malware: boolean;
+    vt_meta: Record<string, any>;
+  }> {
+    return fetchJson(`${API_BASE}/reports/vt-lookup`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   // Config
   async getConfigFiles(profileId: string): Promise<ConfigFileInfo[]> {
     const pid = requireProfileId(profileId);

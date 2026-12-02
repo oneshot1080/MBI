@@ -111,6 +111,22 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
                 );
               })}
             </ul>
+            {((data.package_names_list?.length || 0) > 0 || Boolean(data.is_android_malware)) && (
+              <section className="mb-3">
+                <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Android Package name</h2>
+                {data.package_names_list?.length ? (
+                  <ul className="list-disc pl-6 font-mono text-[11pt]">
+                    {data.package_names_list.map((pkg: string) => (
+                      <li key={pkg}>{pkg}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-red-700">
+                    Chưa ghi nhận (mã độc Android bắt buộc phải có trường Package name).
+                  </p>
+                )}
+              </section>
+            )}
             {((data.sha256_list?.length || 0) + (data.md5_list?.length || 0) + (data.sha1_list?.length || 0) > 0) && (
               <section className="mb-3">
                 <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Mã băm tệp tin</h2>
@@ -444,6 +460,8 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [isScraping, setIsScraping] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
+  const [isVtLookingUp, setIsVtLookingUp] = useState(false);
+  const [vtLookupNote, setVtLookupNote] = useState<{ text: string; isError: boolean } | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Structured Draft Data
@@ -648,9 +666,71 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
     setStatusMessage({ text: 'Đã render bản xem trước từ nội dung hiện tại.', isError: false });
   };
 
+  const handleVtLookup = async () => {
+    if (!draftData || reportType !== 'malware') return;
+    const hasInput = Boolean(
+      (draftData.md5_list?.length || 0) +
+      (draftData.sha1_list?.length || 0) +
+      (draftData.sha256_list?.length || 0) +
+      (draftData.domains_list?.length || 0) +
+      (draftData.ips_list?.length || 0)
+    );
+    if (!hasInput) {
+      toast.warning('Nhập ít nhất một Hash, Domain hoặc IP trước khi tra cứu VirusTotal.');
+      return;
+    }
+    try {
+      setIsVtLookingUp(true);
+      setVtLookupNote(null);
+      const res = await api.vtLookupIocs({
+        md5_list: draftData.md5_list || [],
+        sha1_list: draftData.sha1_list || [],
+        sha256_list: draftData.sha256_list || [],
+        domains_list: draftData.domains_list || [],
+        ips_list: draftData.ips_list || [],
+        package_names_list: draftData.package_names_list || [],
+        is_android: Boolean(draftData.is_android_malware),
+      });
+      setDraftData({
+        ...draftData,
+        md5_list: res.md5_list,
+        sha1_list: res.sha1_list,
+        sha256_list: res.sha256_list,
+        domains_list: res.domains_list,
+        ips_list: res.ips_list,
+        package_names_list: res.package_names_list,
+        is_android_malware: Boolean(draftData.is_android_malware || res.is_android_malware),
+      });
+      if (!res.vt_meta?.vt_verified) {
+        setVtLookupNote({
+          text: String(res.vt_meta?.reason || 'Không thể xác thực qua VirusTotal.'),
+          isError: true,
+        });
+      } else {
+        const hashTotal = res.md5_list.length + res.sha1_list.length + res.sha256_list.length;
+        setVtLookupNote({
+          text: `Đã đồng bộ VirusTotal: ${hashTotal} hash và ${res.package_names_list.length} package name.`,
+          isError: false,
+        });
+      }
+    } catch (err: any) {
+      setVtLookupNote({ text: `Lỗi tra cứu VirusTotal: ${err.message}`, isError: true });
+    } finally {
+      setIsVtLookingUp(false);
+    }
+  };
+
   const handleRenderDocx = async () => {
     if (!draftData) {
       toast.warning('Vui lòng soạn thảo báo cáo trước khi xuất file Word.');
+      return;
+    }
+    if (
+      reportType === 'malware' &&
+      draftData.is_android_malware &&
+      !(draftData.package_names_list?.length)
+    ) {
+      toast.warning('Mã độc Android bắt buộc phải có Package name. Hãy nhập hoặc bấm "Tra cứu VirusTotal" trước khi xuất.');
       return;
     }
     try {
@@ -1616,13 +1696,78 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
               {/* IOCs Editing */}
               <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
                     Dấu Hiệu Nhận Biết (IOC) - Chỉnh sửa trước khi xuất báo cáo
                   </h4>
-                  <span className="text-xs text-sky-400 font-mono">
-                    Tổng: {(draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)} mục
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleVtLookup}
+                      disabled={isVtLookingUp}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-950/60 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50"
+                    >
+                      {isVtLookingUp ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      Tra cứu VirusTotal (Hash & Package Name)
+                    </button>
+                    <span className="text-xs text-sky-400 font-mono">
+                      Tổng: {(draftData.package_names_list?.length || 0) + (draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)} mục
+                    </span>
+                  </div>
+                </div>
+
+                {vtLookupNote && (
+                  <div
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      vtLookupNote.isError
+                        ? 'border-amber-800 bg-amber-950/40 text-amber-300'
+                        : 'border-emerald-800 bg-emerald-950/40 text-emerald-300'
+                    }`}
+                  >
+                    {vtLookupNote.text}
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Android Package Names (Package name) ({draftData.package_names_list?.length || 0})
+                      {draftData.is_android_malware && (
+                        <span className="ml-2 text-rose-400 font-semibold">* Bắt buộc với mã độc Android</span>
+                      )}
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draftData.is_android_malware)}
+                        onChange={(e) => setDraftData({
+                          ...draftData,
+                          is_android_malware: e.target.checked,
+                        })}
+                        className="rounded border-slate-700 bg-slate-900 text-sky-500"
+                      />
+                      Mã độc Android
+                    </label>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={(draftData.package_names_list || []).join('\n')}
+                    onChange={(e) => setDraftData({
+                      ...draftData,
+                      package_names_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                    })}
+                    placeholder="Mỗi package name một dòng (VD: com.example.malware)..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-rose-300 focus:outline-none focus:border-sky-500"
+                  />
+                  {draftData.is_android_malware && !(draftData.package_names_list?.length) && (
+                    <p className="text-[11px] text-amber-400">
+                      Thiếu trường Package name cho mã độc Android. Hãy nhập trực tiếp hoặc bấm &ldquo;Tra cứu VirusTotal&rdquo; để tìm từ Hash / IP / Domain.
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

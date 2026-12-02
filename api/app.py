@@ -129,6 +129,7 @@ from api.routes.reports import (
     list_profile_reports,
     render_report,
     scrape_content,
+    vt_lookup_iocs,
 )
 from api.routes.rules import (
     add_catalog_entry,
@@ -472,6 +473,7 @@ routes: list[BaseRoute] = [
     Route("/api/reports/scrape", scrape_content, methods=["POST"]),
     Route("/api/reports/draft", draft_report, methods=["POST"]),
     Route("/api/reports/render", render_report, methods=["POST"]),
+    Route("/api/reports/vt-lookup", vt_lookup_iocs, methods=["POST"]),
     # Legacy config bundle endpoints
     Route("/api/config/files", list_config_files, methods=["GET"]),
     Route("/api/config/file", get_config_file, methods=["GET"]),

@@ -602,6 +602,9 @@ class AutoReportService(AutoReportDispatcherProtocol):
             raise _SkipAutoReport(
                 f"Malware source content too thin ({len(raw_text)} < {self._config.malware_min_chars} chars)"
             )
+        raw_context = _event_raw_context(event)
+        if raw_context and raw_context[:120] not in article.raw_text:
+            article.raw_text = f"{article.raw_text}\n\n--- Ngữ cảnh sự cố Telegram ---\n{raw_context}"
         return article
 
     async def _build_malware(

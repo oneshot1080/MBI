@@ -33,6 +33,7 @@ from ui._lib.report_generator.contracts import (
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.docx_renderer import (
+    ANDROID_PACKAGE_FALLBACK,
     render_malware_report,
     render_vulnerability_report,
     sanitize_filename,
@@ -41,6 +42,7 @@ from ui._lib.report_generator.iocs_processor import (
     clear_vt_cache,
     defang,
     enrich_iocs_with_virustotal,
+    extract_android_packages,
     extract_iocs,
     find_package,
     is_public_ip,
@@ -1446,3 +1448,191 @@ async def test_api_run_api_skips_sparse_extract_model_for_report_drafting() -> N
 
     assert result == {"name": "test"}
     assert called_models == [("mistral/mistral-medium-latest", 8192)]
+
+
+def test_extract_android_packages_excludes_packages_from_domains() -> None:
+    text = (
+        "Android.MagicAd spreads via malicious APK apps on Google Play and GetApps.\n"
+        "Package name: com.onetower.defense.idle\n"
+        "Also spotted com.power.cleanup.pro communicating with c2.badactor[.]xyz and 45.131.66.106.\n"
+        "Ignore android.permission.SYSTEM_ALERT_WINDOW and androidx.core.app."
+    )
+    pkgs = extract_android_packages(text)
+    iocs = extract_iocs(text)
+
+    assert "com.onetower.defense.idle" in pkgs
+    assert "com.power.cleanup.pro" in pkgs
+    assert all(not p.startswith(("android.", "androidx.")) for p in pkgs)
+    assert "c2[.]badactor[.]xyz" in iocs["domains"]
+    assert "com[.]power[.]cleanup[.]pro" not in iocs["domains"]
+    assert "45[.]131[.]66[.]106" in iocs["ips"]
+
+
+def test_vt_deduplicates_hashes_and_discovers_communicating_android_packages() -> None:
+    clear_vt_cache()
+    sha256_known = "a" * 64
+    md5_known = "b" * 32
+    sha1_known = "c" * 40
+    comm_apk_sha256 = "d" * 64
+    comm_clean_sha256 = "e" * 64
+    called_urls: list[str] = []
+
+    class MockResp:
+        def __init__(self, data: dict[str, Any], status_code: int = 200) -> None:
+            self._data = data
+            self.status_code = status_code
+
+        def json(self) -> dict[str, Any]:
+            return self._data
+
+    def mock_get(url: str, *_args: object, **_kwargs: object) -> MockResp:
+        called_urls.append(url)
+        if url.endswith(f"/files/{sha256_known}"):
+            return MockResp({
+                "data": {
+                    "id": sha256_known,
+                    "attributes": {
+                        "md5": md5_known,
+                        "sha1": sha1_known,
+                        "sha256": sha256_known,
+                        "last_analysis_stats": {"malicious": 18},
+                        "androguard": {"Package": "com.seed.banker"},
+                    },
+                }
+            })
+        if "/ip_addresses/45.131.66.106/communicating_files" in url:
+            return MockResp({"data": [{"id": comm_apk_sha256}, {"id": comm_clean_sha256}]})
+        if "/ip_addresses/45.131.66.106" in url:
+            return MockResp({"data": {"attributes": {"last_analysis_stats": {"malicious": 5}}}})
+        if url.endswith(f"/files/{comm_apk_sha256}"):
+            return MockResp({
+                "data": {
+                    "id": comm_apk_sha256,
+                    "attributes": {
+                        "md5": "f" * 32,
+                        "sha1": "1" * 40,
+                        "sha256": comm_apk_sha256,
+                        "type_description": "Android",
+                        "last_analysis_stats": {"malicious": 9},
+                        "apk": {"package_name": "com.comm.spyware"},
+                    },
+                }
+            })
+        if url.endswith(f"/files/{comm_clean_sha256}"):
+            return MockResp({
+                "data": {
+                    "id": comm_clean_sha256,
+                    "attributes": {
+                        "md5": "2" * 32,
+                        "sha1": "3" * 40,
+                        "sha256": comm_clean_sha256,
+                        "last_analysis_stats": {"malicious": 0},
+                        "apk": {"package_name": "com.benign.sdk"},
+                    },
+                }
+            })
+        return MockResp({}, status_code=404)
+
+    raw_iocs = {
+        "sha256": [sha256_known],
+        "sha1": [],
+        "md5": [md5_known],
+        "domains": [],
+        "ips": ["45[.]131[.]66[.]106"],
+    }
+    with patch("requests.Session.get", side_effect=mock_get):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key="test-key", is_android=True)
+
+    file_lookups_for_known = [u for u in called_urls if u.endswith((f"/files/{sha256_known}", f"/files/{md5_known}"))]
+    assert len(file_lookups_for_known) == 1
+    assert "com.seed.banker" in meta["android_packages"]
+    assert "com.comm.spyware" in meta["android_packages"]
+    assert "com.benign.sdk" in meta["clean_android_packages"]
+    assert "com.benign.sdk" not in meta["android_packages"]
+    assert comm_apk_sha256 in enriched["sha256"]
+    assert "f" * 32 in enriched["md5"]
+
+
+def test_render_malware_report_enforces_android_package_name_field(tmp_path: Path) -> None:
+    template_path = _TEMPLATES_DIR / "malware_template.docx"
+
+    android_with_pkgs = MalwareReportData(
+        report_id="MTI-0212202601",
+        date_str="02/12/2026",
+        name="mã độc Android.MagicAd",
+        severity=Severity.HIGH,
+        summary="Mã độc nhắm vào thiết bị Android.",
+        analysis_paragraphs=["Phân tích kỹ thuật."],
+        package_names_list=["com.onetower.defense.idle", "com.funbees.pighub"],
+        is_android_malware=True,
+    )
+    out_with_pkgs = tmp_path / "android_with_pkgs.docx"
+    render_malware_report(android_with_pkgs, template_path, out_with_pkgs)
+    texts_with = [p.text.strip() for p in docx.Document(str(out_with_pkgs)).paragraphs if p.text.strip()]
+    assert "Package name:" in texts_with
+    assert "com.onetower.defense.idle" in texts_with
+    assert "com.funbees.pighub" in texts_with
+
+    android_missing_pkgs = MalwareReportData(
+        report_id="MTI-0212202602",
+        date_str="02/12/2026",
+        name="mã độc Android.NoPkg",
+        severity=Severity.HIGH,
+        summary="Mẫu APK tấn công người dùng Android.",
+        analysis_paragraphs=["Phân tích Android accessibility service."],
+        package_names_list=[],
+        is_android_malware=True,
+    )
+    out_missing_pkgs = tmp_path / "android_missing_pkgs.docx"
+    render_malware_report(android_missing_pkgs, template_path, out_missing_pkgs)
+    texts_missing = [p.text.strip() for p in docx.Document(str(out_missing_pkgs)).paragraphs if p.text.strip()]
+    assert "Package name:" in texts_missing
+    assert ANDROID_PACKAGE_FALLBACK in texts_missing
+
+    windows_malware = MalwareReportData(
+        report_id="MTI-0212202603",
+        date_str="02/12/2026",
+        name="mã độc tống tiền LockBit Windows",
+        severity=Severity.CRITICAL,
+        summary="Mã độc nhắm vào máy chủ Windows Enterprise.",
+        analysis_paragraphs=["Phân tích hành vi mã hóa SMB share."],
+        md5_list=["d41d8cd98f00b204e9800998ecf8427e"],
+    )
+    out_windows = tmp_path / "windows_malware.docx"
+    render_malware_report(windows_malware, template_path, out_windows)
+    texts_windows = [p.text.strip() for p in docx.Document(str(out_windows)).paragraphs if p.text.strip()]
+    assert "Package name:" not in texts_windows
+
+
+def test_api_vt_lookup_endpoint_returns_enriched_hashes_and_packages() -> None:
+    from starlette.testclient import TestClient
+
+    from api.app import app
+
+    clear_vt_cache()
+    mocked = {
+        "md5_list": ["d41d8cd98f00b204e9800998ecf8427e"],
+        "sha1_list": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+        "sha256_list": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "domains_list": [],
+        "ips_list": ["45[.]131[.]66[.]106"],
+        "package_names_list": ["com.example.androidbot"],
+        "clean_package_names": [],
+        "is_android_malware": True,
+        "vt_meta": {"vt_verified": True},
+    }
+    client = TestClient(app)
+    with patch("api.routes.reports.lookup_iocs_virustotal", return_value=mocked):
+        resp = client.post(
+            "/api/reports/vt-lookup",
+            json={
+                "sha256_list": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+                "ips_list": ["45.131.66.106"],
+                "is_android": True,
+            },
+        )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["package_names_list"] == ["com.example.androidbot"]
+    assert payload["is_android_malware"] is True
+    assert "d41d8cd98f00b204e9800998ecf8427e" in payload["md5_list"]
