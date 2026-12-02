@@ -689,7 +689,7 @@ async def test_draft_endpoint_scrapes_url_when_text_is_absent(client: AsgiClient
     assert response.status_code == 200
     assert response.json()["report"]["title"] == "Drafted advisory"
     report = response.json()["report"]
-    assert re.fullmatch(r"MTI-\d{8}01", report["report_id"])
+    assert re.fullmatch(r"MTI_\d{8}01", report["report_id"])
     assert re.fullmatch(r"ngày \d{2} tháng \d{2} năm \d{4}", report["date_str"])
     assert report["qualifier_sentence"] == ""
 

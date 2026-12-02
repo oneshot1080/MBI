@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time
 from pathlib import Path
 from types import MappingProxyType
@@ -191,6 +191,15 @@ class RetentionConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class AutoReportConfig:
+    enabled: bool = False
+    vendor_patch_min_cves: int = 4
+    malware_min_chars: int = 1200
+    max_concurrency: int = 1
+    ai_provider: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class IncidentPolicyConfig:
     mode: IncidentMode
     identity_threshold: float
@@ -260,10 +269,12 @@ class ProfileConfig:
     incidents: IncidentSettings
     rules: RuleSettings
     bundle_hash: str
+    auto_report: AutoReportConfig = field(default_factory=AutoReportConfig)
 
 
 __all__ = [
     "AgyProviderConfig",
+    "AutoReportConfig",
     "CodexProviderConfig",
     "ComponentConfig",
     "DispatchPolicy",

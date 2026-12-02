@@ -37,8 +37,15 @@ class TelegramNotifierProtocol(Protocol):
         """Send an HTML-formatted message to the destination chat."""
         ...
 
-    async def send_document(self, filename: str, content: bytes, caption: str = "") -> int:
-        """Send a document (e.g. Markdown file) to the destination chat."""
+    async def send_document(
+        self,
+        filename: str,
+        content: bytes,
+        caption: str = "",
+        reply_to_message_id: int | None = None,
+        parse_mode: str | None = None,
+    ) -> int:
+        """Send a document (e.g. Markdown or DOCX file) to the destination chat."""
         ...
 
 
@@ -65,8 +72,43 @@ class AlertTrackerProtocol(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class AutoReportEvent:
+    """Payload describing a newly published incident eligible for auto-reporting."""
+
+    incident_id: str
+    rule_id: str
+    category: str
+    title: str
+    summary: str
+    severity: str
+    alert_message_id: int
+    source_urls: tuple[str, ...] = ()
+    cve_ids: tuple[str, ...] = ()
+    affected_products: tuple[str, ...] = ()
+    affected_vendors: tuple[str, ...] = ()
+    attack_vectors: tuple[str, ...] = ()
+    key_entities: tuple[str, ...] = ()
+    facts: tuple[tuple[str, str], ...] = ()
+    occurred_at: str = ""
+
+
+class AutoReportDispatcherProtocol(Protocol):
+    """Protocol for scheduling background incident report generation and delivery."""
+
+    def schedule(self, event: AutoReportEvent) -> None:
+        """Schedule background report generation and Telegram reply delivery."""
+        ...
+
+    async def drain(self, timeout_seconds: float | None = None) -> None:
+        """Wait for scheduled auto-report tasks to finish."""
+        ...
+
+
 __all__ = [
     "AlertTrackerProtocol",
+    "AutoReportDispatcherProtocol",
+    "AutoReportEvent",
     "CveEnrichment",
     "TelegramNotifierProtocol",
     "ThreatIntelEnricherProtocol",

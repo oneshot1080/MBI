@@ -20,6 +20,7 @@ from mbi.configuration.discovery import discover_profiles, load_profile
 from mbi.errors import ValidationError
 
 from .models import (
+    AutoReportConfig,
     ComponentConfig,
     DedupPolicy,
     DispatchPolicy,
@@ -91,6 +92,7 @@ _SETTINGS_SECTIONS = frozenset({
     "incidents",
     "resilience",
     "retention",
+    "auto_report",
     "runtime",
     "components",
 })
@@ -191,6 +193,7 @@ def load_profile_config(
         documents["retention"] = _table(settings_doc, "retention") if "retention" in settings_doc else {
             "report_days": 30,
         }
+        documents["auto_report"] = _table(settings_doc, "auto_report") if "auto_report" in settings_doc else {}
         documents["runtime"] = (
             _table(settings_doc, "runtime")
             if "runtime" in settings_doc
@@ -229,6 +232,7 @@ def load_profile_config(
         incidents=_incidents(documents["incidents"]),
         rules=_rules_config(documents["rules"]),
         bundle_hash=_hash({"profile": metadata.id}, hash_input),
+        auto_report=_auto_report(documents.get("auto_report", {})),
     )
 
 
@@ -881,6 +885,38 @@ def _resilience(raw: Mapping[str, Any]) -> ResilienceConfig:
 def _retention(raw: Mapping[str, Any]) -> RetentionConfig:
     _unknown("retention", raw, {"report_days"})
     return RetentionConfig(_positive_int(raw, "report_days", "retention.report_days"))
+
+
+def _auto_report(raw: Mapping[str, Any]) -> AutoReportConfig:
+    _unknown(
+        "auto_report",
+        raw,
+        {"enabled", "vendor_patch_min_cves", "malware_min_chars", "max_concurrency", "ai_provider"},
+    )
+    enabled = _bool(raw, "enabled", "auto_report.enabled") if "enabled" in raw else False
+    vendor_patch_min_cves = (
+        _positive_int(raw, "vendor_patch_min_cves", "auto_report.vendor_patch_min_cves")
+        if "vendor_patch_min_cves" in raw
+        else 4
+    )
+    malware_min_chars = (
+        _positive_int(raw, "malware_min_chars", "auto_report.malware_min_chars")
+        if "malware_min_chars" in raw
+        else 1200
+    )
+    max_concurrency = (
+        _positive_int(raw, "max_concurrency", "auto_report.max_concurrency")
+        if "max_concurrency" in raw
+        else 1
+    )
+    ai_provider = _optional_string(raw, "ai_provider", "auto_report.ai_provider")
+    return AutoReportConfig(
+        enabled=enabled,
+        vendor_patch_min_cves=vendor_patch_min_cves,
+        malware_min_chars=malware_min_chars,
+        max_concurrency=max_concurrency,
+        ai_provider=ai_provider,
+    )
 
 
 def _incidents(raw: Mapping[str, Any]) -> IncidentPolicyConfig:

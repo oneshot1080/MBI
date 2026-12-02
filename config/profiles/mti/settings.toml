@@ -69,3 +69,9 @@ max_catch_up_messages = 2000
 [retention]
 # @doc: Số ngày lưu giữ báo cáo và manifest trên máy chủ.
 report_days = 30
+
+[auto_report]
+enabled = true
+vendor_patch_min_cves = 4
+malware_min_chars = 1200
+max_concurrency = 1

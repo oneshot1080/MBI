@@ -33,6 +33,7 @@ from ui._lib.report_generator.contracts import (
     VulnerabilityReportData,
 )
 from ui._lib.report_generator.docx_renderer import (
+    ANDROID_PACKAGE_FALLBACK,
     render_malware_report,
     render_vulnerability_report,
     sanitize_filename,
@@ -41,6 +42,7 @@ from ui._lib.report_generator.iocs_processor import (
     clear_vt_cache,
     defang,
     enrich_iocs_with_virustotal,
+    extract_android_packages,
     extract_iocs,
     find_package,
     is_public_ip,
@@ -804,7 +806,7 @@ async def test_api_adapter_drafts_vulnerability() -> None:
             profile_id="mti",
         )
 
-    assert result.report_id == "MTI-0211202601"
+    assert result.report_id == "MTI_0211202601"
     assert result.title == "lỗ hổng thực thi mã từ xa trên Widget"
     assert len(result.cve_list) == 1
     assert result.cve_list[0].cve_id == "CVE-2026-33017"
@@ -1064,7 +1066,9 @@ async def test_local_adapter_draft_malware_enriches_android_package() -> None:
 
     assert "d41d8cd98f00b204e9800998ecf8427e" in result.md5_list
     assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in result.sha1_list
-    assert any("com.faketoken.bankbot" in p for p in result.analysis_paragraphs)
+    assert "com.faketoken.bankbot" in result.package_names_list
+    assert result.is_android_malware is True
+    assert all("Qua tra soát dữ liệu trên hệ thống VirusTotal" not in p for p in result.analysis_paragraphs)
 
 
 def test_drafting_adapter_inheritance_and_protocol_conformance() -> None:
@@ -1446,3 +1450,439 @@ async def test_api_run_api_skips_sparse_extract_model_for_report_drafting() -> N
 
     assert result == {"name": "test"}
     assert called_models == [("mistral/mistral-medium-latest", 8192)]
+
+
+def test_extract_android_packages_excludes_packages_from_domains() -> None:
+    text = (
+        "Android.MagicAd spreads via malicious APK apps on Google Play and GetApps.\n"
+        "Package name: com.onetower.defense.idle\n"
+        "Also spotted com.power.cleanup.pro communicating with c2.badactor[.]xyz and 45.131.66.106.\n"
+        "Ignore android.permission.SYSTEM_ALERT_WINDOW and androidx.core.app."
+    )
+    pkgs = extract_android_packages(text)
+    iocs = extract_iocs(text)
+
+    assert "com.onetower.defense.idle" in pkgs
+    assert "com.power.cleanup.pro" in pkgs
+    assert all(not p.startswith(("android.", "androidx.")) for p in pkgs)
+    assert "c2[.]badactor[.]xyz" in iocs["domains"]
+    assert "com[.]power[.]cleanup[.]pro" not in iocs["domains"]
+    assert "45[.]131[.]66[.]106" in iocs["ips"]
+
+
+def test_vt_deduplicates_hashes_and_discovers_communicating_android_packages() -> None:
+    clear_vt_cache()
+    sha256_known = "a" * 64
+    md5_known = "b" * 32
+    sha1_known = "c" * 40
+    comm_apk_sha256 = "d" * 64
+    comm_clean_sha256 = "e" * 64
+    called_urls: list[str] = []
+
+    class MockResp:
+        def __init__(self, data: dict[str, Any], status_code: int = 200) -> None:
+            self._data = data
+            self.status_code = status_code
+
+        def json(self) -> dict[str, Any]:
+            return self._data
+
+    def mock_get(url: str, *_args: object, **_kwargs: object) -> MockResp:
+        called_urls.append(url)
+        if url.endswith(f"/files/{sha256_known}"):
+            return MockResp({
+                "data": {
+                    "id": sha256_known,
+                    "attributes": {
+                        "md5": md5_known,
+                        "sha1": sha1_known,
+                        "sha256": sha256_known,
+                        "last_analysis_stats": {"malicious": 18},
+                        "androguard": {"Package": "com.seed.banker"},
+                    },
+                }
+            })
+        if "/ip_addresses/45.131.66.106/communicating_files" in url:
+            return MockResp({"data": [{"id": comm_apk_sha256}, {"id": comm_clean_sha256}]})
+        if "/ip_addresses/45.131.66.106" in url:
+            return MockResp({"data": {"attributes": {"last_analysis_stats": {"malicious": 5}}}})
+        if url.endswith(f"/files/{comm_apk_sha256}"):
+            return MockResp({
+                "data": {
+                    "id": comm_apk_sha256,
+                    "attributes": {
+                        "md5": "f" * 32,
+                        "sha1": "1" * 40,
+                        "sha256": comm_apk_sha256,
+                        "type_description": "Android",
+                        "last_analysis_stats": {"malicious": 9},
+                        "apk": {"package_name": "com.comm.spyware"},
+                    },
+                }
+            })
+        if url.endswith(f"/files/{comm_clean_sha256}"):
+            return MockResp({
+                "data": {
+                    "id": comm_clean_sha256,
+                    "attributes": {
+                        "md5": "2" * 32,
+                        "sha1": "3" * 40,
+                        "sha256": comm_clean_sha256,
+                        "last_analysis_stats": {"malicious": 0},
+                        "apk": {"package_name": "com.benign.sdk"},
+                    },
+                }
+            })
+        return MockResp({}, status_code=404)
+
+    raw_iocs = {
+        "sha256": [sha256_known],
+        "sha1": [],
+        "md5": [md5_known],
+        "domains": [],
+        "ips": ["45[.]131[.]66[.]106"],
+    }
+    with patch("requests.Session.get", side_effect=mock_get):
+        enriched, meta = enrich_iocs_with_virustotal(raw_iocs, api_key="test-key", is_android=True)
+
+    file_lookups_for_known = [u for u in called_urls if u.endswith((f"/files/{sha256_known}", f"/files/{md5_known}"))]
+    assert len(file_lookups_for_known) == 1
+    assert "com.seed.banker" in meta["android_packages"]
+    assert "com.comm.spyware" in meta["android_packages"]
+    assert "com.benign.sdk" in meta["clean_android_packages"]
+    assert "com.benign.sdk" not in meta["android_packages"]
+    assert comm_apk_sha256 in enriched["sha256"]
+    assert "f" * 32 in enriched["md5"]
+
+
+def test_render_malware_report_enforces_android_package_name_field(tmp_path: Path) -> None:
+    template_path = _TEMPLATES_DIR / "malware_template.docx"
+
+    android_with_pkgs = MalwareReportData(
+        report_id="MTI-0212202601",
+        date_str="02/12/2026",
+        name="mã độc Android.MagicAd",
+        severity=Severity.HIGH,
+        summary="Mã độc nhắm vào thiết bị Android.",
+        analysis_paragraphs=["Phân tích kỹ thuật."],
+        package_names_list=["com.onetower.defense.idle", "com.funbees.pighub"],
+        is_android_malware=True,
+    )
+    out_with_pkgs = tmp_path / "android_with_pkgs.docx"
+    render_malware_report(android_with_pkgs, template_path, out_with_pkgs)
+    texts_with = [p.text.strip() for p in docx.Document(str(out_with_pkgs)).paragraphs if p.text.strip()]
+    assert "Package name:" in texts_with
+    assert "com.onetower.defense.idle" in texts_with
+    assert "com.funbees.pighub" in texts_with
+
+    android_missing_pkgs = MalwareReportData(
+        report_id="MTI-0212202602",
+        date_str="02/12/2026",
+        name="mã độc Android.NoPkg",
+        severity=Severity.HIGH,
+        summary="Mẫu APK tấn công người dùng Android.",
+        analysis_paragraphs=["Phân tích Android accessibility service."],
+        package_names_list=[],
+        is_android_malware=True,
+    )
+    out_missing_pkgs = tmp_path / "android_missing_pkgs.docx"
+    render_malware_report(android_missing_pkgs, template_path, out_missing_pkgs)
+    texts_missing = [p.text.strip() for p in docx.Document(str(out_missing_pkgs)).paragraphs if p.text.strip()]
+    assert "Package name:" in texts_missing
+    assert ANDROID_PACKAGE_FALLBACK in texts_missing
+
+    windows_malware = MalwareReportData(
+        report_id="MTI-0212202603",
+        date_str="02/12/2026",
+        name="mã độc tống tiền LockBit Windows",
+        severity=Severity.CRITICAL,
+        summary="Mã độc nhắm vào máy chủ Windows Enterprise.",
+        analysis_paragraphs=["Phân tích hành vi mã hóa SMB share."],
+        md5_list=["d41d8cd98f00b204e9800998ecf8427e"],
+    )
+    out_windows = tmp_path / "windows_malware.docx"
+    render_malware_report(windows_malware, template_path, out_windows)
+    texts_windows = [p.text.strip() for p in docx.Document(str(out_windows)).paragraphs if p.text.strip()]
+    assert "Package name:" not in texts_windows
+
+
+def test_api_vt_lookup_endpoint_returns_enriched_hashes_and_packages() -> None:
+    from starlette.testclient import TestClient
+
+    from api.app import app
+
+    clear_vt_cache()
+    mocked = {
+        "md5_list": ["d41d8cd98f00b204e9800998ecf8427e"],
+        "sha1_list": ["da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+        "sha256_list": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        "domains_list": [],
+        "ips_list": ["45[.]131[.]66[.]106"],
+        "package_names_list": ["com.example.androidbot"],
+        "clean_package_names": [],
+        "is_android_malware": True,
+        "vt_meta": {"vt_verified": True},
+    }
+    client = TestClient(app)
+    with patch("api.routes.reports.lookup_iocs_virustotal", return_value=mocked):
+        resp = client.post(
+            "/api/reports/vt-lookup",
+            json={
+                "sha256_list": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+                "ips_list": ["45.131.66.106"],
+                "is_android": True,
+            },
+        )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["package_names_list"] == ["com.example.androidbot"]
+    assert payload["is_android_malware"] is True
+    assert "d41d8cd98f00b204e9800998ecf8427e" in payload["md5_list"]
+
+
+def test_advisory_resolver_drops_wildcard_versions_and_none_mitigations() -> None:
+    from ui._lib.report_generator.advisory_resolver import (
+        HydratedCve,
+        ResolvedAdvisoryBundle,
+        _extract_versions_from_cna,
+        build_vendor_patch_spec,
+    )
+
+    vendor, aff_groups, fix_groups = _extract_versions_from_cna([
+        {
+            "vendor": "F5",
+            "product": "BIG-IP",
+            "versions": [
+                {"version": "21.1.0", "lessThan": "*", "status": "affected"},
+                {"version": "17.5.0", "lessThan": "17.5.1.9", "status": "affected"},
+            ],
+        }
+    ])
+    assert vendor == "F5"
+    assert any("17.5.1.9" in v for v in aff_groups[0]["versions"])
+    assert not any("đến trước *" in v for v in aff_groups[0]["versions"])
+    assert fix_groups[0]["versions"] == ["17.5.1.9 trở lên"]
+
+    bundle = ResolvedAdvisoryBundle(
+        vendor="F5",
+        advisory_name="bản vá bảo mật BIG-IP",
+        publish_date_iso="2026-11-18",
+        publish_date_vi="18/11/2026",
+        cves=[
+            HydratedCve(
+                cve_id="CVE-2026-123637",
+                title_en="BIG-IP APM flaw",
+                cvss_version="CVSSv4.0",
+                cvss_score=9.3,
+                severity_en="CRITICAL",
+                severity_vi="Nghiêm trọng",
+                vendor="F5",
+                products=["BIG-IP"],
+                affected_products=aff_groups,
+                fixed_products=[{"product": "BIG-IP", "versions": ["* trở lên"]}],
+                mitigations_en=["None", "N/A"],
+            )
+        ],
+        selected_detailed_ids=["CVE-2026-123637"],
+    )
+    spec = build_vendor_patch_spec(bundle, report_code="MTI-TEST", drafted={"advisory_name": "bản vá bảo mật BIG-IP"})
+    assert spec["advisory_name"].startswith("B")
+    rec = spec["detailed_cves"][0]["recommendations"]
+    assert rec["fixed_products"] == []
+    assert rec["mitigations"] == []
+
+
+def test_vendor_patch_docx_sets_table_cant_split_and_header_repeat(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from ui._lib.report_generator.vendor_patch_docx import render_vendor_patch_report
+
+    out = tmp_path / "f5_patch.docx"
+    spec = {
+        "title": "[MTI-TEST] Thông tin về các bản vá lỗi bảo mật F5 tháng 11/2026",
+        "advisory_name": "Bản vá bảo mật BIG-IP",
+        "vendor": "F5",
+        "publish_date": "18/11/2026",
+        "total_cves": 1,
+        "summary_categories": ["1 lỗ hổng Remote Code Execution"],
+        "summary_callouts": [],
+        "detailed_cves": [
+            {
+                "cve_id": "CVE-2026-123637",
+                "title": "Lỗ hổng thực thi mã từ xa trên BIG-IP APM",
+                "cvss_version": "CVSSv4.0",
+                "cvss_score": "9.3",
+                "impact": "Tin tặc có thể thực thi mã từ xa.",
+                "description_paragraphs": ["Chi tiết lỗi."],
+                "conditions": ["Hệ thống dùng BIG-IP bị ảnh hưởng."],
+                "affected_products": [{"product": "BIG-IP", "versions": ["Từ 21.1.0 đến trước 21.1.0.2"]}],
+                "recommendations": {
+                    "lead_line": "Cập nhật phiên bản vá:",
+                    "fixed_products": [{"product": "BIG-IP", "versions": ["21.1.0.2 trở lên"]}],
+                    "extra_actions": [],
+                    "mitigations": [],
+                },
+                "references": ["https://my.f5.com/manage/s/article/K000163937"],
+            }
+        ],
+        "table_heading": "Danh sách tổng hợp 1 lỗ hổng của F5:",
+        "table_rows": [["BIG-IP", {"text": "CVE-2026-123637", "url": "https://cve.org"}, "RCE", "Nghiêm trọng (9.3)"]],
+    }
+    render_vendor_patch_report(spec, _TEMPLATES_DIR / "mti_patch_template.docx", out)
+    with zipfile.ZipFile(out, "r") as zf:
+        root = ET.fromstring(zf.read("word/document.xml"))
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    rows = root.findall(".//w:tbl/w:tr", ns)
+    assert len(rows) == 2
+    assert rows[0].find("./w:trPr/w:tblHeader", ns) is not None
+    assert rows[0].find("./w:trPr/w:cantSplit", ns) is not None
+    assert rows[1].find("./w:trPr/w:cantSplit", ns) is not None
+
+
+def test_extract_iocs_ignores_reference_vendor_and_cdn_domains() -> None:
+    text = (
+        "Reference: https://www.lookout.com/threat-intelligence/article/gravityrat-spyware\n"
+        "See https://en.wikipedia.org/wiki/Meterpreter and images.contentstack.io/banner.png\n"
+        "Also CDN https://cdn.prod.website-files.com/abc.png\n"
+        "Actual C2: web[.]dropdeckx[.]com and dc.cathaypacifice.com"
+    )
+    iocs = extract_iocs(text)
+    assert iocs["domains"] == ["dc[.]cathaypacifice[.]com", "web[.]dropdeckx[.]com"]
+
+
+@pytest.mark.asyncio
+async def test_api_adapter_malware_iocs_are_independent_of_llm_output() -> None:
+    clear_vt_cache()
+    article = ScrapedArticle(
+        url="https://example.com/android-sample",
+        title="Chiến dịch mã độc Android mới",
+        raw_text=(
+            "Ứng dụng giả mạo Android APK sử dụng Package name: com.real.malwareapp "
+            "và kết nối tới c2.evilactor[.]net."
+        ),
+    )
+    adapter = ApiDraftingAdapter()
+    mock_payload = {
+        "name": "mã độc Android giả mạo",
+        "summary": "Mã độc đánh cắp dữ liệu.",
+        "region": "Toàn cầu",
+        "analysis_paragraphs": ["Tin tặc lừa người dùng cài APK độc hại."],
+        "recommendations": "",
+        "is_android_malware": False,
+        "package_names": ["com.hallucinated.fake"],
+    }
+    mock_enriched = {
+        "sha256": [],
+        "sha1": [],
+        "md5": [],
+        "domains": ["c2[.]evilactor[.]net"],
+        "ips": [],
+    }
+    mock_meta = {
+        "vt_verified": True,
+        "android_packages": ["com.vt.resolvedapp"],
+        "clean_android_packages": [],
+        "is_android_detected": True,
+        "vt_stats": {},
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=mock_payload)),
+        patch(
+            "ui._lib.report_generator.ai_adapters.enrich_iocs_with_virustotal",
+            return_value=(mock_enriched, mock_meta),
+        ),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.HIGH,
+            date_str="0212202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert "com.hallucinated.fake" not in result.package_names_list
+    assert result.package_names_list == ["com.real.malwareapp", "com.vt.resolvedapp"]
+    assert result.is_android_malware is True
+    assert all("Qua tra soát dữ liệu trên hệ thống VirusTotal" not in p for p in result.analysis_paragraphs)
+
+
+def test_scraper_prunes_non_content_and_low_variance_images(tmp_path: Path) -> None:
+    import io
+
+    from PIL import Image as PillowImage
+
+    solid_buf = io.BytesIO()
+    PillowImage.new("RGB", (300, 200), color=(240, 244, 248)).save(solid_buf, format="PNG")
+    solid_bytes = solid_buf.getvalue()
+
+    tech_buf = io.BytesIO()
+    tech_im = PillowImage.new("RGB", (300, 200), color=(255, 255, 255))
+    for x in range(0, 150):
+        for y in range(0, 100):
+            tech_im.putpixel((x, y), (10, 20, 40))
+    tech_im.save(tech_buf, format="PNG")
+    tech_bytes = tech_buf.getvalue()
+
+    class _StreamResp:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self.status_code = 200
+            self.headers = {"content-length": str(len(payload))}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int = 65536):
+            yield self._payload
+
+        def close(self) -> None:
+            return None
+
+    html = """
+    <html><body>
+      <main>
+        <section class="threats_hero-post_section">
+          <img class="threats_home_gradient" src="https://cdn.example.com/gradient.png" />
+          <img src="https://cdn.example.com/hero-cover.png" alt="Cover" />
+        </section>
+        <div class="text-rich-text w-richtext">
+          <p>Technical analysis of Android GravityRAT payload behavior and C2 protocol.</p>
+          <figure><img src="https://cdn.example.com/tech-screenshot.png" alt="Portal screenshot" /></figure>
+          <figure><img src="https://cdn.example.com/solid-bg.png" alt="Plain canvas" /></figure>
+        </div>
+        <div class="hero_blog_author_list">
+          <img class="hero_blog_author_image" src="https://cdn.example.com/author-face.png" />
+        </div>
+        <div class="cta_high-value_layout">
+          <img src="https://cdn.example.com/banner-cta.png" alt="Download report" />
+        </div>
+      </main>
+    </body></html>
+    """
+    downloaded_urls: list[str] = []
+
+    def mock_get(url: str, *_args: object, **_kwargs: object) -> _StreamResp:
+        downloaded_urls.append(url)
+        if "solid-bg" in url:
+            return _StreamResp(solid_bytes)
+        return _StreamResp(tech_bytes)
+
+    cache_dir = tmp_path / "img_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with (
+        patch("ui._lib.report_generator.web_scraper._validate_public_url", return_value=None),
+        patch("ui._lib.report_generator.web_scraper.requests.get", side_effect=mock_get),
+    ):
+        article = web_scraper._article_from_html(
+            "https://vendor.example.com/post",
+            html,
+            cache_dir,
+        )
+
+    assert len(article.images) == 1
+    assert article.images[0].url == "https://cdn.example.com/tech-screenshot.png"
+    assert "https://cdn.example.com/author-face.png" not in downloaded_urls
+    assert "https://cdn.example.com/hero-cover.png" not in downloaded_urls
+    assert "https://cdn.example.com/banner-cta.png" not in downloaded_urls

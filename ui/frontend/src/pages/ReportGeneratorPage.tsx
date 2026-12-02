@@ -28,7 +28,7 @@ interface ReportGeneratorPageProps {
   onDirtyChange?: (isDirty: boolean, label?: string) => void;
 }
 
-type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch';
+type ReportType = 'vulnerability' | 'malware' | 'patch_tuesday' | 'fortinet_patch' | 'mongodb_patch' | 'vendor_patch';
 
 const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }) => {
   if (type === 'patch_tuesday' || type === 'fortinet_patch') {
@@ -36,6 +36,9 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
   }
   if (type === 'mongodb_patch') {
     return <MongoDBPatchPreview data={data} />;
+  }
+  if (type === 'vendor_patch') {
+    return <VendorPatchPreview data={data} />;
   }
   const versionGroups = data.affected_versions?.length
     ? data.affected_versions
@@ -108,6 +111,22 @@ const ReportPreview: React.FC<{ type: ReportType; data: any }> = ({ type, data }
                 );
               })}
             </ul>
+            {((data.package_names_list?.length || 0) > 0 || Boolean(data.is_android_malware)) && (
+              <section className="mb-3">
+                <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Android Package name</h2>
+                {data.package_names_list?.length ? (
+                  <ul className="list-disc pl-6 font-mono text-[11pt]">
+                    {data.package_names_list.map((pkg: string) => (
+                      <li key={pkg}>{pkg}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-red-700">
+                    Chưa ghi nhận (mã độc Android bắt buộc phải có trường Package name).
+                  </p>
+                )}
+              </section>
+            )}
             {((data.sha256_list?.length || 0) + (data.md5_list?.length || 0) + (data.sha1_list?.length || 0) > 0) && (
               <section className="mb-3">
                 <h2 className="mb-1 text-[14pt] font-bold">Dấu hiệu nhận biết - Mã băm tệp tin</h2>
@@ -289,9 +308,126 @@ const VersionGroups: React.FC<{ title: string; groups: Array<{ product: string; 
   </section>
 );
 
+const VendorPatchPreview: React.FC<{ data: any }> = ({ data }) => (
+  <section className="space-y-3">
+    <h3 className="text-sm font-semibold text-slate-200">Bản xem trước trong trình duyệt</h3>
+    <div className="max-h-[80vh] overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-4 sm:p-8">
+      <article className="mx-auto min-h-[297mm] w-full max-w-[210mm] bg-white px-[18mm] py-[20mm] font-serif text-[13pt] leading-7 text-black shadow-2xl">
+        <h1 className="mb-2 text-[17pt] font-bold leading-6 text-[#c69300]">{data.title}</h1>
+        <h2 className="mb-1 text-[14pt] font-bold">Tóm tắt cảnh báo</h2>
+        <p className="mb-2 text-justify">
+          <span className="text-[#00B0F0]">TT.ATTT</span> thông tin về các bản vá lỗi -{' '}
+          <strong>{data.advisory_name}</strong> từ hãng {data.vendor} công bố {data.publish_date},{' '}
+          <strong className="text-red-600">{data.total_cves}</strong> lỗ hổng của {data.vendor} được liệt kê trong danh sách này.
+          Số lượng lỗ hổng của các nhóm như sau:
+        </p>
+        <ul className="list-disc pl-6 mb-2">
+          {(data.categories || []).map((cat: string, idx: number) => (
+            <li key={idx}>{cat}</li>
+          ))}
+        </ul>
+        {(data.callouts || []).map((note: string, idx: number) => (
+          <p key={idx} className="mb-2 text-justify font-semibold text-red-700">{note}</p>
+        ))}
+
+        {!!data.detailed_cves?.length && (
+          <>
+            <h2 className="mb-1 text-[14pt] font-bold">Mô tả về lỗ hổng</h2>
+            {data.detailed_cves.map((cve: any) => (
+              <section key={cve.cve_id} className="mb-4">
+                <p className="font-bold">- {cve.cve_id}: {cve.title}</p>
+                <p className="font-bold">Phân tích lỗ hổng:</p>
+                <p className="font-bold text-red-600">Điểm {cve.cvss_version || 'CVSSv3.1'}: {cve.cvss_score}</p>
+                <p className="text-justify">Khai thác lỗ hổng thành công: {cve.impact}</p>
+                {(cve.description_paragraphs || []).map((p: string, i: number) => (
+                  <p key={i} className="text-justify">{p}</p>
+                ))}
+                {!!cve.conditions?.length && (
+                  <>
+                    <p className="font-bold">Điều kiện khai thác:</p>
+                    <ul className="list-disc pl-6">
+                      {cve.conditions.map((cond: string, i: number) => <li key={i}>{cond}</li>)}
+                    </ul>
+                  </>
+                )}
+                {!!cve.affected_products?.length && (
+                  <>
+                    <p className="font-bold">Phiên bản bị ảnh hưởng:</p>
+                    <ul className="list-disc pl-6">
+                      {cve.affected_products.map((ap: any, i: number) => (
+                        <li key={i}>
+                          {ap.product} các phiên bản:
+                          <ul className="list-[circle] pl-6">
+                            {(ap.versions || []).map((v: string, vi: number) => <li key={vi}>{v}</li>)}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {!!cve.recommendations?.fixed_products?.length && (
+                  <>
+                    <p className="font-bold">Khuyến cáo thực hiện:</p>
+                    <ul className="list-disc pl-6">
+                      <li>
+                        {cve.recommendations.lead_line}
+                        <ul className="list-[circle] pl-6">
+                          {cve.recommendations.fixed_products.map((fp: any, i: number) => (
+                            <li key={i}>
+                              {fp.product}: {(fp.versions || []).join(', ')}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    </ul>
+                  </>
+                )}
+                {!!cve.references?.length && (
+                  <>
+                    <p className="font-bold">Thông tin tham khảo:</p>
+                    {cve.references.map((u: string, i: number) => (
+                      <p key={i} className="text-blue-700 break-all text-xs">{u}</p>
+                    ))}
+                  </>
+                )}
+              </section>
+            ))}
+          </>
+        )}
+
+        <p className="font-bold text-red-700 mb-2">{data.table_heading}</p>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse border border-slate-400 text-xs text-left">
+            <thead>
+              <tr className="bg-slate-100 font-bold">
+                {(data.table_headers || ['Sản phẩm', 'CVE ID', 'Lỗ hổng', 'Mức độ']).map((h: string) => (
+                  <th key={h} className="border border-slate-400 p-1.5">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {(data.table_rows || []).map((row: any[], idx: number) => (
+                <tr key={idx}>
+                  <td className="border border-slate-400 p-1.5">{row[0]}</td>
+                  <td className="border border-slate-400 p-1.5 font-mono text-blue-700">
+                    {typeof row[1] === 'object' ? row[1]?.text : row[1]}
+                  </td>
+                  <td className="border border-slate-400 p-1.5">{row[2]}</td>
+                  <td className="border border-slate-400 p-1.5 font-bold">{row[3]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+  </section>
+);
+
 const REPORT_TYPE_TABS: Array<{ id: ReportType; label: string }> = [
   { id: 'vulnerability', label: 'Lỗ hổng bảo mật (Vulnerability)' },
   { id: 'malware', label: 'Mã độc tấn công (Malware)' },
+  { id: 'vendor_patch', label: 'Bản vá lỗ hổng (Patch Style 1-Click)' },
   { id: 'patch_tuesday', label: 'Patch Tuesday (Microsoft)' },
   { id: 'fortinet_patch', label: 'Fortinet PSIRT' },
   { id: 'mongodb_patch', label: 'MongoDB (Quick Alert)' },
@@ -312,14 +448,20 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   const [publishDate, setPublishDate] = useState('');
   const [releaseVersion, setReleaseVersion] = useState('');
   const [reportCode, setReportCode] = useState('');
+  const [vendorPatchUrls, setVendorPatchUrls] = useState('');
+  const [vendorDeepDiveInput, setVendorDeepDiveInput] = useState('');
+  const [vendorMaxDetailed, setVendorMaxDetailed] = useState(5);
   const isCycleType =
     reportType === 'patch_tuesday' ||
     reportType === 'fortinet_patch' ||
-    reportType === 'mongodb_patch';
+    reportType === 'mongodb_patch' ||
+    reportType === 'vendor_patch';
 
   const [isScraping, setIsScraping] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
+  const [isVtLookingUp, setIsVtLookingUp] = useState(false);
+  const [vtLookupNote, setVtLookupNote] = useState<{ text: string; isError: boolean } | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Structured Draft Data
@@ -391,7 +533,12 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
   };
 
   const handleDraft = async () => {
-    if (reportType === 'patch_tuesday' || reportType === 'fortinet_patch' || reportType === 'mongodb_patch') {
+    if (
+      reportType === 'patch_tuesday' ||
+      reportType === 'fortinet_patch' ||
+      reportType === 'mongodb_patch' ||
+      reportType === 'vendor_patch'
+    ) {
       if (reportType === 'patch_tuesday' && !monthId.trim()) {
         toast.warning('Nhập mã tháng MSRC (dạng YYYY-Mon, ví dụ 2026-Nov).');
         return;
@@ -400,9 +547,24 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
         toast.warning('Nhập ngày công bố đợt PSIRT (dạng YYYY-MM-DD, ví dụ 2026-11-10).');
         return;
       }
+      if (reportType === 'vendor_patch' && !vendorPatchUrls.trim() && !vendorDeepDiveInput.trim()) {
+        toast.warning('Nhập ít nhất một URL bài viết/advisory hoặc mã CVE.');
+        return;
+      }
       try {
         setIsDrafting(true);
         setStatusMessage(null);
+        const rawVendorLines = vendorPatchUrls
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const vendorUrlList = rawVendorLines.filter((line) => /^https?:\/\//i.test(line));
+        const inlineCveText = rawVendorLines.filter((line) => !/^https?:\/\//i.test(line)).join('\n');
+        const vendorDeepDiveList = vendorDeepDiveInput
+          .split(/[\n,]+/)
+          .map((c) => c.trim())
+          .filter(Boolean);
+
         const res = await api.draftCycleReport({
           type: reportType,
           profile_id: activeProfile,
@@ -413,10 +575,17 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               }
             : reportType === 'fortinet_patch'
               ? { publish_date: publishDate.trim() }
-              : {
-                  ...(releaseVersion.trim() ? { release_version: releaseVersion.trim() } : {}),
-                  ...(publishDate.trim() ? { publish_date: publishDate.trim() } : {}),
-                }),
+              : reportType === 'vendor_patch'
+                ? {
+                    urls: vendorUrlList,
+                    ...(vendorDeepDiveList.length ? { deep_dive_ids: vendorDeepDiveList } : {}),
+                    max_detailed: Math.max(1, Math.min(20, Number(vendorMaxDetailed) || 5)),
+                    ...(inlineCveText ? { text: inlineCveText } : {}),
+                  }
+                : {
+                    ...(releaseVersion.trim() ? { release_version: releaseVersion.trim() } : {}),
+                    ...(publishDate.trim() ? { publish_date: publishDate.trim() } : {}),
+                  }),
           ...(reportCode.trim() ? { report_code: reportCode.trim() } : {}),
         });
         if (reportType === 'mongodb_patch') {
@@ -425,6 +594,16 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
           setPreviewData(null);
           setStatusMessage({
             text: `Đã dựng dữ liệu MongoDB ${res.report.release_version}: lọc ${res.report.filtered_count}/${res.report.total_cve_count} CVE mức Cao & Nghiêm trọng.`,
+            isError: false,
+          });
+        } else if (reportType === 'vendor_patch') {
+          setDraftData(res.report);
+          setPreviewData(null);
+          const warnCount = res.report?._meta?.warnings?.length || 0;
+          setStatusMessage({
+            text: warnCount > 0
+              ? `Đã truy nguồn & soạn thảo ${res.report.total_cves} CVE (${res.report.detailed_cves?.length || 0} CVE chi tiết), kèm ${warnCount} cảnh báo kiểm tra.`
+              : `Đã truy nguồn chính thống & soạn thảo thành công ${res.report.total_cves} CVE (${res.report.detailed_cves?.length || 0} CVE chi tiết)!`,
             isError: false,
           });
         } else {
@@ -487,15 +666,82 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
     setStatusMessage({ text: 'Đã render bản xem trước từ nội dung hiện tại.', isError: false });
   };
 
+  const handleVtLookup = async () => {
+    if (!draftData || reportType !== 'malware') return;
+    const hasInput = Boolean(
+      (draftData.md5_list?.length || 0) +
+      (draftData.sha1_list?.length || 0) +
+      (draftData.sha256_list?.length || 0) +
+      (draftData.domains_list?.length || 0) +
+      (draftData.ips_list?.length || 0)
+    );
+    if (!hasInput) {
+      toast.warning('Nhập ít nhất một Hash, Domain hoặc IP trước khi tra cứu VirusTotal.');
+      return;
+    }
+    try {
+      setIsVtLookingUp(true);
+      setVtLookupNote(null);
+      const res = await api.vtLookupIocs({
+        md5_list: draftData.md5_list || [],
+        sha1_list: draftData.sha1_list || [],
+        sha256_list: draftData.sha256_list || [],
+        domains_list: draftData.domains_list || [],
+        ips_list: draftData.ips_list || [],
+        package_names_list: draftData.package_names_list || [],
+        is_android: Boolean(draftData.is_android_malware),
+      });
+      setDraftData({
+        ...draftData,
+        md5_list: res.md5_list,
+        sha1_list: res.sha1_list,
+        sha256_list: res.sha256_list,
+        domains_list: res.domains_list,
+        ips_list: res.ips_list,
+        package_names_list: res.package_names_list,
+        is_android_malware: Boolean(draftData.is_android_malware || res.is_android_malware),
+      });
+      if (!res.vt_meta?.vt_verified) {
+        setVtLookupNote({
+          text: String(res.vt_meta?.reason || 'Không thể xác thực qua VirusTotal.'),
+          isError: true,
+        });
+      } else {
+        const hashTotal = res.md5_list.length + res.sha1_list.length + res.sha256_list.length;
+        setVtLookupNote({
+          text: `Đã đồng bộ VirusTotal: ${hashTotal} hash và ${res.package_names_list.length} package name.`,
+          isError: false,
+        });
+      }
+    } catch (err: any) {
+      setVtLookupNote({ text: `Lỗi tra cứu VirusTotal: ${err.message}`, isError: true });
+    } finally {
+      setIsVtLookingUp(false);
+    }
+  };
+
   const handleRenderDocx = async () => {
     if (!draftData) {
       toast.warning('Vui lòng soạn thảo báo cáo trước khi xuất file Word.');
       return;
     }
+    if (
+      reportType === 'malware' &&
+      draftData.is_android_malware &&
+      !(draftData.package_names_list?.length)
+    ) {
+      toast.warning('Mã độc Android bắt buộc phải có Package name. Hãy nhập hoặc bấm "Tra cứu VirusTotal" trước khi xuất.');
+      return;
+    }
     try {
       setIsRendering(true);
       const blob = await api.renderReport(reportType, draftData);
-      const filename = reportFilename(draftData.report_id || draftData.report_code || '', draftData.title || draftData.name || '');
+      const filename = reportType === 'vendor_patch' && draftData.output_filename
+        ? draftData.output_filename
+        : reportFilename(
+            draftData.report_id || draftData.report_code || draftData._meta?.report_code || '',
+            draftData.title || draftData.name || '',
+          );
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -577,7 +823,9 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 ? 'Dữ liệu chu kỳ MSRC (SUG OData)'
                 : reportType === 'fortinet_patch'
                   ? 'Dữ liệu FortiGuard PSIRT'
-                  : 'Dữ liệu MongoDB 9.0 Release Notes & MITRE CVE API'
+                  : reportType === 'vendor_patch'
+                    ? 'Truy nguồn chính thống & Soạn 1-Click (Patch Tuesday Style)'
+                    : 'Dữ liệu MongoDB 9.0 Release Notes & MITRE CVE API'
               : 'Nguồn Bài Viết Kỹ Thuật'}
           </span>
         </h3>
@@ -603,11 +851,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1011202601"
+                    placeholder="MTI_1011202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -634,11 +882,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1011202601"
+                    placeholder="MTI_1011202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -680,11 +928,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mã báo cáo (để trống tự sinh MTI-ngàyhiện-tại)
+                    Mã báo cáo (để trống tự sinh MTI_DDMMYYYY01)
                   </label>
                   <input
                     type="text"
-                    placeholder="MTI-1111202601"
+                    placeholder="MTI_1111202601"
                     value={reportCode}
                     onChange={(e) => setReportCode(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
@@ -720,6 +968,76 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 <strong>Cao &amp; Nghiêm trọng (CVSS ≥ 7.0)</strong> để kết xuất biểu mẫu{' '}
                 <strong>Cảnh báo nhanh (Landscape 5 cột)</strong> kèm đầy đủ nhánh phiên bản bị ảnh hưởng/vá lỗi.
               </p>
+            )}
+            {reportType === 'vendor_patch' && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Dán URL bài viết / Advisory (SecurityOnline, BleepingComputer, vendor advisory hoặc mã CVE, mỗi dòng một mục)
+                  </label>
+                  <textarea
+                    rows={4}
+                    placeholder={'https://securityonline.info/hpe-cop-2-5-8-13-central-on-premises-flaws/\nhttps://support.hpe.com/...'}
+                    value={vendorPatchUrls}
+                    onChange={(e) => {
+                      setVendorPatchUrls(e.target.value);
+                      setDraftData(null);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      CVE cần phân tích chi tiết (tuỳ chọn, để trống = tự chọn)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="CVE-2026-121835, CVE-2026-119106"
+                      value={vendorDeepDiveInput}
+                      onChange={(e) => {
+                        setVendorDeepDiveInput(e.target.value);
+                        setDraftData(null);
+                      }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Số CVE chi tiết (khi để trống)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={15}
+                      value={vendorMaxDetailed}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(15, Number(e.target.value) || 5));
+                        setVendorMaxDetailed(val);
+                        setDraftData(null);
+                      }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Mã báo cáo (để trống tự sinh)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="MTI_0212202601"
+                      value={reportCode}
+                      onChange={(e) => setReportCode(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-slate-400">
+                  1-Click tự động đọc bài viết tổng hợp để rút ra mã CVE/link hãng, truy ngược lên{' '}
+                  <strong>CVE.org v5.1</strong> + <strong>NVD 2.0</strong> + <strong>Advisory gốc</strong> +{' '}
+                  <strong>CISA KEV</strong>, sau đó biên tập chi tiết top CVE &amp; dựng bảng tổng hợp chuẩn Patch Tuesday.
+                </p>
+              </div>
             )}
           </div>
         ) : (
@@ -767,6 +1085,7 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
               isDrafting ||
               (reportType === 'patch_tuesday' ? !monthId.trim() : false) ||
               (reportType === 'fortinet_patch' ? !publishDate.trim() : false) ||
+              (reportType === 'vendor_patch' ? !(vendorPatchUrls.trim() || vendorDeepDiveInput.trim()) : false) ||
               (!isCycleType && !scrapedArticles.length)
             }
             className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-lg shadow-sky-600/20 flex items-center space-x-2 disabled:opacity-50"
@@ -776,7 +1095,11 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
             ) : (
               <Sparkles className="w-4 h-4" />
             )}
-            <span>Tạo Bản Thảo Báo Cáo AI (Bước 2)</span>
+            <span>
+              {reportType === 'vendor_patch'
+                ? 'Truy nguồn chính thống & Soạn báo cáo (1-Click)'
+                : 'Tạo Bản Thảo Báo Cáo AI (Bước 2)'}
+            </span>
           </button>
         </div>
       </div>
@@ -1125,6 +1448,130 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
                 />
               </div>
             </div>
+          ) : reportType === 'vendor_patch' ? (
+            /* Form biên tập cho Vendor Patch 1-Click (Patch Tuesday Style) */
+            <div className="space-y-4">
+              {!!draftData._meta?.warnings?.length && (
+                <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs space-y-1">
+                  <div className="font-bold flex items-center space-x-1.5 text-amber-300">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>Cảnh báo đối soát nguồn ({draftData._meta.resolved_cve_count} CVE đã gom)</span>
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5">
+                    {draftData._meta.warnings.map((w: string, i: number) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!!(draftData._meta?.advisory_urls?.length || draftData._meta?.resolution_steps?.length) && (
+                <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs space-y-1.5">
+                  <div className="font-semibold text-sky-400">Nguồn chính thống đã tự động đối soát:</div>
+                  {(draftData._meta.resolution_steps || []).map((step: string, i: number) => (
+                    <div key={i} className="text-slate-400">• {step}</div>
+                  ))}
+                  {(draftData._meta.advisory_urls || []).length > 0 && (
+                    <div className="pt-1 flex flex-wrap gap-1.5">
+                      {draftData._meta.advisory_urls.map((u: string, i: number) => (
+                        <span key={i} className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-sky-300 break-all">
+                          {u}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Hãng (Vendor)</label>
+                  <input
+                    type="text"
+                    value={draftData.vendor || ''}
+                    onChange={(e) => setDraftData({ ...draftData, vendor: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Ngày công bố</label>
+                  <input
+                    type="text"
+                    value={draftData.publish_date || ''}
+                    onChange={(e) => setDraftData({ ...draftData, publish_date: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Tổng CVE bảng</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={String(draftData.total_cves ?? 0)}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Tên file DOCX</label>
+                  <input
+                    type="text"
+                    value={draftData.output_filename || ''}
+                    onChange={(e) => setDraftData({ ...draftData, output_filename: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Tiêu Đề Báo Cáo</label>
+                <input
+                  type="text"
+                  value={draftData.title || ''}
+                  onChange={(e) => setDraftData({ ...draftData, title: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                  Các CVE phân tích chi tiết ({draftData.detailed_cves?.length || 0})
+                </h4>
+                {(draftData.detailed_cves || []).map((cve: any, idx: number) => (
+                  <div key={cve.cve_id || idx} className="p-3 bg-slate-950 rounded-lg border border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-mono text-xs font-bold text-sky-400">{cve.cve_id}</span>
+                      <span className="text-xs text-amber-400 font-mono">{cve.cvss_version}: {cve.cvss_score}</span>
+                      <input
+                        type="text"
+                        value={cve.title || ''}
+                        onChange={(e) => {
+                          const next = [...(draftData.detailed_cves || [])];
+                          next[idx] = { ...cve, title: e.target.value };
+                          setDraftData({ ...draftData, detailed_cves: next });
+                        }}
+                        className="flex-1 min-w-[220px] bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-slate-200"
+                      />
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={(cve.description_paragraphs || []).join('\n\n')}
+                      onChange={(e) => {
+                        const next = [...(draftData.detailed_cves || [])];
+                        next[idx] = {
+                          ...cve,
+                          description_paragraphs: e.target.value.split(/\n\s*\n/).map((s: string) => s.trim()).filter(Boolean),
+                        };
+                        setDraftData({ ...draftData, detailed_cves: next });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-xs text-slate-300"
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500">
+                Bảng tổng hợp {String(draftData.table_rows?.length || 0)} CVE kèm liên kết tới advisory/CVE.org đã được dựng sẵn để xuất ra Word.
+              </p>
+            </div>
           ) : (
             /* Form Fields for Malware */
             <div className="space-y-4">
@@ -1249,13 +1696,78 @@ export const ReportGeneratorPage: React.FC<ReportGeneratorPageProps> = ({
 
               {/* IOCs Editing */}
               <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
                     Dấu Hiệu Nhận Biết (IOC) - Chỉnh sửa trước khi xuất báo cáo
                   </h4>
-                  <span className="text-xs text-sky-400 font-mono">
-                    Tổng: {(draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)} mục
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleVtLookup}
+                      disabled={isVtLookingUp}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-950/60 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-900/60 disabled:opacity-50"
+                    >
+                      {isVtLookingUp ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      Tra cứu VirusTotal (Hash & Package Name)
+                    </button>
+                    <span className="text-xs text-sky-400 font-mono">
+                      Tổng: {(draftData.package_names_list?.length || 0) + (draftData.md5_list?.length || 0) + (draftData.sha1_list?.length || 0) + (draftData.sha256_list?.length || 0) + (draftData.domains_list?.length || 0) + (draftData.ips_list?.length || 0)} mục
+                    </span>
+                  </div>
+                </div>
+
+                {vtLookupNote && (
+                  <div
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      vtLookupNote.isError
+                        ? 'border-amber-800 bg-amber-950/40 text-amber-300'
+                        : 'border-emerald-800 bg-emerald-950/40 text-emerald-300'
+                    }`}
+                  >
+                    {vtLookupNote.text}
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Android Package Names (Package name) ({draftData.package_names_list?.length || 0})
+                      {draftData.is_android_malware && (
+                        <span className="ml-2 text-rose-400 font-semibold">* Bắt buộc với mã độc Android</span>
+                      )}
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draftData.is_android_malware)}
+                        onChange={(e) => setDraftData({
+                          ...draftData,
+                          is_android_malware: e.target.checked,
+                        })}
+                        className="rounded border-slate-700 bg-slate-900 text-sky-500"
+                      />
+                      Mã độc Android
+                    </label>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={(draftData.package_names_list || []).join('\n')}
+                    onChange={(e) => setDraftData({
+                      ...draftData,
+                      package_names_list: e.target.value.split('\n').map((s: string) => s.trim()).filter(Boolean),
+                    })}
+                    placeholder="Mỗi package name một dòng (VD: com.example.malware)..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-[11px] text-rose-300 focus:outline-none focus:border-sky-500"
+                  />
+                  {draftData.is_android_malware && !(draftData.package_names_list?.length) && (
+                    <p className="text-[11px] text-amber-400">
+                      Thiếu trường Package name cho mã độc Android. Hãy nhập trực tiếp hoặc bấm &ldquo;Tra cứu VirusTotal&rdquo; để tìm từ Hash / IP / Domain.
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

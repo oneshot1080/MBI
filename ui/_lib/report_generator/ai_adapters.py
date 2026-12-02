@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
+from urllib.parse import urlparse
 
 from jsonschema import ValidationError, validate
 
@@ -22,7 +23,10 @@ from ui._lib.report_generator.contracts import (
 )
 from ui._lib.report_generator.iocs_processor import (
     enrich_iocs_with_virustotal,
+    extract_android_packages,
     extract_iocs,
+    is_android_malware_text,
+    refang,
 )
 from ui._lib.report_generator.sentence_builder import canonicalize_security_terms
 
@@ -73,6 +77,7 @@ Quy tắc biên tập:
 2. Dùng từ "tin tặc" hoặc "nhóm tin tặc" (KHÔNG dùng hacker, threat actor).
 3. Giữ nguyên tên kỹ thuật, hàm API, cơ chế bypass bằng tiếng Anh.
 4. Tránh dịch máy từng câu từ của hãng; hãy tổng hợp thành một báo cáo tác chiến nguyên bản cho chuyên viên an toàn thông tin.
+5. Nếu nguồn bài viết đính kèm ảnh chụp chân dung tác giả, ảnh nền gradient, ảnh bìa minh họa chung hoặc banner quảng cáo (CTA), KHÔNG chọn hay chèn các ảnh đó vào phân tích; chỉ tham chiếu ảnh chụp kỹ thuật, sơ đồ chuỗi tấn công hoặc giao diện mẫu thực tế.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT MỘT JSON OBJECT CÓ CẤU TRÚC SAU:
 {
@@ -180,6 +185,36 @@ _MONGODB_PATCH_DRAFT_SCHEMA = {
                 },
             },
         },
+    },
+}
+
+_VENDOR_PATCH_SYSTEM_PROMPT = """Bạn là Chuyên gia Phân tích An ninh Mạng cao cấp của TT.ATTT.
+Biên tập báo cáo bản vá lỗ hổng bảo mật đa hãng theo chuẩn Patch Tuesday từ dữ liệu bằng chứng CVE/Advisory.
+TUYỆT ĐỐI không dùng dấu ';', '—', '–'. Chỉ dùng từ "tin tặc" và "leo thang đặc quyền".
+Trả về JSON {"advisory_name": "...", "detailed_cves": [...], "table_titles": {...}}."""
+
+_VENDOR_PATCH_DRAFT_SCHEMA = {
+    "type": "object",
+    "required": ["detailed_cves"],
+    "properties": {
+        "advisory_name": {"type": "string"},
+        "detailed_cves": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["cve_id", "title", "impact", "description_paragraphs"],
+                "properties": {
+                    "cve_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "impact": {"type": "string"},
+                    "description_paragraphs": {"type": "array", "items": {"type": "string"}},
+                    "conditions": {"type": "array", "items": {"type": "string"}},
+                    "affected_products": {"type": "array", "items": {"type": "object"}},
+                    "recommendations": {"type": "object"},
+                },
+            },
+        },
+        "table_titles": {"type": "object"},
     },
 }
 
@@ -317,6 +352,43 @@ def _extract_tech_tokens(text: str) -> set[str]:
         for tok in re.findall(r"[a-zA-Z0-9_.\-]{3,}", text)
         if not tok.isdigit() and tok.lower() not in _STOP_TECH_TOKENS
     }
+
+
+def _resolve_malware_iocs_and_packages(
+    article: ScrapedArticle,
+) -> tuple[dict[str, list[str]], list[str], bool, dict[str, Any]]:
+    """Extract IOCs, resolve hashes and Android package names purely from source & VirusTotal."""
+    raw_iocs = extract_iocs(article.raw_text)
+    text_packages = extract_android_packages(article.raw_text)
+    is_android_hint = (
+        bool(text_packages)
+        or is_android_malware_text(f"{article.title}\n{article.raw_text}")
+    )
+    iocs, vt_meta = enrich_iocs_with_virustotal(
+        raw_iocs,
+        is_android=is_android_hint,
+        lookup_communicating_files=True,
+    )
+    vt_packages = [str(p).strip() for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
+    merged_packages = list(dict.fromkeys([*text_packages, *vt_packages]))
+    pkg_lower = {p.lower() for p in merged_packages}
+    src_host = (urlparse(article.url).hostname or "").lower().removeprefix("www.")
+    filtered_domains: list[str] = []
+    for d in iocs.get("domains", []):
+        clean_d = refang(d).lower().removeprefix("www.")
+        if clean_d in pkg_lower:
+            continue
+        if src_host and (clean_d == src_host or clean_d.endswith(f".{src_host}")):
+            continue
+        filtered_domains.append(d)
+    filtered_iocs = {
+        **iocs,
+        "domains": filtered_domains,
+    }
+    effective_android = bool(
+        is_android_hint or merged_packages or vt_meta.get("is_android_detected")
+    )
+    return filtered_iocs, merged_packages, effective_android, vt_meta
 
 
 def _assign_images_to_paragraphs(  # noqa: C901
@@ -556,6 +628,16 @@ class BaseDraftingAdapter(abc.ABC):
         """Draft the summary impact and table descriptions of a MongoDB quick alert report."""
         ...
 
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft a multi-vendor Patch-Tuesday-style report from resolved advisory bundle."""
+        _ = (bundle, profile_id)
+        return {"advisory_name": "", "detailed_cves": [], "table_titles": {}}
+
 
 @runtime_checkable
 class ReportDraftingPort(Protocol):
@@ -655,7 +737,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
         refs = _append_canonical_nvd_urls([article.url] if article.url else [], cve_items)
 
         return VulnerabilityReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             title=f"lỗ hổng trên {article.title[:60]}",
             severity=severity,
@@ -679,9 +761,7 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
         report_prefix: str = "MBI",
         profile_id: str = "mti",
     ) -> MalwareReportData:
-        text = article.raw_text
-        raw_iocs = extract_iocs(text)
-        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
+        iocs, android_pkgs, is_android, _vt_meta = _resolve_malware_iocs_and_packages(article)
         paras = [p for p in article.paragraphs if len(p) > 60][:6]
         if not paras:
             paras = [
@@ -690,14 +770,8 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
                 "Hạ tầng máy chủ điều khiển (C2) được sử dụng để tiếp nhận thông tin đánh cắp và chỉ đạo các hành vi tiếp theo.",
             ]
 
-        android_pkgs = vt_meta.get("android_packages", [])
-        if android_pkgs:
-            paras.append(
-                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
-            )
-
         return MalwareReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             name=f"chiến dịch phát tán mã độc {article.title[:50]}",
             severity=severity,
@@ -711,6 +785,8 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             sha256_list=iocs["sha256"],
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
+            package_names_list=android_pkgs,
+            is_android_malware=is_android,
             recommendations="Cách ly các máy trạm có dấu hiệu nhiễm mã độc và cập nhật chữ ký nhận diện cho hệ thống giám sát.",
             image_assignments=_assign_images_to_paragraphs(article.images, paras),
         )
@@ -818,6 +894,51 @@ class LocalRuleDraftingAdapter(BaseDraftingAdapter):
             "items": items,
         }
 
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Deterministic fallback for multi-vendor Patch Tuesday style report."""
+        _ = profile_id
+        selected = set(getattr(bundle, "selected_detailed_ids", []) or [])
+        cve_list = list(getattr(bundle, "cves", []) or [])
+        detailed_cves: list[dict[str, Any]] = []
+        table_titles: dict[str, str] = {}
+
+        for rec in cve_list:
+            prod_str = ", ".join(rec.products) if rec.products else rec.vendor or "sản phẩm bị ảnh hưởng"
+            cat_vi = rec.category_vi or "bảo mật"
+            short_title = f"Lỗ hổng {cat_vi} trên {prod_str}"
+            table_titles[rec.cve_id] = short_title
+            if rec.cve_id not in selected:
+                continue
+            detailed_cves.append(
+                {
+                    "cve_id": rec.cve_id,
+                    "title": short_title,
+                    "impact": f"Tin tặc có thể khai thác lỗ hổng {cat_vi.lower()} trên {prod_str}.",
+                    "description_paragraphs": [rec.description_en] if rec.description_en else [short_title],
+                    "conditions": [f"Hệ thống sử dụng các sản phẩm {prod_str} trong phiên bản bị ảnh hưởng."],
+                    "affected_products": rec.affected_products or [
+                        {"product": prod_str, "versions": ["Các phiên bản bị ảnh hưởng theo thông báo từ nhà phát hành"]}
+                    ],
+                    "recommendations": {
+                        "lead_line": "Quản trị viên hệ thống thực hiện cập nhật lên các phiên bản khắc phục sau:",
+                        "fixed_products": rec.fixed_products,
+                        "extra_actions": [],
+                        "mitigations": rec.mitigations_en[:2],
+                    },
+                }
+            )
+
+        return {
+            "advisory_name": getattr(bundle, "advisory_name", "Security Advisories"),
+            "detailed_cves": detailed_cves,
+            "table_titles": table_titles,
+        }
+
 
 
 
@@ -894,7 +1015,7 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             ref_urls.insert(0, article.url)
 
         return VulnerabilityReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             title=str(parsed_json.get("title", f"lỗ hổng trên {article.title[:50]}")),
             severity=severity,
@@ -950,7 +1071,11 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
                 f"- [Ảnh {idx}]: {img.alt_text or 'Ảnh minh họa kỹ thuật'} (URL: {img.url})"
                 for idx, img in enumerate(article.images[:25])
             )
-            prompt_input += f"\n\nDANH SÁCH ẢNH MINH HỌA TRONG BÀI VIẾT:\n{img_lines}"
+            prompt_input += (
+                "\n\nDANH SÁCH ẢNH MINH HỌA TRONG BÀI VIẾT "
+                "(chỉ gắn ảnh chụp kỹ thuật/sơ đồ liên quan, bỏ qua ảnh nền/tác giả/CTA nếu có):\n"
+                f"{img_lines}"
+            )
         raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
         if raw_result is None:
             _LOGGER.warning("%s returned no result; falling back to local rule drafting", self.adapter_name)
@@ -966,19 +1091,12 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         if not _valid_draft_payload(parsed_json, _MALWARE_DRAFT_SCHEMA):
             raise RuntimeError(f"{self.adapter_name} trả về dữ liệu báo cáo mã độc không đúng schema")
 
-        raw_iocs = extract_iocs(article.raw_text)
-        iocs, vt_meta = enrich_iocs_with_virustotal(raw_iocs)
+        iocs, android_pkgs, is_android, _vt_meta = _resolve_malware_iocs_and_packages(article)
         analysis_paragraphs = [
             str(p) for p in parsed_json.get("analysis_paragraphs", []) if str(p).strip()
         ]
         if not analysis_paragraphs:
             analysis_paragraphs = [article.raw_text[:300]]
-
-        android_pkgs = vt_meta.get("android_packages", [])
-        if android_pkgs:
-            analysis_paragraphs.append(
-                f"Qua tra soát dữ liệu trên hệ thống VirusTotal, phát hiện gói ứng dụng Android độc hại liên quan: {', '.join(android_pkgs)}."
-            )
 
         image_assignments = _assign_images_to_paragraphs(
             article.images,
@@ -987,7 +1105,7 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
         )
 
         return MalwareReportData(
-            report_id=f"{report_prefix}-{date_str}",
+            report_id=f"{report_prefix}_{date_str}",
             date_str=date_str,
             name=str(parsed_json.get("name", article.title[:50])),
             severity=severity,
@@ -999,6 +1117,8 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             sha256_list=iocs["sha256"],
             domains_list=iocs["domains"],
             ips_list=iocs["ips"],
+            package_names_list=android_pkgs,
+            is_android_malware=is_android,
             recommendations=str(parsed_json.get("recommendations") or ""),
             image_assignments=image_assignments,
         )
@@ -1088,6 +1208,76 @@ class BaseAiDraftingAdapter(BaseDraftingAdapter):
             "summary_impact": str(parsed_json.get("summary_impact") or "").strip(),
             "items": items,
         }
+
+    async def draft_vendor_patch(
+        self,
+        bundle: Any,
+        *,
+        profile_id: str = "mti",
+    ) -> dict[str, Any]:
+        """Draft Patch-Tuesday-style multi-vendor write-ups and Vietnamese table titles."""
+        cves = list(getattr(bundle, "cves", []) or [])
+        if not cves:
+            return {"advisory_name": "", "detailed_cves": [], "table_titles": {}}
+        if not self.is_available():
+            _LOGGER.warning("%s is unavailable; using local vendor patch fallback", self.adapter_name)
+            return await self._fallback.draft_vendor_patch(bundle, profile_id=profile_id)
+
+        selected_ids = set(getattr(bundle, "selected_detailed_ids", []) or [])
+        prompt_text = load_prompt_file(
+            "vendor_patch_report.md",
+            _VENDOR_PATCH_SYSTEM_PROMPT,
+            profile_id=profile_id,
+        )
+        detailed_evidence = [
+            {
+                "cve_id": c.cve_id,
+                "title_en": c.title_en,
+                "description_en": c.description_en,
+                "cvss_version": c.cvss_version,
+                "cvss_score": c.cvss_score,
+                "severity_vi": c.severity_vi,
+                "cwe_id": c.cwe_id,
+                "category_vi": c.category_vi,
+                "vendor": c.vendor,
+                "products": c.products,
+                "affected_products": c.affected_products,
+                "fixed_products": c.fixed_products,
+                "mitigations_en": c.mitigations_en,
+                "is_kev": c.is_kev,
+            }
+            for c in cves
+            if c.cve_id in selected_ids
+        ]
+        summary_evidence = [
+            {
+                "cve_id": c.cve_id,
+                "title_en": c.title_en,
+                "description_en": (c.description_en or "")[:260],
+                "category_vi": c.category_vi,
+                "products": c.products,
+            }
+            for c in cves
+        ]
+        advisory_ctx = str(getattr(bundle, "advisory_context", "") or "")[:15000]
+        payload = {
+            "vendor": getattr(bundle, "vendor", ""),
+            "advisory_name": getattr(bundle, "advisory_name", ""),
+            "advisory_ids": getattr(bundle, "advisory_ids", []),
+            "detailed_evidence": detailed_evidence,
+            "all_cves_for_table_titles": summary_evidence,
+            "reference_context_excerpt": advisory_ctx,
+        }
+        prompt_input = f"{prompt_text}\n\nDỮ LIỆU BẰNG CHỨNG ĐÃ ĐỐI SOÁT:\n{json.dumps(payload, ensure_ascii=False)}"
+        raw_result = await self._execute_prompt(prompt_input, profile_id=profile_id)
+        if raw_result is None:
+            _LOGGER.warning("%s returned no result; falling back to local vendor patch", self.adapter_name)
+            return await self._fallback.draft_vendor_patch(bundle, profile_id=profile_id)
+
+        parsed_json = canonicalize_security_terms(raw_result)
+        if not _valid_draft_payload(parsed_json, _VENDOR_PATCH_DRAFT_SCHEMA):
+            raise RuntimeError(f"{self.adapter_name} trả về dữ liệu vendor patch không đúng schema")
+        return parsed_json
 
     async def _draft_deep_dives(
         self,

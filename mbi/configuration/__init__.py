@@ -12,6 +12,7 @@ from .loader import (
     read_profile_section,
 )
 from .models import (
+    AutoReportConfig,
     CodexProviderConfig,
     ComponentConfig,
     DedupPolicy,
@@ -35,6 +36,7 @@ from .models import (
 )
 
 __all__ = [
+    "AutoReportConfig",
     "CodexProviderConfig",
     "ComponentConfig",
     "IncidentMode",

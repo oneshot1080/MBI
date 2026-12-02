@@ -104,6 +104,8 @@ class MalwareReportData:
     sha256_list: list[str] = field(default_factory=list)
     domains_list: list[str] = field(default_factory=list)
     ips_list: list[str] = field(default_factory=list)
+    package_names_list: list[str] = field(default_factory=list)
+    is_android_malware: bool = False
     recommendations: str = ""
     # Map paragraph index (0-based) to image local path or URL
     image_assignments: dict[int, str] = field(default_factory=dict)

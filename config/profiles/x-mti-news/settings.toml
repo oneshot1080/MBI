@@ -38,3 +38,9 @@ delivery_retry_delay_seconds = 2.0
 
 [retention]
 report_days = 30
+
+[auto_report]
+enabled = false
+vendor_patch_min_cves = 4
+malware_min_chars = 1200
+max_concurrency = 1
