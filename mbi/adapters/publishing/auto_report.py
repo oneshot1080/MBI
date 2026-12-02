@@ -86,6 +86,7 @@ _IGNORED_LINK_HOSTS = (
     "patreon.com",
     "ko-fi.com",
 )
+_TELEGRAM_HOSTS: tuple[str, ...] = ("t.me", "telegram.me", "telegram.org")
 _ASSET_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".css", ".js")
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
 
@@ -133,6 +134,20 @@ def _load_report_modules() -> _ReportModules:
 
 def _host_matches(host: str, suffixes: Sequence[str]) -> bool:
     return any(host == item or host.endswith(f".{item}") for item in suffixes)
+
+
+def _filter_article_urls(urls: Sequence[str]) -> list[str]:
+    """Keep deduplicated external http(s) URLs while excluding Telegram channel permalinks."""
+    filtered: list[str] = []
+    for raw in urls:
+        cleaned = raw.strip()
+        if not cleaned.startswith(("http://", "https://")):
+            continue
+        host = (urlparse(cleaned).hostname or "").lower()
+        if not host or _host_matches(host, _TELEGRAM_HOSTS):
+            continue
+        filtered.append(cleaned)
+    return list(dict.fromkeys(filtered))
 
 
 def is_aggregator_url(url: str) -> bool:
@@ -445,7 +460,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         now: datetime,
     ) -> _GeneratedDocument:
         event_cves = _extract_event_cves(event)
-        seed_urls = [u for u in event.source_urls if u.strip()]
+        seed_urls = _filter_article_urls(event.source_urls)
         clues: Any = None
         if seed_urls:
             clues = await asyncio.to_thread(
@@ -477,7 +492,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         event: AutoReportEvent,
         report_code: str,
     ) -> _GeneratedDocument:
-        seed_urls = [u for u in event.source_urls if u.strip()]
+        seed_urls = _filter_article_urls(event.source_urls)
         extra_cves = _extract_event_cves(event)
         raw_text = _event_raw_context(event)
         if not seed_urls and not extra_cves:
@@ -519,7 +534,7 @@ class AutoReportService(AutoReportDispatcherProtocol):
         event: AutoReportEvent,
         clues: Any,
     ) -> Any:
-        urls = [u for u in event.source_urls if u.strip()]
+        urls = _filter_article_urls(event.source_urls)
         outbound = list(getattr(clues, "outbound_vendor_urls", ()) or ()) if clues is not None else []
         primary_url = urls[0] if urls else ""
         target_url = outbound[0] if outbound else primary_url
@@ -580,32 +595,39 @@ class AutoReportService(AutoReportDispatcherProtocol):
             caption=_build_caption("vulnerability", title_clean, report_code, event.incident_id),
         )
 
-    async def _scrape_for_malware(self, mods: _ReportModules, event: AutoReportEvent) -> Any:
-        urls = [u for u in event.source_urls if u.strip()]
-        if not urls:
-            raise _SkipAutoReport("Malware incident has no source URL")
-        primary_url = urls[0]
+    async def _scrape_malware_from_url(self, mods: _ReportModules, candidate_url: str) -> tuple[Any, str]:
         fetch_links_fn = getattr(mods.advisory_resolver, "_fetch_text_and_links", None)
         target_url, _candidates = await asyncio.to_thread(
             discover_original_research_url,
-            primary_url,
+            candidate_url,
             fetch_links_fn=fetch_links_fn,
         )
         article = await asyncio.to_thread(mods.web_scraper.scrape_article, target_url, is_url=True)
         raw_text = str(getattr(article, "raw_text", "") or "").strip()
-        if len(raw_text) < self._config.malware_min_chars and target_url != primary_url:
-            fallback_article = await asyncio.to_thread(mods.web_scraper.scrape_article, primary_url, is_url=True)
-            if len(str(getattr(fallback_article, "raw_text", "") or "").strip()) > len(raw_text):
+        if len(raw_text) < self._config.malware_min_chars and target_url != candidate_url:
+            fallback_article = await asyncio.to_thread(mods.web_scraper.scrape_article, candidate_url, is_url=True)
+            fallback_len = len(str(getattr(fallback_article, "raw_text", "") or "").strip())
+            if fallback_len > len(raw_text):
                 article = fallback_article
                 raw_text = str(getattr(article, "raw_text", "") or "").strip()
-        if len(raw_text) < self._config.malware_min_chars:
-            raise _SkipAutoReport(
-                f"Malware source content too thin ({len(raw_text)} < {self._config.malware_min_chars} chars)"
-            )
-        raw_context = _event_raw_context(event)
-        if raw_context and raw_context[:120] not in article.raw_text:
-            article.raw_text = f"{article.raw_text}\n\n--- Ngữ cảnh sự cố Telegram ---\n{raw_context}"
-        return article
+        return article, raw_text
+
+    async def _scrape_for_malware(self, mods: _ReportModules, event: AutoReportEvent) -> Any:
+        urls = _filter_article_urls(event.source_urls)
+        if not urls:
+            raise _SkipAutoReport("Malware incident has no external source URL")
+        best_len = 0
+        for candidate_url in urls[:3]:
+            article, raw_text = await self._scrape_malware_from_url(mods, candidate_url)
+            best_len = max(best_len, len(raw_text))
+            if len(raw_text) >= self._config.malware_min_chars:
+                raw_context = _event_raw_context(event)
+                if raw_context and raw_context[:120] not in article.raw_text:
+                    article.raw_text = f"{article.raw_text}\n\n--- Ngữ cảnh sự cố Telegram ---\n{raw_context}"
+                return article
+        raise _SkipAutoReport(
+            f"Malware source content too thin ({best_len} < {self._config.malware_min_chars} chars)"
+        )
 
     async def _build_malware(
         self,
