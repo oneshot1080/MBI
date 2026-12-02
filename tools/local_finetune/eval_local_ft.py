@@ -442,6 +442,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="score saved responses instead of calling the endpoint",
     )
+    p.add_argument(
+        "--save-responses",
+        type=Path,
+        default=None,
+        help="write raw model outputs as JSONL so the run can be re-scored later",
+    )
     p.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--concurrency", type=int, default=2)
@@ -506,6 +512,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "model": args.model,
         "gates": gates,
         "gate_violations": violations,
+        "saved_responses": str(args.save_responses) if args.save_responses else None,
         "metrics": metrics,
         "scores": [
             {
@@ -522,6 +529,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.save_responses is not None:
+        args.save_responses.parent.mkdir(parents=True, exist_ok=True)
+        with args.save_responses.open("w", encoding="utf-8") as handle:
+            for score in scores:
+                handle.write(
+                    json.dumps(
+                        {"message_id": score.message_id, "response": score.raw},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
 
     print(
         json.dumps(

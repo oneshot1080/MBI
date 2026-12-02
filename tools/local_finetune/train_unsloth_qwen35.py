@@ -23,6 +23,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lr", type=float, default=1.5e-4)
     p.add_argument("--max_seq_length", type=int, default=2560)
     p.add_argument(
+        "--save_steps",
+        type=int,
+        default=200,
+        help="Lưu checkpoint mỗi N step để Colab thu hồi VM vẫn resume được (0 = tắt).",
+    )
+    p.add_argument(
         "--limit",
         type=int,
         default=None,
@@ -199,7 +205,9 @@ def main() -> None:
         "fp16": not torch.cuda.is_bf16_supported(),
         "bf16": torch.cuda.is_bf16_supported(),
         "logging_steps": 10,
-        "save_strategy": "no",
+        "save_strategy": "steps" if args.save_steps > 0 else "no",
+        "save_steps": max(1, args.save_steps),
+        "save_total_limit": 2,
         "output_dir": f"/content/outputs_{args.out_name}",
         "seed": 42,
         "report_to": "none",
@@ -249,7 +257,11 @@ def main() -> None:
     trainer = train_on_responses_only(
         SFTTrainer(**trainer_kwargs), instruction_part=inst_part, response_part=resp_part
     )
-    trainer.train()
+    # Resume automatically when a previous attempt left checkpoints (Colab reclaims VMs).
+    has_checkpoint = any(Path(cfg_kwargs["output_dir"]).glob("checkpoint-*"))
+    if has_checkpoint:
+        print(f"[TRAIN] resuming from checkpoints in {cfg_kwargs['output_dir']}", flush=True)
+    trainer.train(resume_from_checkpoint=True if has_checkpoint else None)
     out_gguf = _export_gguf(
         model, tokenizer, Path(f"/content/work_{args.out_name}"), Path(args.out_dir), args.out_name
     )

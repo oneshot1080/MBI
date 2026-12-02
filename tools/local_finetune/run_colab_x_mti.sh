@@ -29,7 +29,7 @@ DOWNLOAD_DIR="${MBI_DOWNLOAD_DIR:-models}"
 KEEP=0
 
 DATASET_LOCAL="data/x-mti-news/finetune/train_upload.jsonl"
-DATASET_SHA="495fe82e7dffc7f1f2df433f25081c37dbf4b1bc9141a49ef0cf980803bed6d7"
+DATASET_SHA="8a3a10872070a87e6d2f764af482530e90fe9994d4177830b6e4d6ae99d55c3f"
 TOOLS_DIR="tools/local_finetune"
 ARCHIVE="/tmp/mbi_ft_tools.tar.gz"
 

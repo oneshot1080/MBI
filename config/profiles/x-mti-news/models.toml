@@ -11,15 +11,30 @@
 #   2. chạy `tools/local_finetune/eval_local_ft.py` trên `data/x-mti-news/finetune/test.jsonl`;
 #   3. chỉ bật `enabled = true` ở khối local bên dưới khi qua đủ gate.
 #
-# Khác biệt so với `mti/models.toml`: chỉ khối `[[models]] id = "qwen35-2b-xmti-v1-ft"`.
+# Khác biệt so với `mti/models.toml`: chỉ khối `[[models]] id = "qwen35-2b-xmti-v2-ft"`.
+#
+# Trạng thái gate của v2 (gold v2, 301 mẫu test khoá cứng, đo 2026-12-02 trên Arc A370M):
+#   ĐẠT : schema_valid 1,0000 · rule_acc 0,9132 · cve_precision 0,9565 · summary_ok 0,9406
+#         · entity_grounded 1,0000 · 40,1 tin/phút · p50 3,2 s
+#   CHƯA: disp_f1 0,8723 (ngưỡng 0,90) · cve_recall 0,9167 (0,95) · vuln_source_cve_recall 0,9167 (0,95)
+#   ⇒ giữ `enabled = false`. Muốn bật: đổi thành `true`, nạp GGUF bằng
+#     `LOCAL_LLM_MODEL_FILE=qwen35-2b-xmti-v2-ft-q4_k_m.gguf LOCAL_LLM_ALIAS=qwen35-2b-xmti-v2-ft \
+#      docker compose --profile local-llm up -d`
+#     rồi chạy `python tools/local_finetune/smoke_local_serve.py` để xác nhận prompt phục vụ
+#     trùng prompt huấn luyện (Train–Serve parity) trước khi bật traffic thật.
+#   LƯU Ý HẠ TẦNG: một container `local-llm` chỉ nạp MỘT file GGUF. Nếu cần chạy `mti` và
+#   `x-mti-news` cùng lúc trên GPU 4 GB thì phải dựng service `local-llm` thứ hai (cùng image,
+#   khác `LOCAL_LLM_MODEL_FILE`/port) và trỏ `base_url` của khối này sang service đó; đừng đổi
+#   default trong `docker-compose.yml` vì kênh `mti` đang chạy production với model của nó.
+#   So sánh đầy đủ: data/x-mti-news/work/gold_labeling/BENCHMARK_X_MTI_NEWS.md
 # Gatekeeper vẫn dùng classifier A1 hiện có (train trên dữ liệu `mti`) — khi có đủ dữ liệu
 # kênh X thì train riêng: `python tools/local_finetune/train_gatekeeper.py --profile x-mti-news`.
 
 # [OPTIONAL - Local Fine-Tuned Stage `extract` của kênh X]: chỉ dùng cho `x-mti-news`.
 # Tách riêng khỏi khối local của `mti` để hai kênh có thể chạy hai GGUF khác nhau.
 [[models]]
-id = "qwen35-2b-xmti-v1-ft"
-name = "Qwen3.5-2B X-MTI-News v1 Fine-Tuned (Local Vulkan)"
+id = "qwen35-2b-xmti-v2-ft"
+name = "Qwen3.5-2B X-MTI-News v2 Fine-Tuned (Local Vulkan)"
 base_url = "http://local-llm:18080/v1"
 endpoint = "chat/completions"
 temperature = 0.0

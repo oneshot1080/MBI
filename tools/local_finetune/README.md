@@ -61,10 +61,30 @@ python tools/local_finetune/eval_local_ft.py \
   `cve_recall ≥ 0,95`, `cve_precision ≥ 0,95`, `vuln_source_cve_recall ≥ 0,95`,
   `summary_ok_rate ≥ 0,90`, `msgs_per_min ≥ 30` (đổi bằng `--min-<metric>`; `--no-gate` để chỉ báo cáo).
 - `--responses-file` để chấm lại output đã lưu mà không cần server (bỏ qua gate throughput).
+- `--save-responses PATH` ghi lại output thô của model (JSONL `{message_id, response}`) để lần sau
+  chấm lại bằng `--responses-file` khi nhãn gold thay đổi, không cần chạy lại GPU.
 - Chuẩn tự kiểm: nhãn gold của chính bộ test phải đạt **1,0 ở mọi gate** — nếu không, lỗi nằm ở
   thước đo chứ không phải ở model. Baseline đã lưu: `eval_gold_baseline.json`.
 - Còn `entity_grounded_rate` chỉ để tham khảo (nhãn vendor/product được chuẩn hoá nên khớp
   chuỗi tuyệt đối sẽ báo sai).
+
+### Xuất dataset và so sánh nhiều model trên cùng tập test
+
+```bash
+# Xuất lại train/test từ gold đã review (khoá cứng message_id của test.jsonl đang có,
+# nên model mới luôn được chấm trên đúng 301 mẫu như các phiên bản trước)
+python tools/local_finetune/export_x_gold.py
+
+# Bảng so sánh nhiều run (report .json của eval, hoặc .jsonl responses đã lưu)
+python tools/local_finetune/benchmark_x_mti.py \
+  --run mti_baseline=data/x-mti-news/work/gold_labeling/eval_baseline_mti_regold.json \
+  --run xmti_v1=data/x-mti-news/work/gold_labeling/eval_xmti_v1_regold.json \
+  --run xmti_v2=data/x-mti-news/work/gold_labeling/eval_xmti_v2.json
+```
+
+`export_x_gold.py` kiểm định 100% nhãn qua `expand_sparse_extraction` rồi mới ghi file, và assert
+không lọt `dedup_cluster_id`/`tweet_id` giữa train và test. `benchmark_x_mti.py` in bảng markdown
+kèm Δ so với run baseline (✅ cải thiện, ⚠️ kém đi) và ghi `benchmark_<ts>.json` + `BENCHMARK_<ts>.md`.
 
 ### Baseline đo được (2026-12-01, Arc A370M, container `local-llm`)
 
