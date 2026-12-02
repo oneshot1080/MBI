@@ -16,6 +16,7 @@ import requests
 import trafilatura
 from bs4 import BeautifulSoup, Tag
 from PIL import Image as PillowImage
+from PIL import ImageStat
 
 from ui._lib.report_generator.contracts import ExtractedImage, ScrapedArticle
 
@@ -28,8 +29,30 @@ _HEADERS = {
 }
 
 _EXCLUDED_IMG_PATTERNS = re.compile(
-    r"(?i)(?:avatar|logo|icon|badge|button|pixel|banner|sponsor|ad-|social|gravatar|footer)"
+    r"(?i)(?:avatar|logo|icon|badge|button|pixel|banner|sponsor|ad-|social|gravatar|footer|"
+    r"gradient|bottom-cta|(?:^|[/_-])cta(?:[._/-]|$)|author|headshot|portrait|"
+    r"transparent_small|promo|newsletter|subscribe|background|(?:^|[/_-])bg(?:[._/-]|$)|"
+    r"wavy|thumbnail)"
 )
+_EXCLUDED_IMG_CLASS_RE = re.compile(
+    r"(?i)(?:author|bio|cta|gradient|promo|newsletter|related|sidebar|share|social|"
+    r"comment|w-condition-invisible|navbar|footer|header|hero_blog_author|hero-post)"
+)
+_DECORATIVE_ALT_RE = re.compile(
+    r"(?i)(?:abstract.*wavy|smooth flowing pattern|woman using her phone|stock photo|gradient background)"
+)
+_RICH_BODY_SELECTORS = (
+    ".w-richtext",
+    ".rich-text",
+    ".text-rich-text",
+    ".article-body",
+    "[itemprop='articleBody']",
+    ".post-body",
+    ".post-content",
+    ".entry-content",
+    ".article-content",
+)
+_DOM_CONTAINER_SELECTORS = (*_RICH_BODY_SELECTORS, "article", "main")
 _ALLOWED_CONTENT_TYPES = {"text/html", "application/xhtml+xml"}
 _MAX_RESPONSE_BYTES = 2_000_000
 _MAX_IMAGE_BYTES = 5_000_000
@@ -303,6 +326,9 @@ def _download_and_validate_image(
             w, h = im.size
             if w < 180 or h < 120:
                 return None
+            gray_stddev = ImageStat.Stat(im.convert("L")).stddev[0]
+            if gray_stddev < 14.0:
+                return None
             img_format = (im.format or "").upper()
             if img_format not in {"PNG", "JPEG", "JPG"} or local_img_path.suffix.lower() == ".webp":
                 png_path = cache_dir / f"{img_hash}.png"
@@ -403,15 +429,7 @@ def _cache_dom_images(
     seen_paths = {img.local_path for img in images if img.local_path}
 
     container: Tag | BeautifulSoup = soup
-    for selector in (
-        "article",
-        "[itemprop='articleBody']",
-        ".post-body",
-        ".post-content",
-        ".entry-content",
-        ".article-content",
-        "main",
-    ):
+    for selector in _DOM_CONTAINER_SELECTORS:
         found = soup.select_one(selector)
         if found is not None and found.find("img") is not None:
             container = found
@@ -462,6 +480,41 @@ def _html_is_bot_challenge(html: str) -> bool:
     return looks_like_bot_challenge(html[:20_000])
 
 
+def _should_prune_img_tag(img_tag: Tag) -> bool:
+    alt = img_tag.get("alt") or img_tag.get("title") or ""
+    if isinstance(alt, str) and _DECORATIVE_ALT_RE.search(alt):
+        return True
+    node: Tag | None = img_tag
+    for _ in range(5):
+        if node is None or node.name in {"body", "main", "article"}:
+            break
+        if node.has_attr("hidden") or str(node.get("aria-hidden", "")).lower() == "true":
+            return True
+        cls = " ".join(str(c) for c in (node.get("class") or []))
+        node_id = str(node.get("id") or "")
+        if _EXCLUDED_IMG_CLASS_RE.search(f"{cls} {node_id}"):
+            return True
+        node = node.parent if isinstance(node.parent, Tag) else None
+    return False
+
+
+def _prune_non_content_images(soup: BeautifulSoup) -> None:
+    for img_tag in list(soup.find_all("img")):
+        if _should_prune_img_tag(img_tag):
+            img_tag.decompose()
+
+    rich_containers: list[Tag] = []
+    for selector in _RICH_BODY_SELECTORS:
+        for node in soup.select(selector):
+            if node.find("img") is not None:
+                rich_containers.append(node)
+    if rich_containers:
+        inside_ids = {id(img) for rc in rich_containers for img in rc.find_all("img")}
+        for img_tag in list(soup.find_all("img")):
+            if id(img_tag) not in inside_ids:
+                img_tag.decompose()
+
+
 def _article_from_html(final_url: str, html: str, cache_dir: Path) -> ScrapedArticle:
     """Extract a readable article from fetched HTML (the primary path)."""
     soup = BeautifulSoup(html, "html.parser")
@@ -469,6 +522,7 @@ def _article_from_html(final_url: str, html: str, cache_dir: Path) -> ScrapedArt
 
     for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
         tag.decompose()
+    _prune_non_content_images(soup)
 
     raw_text = trafilatura.extract(
         str(soup),

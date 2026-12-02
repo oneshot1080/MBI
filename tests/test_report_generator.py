@@ -1066,7 +1066,9 @@ async def test_local_adapter_draft_malware_enriches_android_package() -> None:
 
     assert "d41d8cd98f00b204e9800998ecf8427e" in result.md5_list
     assert "da39a3ee5e6b4b0d3255bfef95601890afd80709" in result.sha1_list
-    assert any("com.faketoken.bankbot" in p for p in result.analysis_paragraphs)
+    assert "com.faketoken.bankbot" in result.package_names_list
+    assert result.is_android_malware is True
+    assert all("Qua tra soát dữ liệu trên hệ thống VirusTotal" not in p for p in result.analysis_paragraphs)
 
 
 def test_drafting_adapter_inheritance_and_protocol_conformance() -> None:
@@ -1747,3 +1749,140 @@ def test_extract_iocs_ignores_reference_vendor_and_cdn_domains() -> None:
     )
     iocs = extract_iocs(text)
     assert iocs["domains"] == ["dc[.]cathaypacifice[.]com", "web[.]dropdeckx[.]com"]
+
+
+@pytest.mark.asyncio
+async def test_api_adapter_malware_iocs_are_independent_of_llm_output() -> None:
+    clear_vt_cache()
+    article = ScrapedArticle(
+        url="https://example.com/android-sample",
+        title="Chiến dịch mã độc Android mới",
+        raw_text=(
+            "Ứng dụng giả mạo Android APK sử dụng Package name: com.real.malwareapp "
+            "và kết nối tới c2.evilactor[.]net."
+        ),
+    )
+    adapter = ApiDraftingAdapter()
+    mock_payload = {
+        "name": "mã độc Android giả mạo",
+        "summary": "Mã độc đánh cắp dữ liệu.",
+        "region": "Toàn cầu",
+        "analysis_paragraphs": ["Tin tặc lừa người dùng cài APK độc hại."],
+        "recommendations": "",
+        "is_android_malware": False,
+        "package_names": ["com.hallucinated.fake"],
+    }
+    mock_enriched = {
+        "sha256": [],
+        "sha1": [],
+        "md5": [],
+        "domains": ["c2[.]evilactor[.]net"],
+        "ips": [],
+    }
+    mock_meta = {
+        "vt_verified": True,
+        "android_packages": ["com.vt.resolvedapp"],
+        "clean_android_packages": [],
+        "is_android_detected": True,
+        "vt_stats": {},
+    }
+    with (
+        patch.object(adapter, "is_available", return_value=True),
+        patch.object(adapter, "_execute_prompt", new=AsyncMock(return_value=mock_payload)),
+        patch(
+            "ui._lib.report_generator.ai_adapters.enrich_iocs_with_virustotal",
+            return_value=(mock_enriched, mock_meta),
+        ),
+    ):
+        result = await adapter.draft_malware(
+            article,
+            severity=Severity.HIGH,
+            date_str="0212202601",
+            report_prefix="MTI",
+            profile_id="mti",
+        )
+
+    assert "com.hallucinated.fake" not in result.package_names_list
+    assert result.package_names_list == ["com.real.malwareapp", "com.vt.resolvedapp"]
+    assert result.is_android_malware is True
+    assert all("Qua tra soát dữ liệu trên hệ thống VirusTotal" not in p for p in result.analysis_paragraphs)
+
+
+def test_scraper_prunes_non_content_and_low_variance_images(tmp_path: Path) -> None:
+    import io
+
+    from PIL import Image as PillowImage
+
+    solid_buf = io.BytesIO()
+    PillowImage.new("RGB", (300, 200), color=(240, 244, 248)).save(solid_buf, format="PNG")
+    solid_bytes = solid_buf.getvalue()
+
+    tech_buf = io.BytesIO()
+    tech_im = PillowImage.new("RGB", (300, 200), color=(255, 255, 255))
+    for x in range(0, 150):
+        for y in range(0, 100):
+            tech_im.putpixel((x, y), (10, 20, 40))
+    tech_im.save(tech_buf, format="PNG")
+    tech_bytes = tech_buf.getvalue()
+
+    class _StreamResp:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self.status_code = 200
+            self.headers = {"content-length": str(len(payload))}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int = 65536):
+            yield self._payload
+
+        def close(self) -> None:
+            return None
+
+    html = """
+    <html><body>
+      <main>
+        <section class="threats_hero-post_section">
+          <img class="threats_home_gradient" src="https://cdn.example.com/gradient.png" />
+          <img src="https://cdn.example.com/hero-cover.png" alt="Cover" />
+        </section>
+        <div class="text-rich-text w-richtext">
+          <p>Technical analysis of Android GravityRAT payload behavior and C2 protocol.</p>
+          <figure><img src="https://cdn.example.com/tech-screenshot.png" alt="Portal screenshot" /></figure>
+          <figure><img src="https://cdn.example.com/solid-bg.png" alt="Plain canvas" /></figure>
+        </div>
+        <div class="hero_blog_author_list">
+          <img class="hero_blog_author_image" src="https://cdn.example.com/author-face.png" />
+        </div>
+        <div class="cta_high-value_layout">
+          <img src="https://cdn.example.com/banner-cta.png" alt="Download report" />
+        </div>
+      </main>
+    </body></html>
+    """
+    downloaded_urls: list[str] = []
+
+    def mock_get(url: str, *_args: object, **_kwargs: object) -> _StreamResp:
+        downloaded_urls.append(url)
+        if "solid-bg" in url:
+            return _StreamResp(solid_bytes)
+        return _StreamResp(tech_bytes)
+
+    cache_dir = tmp_path / "img_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with (
+        patch("ui._lib.report_generator.web_scraper._validate_public_url", return_value=None),
+        patch("ui._lib.report_generator.web_scraper.requests.get", side_effect=mock_get),
+    ):
+        article = web_scraper._article_from_html(
+            "https://vendor.example.com/post",
+            html,
+            cache_dir,
+        )
+
+    assert len(article.images) == 1
+    assert article.images[0].url == "https://cdn.example.com/tech-screenshot.png"
+    assert "https://cdn.example.com/author-face.png" not in downloaded_urls
+    assert "https://cdn.example.com/hero-cover.png" not in downloaded_urls
+    assert "https://cdn.example.com/banner-cta.png" not in downloaded_urls
