@@ -65,3 +65,11 @@ def test_gatekeeper_still_resolves_for_the_x_profile() -> None:
     assert config.enabled is True
     assert Path(config.onnx_model_path).is_file()
     assert Path(config.classifier_path).is_file()
+
+
+def test_settings_models_file_is_honored_without_explicit_models_path() -> None:
+    config = load_openai_config(settings={"models_file": "config/profiles/x-mti-news/models.toml"})
+
+    assert config.models[0].id == LOCAL_MODEL_ID
+    assert config.models[0].enabled is True
+    assert Path(config.gatekeeper.classifier_path).name == "x_mti_news_a1_classifier.json"

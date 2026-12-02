@@ -254,10 +254,14 @@ def _resolve_models_file(
     explicit_path: Path | str | None,
     settings: Mapping[str, JsonValue] | None,
 ) -> Path | None:
-    if explicit_path:
-        candidate = Path(explicit_path)
-        if candidate.is_file():
-            return candidate
+    for raw in (explicit_path, settings.get("models_file") if settings else None):
+        if isinstance(raw, (Path, str)) and str(raw).strip():
+            candidate = Path(str(raw).strip())
+            if candidate.is_file():
+                return candidate
+            rooted = repo_root / candidate
+            if rooted.is_file():
+                return rooted
 
     profile_id = str(settings.get("profile_id", "mti")) if settings else "mti"
     candidates = [
