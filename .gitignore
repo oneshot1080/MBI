@@ -128,6 +128,9 @@ data/**/reports/*
 data/**/recent-analysis*.md
 data/**/*-cache/
 data/**/*-cache/**
+# Dataset finetune là artifact dẫn xuất từ state.sqlite, sinh lại bằng tools/local_finetune.
+data/**/finetune/
+data/**/finetune/**
 data/admin/report-images/
 data/admin/report-images/**
 data/**/.console.lock
