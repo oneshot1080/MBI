@@ -39,6 +39,9 @@ class ScrapedArticle:
     paragraphs: list[str] = field(default_factory=list)
     images: list[ExtractedImage] = field(default_factory=list)
     error: str | None = None
+    # URL của bài gốc. Khác `url` khi phải đọc qua nguồn dự phòng (URL reader bọc bài gốc),
+    # để bộ lọc IOC vẫn so được "cùng site với nguồn".
+    source_url: str = ""
     # "direct" = tải HTML gốc; "reader" = phải dùng nguồn dự phòng đọc-trang (r.jina.ai)
     # vì trang gốc chặn bot hoặc không trích xuất được nội dung.
     fetched_via: str = "direct"

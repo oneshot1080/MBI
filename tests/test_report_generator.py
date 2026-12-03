@@ -21,6 +21,7 @@ from ui._lib.report_generator.ai_adapters import (
     _append_canonical_nvd_urls,
     _assign_images_to_paragraphs,
     _normalize_affected_version,
+    _resolve_malware_iocs_and_packages,
     resolve_drafting_adapter,
 )
 from ui._lib.report_generator.contracts import (
@@ -1886,3 +1887,68 @@ def test_scraper_prunes_non_content_and_low_variance_images(tmp_path: Path) -> N
     assert "https://cdn.example.com/author-face.png" not in downloaded_urls
     assert "https://cdn.example.com/hero-cover.png" not in downloaded_urls
     assert "https://cdn.example.com/banner-cta.png" not in downloaded_urls
+
+
+def test_visible_text_drops_link_targets_and_keeps_author_iocs() -> None:
+    """IOC chỉ lấy từ chữ tác giả viết; nav/related/CDN nằm ở đích link nên biến mất."""
+    markdown = "\n".join(
+        [
+            "[Threat Research](https://www.vendor.example/research) | [Careers](https://careers.vendor.example/jobs)",
+            "![logo](https://cdn.vendor.example/wp-content/logo.png)",
+            "",
+            "The implant beacons to hxxps://update[.]evil-cdn[.]top/gate.php and resolves",
+            "evil-c2[.]xyz as fallback. Sample SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "",
+            "Related: [BleepingComputer](https://www.bleepingcomputer.com/news/x/)",
+            "Sources: https://www.virustotal.com/gui/file/abc",
+        ]
+    )
+    visible = web_scraper._visible_text(markdown)
+    assert "vendor.example/research" not in visible
+    assert "careers.vendor.example" not in visible
+    assert "cdn.vendor.example" not in visible
+    assert "bleepingcomputer.com" not in visible
+    iocs = extract_iocs(visible)
+    assert "evil-c2[.]xyz" in iocs["domains"]
+    assert "update[.]evil-cdn[.]top" in iocs["domains"]
+    assert "careers[.]vendor[.]example" not in iocs["domains"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in iocs["sha256"]
+
+
+def test_article_from_html_keeps_source_url_and_no_navigation_domains(tmp_path: Path) -> None:
+    html = """
+    <html><body>
+      <nav><a href="https://www.vendor.example/products">Products</a>
+           <a href="https://careers.vendor.example/jobs">Careers</a></nav>
+      <article>
+        <h1>Implant analysis</h1>
+        <p>The implant beacons to hxxps://update[.]evil-cdn[.]top/gate.php every five minutes,
+           and falls back to evil-c2[.]xyz when the primary host is sinkholed.</p>
+        <p>Operators published the sample as
+           <a href="https://www.vendor.example/report.pdf">technical report</a>; the loader
+           drops a second stage from 45[.]131[.]66[.]106.</p>
+      </article>
+      <footer><a href="https://www.vendor.example/legal">Legal</a></footer>
+    </body></html>
+    """
+    url = "https://www.vendor.example/post/implant"
+    article = web_scraper._article_from_html(url, html, tmp_path)
+    assert article.source_url == url
+    assert "careers.vendor.example" not in article.raw_text
+    assert "vendor.example/legal" not in article.raw_text
+    iocs = extract_iocs(article.raw_text)
+    assert "evil-c2[.]xyz" in iocs["domains"]
+    assert "45[.]131[.]66[.]106" in iocs["ips"]
+
+
+def test_malware_iocs_drop_reader_wrapped_source_site() -> None:
+    """Khi bài đọc qua reader, `url` là địa chỉ reader; phải so cùng-site bằng source_url."""
+    article = ScrapedArticle(
+        url="https://r.jina.ai/https://www.vendor.example/post",
+        source_url="https://www.vendor.example/post",
+        title="t",
+        raw_text="Beacon to www.vendor.example and evil-c2[.]xyz.",
+    )
+    iocs, _packages, _android, _vt = _resolve_malware_iocs_and_packages(article)
+    assert "evil-c2[.]xyz" in iocs["domains"]
+    assert "www[.]vendor[.]example" not in iocs["domains"]

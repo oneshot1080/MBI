@@ -372,7 +372,10 @@ def _resolve_malware_iocs_and_packages(
     vt_packages = [str(p).strip() for p in (vt_meta.get("android_packages") or []) if str(p).strip()]
     merged_packages = list(dict.fromkeys([*text_packages, *vt_packages]))
     pkg_lower = {p.lower() for p in merged_packages}
-    src_host = (urlparse(article.url).hostname or "").lower().removeprefix("www.")
+    # Bài đọc qua nguồn dự phòng có `url` là địa chỉ reader, không phải site bài gốc;
+    # dùng `source_url` để phép "cùng site với nguồn" còn tác dụng.
+    article_url = getattr(article, "source_url", "") or article.url
+    src_host = (urlparse(article_url).hostname or "").lower().removeprefix("www.")
     filtered_domains: list[str] = []
     for d in iocs.get("domains", []):
         clean_d = refang(d).lower().removeprefix("www.")

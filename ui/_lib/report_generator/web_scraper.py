@@ -68,6 +68,31 @@ READER_FALLBACK_ENV = "MBI_REPORT_READER_FALLBACK"
 READER_BASE_ENV = "MBI_REPORT_READER_BASE"
 READER_TIMEOUT_ENV = "MBI_REPORT_READER_TIMEOUT"
 DEFAULT_READER_BASE = "https://r.jina.ai/"
+
+# IOC chỉ được lấy từ chữ mà tác giả viết, không phải đích của link. Nav/sidebar/
+# related/footer/CDN luôn nằm ở đích link hoặc thuộc tính HTML, nên bỏ đích link là
+# chúng biến mất theo cấu trúc — không cần danh sách từ khoá hay phân tầng tin cậy.
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_BARE_LINK_LINE_RE = re.compile(r"^[ \t]*(?:[-*+>][ \t]*)?<?https?://\S+>?[ \t]*$")
+
+
+def _visible_text(markdown: str) -> str:
+    """Markdown -> chữ hiển thị: bỏ ảnh, bỏ đích link, bỏ dòng chỉ có link sống.
+
+    Dòng chỉ chứa URL bị bỏ **chỉ khi** URL là link sống (http/https); URL đã defang
+    (`hxxp://`, `[.]`) được giữ vì tác giả defang đúng để công bố IOC.
+    """
+    kept: list[str] = []
+    for raw_line in markdown.splitlines():
+        line = _MD_IMAGE_RE.sub(" ", raw_line)
+        line = _MD_LINK_RE.sub(r"\1", line)
+        if _BARE_LINK_LINE_RE.match(line):
+            continue
+        kept.append(" ".join(line.split()))
+    # Giữ cấu trúc đoạn: gộp dòng trống liên tiếp, không nuốt toàn bộ newline.
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
 DEFAULT_READER_TIMEOUT = 60.0
 _READER_HEADERS = {
     "User-Agent": _HEADERS["User-Agent"],
@@ -545,12 +570,14 @@ def _article_from_html(final_url: str, html: str, cache_dir: Path) -> ScrapedArt
             error="Không trích xuất được nội dung bài viết từ URL",
         )
 
-    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", raw_text) if block.strip()]
     images = _cache_markdown_images(raw_text, final_url, cache_dir)
     images = _cache_dom_images(soup, final_url, cache_dir, images)
+    raw_text = _visible_text(raw_text)
+    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", raw_text) if block.strip()]
 
     return ScrapedArticle(
         url=final_url,
+        source_url=final_url,
         title=title,
         raw_text=raw_text,
         paragraphs=paragraphs,
@@ -647,12 +674,14 @@ def scrape_article(
         )
 
     images = _cache_markdown_images(markdown, reader_url, effective_cache_dir)
-    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", markdown) if block.strip()]
-    _LOGGER.info("Đã lấy %s qua nguồn dự phòng đọc-trang (%d ký tự)", target_url, len(markdown))
+    cleaned = _visible_text(markdown)
+    paragraphs = [block.strip() for block in re.split(r"\n\s*\n", cleaned) if block.strip()]
+    _LOGGER.info("Đã lấy %s qua nguồn dự phòng đọc-trang (%d ký tự)", target_url, len(cleaned))
     return ScrapedArticle(
         url=reader_url,
+        source_url=target_url,
         title=_readable_title(reader_title, markdown),
-        raw_text=markdown,
+        raw_text=cleaned,
         paragraphs=paragraphs,
         images=images,
         fetched_via="reader",
