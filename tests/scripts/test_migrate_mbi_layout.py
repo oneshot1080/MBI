@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from mbi.adapters.state.sqlite_schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
-from scripts.migrate_mbi_layout import (
+from scripts.setup.migrate_mbi_layout import (
     MigrationError,
     MigrationResult,
     migrate_layout,

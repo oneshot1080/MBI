@@ -50,7 +50,7 @@ Dữ liệu vận hành cục bộ được duy trì liên tục qua các lần 
 
 ### Khởi tạo dữ liệu từ snapshot:
 ```bash
-uv run python -m scripts.setup_local_snapshot --snapshot <snapshot-path>
+uv run python -m scripts.setup.setup_local_snapshot --snapshot <snapshot-path>
 ```
 
 - Sử dụng `--shared-session` nếu muốn sao chép một file session Telegram dùng chung cho các profile.

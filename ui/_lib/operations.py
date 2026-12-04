@@ -187,7 +187,7 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             "Analyze recent messages",
             (
                 sys.executable,
-                "scripts/analyze_recent.py",
+                "scripts/data/analyze_recent.py",
                 "--profile",
                 "mti",
                 "--env-file",
@@ -209,7 +209,7 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             "Export unread messages",
             (
                 sys.executable,
-                "scripts/export_unread.py",
+                "scripts/data/export_unread.py",
                 "--profile",
                 "mti",
                 "--env-file",
@@ -229,7 +229,7 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
             "Run full readiness checks",
             (
                 sys.executable,
-                "scripts/check_production_readiness.py",
+                "scripts/ops/check_production_readiness.py",
                 "full",
                 "--config",
                 "config/production.toml",
@@ -244,7 +244,7 @@ OPERATION_REGISTRY: Mapping[str, OperationSpec] = MappingProxyType(
         "job-progress": OperationSpec(
             "job-progress",
             "Check current job progress",
-            (sys.executable, "scripts/check_job_progress.py"),
+            (sys.executable, "scripts/ops/check_job_progress.py"),
             "Reads one current pipeline progress snapshot without changing state.",
             OperationRisk.READ_ONLY,
             False,

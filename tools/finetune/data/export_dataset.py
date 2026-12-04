@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 

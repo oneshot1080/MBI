@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.local_finetune.check_gatekeeper_drift import (
+from tools.finetune.eval.check_gatekeeper_drift import (
     artifact_metadata,
     drift_warnings,
     load_labelled_sample,
@@ -118,7 +118,7 @@ def test_main_fails_when_gatekeeper_cannot_run(tmp_path: Path) -> None:
     )
 
     completed = subprocess.run(
-        [sys.executable, "tools/local_finetune/check_gatekeeper_drift.py",
+        [sys.executable, "tools/finetune/eval/check_gatekeeper_drift.py",
          "--models-file", str(models_file), "--profile", "mti"],
         capture_output=True,
         text=True,

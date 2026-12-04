@@ -37,7 +37,7 @@ from mbi.domain.models import (
 def _msg(msg_id: int, text: str, *, minutes_offset: int = 0) -> Message:
     return Message(
         id=msg_id,
-        timestamp=datetime(2026, 12, 1, 12, 0, tzinfo=UTC) + timedelta(minutes=minutes_offset),
+        timestamp=datetime.now(UTC) + timedelta(minutes=minutes_offset),
         text=text,
         url=f"https://t.me/c/4312130250/{msg_id}",
         media_type=None,

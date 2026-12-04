@@ -212,7 +212,7 @@ The Starlette API exposes endpoints for profile inspection, configuration manage
 ## 12. Capability Linux kế thừa (Legacy Linux Capability & Containerization)
 
 Host deployment scripts (`deploy.sh`) and bare-metal service templates (`systemd/`) have been retired and superseded by modern containerization via `Dockerfile` and `docker-compose.yml`. 
-The legacy compiler in `mbi/deployment/systemd_compiler.py` and `scripts/migrate_mbi_layout.py` represent historical capabilities.
+The legacy compiler in `mbi/deployment/systemd_compiler.py` and `scripts/setup/migrate_mbi_layout.py` represent historical capabilities.
 
 The primary operational runtime uses native Linux execution (`python start.py`) for development and Docker containers for server environments, completely eliminating dependencies on host systemd or root shell deployment scripts.
 

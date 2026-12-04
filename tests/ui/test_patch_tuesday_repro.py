@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.reproduce_patch_tuesday_april import compare_inspects
+from scripts.acceptance.reproduce_patch_tuesday_april import compare_inspects
 
 
 def _inspect(blocks: list[dict]) -> dict:

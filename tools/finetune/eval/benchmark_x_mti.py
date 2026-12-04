@@ -5,13 +5,13 @@ Every run is scored against the *same* gold test split, so the numbers are
 apples-to-apples even after the gold labels are corrected:
 
     # reports produced by eval_local_ft.py (latency/throughput measured live)
-    python tools/local_finetune/benchmark_x_mti.py \
+    python tools/finetune/eval/benchmark_x_mti.py \
         --run mti_baseline=data/x-mti-news/work/gold_labeling/eval_baseline_mti_model.json \
         --run xmti_v1=data/x-mti-news/work/gold_labeling/eval_xmti_v1.json \
         --run xmti_v2=data/x-mti-news/work/gold_labeling/eval_xmti_v2.json
 
     # re-score saved responses against the *current* test.jsonl (no GPU needed)
-    python tools/local_finetune/benchmark_x_mti.py \
+    python tools/finetune/eval/benchmark_x_mti.py \
         --run xmti_v1=data/x-mti-news/work/gold_labeling/responses_xmti_v1.jsonl \
         --run xmti_v2=data/x-mti-news/work/gold_labeling/responses_xmti_v2.jsonl
 
@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 if str(Path(__file__).resolve().parent) not in sys.path:

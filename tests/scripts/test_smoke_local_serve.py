@@ -9,7 +9,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.smoke_local_serve import TRAIN_PROMPT, serving_system_prompt  # noqa: E402
+from tools.finetune.serve.smoke_local_serve import TRAIN_PROMPT, serving_system_prompt  # noqa: E402
 
 
 def test_serving_prompt_matches_the_frozen_training_prompt() -> None:

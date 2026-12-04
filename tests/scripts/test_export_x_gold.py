@@ -10,7 +10,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.export_x_gold import main  # noqa: E402
+from tools.finetune.data.export_x_gold import main  # noqa: E402
 
 
 def _item(sid: int, cluster: str, tweet: str, text: str) -> dict[str, object]:

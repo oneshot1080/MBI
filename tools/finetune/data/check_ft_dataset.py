@@ -13,7 +13,7 @@ in the loss curve:
 
 Run locally and again on the Colab VM (the tokenizer is there):
 
-    python tools/local_finetune/check_ft_dataset.py \
+    python tools/finetune/data/check_ft_dataset.py \
         --file data/x-mti-news/finetune/train.jsonl \
         --test-file data/x-mti-news/finetune/test.jsonl \
         --system-prompt data/x-mti-news/finetune/system_prompt.txt \
@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 

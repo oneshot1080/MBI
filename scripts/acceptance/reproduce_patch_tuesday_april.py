@@ -1,6 +1,6 @@
 """Tái tạo báo cáo Patch Tuesday 04/2026 từ dữ liệu MSRC để nghiệm thu module.
 
-Chạy:  uv run python scripts/reproduce_patch_tuesday_april.py
+Chạy:  uv run python scripts/acceptance/reproduce_patch_tuesday_april.py
 
 Đầu ra trong data/mti/reports/patch-tuesday/2026-Apr/:
 - MTI_1504202601_reproduced.docx — bản máy sinh theo module
@@ -17,7 +17,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 TEMPLATE = PROJECT_ROOT / "templates" / "reports" / "patch_tuesday_template.docx"
 SUG_CACHE = PROJECT_ROOT / "data" / "mti" / "sug-cache"
 _DEFAULT_ORIGINAL = "MTI_1504202601_Thông_tin_về_các_bản_vá_lỗi_Patch_Tuesday_Microsoft.docx"

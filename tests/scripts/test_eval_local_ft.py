@@ -12,7 +12,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.eval_local_ft import (  # noqa: E402
+from tools.finetune.eval.eval_local_ft import (  # noqa: E402
     Sample,
     _entity_grounded,
     aggregate,

@@ -1,8 +1,8 @@
-"""Unit tests for compare_quick_alert_inspects in scripts/reproduce_mongodb_patch.py."""
+"""Unit tests for compare_quick_alert_inspects in scripts/acceptance/reproduce_mongodb_patch.py."""
 
 from __future__ import annotations
 
-from scripts.reproduce_mongodb_patch import compare_quick_alert_inspects
+from scripts.acceptance.reproduce_mongodb_patch import compare_quick_alert_inspects
 
 
 def _sample_inspect(*, title_rgb: list[int] = [255, 192, 0], landscape: bool = True) -> dict:

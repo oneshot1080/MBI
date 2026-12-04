@@ -16,9 +16,9 @@ the four things that otherwise only surface at the very end of a long run:
 Typical use from the workstation:
 
     colab new -s mbi-x-ft --gpu T4
-    colab install -s mbi-x-ft -r tools/local_finetune/requirements-finetune.txt
+    colab install -s mbi-x-ft -r tools/finetune/requirements-finetune.txt
     colab upload -s mbi-x-ft data/x-mti-news/finetune/train_upload.jsonl /content/train.jsonl
-    colab exec -s mbi-x-ft --timeout 1800 -f tools/local_finetune/preflight_colab.py
+    colab exec -s mbi-x-ft --timeout 1800 -f tools/finetune/colab/preflight_colab.py
     # rồi mới chạy train thật (không có --limit)
 """
 
@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
@@ -131,7 +131,7 @@ def _token_budget(dataset: Path, tokenizer_name: str) -> dict[str, Any]:
 def _smoke_train(args: argparse.Namespace) -> dict[str, Any]:
     command = [
         sys.executable,
-        str(Path(__file__).resolve().parent / "train_unsloth_qwen35.py"),
+        str(Path(__file__).resolve().parents[1] / "train" / "train_unsloth_qwen35.py"),
         "--model_id",
         args.model_id,
         "--out_name",

@@ -4,7 +4,7 @@ Giữ nguyên styles.xml / numbering.xml (font, Normal justify 1.5, ListParagrap
 của báo cáo gốc — chính là "di sản layout" mà renderer kế thừa — và xóa sạch
 nội dung body. Chạy lại bất cứ lúc nào:
 
-    uv run python scripts/make_patch_tuesday_template.py
+    uv run python scripts/reports/templates/make_patch_tuesday_template.py
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from docx import Document
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 ORIGINAL = PROJECT_ROOT / "examples" / "MTI_1504202601_Thông_tin_về_các_bản_vá_lỗi_Patch_Tuesday_Microsoft.docx"
 TEMPLATE = PROJECT_ROOT / "templates" / "reports" / "patch_tuesday_template.docx"
 

@@ -148,3 +148,6 @@ data/**/*.lock
 
 # Rust SDK build artifacts (sdk/rust)
 sdk/rust/target/
+
+# AI agent tooling & vendored skill packs (not part of the product)
+.agents/

@@ -17,29 +17,43 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
    - Hiệu quả đo trên mẫu vận hành 511 tin (2026-11, threshold `0.045415`): bắt 125/252 tin `excluded` (~50 %), giảm ~25 % số tin và ~25 % bytes gửi LLM; 158 tin bypass qua hard-pass.
    - Rà độ lệch giữa artifact đã commit và dữ liệu hiện tại (read-only, exit code 1 nếu cần train lại):
      ```bash
-     python tools/local_finetune/check_gatekeeper_drift.py --profile mti
+     python tools/finetune/eval/check_gatekeeper_drift.py --profile mti
      ```
+
+## Bố cục thư mục
+
+| Thư mục | Nội dung |
+|---|---|
+| `data/` | Xuất dataset & nhãn: `export_dataset.py` (từ `state.sqlite`), `export_x_gold.py` (từ gold labels JSON), `x_gold_label.py`, `check_ft_dataset.py` |
+| `train/` | `train_unsloth_qwen35.py` (LoRA SFT), `train_gatekeeper.py` (e5-small + LogReg) |
+| `eval/` | `eval_local_ft.py` (gate 8 metric), `check_gatekeeper_drift.py`, `benchmark_x_mti.py` |
+| `serve/` | `smoke_local_serve.py` (kiểm parity prompt train↔serve), `run_local_server.sh` (wrapper compose `local-llm`) |
+| `colab/` | `_colab_bootstrap.py`, `preflight_colab.py`, `run_colab_x_mti.sh` |
+
+Hai script xuất dataset phục vụ hai nguồn khác nhau và **không thay thế nhau**:
+`export_dataset.py` đọc `state.sqlite` của profile đang chạy; `export_x_gold.py` đọc bộ gold
+labels đã adjudicate trong `data/x-mti-news/work/gold_labeling/`.
 
 ## Quy trình re-train & triển khai nhanh
 
 1. **Xuất dataset Sparse v2 từ DB vận hành hiện tại (`state.sqlite`):**
    ```bash
-   python tools/local_finetune/export_dataset.py --profile mti --out-dir data/finetune
+   python tools/finetune/data/export_dataset.py --profile mti --out-dir data/finetune
    ```
 2. **Train lại bộ lọc Stage-1 Gatekeeper A1 trực tiếp trên CPU (~5 giây):**
    ```bash
-   python tools/local_finetune/train_gatekeeper.py --profile mti --out-dir models/gatekeeper
+   python tools/finetune/train/train_gatekeeper.py --profile mti --out-dir models/gatekeeper
    ```
 3. **Train LoRA bằng `uv` + Unsloth (ví dụ trên Colab T4) và xuất `Q4_K_M` GGUF:**
    ```bash
-   python tools/local_finetune/train_unsloth_qwen35.py \
+   python tools/finetune/train/train_unsloth_qwen35.py \
      --model_id unsloth/Qwen3.5-2B \
      --out_name qwen35-2b-mbi-v2-ft \
      --train_file data/finetune/train.jsonl
    ```
-4. **Chạy `llama-server` local (`-np 2 -kvu`) và copy `config/models.local-ft.example.toml` thành `config/models.toml` (hoặc `config/profiles/mti/models.toml`):**
+4. **Bật server local qua compose service `local-llm`** (định nghĩa `llama-server` nằm duy nhất trong `docker-compose.yml`; model lấy từ `LOCAL_LLM_MODEL_FILE` trong `.env`), rồi copy `config/models.local-ft.example.toml` thành `config/models.toml` (hoặc `config/profiles/mti/models.toml`):
    ```bash
-   bash tools/local_finetune/run_local_server.sh models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf
+   tools/finetune/serve/run_local_server.sh start   # stop | logs
    ```
 
 ## Đánh giá model local trước khi bật `enabled = true`
@@ -48,11 +62,11 @@ Nhánh/tính năng này cho phép chạy mô hình ngôn ngữ local đã đư�
 **tự fail (exit 1)** nếu model không đạt ngưỡng, để quyết định "2B đã đủ chưa" bằng số liệu:
 
 ```bash
-# 1) Bật llama-server với GGUF vừa train
-bash tools/local_finetune/run_local_server.sh models/qwen35-2b-xmti-v1-ft-q4_k_m.gguf
+# 1) Bật llama-server với GGUF vừa train (đặt LOCAL_LLM_MODEL_FILE trong .env)
+tools/finetune/serve/run_local_server.sh start
 
 # 2) Chấm trên tập test (301 mẫu, 293 cụm tách biệt hoàn toàn với train)
-python tools/local_finetune/eval_local_ft.py \
+python tools/finetune/eval/eval_local_ft.py \
   --base-url http://127.0.0.1:18080/v1 \
   --out data/x-mti-news/work/gold_labeling/eval_local_ft_report.json
 ```
@@ -73,10 +87,10 @@ python tools/local_finetune/eval_local_ft.py \
 ```bash
 # Xuất lại train/test từ gold đã review (khoá cứng message_id của test.jsonl đang có,
 # nên model mới luôn được chấm trên đúng 301 mẫu như các phiên bản trước)
-python tools/local_finetune/export_x_gold.py
+python tools/finetune/data/export_x_gold.py
 
 # Bảng so sánh nhiều run (report .json của eval, hoặc .jsonl responses đã lưu)
-python tools/local_finetune/benchmark_x_mti.py \
+python tools/finetune/eval/benchmark_x_mti.py \
   --run mti_baseline=data/x-mti-news/work/gold_labeling/eval_baseline_mti_regold.json \
   --run xmti_v1=data/x-mti-news/work/gold_labeling/eval_xmti_v1_regold.json \
   --run xmti_v2=data/x-mti-news/work/gold_labeling/eval_xmti_v2.json
@@ -114,13 +128,13 @@ preflight + smoke, rồi (với `train`) chạy full train và tải GGUF + lock
 
 ```bash
 # kiểm tra hợp đồng dữ liệu offline trước (không cần GPU)
-python tools/local_finetune/check_ft_dataset.py \
+python tools/finetune/data/check_ft_dataset.py \
   --file data/x-mti-news/finetune/train.jsonl \
   --test-file data/x-mti-news/finetune/test.jsonl \
   --system-prompt data/x-mti-news/finetune/system_prompt.txt --max-seq-length 2560
 
-bash tools/local_finetune/run_colab_x_mti.sh preflight        # GPU T4, có smoke 50 dòng
-bash tools/local_finetune/run_colab_x_mti.sh train --gpu L4   # chạy thật + tải GGUF
+bash tools/finetune/colab/run_colab_x_mti.sh preflight        # GPU T4, có smoke 50 dòng
+bash tools/finetune/colab/run_colab_x_mti.sh train --gpu L4   # chạy thật + tải GGUF
 ```
 
 Nếu muốn làm thủ công từng bước, nhớ: `colab exec` **không nhận code qua tham số**, chỉ chạy
@@ -128,11 +142,11 @@ Nếu muốn làm thủ công từng bước, nhớ: `colab exec` **không nhậ
 
 ```bash
 colab new -s mbi-x-ft --gpu T4
-colab install -s mbi-x-ft -r tools/local_finetune/requirements-finetune.txt
+colab install -s mbi-x-ft -r tools/finetune/requirements-finetune.txt
 colab upload -s mbi-x-ft data/x-mti-news/finetune/train_upload.jsonl /content/train.jsonl
-tar czf /tmp/mbi_ft_tools.tar.gz tools/local_finetune/{check_ft_dataset,preflight_colab,train_unsloth_qwen35,_colab_bootstrap}.py
+tar czf /tmp/mbi_ft_tools.tar.gz tools/finetune/{check_ft_dataset,preflight_colab,train_unsloth_qwen35,_colab_bootstrap}.py
 colab upload -s mbi-x-ft /tmp/mbi_ft_tools.tar.gz /content/mbi_ft_tools.tar.gz
-colab exec -s mbi-x-ft --timeout 5400 -f tools/local_finetune/_colab_bootstrap.py \
+colab exec -s mbi-x-ft --timeout 5400 -f tools/finetune/colab/_colab_bootstrap.py \
   --env MBI_MODE=preflight \
   --env MBI_SHA256=495fe82e7dffc7f1f2df433f25081c37dbf4b1bc9141a49ef0cf980803bed6d7
 ```
@@ -156,7 +170,7 @@ trả lời sau marker `<|im_start|>assistant`, độ dài token thật vượt 
 uv venv .venv-tokenizer --python 3.14
 uv pip install --python .venv-tokenizer/bin/python transformers tokenizers jinja2 jsonschema
 
-PYTHONPATH=$PWD .venv-tokenizer/bin/python tools/local_finetune/check_ft_dataset.py \
+PYTHONPATH=$PWD .venv-tokenizer/bin/python tools/finetune/data/check_ft_dataset.py \
   --file data/x-mti-news/finetune/train.jsonl \
   --test-file data/x-mti-news/finetune/test.jsonl \
   --system-prompt data/x-mti-news/finetune/system_prompt.txt \

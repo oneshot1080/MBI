@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(
 def test_template_exists_and_opens_clean() -> None:
     from docx import Document
 
-    assert TEMPLATE.is_file(), "chạy scripts/make_patch_tuesday_template.py để sinh template"
+    assert TEMPLATE.is_file(), "chạy scripts/reports/templates/make_patch_tuesday_template.py để sinh template"
     doc = Document(str(TEMPLATE))
 
     # nội dung đã.strip sạch nhưng tài liệu hợp lệ

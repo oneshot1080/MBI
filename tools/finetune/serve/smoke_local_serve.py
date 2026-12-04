@@ -11,7 +11,7 @@ system prompt), this tool proves *deployment* works end to end:
 5. decodes the answer with ``expand_sparse_extraction`` (serving-time decoder).
 
 Usage:
-    python tools/local_finetune/smoke_local_serve.py \
+    python tools/finetune/serve/smoke_local_serve.py \
         --base-url http://127.0.0.1:18080/v1 --model qwen35-2b-xmti-v2-ft
 """
 
@@ -24,7 +24,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 

@@ -2,7 +2,7 @@
 
 Read-only. It never mutates state and never starts the runtime:
 
-    python tools/local_finetune/check_gatekeeper_drift.py --profile mti
+    python tools/finetune/eval/check_gatekeeper_drift.py --profile mti
 
 Exit code 1 means "retrain or retune the artifact": the measured catch rate on
 known ``excluded`` messages dropped below ``--min-catch`` or the artifact was
@@ -19,7 +19,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 

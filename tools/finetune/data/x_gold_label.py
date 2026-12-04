@@ -14,10 +14,10 @@ no hallucinated CVE, no vendor-bulletin on a single CVE) so the dataset cannot
 drift from the serving-time contract.
 
 Usage:
-    python tools/local_finetune/x_gold_label.py status
-    python tools/local_finetune/x_gold_label.py prepare --batch 26 --batch 40
-    python tools/local_finetune/x_gold_label.py ingest --batch 40
-    python tools/local_finetune/x_gold_label.py merge
+    python tools/finetune/data/x_gold_label.py status
+    python tools/finetune/data/x_gold_label.py prepare --batch 26 --batch 40
+    python tools/finetune/data/x_gold_label.py ingest --batch 40
+    python tools/finetune/data/x_gold_label.py merge
 """
 
 from __future__ import annotations

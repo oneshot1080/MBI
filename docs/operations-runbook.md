@@ -135,7 +135,7 @@ Profile `runtime.toml` defines the actual paths. Telegram session files and oper
 
 ## 8. Seeding from Snapshots (Seed snapshot)
 
-`python -m scripts.setup_local_snapshot` can seed local databases from a verified snapshot directory. Always stop active processes before running with `--replace`. The script copies files directly and does not reconcile conflicting checkpoints or in-flight receipts.
+`python -m scripts.setup.setup_local_snapshot` can seed local databases from a verified snapshot directory. Always stop active processes before running with `--replace`. The script copies files directly and does not reconcile conflicting checkpoints or in-flight receipts.
 
 ---
 
@@ -283,10 +283,10 @@ Restore procedures must only run when the Admin Console and all worker processes
 
 ```bash
 # Restore profile operational database
-uv run python scripts/restore_local_state.py --profile mti --backup data/mti/backups/<BACKUP>.sqlite --confirm-outbox-replay-risk
+uv run python scripts/ops/restore_local_state.py --profile mti --backup data/mti/backups/<BACKUP>.sqlite --confirm-outbox-replay-risk
 
 # Restore administrative job database
-uv run python scripts/restore_local_state.py --profile admin-jobs --backup data/admin/backups/<JOBS-BACKUP>.sqlite --confirm-outbox-replay-risk
+uv run python scripts/ops/restore_local_state.py --profile admin-jobs --backup data/admin/backups/<JOBS-BACKUP>.sqlite --confirm-outbox-replay-risk
 ```
 
 The restoration script verifies SHA256 integrity, schema compatibility, and ensures that active lock files are not held.

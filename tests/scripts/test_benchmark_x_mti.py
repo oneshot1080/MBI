@@ -10,7 +10,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.benchmark_x_mti import _markdown, main  # noqa: E402
+from tools.finetune.eval.benchmark_x_mti import _markdown, main  # noqa: E402
 
 
 def _report(metrics: dict[str, float]) -> dict[str, object]:

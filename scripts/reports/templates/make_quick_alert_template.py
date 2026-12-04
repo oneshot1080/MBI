@@ -3,7 +3,7 @@
 Giữ nguyên sectPr (khổ ngang Landscape A4 + header/footer), styles.xml và
 numbering.xml (numId=13) của báo cáo gốc và xóa sạch nội dung body.
 Chạy:
-    uv run python scripts/make_quick_alert_template.py
+    uv run python scripts/reports/templates/make_quick_alert_template.py
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 from docx import Document
 from docx.oxml.ns import qn
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 DEFAULT_ORIGINAL = Path(
     "/home/nguyenluu/.var/app/ai.storyteller.wordcraft/config/wordcraft/Templates/"
     "[MTI-1303202601] Cảnh báo nhanh về các lỗ hổng mới.docx"

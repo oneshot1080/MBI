@@ -1,28 +1,38 @@
 #!/usr/bin/env bash
-# Launch llama-server tuned for MBI's locally fine-tuned v2 model (Arc A370M / Vulkan / CUDA).
+# Launch the local fine-tuned model for MBI.
+#
+# The server definition lives in docker-compose.yml (service `local-llm`), so
+# this wrapper only forwards to it. One definition, no drift between the
+# compose flags and a hand-written llama-server command line.
+#
+#   tools/finetune/serve/run_local_server.sh            # start in background
+#   tools/finetune/serve/run_local_server.sh logs       # follow logs
+#   tools/finetune/serve/run_local_server.sh stop       # stop
+#
+# Model file and port come from .env:
+#   LOCAL_LLM_MODEL_FILE   (default qwen35-2b-xmti-v3-ft-q4_k_m.gguf)
+#   LOCAL_LLM_PORT         (default 18080)
 set -euo pipefail
 
-MODEL_PATH="${1:-${MBI_LOCAL_MODEL:-models/qwen35-2b-mbi-v2-ft-q4_k_m.gguf}}"
-PORT="${PORT:-18080}"
-CTX="${CTX:-8192}"
-DEV="${DEV:-Vulkan1}"
-NP="${NP:-2}"
-LLAMA_SERVER="${LLAMA_SERVER:-llama-server}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+cd "$ROOT"
 
-if [ -z "$MODEL_PATH" ] || [ ! -f "$MODEL_PATH" ]; then
-  echo "Usage: $0 /path/to/qwen35-2b-mbi-v2-ft-q4_k_m.gguf" >&2
-  exit 1
-fi
+CMD="${1:-start}"
 
-EXTRA_FLAGS=()
-if [ "$NP" -gt 1 ]; then
-  EXTRA_FLAGS+=(-kvu)
-fi
-
-exec "$LLAMA_SERVER" \
-  -m "$MODEL_PATH" \
-  -dev "$DEV" -ngl 99 \
-  -c "$CTX" -np "$NP" "${EXTRA_FLAGS[@]}" \
-  -fa on -ctk q8_0 -ctv q8_0 \
-  --jinja --reasoning off --reasoning-format deepseek \
-  --host 127.0.0.1 --port "$PORT"
+case "$CMD" in
+  start)
+    docker compose --profile local-llm up -d local-llm
+    PORT="${LOCAL_LLM_PORT:-18080}"
+    echo "local-llm up on http://127.0.0.1:${PORT}/v1 (profile: local-llm)"
+    ;;
+  stop)
+    docker compose --profile local-llm stop local-llm
+    ;;
+  logs)
+    docker compose --profile local-llm logs -f local-llm
+    ;;
+  *)
+    echo "usage: $0 [start|stop|logs]" >&2
+    exit 2
+    ;;
+esac

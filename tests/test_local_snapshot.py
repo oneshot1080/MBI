@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from mbi.local_runtime import LocalLayout
-from scripts.setup_local_snapshot import SnapshotError, seed_snapshot
+from scripts.setup.setup_local_snapshot import SnapshotError, seed_snapshot
 
 
 def _sqlite(path: Path) -> None:

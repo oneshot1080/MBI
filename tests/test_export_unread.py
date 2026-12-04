@@ -9,7 +9,7 @@ import pytest
 
 from mbi.domain.models import Message
 from mbi.errors import SourceError
-from scripts.export_unread import export, load_environment, render_markdown
+from scripts.data.export_unread import export, load_environment, render_markdown
 
 
 def message(message_id: int) -> Message:
@@ -57,7 +57,7 @@ def test_load_environment_reads_dotenv_and_preserves_process_values(tmp_path) ->
 
 def test_export_script_can_show_help_when_invoked_directly() -> None:
     result = subprocess.run(
-        [sys.executable, "scripts/export_unread.py", "--help"],
+        [sys.executable, "scripts/data/export_unread.py", "--help"],
         capture_output=True,
         text=True,
         check=False,

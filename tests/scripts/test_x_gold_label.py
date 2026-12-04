@@ -11,7 +11,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.x_gold_label import (  # noqa: E402
+from tools.finetune.data.x_gold_label import (  # noqa: E402
     canonicalize_cve_text,
     normalize_and_validate,
 )

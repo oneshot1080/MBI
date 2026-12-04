@@ -24,7 +24,7 @@ def _rgb(run) -> tuple[int, int, int] | None:
 def test_quick_alert_template_exists_and_preserves_landscape_and_styles() -> None:
     from docx import Document
 
-    assert TEMPLATE.is_file(), "chạy scripts/make_quick_alert_template.py để sinh template"
+    assert TEMPLATE.is_file(), "chạy scripts/reports/templates/make_quick_alert_template.py để sinh template"
     doc = Document(str(TEMPLATE))
 
     assert len(doc.tables) == 0

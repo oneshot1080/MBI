@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tools.local_finetune.train_unsloth_qwen35 import (
+from tools.finetune.train.train_unsloth_qwen35 import (
     _auto_batch_plan,
     _detect_response_markers,
     _find_exported_gguf,

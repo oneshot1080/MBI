@@ -34,7 +34,7 @@ def test_reports_one_snapshot_for_running_job(tmp_path: Path) -> None:
     completed = subprocess.run(
         [
             sys.executable,
-            "scripts/check_job_progress.py",
+            "scripts/ops/check_job_progress.py",
             "--profile",
             "sni",
             "--state-db",

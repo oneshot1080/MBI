@@ -23,8 +23,9 @@ _HASH_EXACT_PATTERN = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-
 _DOT_SEP = r"(?:[ \t]*(?:\[\.\]|\(\.\)|\{\.\})[ \t]*|\.)"
 _IPV4_PATTERN = re.compile(
     rf"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?){_DOT_SEP}){{3}}"
-    r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
+    r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b(?!/(?:[0-9]|[12][0-9]|3[0-2])\b)"
 )
+_URL_QUERY_PATTERN = re.compile(r"https?://[^\s<>'\"()\[\]?]+\?[^\s<>'\"()\[\]]+")
 _DOMAIN_PATTERN = re.compile(
     rf"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{{0,61}}[a-zA-Z0-9])?{_DOT_SEP})*"
     rf"[a-zA-Z0-9](?:[a-zA-Z0-9-]{{0,61}}[a-zA-Z0-9])?{_DOT_SEP}"
@@ -125,7 +126,7 @@ _IGNORED_DOMAINS = {
     "cybersecuritynews.com", "securityaffairs.com", "hackread.com",
     "databreaches.net", "fortra.com", "proofpoint.com", "eset.com",
     "bitdefender.com", "malwarebytes.com", "rapid7.com", "wiz.io",
-    "watchtowr.com", "huntress.com", "zscaler.com", "cisco.com", "cloudsek.com",
+    "watchtowr.com", "huntress.com", "zscaler.com", "cisco.com", "cloudsek.com", "group-ib.com",
 }
 
 _COMMON_RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112"}
@@ -244,8 +245,9 @@ def get_vt_api_key() -> str | None:
 
 
 def _extract_hashes(text: str) -> tuple[set[str], set[str], set[str]]:
-    sha256_matches = set(_SHA256_PATTERN.findall(text))
-    cleaned_for_sha1 = text
+    sanitized = _URL_QUERY_PATTERN.sub(lambda m: m.group(0).split("?", 1)[0], text)
+    sha256_matches = set(_SHA256_PATTERN.findall(sanitized))
+    cleaned_for_sha1 = sanitized
     for h in sha256_matches:
         cleaned_for_sha1 = cleaned_for_sha1.replace(h, " ")
     sha1_matches = set(_SHA1_PATTERN.findall(cleaned_for_sha1))

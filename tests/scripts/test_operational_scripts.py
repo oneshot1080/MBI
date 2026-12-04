@@ -7,23 +7,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import analyze_recent, rebase_recent
+from scripts.data import analyze_recent
+from scripts.ops import rebase_recent
 
 OPERATIONAL_SCRIPTS = (
     "agent_ops.py",
-    "analyze_recent.py",
-    "apply_deployment.py",
-    "audit_local_incidents.py",
-    "check_job_progress.py",
-    "check_production_readiness.py",
-    "export_unread.py",
-    "migrate_mbi_layout.py",
-    "rebase_recent.py",
-    "reset_checkpoint_to_latest.py",
-    "restore_local_state.py",
-    "setup_local_snapshot.py",
-    "setup_telegram_session.py",
-    "sync_dynamic_models.py",
+    "data/analyze_recent.py",
+    "data/export_unread.py",
+    "ops/apply_deployment.py",
+    "ops/audit_local_incidents.py",
+    "ops/check_job_progress.py",
+    "ops/check_production_readiness.py",
+    "ops/rebase_recent.py",
+    "ops/reset_checkpoint_to_latest.py",
+    "ops/restore_local_state.py",
+    "ops/sync_dynamic_models.py",
+    "setup/migrate_mbi_layout.py",
+    "setup/setup_local_snapshot.py",
+    "setup/setup_telegram_session.py",
 )
 
 
@@ -75,7 +76,7 @@ async def test_reset_checkpoint_delegates_to_the_composed_application(
     application = SimpleNamespace(
         reset_checkpoint_to_latest=reset_checkpoint_to_latest,
     )
-    from scripts import reset_checkpoint_to_latest as reset_script
+    from scripts.ops import reset_checkpoint_to_latest as reset_script
 
     monkeypatch.setattr(reset_script, "load_profile_application", lambda *_: application)
 

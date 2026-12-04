@@ -5,7 +5,7 @@ RED expectations before implementation:
   (argparse exits 2, so exit_code assertions FAIL).
 - IncidentRepository has no decision-aware write API (TypeError on
   ``add_observation(..., decision=...)``).
-- scripts.check_production_readiness has no operational-store check
+- scripts.ops.check_production_readiness has no operational-store check
   (ImportError inside the readiness tests).
 """
 
@@ -30,7 +30,7 @@ from mbi.domain.incidents import (
     ObservationFeatures,
     RuleIncidentDecision,
 )
-from scripts.check_production_readiness import check_operational_store
+from scripts.ops.check_production_readiness import check_operational_store
 
 _MTI_STATE_FILENAME = "mti-state.sqlite"
 

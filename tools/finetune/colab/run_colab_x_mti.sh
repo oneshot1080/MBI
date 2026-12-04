@@ -6,10 +6,10 @@
 # the frozen environment -> stop the session (unless --keep).
 #
 # Usage:
-#   bash tools/local_finetune/run_colab_x_mti.sh preflight
-#   bash tools/local_finetune/run_colab_x_mti.sh train --gpu L4
-#   bash tools/local_finetune/run_colab_x_mti.sh train --init-lora models/qwen35-2b-xmti-v3-ft-lora.tar.gz
-#   bash tools/local_finetune/run_colab_x_mti.sh train --keep --session mbi-x-ft
+#   bash tools/finetune/colab/run_colab_x_mti.sh preflight
+#   bash tools/finetune/colab/run_colab_x_mti.sh train --gpu L4
+#   bash tools/finetune/colab/run_colab_x_mti.sh train --init-lora models/qwen35-2b-xmti-v3-ft-lora.tar.gz
+#   bash tools/finetune/colab/run_colab_x_mti.sh train --keep --session mbi-x-ft
 #
 # Nothing here talks to a shared/production system: it only creates an ephemeral
 # Colab VM, uploads this repo's own dataset, and downloads artifacts back.
@@ -38,7 +38,7 @@ KEEP=0
 
 DATASET_LOCAL="data/x-mti-news/finetune/train_upload.jsonl"
 MANIFEST_LOCAL="data/x-mti-news/work/gold_labeling/upload_manifest.json"
-TOOLS_DIR="tools/local_finetune"
+TOOLS_DIR="tools/finetune"
 ARCHIVE="/tmp/mbi_ft_tools.tar.gz"
 
 while [ $# -gt 0 ]; do
@@ -59,7 +59,7 @@ case "$MODE" in
 esac
 
 cd "$(dirname "$0")/../.."
-[ -f "$DATASET_LOCAL" ] || { echo "missing $DATASET_LOCAL (see tools/local_finetune/README.md)" >&2; exit 1; }
+[ -f "$DATASET_LOCAL" ] || { echo "missing $DATASET_LOCAL (see tools/finetune/README.md)" >&2; exit 1; }
 
 if [ -n "${MBI_DATASET_SHA:-}" ]; then
   DATASET_SHA="$MBI_DATASET_SHA"

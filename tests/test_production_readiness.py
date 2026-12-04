@@ -7,8 +7,8 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 
-import scripts.check_production_readiness as readiness
-from scripts.check_production_readiness import Dependencies, check_operational_store, run
+import scripts.ops.check_production_readiness as readiness
+from scripts.ops.check_production_readiness import Dependencies, check_operational_store, run
 
 ROOT = Path(__file__).parents[1]
 

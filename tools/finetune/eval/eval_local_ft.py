@@ -14,8 +14,8 @@ stage:
 - ``msgs_per_min``   : throughput actually measured against the endpoint.
 
 Usage:
-    python tools/local_finetune/eval_local_ft.py --base-url http://127.0.0.1:18080/v1
-    python tools/local_finetune/eval_local_ft.py --responses-file responses.jsonl
+    python tools/finetune/eval/eval_local_ft.py --base-url http://127.0.0.1:18080/v1
+    python tools/finetune/eval/eval_local_ft.py --responses-file responses.jsonl
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MBI_ROOT = Path(__file__).resolve().parents[2]
+MBI_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 

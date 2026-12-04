@@ -78,7 +78,7 @@ CLI commands execute from the repository root scoped to a target profile. The la
 | `bootstrap --profile <id>` | Initializes checkpoint to latest channel message, skipping backlog |
 | `probe-delivery --profile <id>` | Generates and delivers an actual test message and attachment to Telegram |
 | `merge` / `split` (Console or `agent_ops.py`) | Mutates incident identities, observations, revisions, and semantic vectors |
-| `scripts.setup_local_snapshot` | Copies initial seed snapshot; `--replace` overwrites local destination data |
+| `scripts.setup.setup_local_snapshot` | Copies initial seed snapshot; `--replace` overwrites local destination data |
 
 Inspect command arguments using `uv run python -m mbi <command> --help`.
 

@@ -1,7 +1,7 @@
 """Sinh và kiểm định báo cáo Cảnh báo nhanh MongoDB 9.0.7 bằng wordcraft-cli.
 
 Chạy:
-    uv run python scripts/reproduce_mongodb_patch.py
+    uv run python scripts/acceptance/reproduce_mongodb_patch.py
 
 Đầu ra trong data/mti/reports/mongodb-patch/9.0.7/:
 - MTI_1111202601_Canh_bao_nhanh_MongoDB_9.0.7.docx — bản báo cáo sinh tự động
@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 TEMPLATE = PROJECT_ROOT / "templates" / "reports" / "quick_alert_template.docx"
 REFERENCE_DOCX = Path(
     "/home/nguyenluu/.var/app/ai.storyteller.wordcraft/config/wordcraft/Templates/"

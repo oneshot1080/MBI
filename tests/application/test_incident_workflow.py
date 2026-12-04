@@ -95,7 +95,7 @@ def test_unknown_fact_is_reviewed_for_every_decision(tmp_path):
 def test_jobs_backup_can_be_restored_offline(tmp_path):
     from api.job_store import JobStore
     from mbi.adapters.state.local_backup import backup_database
-    from scripts.restore_local_state import restore_local_state
+    from scripts.ops.restore_local_state import restore_local_state
 
     target = tmp_path / "data/admin/jobs.sqlite"
     target.parent.mkdir(parents=True)
@@ -112,7 +112,7 @@ def test_offline_restore_checks_configured_pipeline_lock(tmp_path):
     from filelock import FileLock
 
     from mbi.adapters.state.local_backup import backup_database
-    from scripts.restore_local_state import restore_local_state
+    from scripts.ops.restore_local_state import restore_local_state
 
     db = tmp_path / "data/mti/state.sqlite"
     db.parent.mkdir(parents=True)
@@ -261,7 +261,7 @@ def test_v6_upgrade_preserves_checkpoint_and_legacy_is_read(tmp_path):
 def test_audit_never_changes_source_database(tmp_path):
     import hashlib
 
-    from scripts.audit_local_incidents import audit_database
+    from scripts.ops.audit_local_incidents import audit_database
 
     db = tmp_path / "db.sqlite"
     seed(db)
@@ -291,7 +291,7 @@ def test_offline_restore_refuses_running_console_and_retains_previous_state(tmp_
     from filelock import FileLock
 
     from mbi.adapters.state.local_backup import backup_database
-    from scripts.restore_local_state import restore_local_state
+    from scripts.ops.restore_local_state import restore_local_state
 
     root = tmp_path / "local"
     db = root / "data/mti/state.sqlite"

@@ -12,7 +12,7 @@ MBI_ROOT = Path(__file__).resolve().parents[2]
 if str(MBI_ROOT) not in sys.path:
     sys.path.insert(0, str(MBI_ROOT))
 
-from tools.local_finetune.check_ft_dataset import check, main  # noqa: E402
+from tools.finetune.data.check_ft_dataset import check, main  # noqa: E402
 
 SYSTEM = "Bạn là chuyên gia phân tích tình báo an ninh mạng."
 SOURCE = "Message ID: 3022700 Lỗ hổng CVE-2026-25769 trong Wazuh cho phép RCE."
@@ -46,7 +46,7 @@ class TestFallbackValidatorWithoutMbi:
     """Colab receives only tools/, so the checker must work without the MBI package."""
 
     def test_fallback_accepts_clean_row(self, tmp_path: Path, monkeypatch) -> None:
-        import tools.local_finetune.check_ft_dataset as checker
+        import tools.finetune.data.check_ft_dataset as checker
 
         monkeypatch.setattr(checker, "_expand_sparse_extraction", None)
         path = _write(tmp_path / "train.jsonl", [_row(3022700, ANSWER_M)])
@@ -67,7 +67,7 @@ class TestFallbackValidatorWithoutMbi:
         ],
     )
     def test_fallback_rejects_broken_rows(self, tmp_path: Path, monkeypatch, answer: str) -> None:
-        import tools.local_finetune.check_ft_dataset as checker
+        import tools.finetune.data.check_ft_dataset as checker
 
         monkeypatch.setattr(checker, "_expand_sparse_extraction", None)
         path = _write(tmp_path / "train.jsonl", [_row(3022700, answer)])

@@ -9,12 +9,12 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from mbi.local_runtime import prepare_local_environment  # noqa: E402
-from scripts.export_unread import load_environment  # noqa: E402, I001
+from scripts.data.export_unread import load_environment  # noqa: E402, I001
 from scripts.production_client import load_profile_application  # noqa: E402, I001
 
 

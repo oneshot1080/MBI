@@ -1952,3 +1952,20 @@ def test_malware_iocs_drop_reader_wrapped_source_site() -> None:
     iocs, _packages, _android, _vt = _resolve_malware_iocs_and_packages(article)
     assert "evil-c2[.]xyz" in iocs["domains"]
     assert "www[.]vendor[.]example" not in iocs["domains"]
+
+
+def test_extract_iocs_skips_url_query_hex_cidr_and_groupib_portal() -> None:
+    sample = (
+        "Group-IB attributes this to CyberSuperMan "
+        "(https://tap.group-ib.com/ta/last-threats?section=common&is_published=1"
+        "&threat=a2173cfbbed0326213fe15a8c8308efed1fc19dc&ta=f33266ded982363220a0359109361fa4f85e48f2). "
+        "Subnet 182[.]16[.]82[.]0/24 hosted attacker console 182[.]16[.]82[.]158 "
+        "and payload sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 "
+        "(see https://www.virustotal.com/gui/file/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)."
+    )
+    iocs = extract_iocs(sample)
+    assert iocs["sha1"] == []
+    assert iocs["domains"] == []
+    assert iocs["ips"] == ["182[.]16[.]82[.]158"]
+    assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in iocs["sha256"]
+    assert "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" in iocs["sha256"]
