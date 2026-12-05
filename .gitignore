@@ -154,3 +154,6 @@ sdk/rust/target/
 
 # AI agent tooling & vendored skill packs (not part of the product)
 .agents/
+
+# Plugin run/notification artifacts are generated reports (Word/Excel): local-only, never commit
+data/admin/plugin_artifacts/
