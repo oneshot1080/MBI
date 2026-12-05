@@ -1,0 +1,23 @@
+#!/bin/sh
+# Refuse to commit environment files.
+#
+# .env holds live credentials, and once a commit exists the secrets live in the
+# history forever: rotating them is the only cure. The tracked template is
+# .env.example; everything else matching .env* stays out.
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+# Bypass deliberately (rare, say why in the commit message):
+#   git commit --no-verify
+set -eu
+
+blocked=$(git diff --cached --name-only --diff-filter=ACMR |
+    grep -E '(^|/)\.env($|\.)' |
+    grep -vE '(^|/)\.env\.example$' || true)
+
+if [ -n "$blocked" ]; then
+    printf 'pre-commit: refusing to commit environment file(s):\n' >&2
+    printf '%s\n' "$blocked" | sed 's/^/  /' >&2
+    printf '\nKeep secrets in .env (ignored by git) and commit .env.example.\n' >&2
+    printf 'If a listed file is really meant to be tracked, stop calling it .env*.\n' >&2
+    exit 1
+fi

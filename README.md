@@ -112,7 +112,10 @@ uv sync --group dev
 # 2. Khởi tạo file .env từ template (nếu chưa có)
 [ -f .env ] || cp .env.example .env
 
-# 3. Khởi chạy Web Console kèm Realtime Listener
+# 3. Bật hook chặn commit file .env* (một lần cho mỗi clone)
+git config core.hooksPath .githooks
+
+# 4. Khởi chạy Web Console kèm Realtime Listener
 uv run python start.py
 ```
 
@@ -135,7 +138,7 @@ Các biến môi trường hữu ích khi khởi chạy:
 6. **Atomic Mutation Boundary:** Checkpoint nguồn, phân tích sự cố, outbox intents và lịch sử run được cam kết trong cùng một transaction cơ sở dữ liệu nguyên tử.
 7. **At-Least-Once Delivery:** Đảm bảo tin gửi qua Telegram ít nhất một lần; biên nhận (delivery receipts) được kiểm tra kỹ lưỡng trước khi phát lại.
 8. **Real Side Effects:** Quá trình chạy thực tế và chế độ realtime có phát sinh gửi tin thật ra các kênh đích Telegram đã cấu hình.
-9. **Credential Protection:** Tuyệt đối không commit file `.env`, file session Telegram (`*.session`), file SQLite DB vào hệ thống quản lý mã nguồn.
+9. **Credential Protection:** Tuyệt đối không commit file `.env`, file session Telegram (`*.session`), file SQLite DB vào hệ thống quản lý mã nguồn. `.githooks/pre-commit` chặn mọi file `.env*` (trừ `.env.example`) và CI kiểm tra lại lần nữa; bật hook bằng `git config core.hooksPath .githooks`.
 10. **No Silent State Synchronization:** Không tự ý đồng bộ đè database hoặc checkpoint giữa các môi trường khác nhau.
 
 ---

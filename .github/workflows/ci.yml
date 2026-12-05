@@ -20,6 +20,21 @@ jobs:
         with:
           enable-cache: true
 
+      # Cheap guard that runs before anything else: a tracked .env means the
+      # credentials are in the clone, in the history and in every fork.
+      - name: No tracked environment files
+        run: |
+          found=$(git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$' || true)
+          if [ -n "$found" ]; then
+            echo "::error::tracked environment files: $found"
+            exit 1
+          fi
+          git check-ignore -q .env || {
+            echo "::error::.env is no longer ignored by .gitignore"
+            exit 1
+          }
+          echo "ok: no tracked .env*, and .env is still ignored"
+
       - name: Install dependencies
         run: uv sync --frozen
 
