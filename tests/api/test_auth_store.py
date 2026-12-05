@@ -46,7 +46,7 @@ def test_new_db_seeds_generated_admin_password(monkeypatch, tmp_path: Path):
 
 def test_new_db_respects_admin_password_env(monkeypatch, tmp_path: Path):
     db = tmp_path / "auth.sqlite"
-    monkeypatch.setenv("MBI_ADMIN_PASSWORD", "from-env")
+    monkeypatch.setenv("MBI_ADMIN_PASSWORD", "from-env")  # ggignore: fixture value, asserted below
 
     created = init_auth_db(db)
 

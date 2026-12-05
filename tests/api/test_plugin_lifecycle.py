@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import socket
 import sys
 import time
@@ -245,7 +246,9 @@ def test_startup_health_check_autostarts_local_plugin_and_guards_others(monkeypa
 def test_app_lifespan_autostarts_and_stops_local_plugin_and_admin_routes(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("MBI_LOCAL_ROOT", str(tmp_path))
     monkeypatch.setenv("MBI_AUTH_ENABLED", "1")
-    monkeypatch.setenv("MBI_ADMIN_PASSWORD", "AdminPass123!")
+    # No literal password in the tree: a scanner cannot tell a fixture from a
+    # real credential, and neither can a reader.
+    monkeypatch.setenv("MBI_ADMIN_PASSWORD", secrets.token_urlsafe(16))
     monkeypatch.setenv("MBI_PLUGIN_STARTUP_CHECK", "1")
 
     port = _free_port()

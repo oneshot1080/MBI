@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +68,9 @@ def _auth(key: str) -> dict[str, str]:
 def test_sdk_endpoints_rbac_and_bundle_integrity(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("MBI_LOCAL_ROOT", str(tmp_path))
     monkeypatch.setenv("MBI_AUTH_ENABLED", "1")
-    monkeypatch.setenv("MBI_ADMIN_PASSWORD", "AdminPass123!")
+    # No literal password in the tree: a scanner cannot tell a fixture from a
+    # real credential, and neither can a reader.
+    monkeypatch.setenv("MBI_ADMIN_PASSWORD", secrets.token_urlsafe(16))
 
     init_auth_db()
     init_plugin_db()

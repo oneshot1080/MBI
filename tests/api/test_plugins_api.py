@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +53,9 @@ def plugin_env(monkeypatch, tmp_path: Path):
     """Isolate auth.sqlite and plugins.sqlite in tmp_path with MBI_AUTH_ENABLED=1."""
     monkeypatch.setenv("MBI_LOCAL_ROOT", str(tmp_path))
     monkeypatch.setenv("MBI_AUTH_ENABLED", "1")
-    monkeypatch.setenv("MBI_ADMIN_PASSWORD", "AdminPass123!")
+    # No literal password in the tree: a scanner cannot tell a fixture from a
+    # real credential, and neither can a reader.
+    monkeypatch.setenv("MBI_ADMIN_PASSWORD", secrets.token_urlsafe(16))
     monkeypatch.delenv("MBI_PLUGIN_REGISTER_TOKEN", raising=False)
     plugins_routes._REGISTER_HITS.clear()
 
