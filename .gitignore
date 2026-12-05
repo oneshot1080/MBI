@@ -84,6 +84,8 @@ data/audit_labels.csv
 
 # Reports & Model files
 reports/
+examples/*.docx
+examples/*.pdf
 !templates/reports/
 !templates/reports/**
 runs/
