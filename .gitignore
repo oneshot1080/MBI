@@ -86,9 +86,9 @@ data/audit_labels.csv
 reports/
 examples/*.docx
 examples/*.pdf
-!templates/reports/
-!templates/reports/**
-templates/reports/[[]MTI-*.docx
+# Company-confidential report templates (contain company logo): local-only, never commit
+templates/reports/
+*.docx
 runs/
 models/
 Modelfile
